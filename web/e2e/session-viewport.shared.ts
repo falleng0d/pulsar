@@ -123,10 +123,21 @@ export function sessionViewport(mobile: boolean) {
 				await input.fill("");
 				await input.blur();
 				const viewport = page.viewportSize()!;
-				await page.setViewportSize({
-					...viewport,
-					height: viewport.height - 100,
-				});
+				const resize = async (height: number) => {
+					await page.setViewportSize({ ...viewport, height });
+					// WebKit can acknowledge the resize before Ionic lays out the
+					// session. Measure the dock only after its viewport has changed.
+					await expect
+						.poll(() =>
+							session.evaluate((el) =>
+								Math.round(el.getBoundingClientRect().bottom),
+							),
+						)
+						.toBe(height);
+				};
+				// A window resize changes the desktop scroll area. On phones the
+				// multiline composer above exercises the dock and its insets.
+				if (!mobile) await resize(viewport.height - 100);
 				await expect.poll(fromEnd).toBeLessThan(2);
 				const before = await dock.boundingBox();
 				if (mobile) {
@@ -147,7 +158,14 @@ export function sessionViewport(mobile: boolean) {
 				const after = await dock.boundingBox();
 				expect(after!.y).toBeCloseTo(before!.y, 0);
 				expect(await page.evaluate(() => window.scrollY)).toBe(0);
-				await page.setViewportSize(viewport);
+				if (mobile) {
+					await input.fill("Review\nthe\nlast\nchange");
+					await expect
+						.poll(async () => (await dock.boundingBox())!.height)
+						.toBeGreaterThan(initialHeight);
+				} else {
+					await resize(viewport.height);
+				}
 				await expect(
 					session.getByRole("button", { name: "Jump to latest" }),
 				).toBeVisible();
