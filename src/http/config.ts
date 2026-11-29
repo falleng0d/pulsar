@@ -8,6 +8,7 @@ import { type TailscaleSelf, tailscaleSelf } from "./identity.ts";
 
 /** The port the app and API listen on. */
 export const DEFAULT_PORT = 7337;
+const DAEMON_URL_TIMEOUT_MS = 3_000;
 
 /**
  * How (and whether) the daemon serves the app:
@@ -177,10 +178,14 @@ async function servingAppUrl(
 			await client.call(
 				"hello",
 				{ protocol: PROTOCOL_VERSION, registration: { role: "cli" } },
-				1_000,
+				DAEMON_URL_TIMEOUT_MS,
 			);
 		}
-		const { app } = await client.call<{ app?: AppStatus }>("status", {}, 1_000);
+		const { app } = await client.call<{ app?: AppStatus }>(
+			"status",
+			{},
+			DAEMON_URL_TIMEOUT_MS,
+		);
 		return app?.state === "serving" ? app.url : null;
 	} catch {
 		return null;
