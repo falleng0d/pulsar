@@ -198,6 +198,17 @@ describe("readChanges", () => {
 		});
 	});
 
+	test("untracked line counts spend the byte budget in file order across read batches", async () => {
+		const d = repo();
+		const data = Buffer.alloc(MAX_DIFF_BYTES, 120);
+		for (let i = 0; i < 18; i++)
+			writeFileSync(join(d, `entry-${String(i).padStart(2, "0")}.txt`), data);
+		const counts = (await readChanges(d, "worktree", "user")).summary.files
+			.filter((f) => f.path.startsWith("entry-"))
+			.map((f) => f.added);
+		expect(counts).toEqual([...Array(16).fill(1), null, null]);
+	});
+
 	test("an untracked symlink shows its target and is never followed", async () => {
 		const d = repo();
 		const outside = tmp();

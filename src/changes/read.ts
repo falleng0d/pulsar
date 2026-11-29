@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { constants } from "node:fs";
+import { constants, type Stats } from "node:fs";
 import { lstat, open, readlink, realpath } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, sep } from "node:path";
 import { exec, type Lane } from "../exec.ts";
@@ -409,16 +409,31 @@ interface Untracked {
 	mode: string;
 }
 
-/** Reads an untracked file: never follows a link, at most `MAX_DIFF_BYTES`. */
-async function readUntracked(
+interface UntrackedEntry {
+	abs: string;
+	st: Stats;
+}
+async function untrackedEntry(
 	root: string,
 	path: string,
-	budget?: { left: number },
-): Promise<Untracked | null> {
+): Promise<UntrackedEntry | null> {
 	const abs = await insideRepo(root, path);
 	if (!abs) return null;
 	try {
-		const st = await lstat(abs);
+		return { abs, st: await lstat(abs) };
+	} catch {
+		return null;
+	}
+}
+
+/** Debits the shared byte budget before its first read, in Git's file order. */
+async function readUntracked(
+	entry: UntrackedEntry | null,
+	budget?: { left: number },
+): Promise<Untracked | null> {
+	if (!entry) return null;
+	const { abs, st } = entry;
+	try {
 		if (st.isSymbolicLink())
 			return {
 				symlink: true,
@@ -726,22 +741,37 @@ async function summarize(
 		});
 	}
 	const budget = { left: COUNT_BUDGET };
-	const untracked = status.entries.filter((e) => e.kind === "untracked");
-	for (const e of untracked) {
-		if (known.size >= MAX_KNOWN) break;
-		const u =
-			known.size < MAX_FILES ? await readUntracked(root, e.path, budget) : null;
-		known.set(e.path, {
-			path: e.path,
-			status: "untracked",
-			staged: false,
-			unstaged: true,
-			binary: u?.binary ?? false,
-			...(u?.symlink ? { symlink: true } : {}),
-			added: u?.text != null ? lineCount(u.text) : null,
-			removed: u?.text != null ? 0 : null,
-			key: sha1(ref, "?", stampOf(e.path)),
-		});
+	const untracked = status.entries
+		.filter((e) => e.kind === "untracked")
+		.slice(0, MAX_KNOWN - known.size);
+	const visible = Math.max(0, MAX_FILES - known.size);
+	// Bound open descriptors and transient buffers while keeping the count budget
+	// independent of filesystem completion order.
+	const batchSize = 8;
+	for (let start = 0; start < untracked.length; start += batchSize) {
+		const batch = untracked.slice(start, start + batchSize);
+		const entries = await Promise.all(
+			batch.map((e, i) =>
+				start + i < visible ? untrackedEntry(root, e.path) : null,
+			),
+		);
+		const contents = await Promise.all(
+			entries.map((entry) => readUntracked(entry, budget)),
+		);
+		for (const [i, e] of batch.entries()) {
+			const u = contents[i];
+			known.set(e.path, {
+				path: e.path,
+				status: "untracked",
+				staged: false,
+				unstaged: true,
+				binary: u?.binary ?? false,
+				...(u?.symlink ? { symlink: true } : {}),
+				added: u?.text != null ? lineCount(u.text) : null,
+				removed: u?.text != null ? 0 : null,
+				key: sha1(ref, "?", stampOf(e.path)),
+			});
+		}
 	}
 	const all = [...known.values()].sort((a, b) =>
 		a.path < b.path ? -1 : a.path > b.path ? 1 : 0,
@@ -807,7 +837,7 @@ export async function readFileDiff(
 		key: f.key,
 	};
 	if (f.status === "untracked") {
-		const u = await readUntracked(root, f.path);
+		const u = await readUntracked(await untrackedEntry(root, f.path));
 		if (!u) return null;
 		return {
 			...base,
