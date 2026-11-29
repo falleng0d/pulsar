@@ -124,15 +124,15 @@ test("the Antigravity scan can verify native PIDs when the all-argv snapshot fai
 		["-axo", "pid=,comm="],
 		["-p", "130,131", "-o", "pid=,ppid=,args="],
 	]);
-	expect(
-		await nativeAntigravityProcesses(unavailable, async () => ({
+	await expect(
+		nativeAntigravityProcesses(unavailable, async () => ({
 			stdout: "",
 			ok: false,
 			code: null,
 			timedOut: true,
 			error: "timeout",
 		})),
-	).toBeNull();
+	).rejects.toThrow("targeted ps names: timed out");
 });
 
 test("Antigravity detects an open conversation in a different native store", async () => {

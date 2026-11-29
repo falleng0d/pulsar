@@ -1,7 +1,7 @@
 import { lstat, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { exec } from "../exec.ts";
+import { type ExecResult, exec } from "../exec.ts";
 import { currentCli } from "../paths.ts";
 import { freshProcessSnapshot, type ProcessInfo } from "../processes.ts";
 import { tailAsync } from "../util.ts";
@@ -148,31 +148,54 @@ export function nativeAntigravityProcess(args: string) {
 export async function nativeAntigravityProcesses(
 	snapshot = freshProcessSnapshot,
 	run = exec,
-): Promise<ProcessInfo[] | null> {
+): Promise<ProcessInfo[]> {
 	const table = await snapshot();
 	if (table)
 		return [...table.values()].filter((p) => nativeAntigravityProcess(p.args));
 	const command = process.platform === "darwin" ? "/bin/ps" : "ps";
 	const options = { timeoutMs: 5_000, maxBuffer: 4 * 1024 * 1024 };
 	const names = await run(command, ["-axo", "pid=,comm="], options);
-	if (!names.ok || !names.stdout.trim()) return null;
+	if (!names.ok || !names.stdout.trim()) throw processListError("names", names);
 	const candidates = names.stdout.split("\n").flatMap((line) => {
 		const match = /^\s*(\d+)\s+(.+?)\s*$/.exec(line);
 		return match && basename(match[2]!) === "agy" ? [match[1]!] : [];
 	});
 	if (!candidates.length) return [];
-	if (candidates.length > 256) return null;
+	if (candidates.length > 256)
+		throw new Error("Antigravity process list has more than 256 candidates");
 	const rows = await run(
 		command,
 		["-p", candidates.join(","), "-o", "pid=,ppid=,args="],
 		options,
 	);
-	if (!rows.ok) return null;
+	if (!rows.ok || !rows.stdout.trim()) throw processListError("argv", rows);
 	return rows.stdout.split("\n").flatMap((line) => {
 		const match = /^\s*(\d+)\s+(\d+)\s+(.+)$/.exec(line);
 		if (!match || !nativeAntigravityProcess(match[3]!)) return [];
 		return [{ pid: Number(match[1]), ppid: Number(match[2]), args: match[3]! }];
 	});
+}
+
+function processListError(stage: string, result: ExecResult) {
+	// Process output contains user argv. Report only bounded failure facts.
+	const reason = result.ok
+		? "no rows"
+		: result.timedOut
+			? "timed out"
+			: result.overflow
+				? "output exceeded limit"
+				: /permission denied|operation not permitted|EACCES|EPERM/i.test(
+							result.error ?? "",
+						)
+					? "permission denied"
+					: /resource temporarily unavailable|EAGAIN/i.test(result.error ?? "")
+						? "resource unavailable"
+						: result.code === null
+							? "could not start or was killed"
+							: `exit ${result.code}`;
+	return new Error(
+		`Antigravity process snapshot failed; targeted ps ${stage}: ${reason}`,
+	);
 }
 
 export const antigravityIdent: HarnessIdent = {

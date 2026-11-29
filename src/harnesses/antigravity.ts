@@ -219,7 +219,6 @@ export const antigravity: HarnessDriver = {
 		tracksPid: true,
 		async sessions() {
 			const matches = await nativeAntigravityProcesses();
-			if (!matches) throw new Error("Antigravity process table unavailable");
 			const panes = matches.length
 				? await paneRoots()
 				: new Map<number, string>();
