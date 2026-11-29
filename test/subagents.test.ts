@@ -712,7 +712,6 @@ describe("Codex subagents (fake app-server)", () => {
 				harness: "codex",
 				sessionId: "t-lead",
 			}),
-			1_790_000_200_000 + 60_000,
 		);
 		const by = new Map(found.map((f) => [f.key, f]));
 		expect([...by.keys()].sort()).toEqual([
@@ -722,9 +721,9 @@ describe("Codex subagents (fake app-server)", () => {
 			"t-wait",
 		]);
 		expect(by.get("t-wait")?.state).toBe("idle");
-		// Idle longer than IDLE_MAX_MS: done.
+		// Codex still has this idle child loaded, even after a long quiet period.
 		expect(by.get("t-old")).toMatchObject({
-			state: "done",
+			state: "idle",
 			waitStatus: "idle",
 		});
 		expect(by.get("t-grand")?.waitStatus).toBe("unknown");

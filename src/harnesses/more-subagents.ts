@@ -251,7 +251,6 @@ interface CodexThread {
 
 export async function listCodexSubagents(
 	agent: Agent,
-	now = Date.now(),
 ): Promise<FoundSubagent[]> {
 	if (!agent.sessionId || !(await codexControlReady())) return [];
 	const threads: CodexThread[] = [];
@@ -309,7 +308,7 @@ export async function listCodexSubagents(
 				? "done"
 				: status === "active"
 					? "running"
-					: status === "idle" && now - updatedAt < IDLE_MAX_MS
+					: status === "idle"
 						? "idle"
 						: "done";
 		const parent = t.parentThreadId ?? null;
