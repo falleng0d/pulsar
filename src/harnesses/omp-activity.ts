@@ -41,6 +41,7 @@ interface OmpActivity {
 	size: number;
 	mtimeMs: number;
 	label: string | null;
+	model: string | null;
 }
 
 async function readOmpActivity(
@@ -67,7 +68,12 @@ async function readOmpActivity(
 		(previous?.path === source.path && info.size >= previous.size
 			? previous.label
 			: null);
-	return { path: source.path, ...info, label };
+	const model =
+		lastModel(tail) ??
+		(previous?.path === source.path && info.size >= previous.size
+			? previous.model
+			: null);
+	return { path: source.path, ...info, label, model };
 }
 
 const activityByAgent = new WeakMap<SessionRef, OmpActivity>();
@@ -81,10 +87,10 @@ const missingByAgent = new WeakMap<
 	}
 >();
 
-export async function ompActivity(
+async function sessionMetadata(
 	agent: SessionRef,
 	now = Date.now(),
-): Promise<string | null> {
+): Promise<OmpActivity | null> {
 	const sessionId = hostSessionId(agent);
 	const { pid, cwd } = agent;
 	const missed = missingByAgent.get(agent);
@@ -114,5 +120,31 @@ export async function ompActivity(
 		});
 		activityByAgent.delete(agent);
 	}
-	return next?.label ?? null;
+	return next ?? null;
+}
+
+function lastModel(tail: string): string | null {
+	const lines = tail.split("\n");
+	for (let i = lines.length - 2; i >= 0; i--) {
+		const row = jsonLines(lines[i]!)[0];
+		const msg = row?.type === "message" ? obj(row.message) : null;
+		const model =
+			row?.type === "model_change"
+				? (row.modelId ?? row.model)
+				: msg?.role === "assistant"
+					? msg.model
+					: null;
+		if (typeof model === "string" && model.trim())
+			return model.trim().slice(0, 200);
+	}
+	return null;
+}
+export async function ompActivity(
+	agent: SessionRef,
+	now = Date.now(),
+): Promise<string | null> {
+	return (await sessionMetadata(agent, now))?.label ?? null;
+}
+export async function ompModel(agent: SessionRef): Promise<string | null> {
+	return (await sessionMetadata(agent))?.model ?? null;
 }

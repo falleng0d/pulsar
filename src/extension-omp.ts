@@ -134,6 +134,59 @@ export function isOmpChild(ctx: OmpChildContext | undefined): boolean {
 	}
 }
 
+/** Host tools keep the calling session identity when OMP shares its stdio MCP worker. */
+export function registerOmpTools(
+	api: OmpChildApi,
+	session: PulsarToolSession,
+	owns: (ctx: OmpChildContext) => boolean,
+) {
+	const error = (text: string): ToolResult & { details: null } => ({
+		content: [{ type: "text", text }],
+		isError: true,
+		details: null,
+	});
+
+	const t = api.typebox?.Type;
+	if (!t || !api.registerTool) return;
+	registerPulsarTools(
+		(tool) => {
+			if (tool.hidden) return;
+			// A reply footer supplies the message ID and normal reply is the default.
+			const respond = tool.name === "respond";
+			const schema = respond
+				? { ...tool.inputSchema, required: ["message_id"] }
+				: tool.inputSchema;
+			api.registerTool?.({
+				name: `pulsar_${tool.name}`,
+				label: tool.title,
+				description: tool.description,
+				parameters: extensionSchema(t, schema),
+				loadMode: "essential",
+				approval: tool.annotations?.readOnlyHint ? "read" : "write",
+				promptGuidelines: respond
+					? [
+							PULSAR_TOOL_INSTRUCTIONS.replace(
+								"Tools: list_agents, send, respond, wait, inbox, set_identity.",
+								"Use the local pulsar_ tools to speak as this session.",
+							),
+						]
+					: [],
+				async execute(_id, input, signal, _update, context) {
+					if (!owns(context))
+						return error("Pulsar requires the matching OMP session.");
+					if (signal?.aborted) return error("Pulsar tool cancelled.");
+					const args = respond ? { state: "reply", ...input } : input;
+					const problem = validateToolInput(tool.inputSchema, args);
+					if (problem) return error(problem);
+					const answer = await tool.handler(args as never, undefined);
+					return { ...answer, details: null };
+				},
+			});
+		},
+		async () => session,
+	);
+}
+
 export function ompChildMessaging(
 	api: OmpChildApi,
 	client: Client = new DaemonClient(),
@@ -289,53 +342,6 @@ export function ompChildMessaging(
 		if (!connecting) schedule();
 	});
 
-	const error = (text: string): ToolResult & { details: null } => ({
-		content: [{ type: "text", text }],
-		isError: true,
-		details: null,
-	});
-	const registerTools = () => {
-		const t = api.typebox?.Type;
-		if (!t || !api.registerTool) return;
-		registerPulsarTools(
-			(tool) => {
-				if (tool.hidden) return;
-				// A reply footer supplies the message ID and normal reply is the default.
-				const respond = tool.name === "respond";
-				const schema = respond
-					? { ...tool.inputSchema, required: ["message_id"] }
-					: tool.inputSchema;
-				api.registerTool?.({
-					name: `pulsar_${tool.name}`,
-					label: tool.title,
-					description: tool.description,
-					parameters: extensionSchema(t, schema),
-					loadMode: "essential",
-					approval: tool.annotations?.readOnlyHint ? "read" : "write",
-					promptGuidelines: respond
-						? [
-								PULSAR_TOOL_INSTRUCTIONS.replace(
-									"Tools: list_agents, send, respond, wait, inbox, set_identity.",
-									"Use the local pulsar_ tools to speak as this child.",
-								),
-							]
-						: [],
-					async execute(_id, input, signal, _update, context) {
-						if (stopped || !route || childRoute(context)?.file !== route.file)
-							return error("Pulsar requires the matching OMP child session.");
-						if (signal?.aborted) return error("Pulsar tool cancelled.");
-						const args = respond ? { state: "reply", ...input } : input;
-						const problem = validateToolInput(tool.inputSchema, args);
-						if (problem) return error(problem);
-						const answer = await tool.handler(args as never, undefined);
-						return { ...answer, details: null };
-					},
-				});
-			},
-			async () => session,
-		);
-	};
-
 	return {
 		start(ctx: OmpChildContext | undefined) {
 			current = ctx;
@@ -343,7 +349,12 @@ export function ompChildMessaging(
 			if (!next) return;
 			if (!route) {
 				route = next;
-				registerTools();
+				registerOmpTools(
+					api,
+					session,
+					(context) =>
+						!stopped && !!route && childRoute(context)?.file === route.file,
+				);
 			}
 			return connect();
 		},
@@ -358,8 +369,12 @@ export function ompChildMessaging(
 			retry = null;
 			client.close();
 		},
-		blockParentMcp(event: unknown, ctx: OmpChildContext | undefined) {
-			if (!isOmpChild(ctx)) return;
+		blockParentMcp(
+			event: unknown,
+			ctx: OmpChildContext | undefined,
+			rootTools = false,
+		) {
+			if (!rootTools && !isOmpChild(ctx)) return;
 			const call = event as { toolName?: unknown; input?: { path?: unknown } };
 			const name = call?.toolName;
 			if (typeof name !== "string") return;
@@ -380,7 +395,9 @@ export function ompChildMessaging(
 			)
 				return {
 					block: true,
-					reason: "Use the local pulsar_ tools from this OMP child session.",
+					reason: rootTools
+						? "Use the local pulsar_ tools from this OMP session."
+						: "Use the local pulsar_ tools from this OMP child session.",
 				};
 		},
 	};

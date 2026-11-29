@@ -546,14 +546,17 @@ export class Registry {
 			pub.activity ??= activity.label;
 		if (!agent.meta.machineId) {
 			const driver = attachedDriver(agent);
-			const extension = !!this.sessions.extensionFor(agent.id);
+			const ext = this.sessions.extensionFor(agent.id);
+			const extension = !!ext;
 			const active = agent.status !== "gone";
 			const acp = agent.meta.acp === "1";
 			const child = isLocalSubagentId(agent.id);
 			const inbox =
 				active &&
 				(this.hasNativeHook(agent) ||
-					(child && extension && agent.meta.acks === "1") ||
+					(ext &&
+						(this.sessions.supports(ext, "inbox") ||
+							(child && agent.meta.acks === "1"))) ||
 					this.sessions
 						.forAgent(agent.id)
 						.some((c) => this.sessions.role(c) === "mcp"));
@@ -1294,13 +1297,18 @@ export class Registry {
 	/** Model for harnesses whose scanner does not report it (drivers with a `model` hook). */
 	async refreshModels() {
 		for (const agent of this.live()) {
-			if (!agent.sessionId) continue;
+			if (
+				!agent.sessionId &&
+				(agent.harness !== "omp" || !agent.pid || agent.model)
+			)
+				continue;
 			const read = attachedDriver(agent)?.model;
 			const model = read ? await read(agent) : null;
 			if (this.closed) return;
 			if (
 				model &&
 				model !== agent.model &&
+				(agent.sessionId || !agent.model) &&
 				this.get(agent.id) === agent &&
 				agent.status !== "gone"
 			) {

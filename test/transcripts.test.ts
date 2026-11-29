@@ -567,6 +567,7 @@ describe("locate", () => {
 				file,
 				line({
 					role: "assistant",
+					model: "session-model",
 					content: [
 						{
 							type: "toolCall",
@@ -588,6 +589,24 @@ describe("locate", () => {
 				});
 			let own = register("ours");
 			const missing = register("missing");
+			const pidOnly = service.registry.upsert({
+				...registration({
+					harness: "omp",
+					sessionId: null,
+					pid: process.pid,
+					cwd,
+					branch: null,
+				}),
+				meta: { resumeKey: "omp:ours" },
+				registered: true,
+			});
+			await service.registry.refreshModels();
+			expect(own.model).toBe("session-model");
+			expect(missing.model).toBeNull();
+			expect(pidOnly.model).toBe("session-model");
+			service.registry.setIdentity(pidOnly, { model: "new-selection" });
+			await service.registry.refreshModels();
+			expect(pidOnly.model).toBe("new-selection");
 			const row = (id: string) => service.app.agent({ kind: "terminal" }, id);
 			await service.registry.refreshActivity();
 			expect((await row(own.id)).activity).toBe("Requested a command");

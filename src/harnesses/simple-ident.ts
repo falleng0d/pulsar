@@ -11,6 +11,14 @@ export function isOmpProcess(args: string): boolean {
 	return /(^|\/)omp(\s|$)/.test(args) || args.includes("@oh-my-pi/");
 }
 
+/** Internal OMP workers launch tools but have no conversation of their own. */
+export function ompWorkerKind(args: string): "shared" | "helper" | null {
+	const [binary, command] = args.trim().split(/\s+/, 2);
+	if (basename(binary ?? "") !== "omp" || !command?.startsWith("__omp_worker_"))
+		return null;
+	return command === "__omp_worker_daemon" ? "shared" : "helper";
+}
+
 /**
  * The pulsar extension runs inside omp, not pi. `argv` is the host's
  * executable path and argv: omp built as one Bun binary runs as

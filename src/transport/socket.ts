@@ -7,6 +7,7 @@ import {
 	legacyMcpGeneration,
 } from "../harnesses/antigravity-ident.ts";
 import { driverFor } from "../harnesses/index.ts";
+import { ompWorkerKind } from "../harnesses/simple-ident.ts";
 import { freshProcessSnapshot } from "../processes.ts";
 import { type Frame, RpcError, readFrames, writeFrame } from "../rpc.ts";
 import type { Caller } from "../service/caller.ts";
@@ -218,6 +219,14 @@ export class SocketTransport {
 			const detected = await antigravityProcess(reg.pid);
 			if (detected.sessionId && detected.cwd === reg.cwd)
 				reg = { ...reg, sessionId: detected.sessionId };
+		}
+		if (reg?.harness === "omp" && reg.pid && reg.meta?.acp !== "1") {
+			const row = (await freshProcessSnapshot(0, "user"))?.get(reg.pid);
+			if (row && ompWorkerKind(row.args))
+				throw new RpcError(
+					"unsupported",
+					"An OMP worker has no session identity. Use the local pulsar_ tools from the OMP extension.",
+				);
 		}
 		if (reg?.role === "wake") {
 			const verify = driverFor(reg.harness)?.verifyWakeHost;

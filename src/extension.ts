@@ -21,6 +21,7 @@ import {
 	type OmpChildApi,
 	type OmpChildContext,
 	ompChildMessaging,
+	registerOmpTools,
 } from "./extension-omp.ts";
 import { gitInfoAsync } from "./git.ts";
 import { ACP_IDENTITY_ENV } from "./harnesses/acp-identity.ts";
@@ -28,7 +29,7 @@ import { extensionHostFor } from "./harnesses/ident.ts";
 import { pulsarRuntime } from "./lazy.ts";
 import { daemonLog } from "./log.ts";
 import { autoTags, envTags } from "./tags.ts";
-import type { DeliveredMessage, Registration } from "./types.ts";
+import type { DeliveredMessage, PublicAgent, Registration } from "./types.ts";
 import { PROTOCOL_VERSION } from "./types.ts";
 import { VERSION } from "./version.ts";
 
@@ -180,7 +181,10 @@ export default function pulsarExtension(
 	const isSub = isOmpChild;
 	let boundChild = false;
 	let boundParent = false;
-	if (child) pi.on("tool_call", (event, c) => child.blockParentMcp(event, c));
+	if (child)
+		pi.on("tool_call", (event, c) =>
+			child.blockParentMcp(event, c, hostToolsRegistered && boundParent),
+		);
 	const client = new DaemonClient();
 	let stopped = false;
 	// The host session's id: the agent id is the pid, so this is what lets
@@ -202,7 +206,7 @@ export default function pulsarExtension(
 			branch: git.branch,
 			tags: [...autoTags(harness, git), ...envTags()],
 			role: "extension",
-			capabilities: ["steer"],
+			capabilities: hostToolsRegistered ? ["steer", "inbox"] : ["steer"],
 			...(resumeKey ? { resumeKey } : {}),
 			...(named
 				? {
@@ -222,6 +226,8 @@ export default function pulsarExtension(
 
 	// Acks lost with a dropped connection; each is sent once more after reconnect.
 	const pendingAcks = new Set<string>();
+	let boundAgent: PublicAgent | null = null;
+	let hostToolsRegistered = false;
 
 	function ack(messageId: string, retry: boolean) {
 		client.call("ack", { messageId, via: "extension" }).catch((e) => {
@@ -239,12 +245,15 @@ export default function pulsarExtension(
 		try {
 			const reg = await registration();
 			if (stopped) return client.close();
-			await client.call("hello", {
+			const hello = await client.call<{ agent: PublicAgent }>("hello", {
 				protocol: PROTOCOL_VERSION,
 				version: VERSION,
 				registration: reg,
 			});
+			boundAgent = hello.agent;
 			if (stopped) return client.close();
+			const model = ctx?.model?.id;
+			if (model) notify("set_identity", { model });
 		} catch (e) {
 			// Refused: close this connection, never keep it open while retrying.
 			client.close();
@@ -295,7 +304,10 @@ export default function pulsarExtension(
 		).unref();
 	}
 
-	client.onClose(() => reconnectLater());
+	client.onClose(() => {
+		boundAgent = null;
+		reconnectLater();
+	});
 
 	client.on("push", async (data) => {
 		const { message, text } = data as {
@@ -516,7 +528,37 @@ export default function pulsarExtension(
 		}
 		if (boundChild) return;
 		boundParent = true;
-		if (pi.registerMcpServer) {
+		if (
+			harness === "omp" &&
+			pi.registerTool &&
+			pi.typebox?.Type &&
+			!hostToolsRegistered
+		) {
+			hostToolsRegistered = true;
+			registerOmpTools(
+				pi,
+				{
+					get me() {
+						return boundAgent;
+					},
+					set me(agent) {
+						boundAgent = agent;
+					},
+					async call(method, params, timeoutMs) {
+						if (stopped || !client.connected || !boundAgent)
+							throw new Error("Pulsar session is disconnected.");
+						return client.call(method, params, timeoutMs);
+					},
+				},
+				(context) =>
+					boundParent &&
+					!stopped &&
+					!isSub(context) &&
+					context.sessionManager?.getSessionFile?.() ===
+						ctx?.sessionManager?.getSessionFile?.(),
+			);
+		}
+		if (!hostToolsRegistered && pi.registerMcpServer) {
 			try {
 				pi.registerMcpServer("pulsar", {
 					command: pulsarRuntime(),

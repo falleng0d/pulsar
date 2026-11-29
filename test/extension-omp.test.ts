@@ -266,6 +266,9 @@ test("OMP children use separate hello identities, delivery and outgoing messages
 			expect(
 				a.child.blockParentMcp({ toolName }, { agent: { kind: "main" } }),
 			).toBeUndefined();
+			expect(
+				a.child.blockParentMcp({ toolName }, { agent: { kind: "main" } }, true),
+			).toMatchObject({ block: true });
 		}
 		expect(
 			a.child.blockParentMcp({ toolName: "pulsar_send" }, context("A")),

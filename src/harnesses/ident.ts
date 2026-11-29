@@ -4,7 +4,13 @@ import { HARNESSES } from "./catalog.ts";
 import { claudeIdent } from "./claude-ident.ts";
 import { codexIdent } from "./codex-ident.ts";
 import { opencodeIdent } from "./opencode-ident.ts";
-import { cursorIdent, ompIdent, piIdent, vscodeIdent } from "./simple-ident.ts";
+import {
+	cursorIdent,
+	ompIdent,
+	ompWorkerKind,
+	piIdent,
+	vscodeIdent,
+} from "./simple-ident.ts";
 import type { HarnessIdent } from "./types.ts";
 
 /**
@@ -63,17 +69,21 @@ export async function findHarnessAncestor(
 ): Promise<{ harness: string; pid: number; host?: string } | null> {
 	const table = given ?? (await processTable());
 	let current = table.get(pid);
+	let helper: { harness: string; pid: number } | null = null;
 	let runtime: { harness: string; pid: number } | null = null;
 	for (let depth = 0; current && depth < 16; depth++) {
 		const parent = table.get(current.ppid);
 		if (!parent || parent.pid <= 1) break;
 		const found = identForProcess(parent.args);
-		if (!runtime && found) runtime = { harness: found.id, pid: parent.pid };
+		if (found && ompWorkerKind(parent.args) === "helper")
+			helper ??= { harness: found.id, pid: parent.pid };
+		else if (!runtime && found)
+			runtime = { harness: found.id, pid: parent.pid };
 		const host = editorHost(parent.args);
 		if (host && runtime) return { ...runtime, host };
 		current = parent;
 	}
-	return runtime;
+	return runtime ?? helper;
 }
 
 function editorHost(args: string): string | undefined {

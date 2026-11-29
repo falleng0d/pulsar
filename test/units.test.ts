@@ -559,6 +559,24 @@ describe("harness detection", () => {
 		});
 	});
 
+	test("OMP helpers inherit the terminal session and a shared worker stays distinguishable", async () => {
+		const procs = table([
+			[50, 1, "/usr/bin/omp --resume"],
+			[60, 50, "/usr/bin/omp __omp_worker_js_eval_process"],
+			[70, 60, "node pulsar mcp"],
+			[80, 1, "/usr/bin/omp __omp_worker_daemon"],
+			[90, 80, "node pulsar mcp"],
+		]);
+		expect(await findHarnessAncestor(70, procs)).toEqual({
+			harness: "omp",
+			pid: 50,
+		});
+		expect(await findHarnessAncestor(90, procs)).toEqual({
+			harness: "omp",
+			pid: 80,
+		});
+	});
+
 	test("reports the editor separately when a native harness runs under it", async () => {
 		const procs = table([
 			[70, 60, "node pulsar mcp"],
