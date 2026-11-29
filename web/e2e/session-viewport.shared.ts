@@ -1,21 +1,26 @@
-import {
-	agentId,
-	test as base,
-	expect,
-	scrollConversationUp,
-} from "./fixtures.ts";
+import { test as base, expect, scrollConversationUp } from "./fixtures.ts";
 
 import { realtime } from "./live.shared.ts";
 
 const test = base.extend<{ quietAgent: string }>({
 	quietAgent: async ({ request }, use) => {
-		const id = await agentId(request, "name=omp@apparish");
-		const change = { action: "transcript-missing", id, missing: null };
-		await realtime(request, { ...change, quiet: true });
+		// Pool agents can have an inline approval taller than the two test turns.
+		const added = await realtime(request, {
+			action: "add-agent",
+			name: "viewport",
+			harness: "omp",
+		});
+		const { id } = (await added.json()) as { id: string };
 		try {
+			await realtime(request, {
+				action: "transcript-missing",
+				id,
+				missing: null,
+				quiet: true,
+			});
 			await use(id);
 		} finally {
-			await realtime(request, { ...change, quiet: false });
+			await realtime(request, { action: "restore" });
 		}
 	},
 });
