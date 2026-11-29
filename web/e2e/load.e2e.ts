@@ -406,35 +406,35 @@ test.describe("service worker", () => {
 		// Trigger the update explicitly so this test does not depend on when
 		// the browser runs its automatic update check.
 		await serve(request, { webBuild: NO_UPDATE });
-		await page.evaluate(async () => {
-			const registration = await navigator.serviceWorker.ready;
-			await registration.update();
-		});
-		// Verify that the current worker controls this page, which still
-		// runs build A and needs A's cached lazy chunks.
-		await expect
-			.poll(
-				() =>
-					page.evaluate(async () => {
-						const worker = navigator.serviceWorker.controller;
-						if (worker?.state !== "activated") return null;
-						const channel = new MessageChannel();
-						return new Promise<string | null>((resolve) => {
-							const timer = setTimeout(() => {
-								channel.port1.close();
-								resolve(null);
-							}, 1_000);
-							channel.port1.onmessage = (event) => {
-								clearTimeout(timer);
-								channel.port1.close();
-								resolve(event.data.build);
-							};
-							worker.postMessage({ type: "info" }, [channel.port2]);
-						});
-					}),
-				{ timeout: 20_000 },
-			)
-			.toBe(current().build);
+		const activeBuild = await page.evaluate(async (wanted) => {
+			const workers = navigator.serviceWorker;
+			const registration = await workers.ready;
+			const readBuild = (worker: ServiceWorker) =>
+				new Promise<string>((resolve) => {
+					const channel = new MessageChannel();
+					channel.port1.onmessage = (event) => {
+						channel.port1.close();
+						resolve(event.data.build);
+					};
+					worker.postMessage({ type: "info" }, [channel.port2]);
+				});
+			// A soft update may already be underway. Subscribe before inspecting
+			// the controller so a transition during the inspection cannot be lost.
+			const changed = new Promise<void>((resolve) =>
+				workers.addEventListener("controllerchange", () => resolve(), {
+					once: true,
+				}),
+			);
+			const initial = await Promise.race([
+				readBuild(workers.controller!),
+				changed.then(() => null),
+			]);
+			if (initial === wanted) return wanted;
+			if (initial !== null) await registration.update();
+			await changed;
+			return readBuild(workers.controller!);
+		}, current().build);
+		expect(activeBuild).toBe(current().build);
 		await expect
 			.poll(() => cacheNames(page), { timeout: 20_000 })
 			.toEqual([`pulsar-shell-${a.build}`, `pulsar-shell-${current().build}`]);
