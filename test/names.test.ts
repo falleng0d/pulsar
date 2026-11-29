@@ -361,6 +361,63 @@ describe("registry naming", () => {
 		}
 	});
 
+	test("upgrade releases archive-only pi/OMP reservations and restores a sole PID without touching chosen names", () => {
+		const path = join(tempDir(), "pid-claims.db");
+		const old = new Store(path);
+		const archive = old.db.prepare(
+			"INSERT INTO session_history(id,binding) VALUES (?,?)",
+		);
+		const claim = old.db.prepare(
+			"INSERT INTO agent_names(agent_id,name,base) VALUES (?,?,?)",
+		);
+		for (const [base, pid, harness] of [
+			["decision", 11, "omp"],
+			["splash", 22, "pi"],
+			["other", 33, "omp"],
+			["shared", 44, "omp"],
+		] as const) {
+			const key = `${harness}:saved-${pid}`;
+			archive.run(
+				key,
+				JSON.stringify({
+					harness,
+					meta: { resumeKey: key },
+					name: `${base}-2`,
+				}),
+			);
+			claim.run(key, base, null);
+			claim.run(`${harness}:pid:${pid}`, `${base}-2`, base);
+		}
+		old.saveIdentity(
+			"omp:pid:33",
+			{ name: "other-2", tags: [], inbound: "accept", activity: null },
+			Date.now(),
+		);
+		claim.run("omp:pid:45", "shared-3", "shared");
+		old.db.exec("PRAGMA user_version=16");
+		old.close();
+		const { svc, reg, store } = service(new Store(path));
+		try {
+			for (const [name, pid, harness] of [
+				["decision", 11, "omp"],
+				["splash", 22, "pi"],
+			] as const) {
+				const agent = reg.upsert(
+					input({ harness, sessionId: null, pid, meta: { harnessName: name } }),
+				);
+				expect(agent.name).toBe(name);
+				expect(store.nameOwner(name)).toBe(agent.id);
+				expect(store.nameOwner(`${name}-2`)).toBeNull();
+			}
+			expect(store.nameOwner("other-2")).toBe("omp:pid:33");
+			expect(store.nameOwner("shared-2")).toBe("omp:pid:44");
+			expect(store.nameOwner("shared-3")).toBe("omp:pid:45");
+		} finally {
+			svc.stop();
+			store.close();
+		}
+	});
+
 	test("a scanned harness rename (Claude /rename, OpenCode title) follows live", () => {
 		const { svc, store, reg } = service();
 		try {

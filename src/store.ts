@@ -413,14 +413,37 @@ CREATE INDEX IF NOT EXISTS usage_native_owner ON usage_native_responses(response
 			db.exec(`CREATE TABLE agent_names (agent_id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, base TEXT);
 				INSERT OR IGNORE INTO agent_names(agent_id,name)
 				SELECT id,name FROM (
-					SELECT agent_id AS id,name,updated_at AS seen FROM identities WHERE name IS NOT NULL
+					SELECT agent_id AS id,name,updated_at AS seen FROM identities WHERE name IS NOT NULL AND instr(name,'@')=0
 					UNION ALL
 					SELECT id,json_extract(binding,'$.name') AS name,json_extract(binding,'$.lastSeen') AS seen
 					FROM session_history WHERE json_valid(binding)
+					AND NOT (coalesce(json_extract(binding,'$.harness'),'') IN ('pi','omp') AND json_extract(binding,'$.meta.resumeKey') IS id)
 				) WHERE name IS NOT NULL AND instr(id,'/') = 0
 				ORDER BY seen DESC, id;`);
 		},
 	},
+	// A pi/OMP resume key addresses archived history. The live extension's name
+	// belongs to its PID. Schema 16 could import both as competing agents.
+	`
+	CREATE TEMP TABLE imported_name_aliases AS
+	SELECT a.agent_id, a.name FROM agent_names a
+	WHERE a.base IS NULL AND (
+		EXISTS (SELECT 1 FROM session_history h WHERE h.id=a.agent_id AND json_valid(h.binding)
+			AND json_extract(h.binding,'$.harness') IN ('pi','omp')
+			AND json_extract(h.binding,'$.meta.resumeKey')=h.id)
+		OR (instr(a.name,'@')>0 AND EXISTS
+			(SELECT 1 FROM identities i WHERE i.agent_id=a.agent_id AND i.name=a.name))
+	) AND NOT EXISTS (SELECT 1 FROM identities i WHERE i.agent_id=a.agent_id
+			AND i.name=a.name AND instr(i.name,'@')=0);
+	DELETE FROM agent_names WHERE agent_id IN (SELECT agent_id FROM imported_name_aliases);
+	UPDATE agent_names AS a SET name=base
+	WHERE a.name = a.base || '-2'
+		AND EXISTS (SELECT 1 FROM imported_name_aliases h WHERE h.name=a.base
+			AND a.agent_id GLOB substr(h.agent_id,1,instr(h.agent_id,':')) || 'pid:[0-9]*')
+		AND NOT EXISTS (SELECT 1 FROM agent_names b WHERE b.agent_id!=a.agent_id AND (b.base=a.base OR b.name=a.base))
+		AND NOT EXISTS (SELECT 1 FROM identities i WHERE i.agent_id=a.agent_id AND i.name IS NOT NULL AND instr(i.name,'@')=0);
+	DROP TABLE imported_name_aliases;
+	`,
 ];
 
 /** The schema version this pulsar writes. */
