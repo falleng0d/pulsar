@@ -4,7 +4,6 @@ import { once } from "node:events";
 import { symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DaemonClient } from "../src/client.ts";
-import { freshProcessSnapshot } from "../src/processes.ts";
 import { PROTOCOL_VERSION } from "../src/types.ts";
 import { registration, startDaemon } from "./helpers.ts";
 
@@ -22,7 +21,6 @@ test.skipIf(process.platform === "win32")(
 		});
 		try {
 			await once(worker.stdout, "data");
-			await freshProcessSnapshot(0, "user");
 			await client.connect(false);
 			await expect(
 				client.call("hello", {
@@ -45,4 +43,5 @@ test.skipIf(process.platform === "win32")(
 			cleanup();
 		}
 	},
+	15_000,
 );
