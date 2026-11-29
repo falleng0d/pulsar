@@ -1,32 +1,52 @@
-import { agentId, expect, scrollConversationUp, test } from "./fixtures.ts";
+import {
+	agentId,
+	test as base,
+	expect,
+	scrollConversationUp,
+} from "./fixtures.ts";
+
+import { realtime } from "./live.shared.ts";
+
+const test = base.extend<{ quietAgent: string }>({
+	quietAgent: async ({ request }, use) => {
+		const id = await agentId(request, "name=omp@apparish");
+		const change = { action: "transcript-missing", id, missing: null };
+		await realtime(request, { ...change, quiet: true });
+		try {
+			await use(id);
+		} finally {
+			await realtime(request, { ...change, quiet: false });
+		}
+	},
+});
 
 export function sessionViewport(mobile: boolean) {
-	test("short and long sessions fill the viewport and keep the composer docked", async ({
-		page,
-		request,
-	}) => {
-		const id = await agentId(request, "name=omp@apparish");
-		let count = 0;
-		await page.route("**/transcript", (route) =>
-			route.fulfill({
-				json: {
-					available: true,
-					cursor: null,
-					events: Array.from({ length: count }, (_, i) => ({
-						id: `viewport-${i}`,
-						ts: Date.now() + i,
-						role: i % 2 === 0 ? "user" : "assistant",
-						kind: "text",
-						text: `Viewport turn ${i}`,
-					})),
-				},
-			}),
-		);
-		for (count of [0, 2, 40]) {
-			const response = page.waitForResponse((r) =>
-				new URL(r.url()).pathname.endsWith("/transcript"),
+	for (const count of [0, 2, 40]) {
+		test(`a session with ${count} events fills the viewport and keeps the composer docked`, async ({
+			page,
+			quietAgent: id,
+		}) => {
+			const isTranscript = (url: URL) =>
+				url.pathname === `/api/v1/agents/${encodeURIComponent(id)}/transcript`;
+			await page.route(isTranscript, (route) =>
+				route.fulfill({
+					json: {
+						available: true,
+						cursor: null,
+						events: Array.from({ length: count }, (_, i) => ({
+							id: `viewport-${i}`,
+							ts: Date.now() + i,
+							role: i % 2 === 0 ? "user" : "assistant",
+							kind: "text",
+							text: `Viewport turn ${i}`,
+						})),
+					},
+				}),
 			);
-			await page.goto(`/?viewportCase=${count}#/a/${encodeURIComponent(id)}`);
+			const response = page.waitForResponse((r) =>
+				isTranscript(new URL(r.url())),
+			);
+			await page.goto(`/#/a/${encodeURIComponent(id)}`);
 			await response;
 			const session = page.locator("section.session:visible");
 			const dock = session.locator(".composer");
@@ -77,6 +97,7 @@ export function sessionViewport(mobile: boolean) {
 			const overflow = () =>
 				scroller.evaluate((el) => el.scrollHeight - el.clientHeight);
 			if (count < 40) {
+				await expect(scroller.locator("[data-msg-id]")).toHaveCount(count);
 				await expect.poll(overflow).toBeLessThanOrEqual(1);
 				if (count) {
 					const first = await session
@@ -116,6 +137,6 @@ export function sessionViewport(mobile: boolean) {
 				expect(after!.y).toBeCloseTo(before!.y, 0);
 				expect(await page.evaluate(() => window.scrollY)).toBe(0);
 			}
-		}
-	});
+		});
+	}
 }
