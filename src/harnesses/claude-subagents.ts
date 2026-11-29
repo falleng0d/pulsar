@@ -1,5 +1,5 @@
 import { readdir, readFile, stat } from "node:fs/promises";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import {
 	NOTICE_COLORS,
 	type NoticeColor,
@@ -68,6 +68,8 @@ const JOIN_SLACK_MS = 60_000;
 const TAIL_STEPS = [16 * 1024, 128 * 1024];
 
 interface Meta {
+	cwd: string | null;
+	model: string | null;
 	agentType: string | null;
 	description: string | null;
 	name: string | null;
@@ -89,6 +91,7 @@ interface Cached {
 	/** The last record's timestamp (ms): when it last worked. */
 	lastAt: number;
 	endedTurn: boolean;
+	model: string | null;
 }
 
 /** Each subagent's meta and start time, kept while its meta file is unchanged. */
@@ -112,7 +115,16 @@ function readMeta(raw: string): Meta {
 			m = v as Record<string, unknown>;
 	} catch {}
 	const parent = text(m.parentAgentId, 64);
+	const path = m.worktreePath ?? m.inheritedWorktreePath;
 	return {
+		cwd:
+			typeof path === "string" &&
+			path.length <= 4096 &&
+			!path.includes("\0") &&
+			isAbsolute(path)
+				? path
+				: null,
+		model: text(m.model, 120),
 		agentType: text(m.agentType, 80),
 		description: text(m.description, 300),
 		name: text(m.name, 80),
@@ -169,16 +181,52 @@ function endedTurn(tail: string, whole: boolean, key: string): boolean {
 	}
 }
 
-async function readLastActivity(file: string, size: number, key: string) {
+/** Read only provider-owned assistant metadata. Tool and user payloads can name
+ * other models, including those requested for nested agents. */
+function assistantModel(tail: string, key: string): string | null {
+	const lines = tail.split("\n");
+	for (let i = lines.length - 1; i >= 0; i--) {
+		const line = lines[i]!;
+		if (!line.includes('"model"')) continue;
+		try {
+			const row = JSON.parse(line);
+			if (
+				row.type === "assistant" &&
+				row.agentId === key &&
+				row.message?.role === "assistant"
+			) {
+				const model = text(row.message.model, 120);
+				if (model && !model.startsWith("<")) return model;
+			}
+		} catch {}
+	}
+	return null;
+}
+
+async function readLastActivity(
+	file: string,
+	size: number,
+	key: string,
+	knownModel: string | null,
+) {
 	for (const n of TAIL_STEPS) {
 		const tail = await tailAsync(file, n);
 		claudeSubagentReads.bytes += tail.length;
 		const whole = size <= n;
 		const time = lastTimestamp(tail, whole);
-		if (time !== null || whole || n === TAIL_STEPS.at(-1))
-			return { time, endedTurn: endedTurn(tail, whole, key) };
+		const model = assistantModel(tail, key);
+		if (
+			(time !== null && (model || knownModel)) ||
+			whole ||
+			n === TAIL_STEPS.at(-1)
+		)
+			return {
+				time,
+				endedTurn: endedTurn(tail, whole, key),
+				model,
+			};
 	}
-	return { time: null, endedTurn: false };
+	return { time: null, endedTurn: false, model: null };
 }
 
 interface Team {
@@ -305,15 +353,23 @@ export async function listClaudeSubagents(
 				logMtime: hit?.logMtime ?? -1,
 				lastAt: hit?.lastAt ?? log.mtimeMs,
 				endedTurn: hit?.endedTurn ?? false,
+				model: hit?.model ?? null,
 			};
 			if (cache.size >= CACHE_MAX) cache.clear();
 			cache.set(file, hit);
 		}
 		if (hit.logSize !== log.size || hit.logMtime !== log.mtimeMs) {
 			// No timestamp in reach (one huge last record): the write time.
-			const activity = await readLastActivity(file, log.size, key);
+			const previousModel = log.size >= hit.logSize ? hit.model : null;
+			const activity = await readLastActivity(
+				file,
+				log.size,
+				key,
+				previousModel,
+			);
 			hit.lastAt = activity.time ?? log.mtimeMs;
 			hit.endedTurn = activity.endedTurn;
+			hit.model = activity.model ?? previousModel;
 			hit.logSize = log.size;
 			hit.logMtime = log.mtimeMs;
 		}
@@ -369,6 +425,8 @@ export async function listClaudeSubagents(
 				meta.description ??
 				meta.agentType ??
 				(meta.teammate ? "Teammate" : "Subagent"),
+			cwd: meta.cwd,
+			model: hit.model ?? meta.model,
 			kind: meta.teammate ? "teammate" : "task",
 			color: meta.color,
 			agentType: meta.agentType,

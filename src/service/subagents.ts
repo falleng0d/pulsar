@@ -1,4 +1,5 @@
 import { realpath } from "node:fs/promises";
+import { cachedGitInfo, gitInfoAsync } from "../git.ts";
 import { managedAcpSubagentDriver } from "../harnesses/acp-children.ts";
 import { attachedDriver, driverFor, pushFor } from "../harnesses/index.ts";
 import type { FoundSubagent, HarnessDriver } from "../harnesses/types.ts";
@@ -215,6 +216,15 @@ export class Subagents {
 				const live = (f: FoundSubagent) => (f.state === "done" ? 1 : 0);
 				found.sort((a, b) => live(a) - live(b) || b.startedAt - a.startedAt);
 				found = found.slice(0, MAX_PER_PARENT);
+				const workspaces = new Set(
+					found.flatMap((child) =>
+						child.cwd && child.cwd !== agent.cwd && child.state !== "done"
+							? [child.cwd]
+							: [],
+					),
+				);
+				await Promise.all([...workspaces].map((cwd) => gitInfoAsync(cwd)));
+				if (this.registry.closed) return;
 				this.apply(agent, e, found, fresh);
 			} finally {
 				e.listedAt = this.now();
@@ -602,7 +612,10 @@ export class Subagents {
 			pid: null,
 			cwd: sub.cwd ?? parent.cwd,
 			project: parent.project,
-			branch: parent.branch,
+			branch:
+				sub.cwd && sub.cwd !== parent.cwd
+					? (cachedGitInfo(sub.cwd)?.branch ?? null)
+					: parent.branch,
 			...(parent.machine ? { machine: parent.machine } : {}),
 			tags: [],
 			status:
@@ -613,7 +626,7 @@ export class Subagents {
 						: sub.state === "unknown"
 							? "unknown"
 							: "gone",
-			model: null,
+			model: sub.model ?? null,
 			activity: sub.description,
 			inbound: "accept",
 			registered: false,

@@ -68,6 +68,8 @@ export interface FoundSubagent {
 	file: string | null;
 	/** This driver verified whether a child transcript artifact exists. */
 	fileAvailable?: boolean;
+	/** Model explicitly reported for this child. */
+	model?: string | null;
 	/** Working directory explicitly reported for this child. */
 	cwd?: string | null;
 	/** Managed ACP negotiated cancellation for this child on the parent connection. */

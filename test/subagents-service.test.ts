@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, utimesSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { appendFileSync, mkdtempSync, rmSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { claudeSessionDir } from "../src/harnesses/claude-subagents.ts";
@@ -21,7 +22,7 @@ import type { TranscriptEvent } from "../src/transcripts/types.ts";
 import { HttpTransport } from "../src/transport/http.ts";
 import type { Agent } from "../src/types.ts";
 import { restoreEnv, until } from "./helpers.ts";
-import { writeClaudeSub, writeClaudeTeam } from "./subagent-fixtures.ts";
+import { rec, writeClaudeSub, writeClaudeTeam } from "./subagent-fixtures.ts";
 
 /**
  * Subagents through the service and the app's API: kept apart from the
@@ -121,6 +122,59 @@ afterAll(async () => {
 });
 
 describe("subagents are not agents", () => {
+	test("child records and transcript links use each declared worktree and actual model", async () => {
+		const cwd = join(dir, "child worktree");
+		execFileSync("git", ["init", "-qb", "task/current", cwd]);
+		const folder = claudeSessionDir(CWD, "feed1234")!;
+		const scratch = new Store(join(dir, "worktrees.db"));
+		const local = new PulsarService({ store: scratch, scan: false });
+		const parent = local.registry.upsert({
+			...lead,
+			harness: "claude",
+			sessionId: "feed1234",
+			cwd: CWD,
+			branch: "main",
+			status: "busy",
+		});
+		try {
+			for (const [key, meta] of [
+				["aa1", { worktreePath: cwd, worktreeBranch: "initial" }],
+				["aa2", { inheritedWorktreePath: cwd, parentAgentId: "aa1" }],
+			] as const) {
+				const file = writeClaudeSub(folder, key, {
+					...meta,
+					model: "opus",
+					pickedEffortModel: "other",
+				});
+				appendFileSync(
+					file,
+					rec({
+						type: "assistant",
+						agentId: key,
+						message: { role: "assistant", model: "claude-opus-example" },
+					}) +
+						rec({
+							type: "user",
+							agentId: key,
+							message: { content: [{ model: "nested-model" }] },
+						}),
+				);
+			}
+			await local.subagents.refresh(parent.id);
+			for (const key of ["aa1", "aa2"]) {
+				const child = local.subagents.agentFor(`${parent.id}/sub:${key}`)!;
+				expect(child).toMatchObject({
+					cwd,
+					branch: "task/current",
+					model: "claude-opus-example",
+				});
+				expect((await local.subagents.transcript(child))?.cwd).toBe(cwd);
+			}
+		} finally {
+			local.stop();
+			scratch.close();
+		}
+	});
 	test("not in /agents, selectors, `*`, broadcasts or counts", async () => {
 		await service.subagents.refresh(lead.id);
 		expect(service.subagents.counts(lead.id)).toEqual({
