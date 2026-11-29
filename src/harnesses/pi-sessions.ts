@@ -2,6 +2,7 @@ import { readdir, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { exec } from "../exec.ts";
+import { jsonLines } from "../transcripts/summary.ts";
 import type { TranscriptSource } from "../transcripts/types.ts";
 import { headAsync, statAsync, tailAsync } from "../util.ts";
 import { piAgentDir } from "./pi-paths.ts";
@@ -209,13 +210,8 @@ const sessionUuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 async function nativeJournal(file: string, id: string) {
 	let name: string | undefined;
-	for (const line of (await headAsync(file, 128 * 1024)).split("\n", 2)) {
-		let row;
-		try {
-			row = JSON.parse(line);
-		} catch {
-			continue;
-		}
+	const first = (await headAsync(file, 128 * 1024)).split("\n", 2).join("\n");
+	for (const row of jsonLines(first)) {
 		if (row?.type === "title" && typeof row.title === "string")
 			name = row.title.trim().slice(0, 200);
 		if (
