@@ -35,6 +35,19 @@ async function openApp(page: Page) {
 			((window as { __pulsarPrefetching?: number }).__pulsarPrefetching ??
 				0) === 0,
 	);
+	// IonApp starts its tap, input and focus helpers in a separate idle
+	// callback. A working focus helper confirms that callback has run.
+	await page.waitForFunction(async () => {
+		const app = document.querySelector<
+			HTMLElement & { setFocus(elements: HTMLElement[]): Promise<void> }
+		>("ion-app");
+		if (!app?.setFocus) return false;
+		const probe = document.createElement("span");
+		await app.setFocus([probe]);
+		const ready = probe.classList.contains("ion-focused");
+		await app.setFocus([]);
+		return ready;
+	});
 }
 
 /** Counts full page loads from now on, and whether a failure screen showed. */
