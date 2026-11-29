@@ -274,8 +274,16 @@ beforeAll(async () => {
 			catalog: { home: () => join(dir, "home"), version: async () => null },
 		},
 	});
-	for (let p = 0; p < PROJECTS; p++)
-		for (let i = 0; i < PER_PROJECT; i++) addAgent(project(p));
+	// Seed the pool as one durable write before the HTTP server starts.
+	store.db.exec("BEGIN");
+	try {
+		for (let p = 0; p < PROJECTS; p++)
+			for (let i = 0; i < PER_PROJECT; i++) addAgent(project(p));
+		store.db.exec("COMMIT");
+	} catch (err) {
+		store.db.exec("ROLLBACK");
+		throw err;
+	}
 	// One agent whose session pulsar can push into (an extension connection).
 	const controller = new AbortController();
 	const ext: Caller = {

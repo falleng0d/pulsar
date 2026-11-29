@@ -169,25 +169,34 @@ describe("writes", () => {
 	});
 
 	test("writes to one worktree run one at a time, in order", async () => {
-		const repo = gitRepo();
-		const log = join(tmpFolder(), "order");
+		const repo = tmpFolder();
+		g(repo, "init", "-q");
+		const root = realpathSync(repo);
+		const dir = tmpFolder();
+		const log = join(dir, "order");
+		// A competing write fails immediately if it enters an occupied hook.
 		const hook = script(
-			tmpFolder(),
-			"slow-git",
-			`echo start >> '${log}'; sleep 0.3; echo end >> '${log}'`,
+			dir,
+			"write",
+			`set -e
+mkdir '${dir}/busy'
+echo "start $1" >> '${log}'
+git status --porcelain
+echo "end $1" >> '${log}'
+rmdir '${dir}/busy'`,
 		);
-		const runs = [1, 2, 3].map(() =>
-			runGit(repo, ["-c", `alias.slow=!${hook}`, "slow"]),
+		// With the root known, all three calls enter the queue in request order.
+		const runs = ["1", "2", "3"].map((id) =>
+			runGit(repo, ["-c", `alias.write=!${hook}`, "write", id], { root }),
 		);
-		const results = await Promise.all(runs);
-		expect(results.every((r) => r.ok)).toBe(true);
+		for (const result of await Promise.all(runs)) expect(result.ok).toBe(true);
 		expect(readFileSync(log, "utf8").trim().split("\n")).toEqual([
-			"start",
-			"end",
-			"start",
-			"end",
-			"start",
-			"end",
+			"start 1",
+			"end 1",
+			"start 2",
+			"end 2",
+			"start 3",
+			"end 3",
 		]);
 	});
 });
