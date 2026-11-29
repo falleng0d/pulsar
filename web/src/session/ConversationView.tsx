@@ -32,8 +32,10 @@ export function ConversationView({
 			role="log"
 			aria-label={label}
 		>
-			<StickToBottom.Content className="transcript ds-column">
-				{children}
+			<StickToBottom.Content>
+				{/* iOS dock insets change the column's padding. Keep it inside the
+				    observed content box so the scroll library sees the full resize. */}
+				<div className="transcript ds-column">{children}</div>
 			</StickToBottom.Content>
 			{pill ?? <JumpToLatest />}
 			<ConversationScroll />
@@ -69,16 +71,19 @@ function ConversationScroll() {
 		};
 		// The library observes the transcript. A composer, keyboard or window
 		// resize can change the visible area while every turn keeps its height.
+		let height = el.clientHeight;
 		const viewport = new ResizeObserver(() => {
+			const next = el.clientHeight;
+			// A previous resize can clamp the scroll position at the end. The
+			// library treats that upward scroll as a reader leaving the end.
+			const atPreviousEnd = state.scrollDifference <= height - next;
+			height = next;
 			if (
-				state.isAtBottom &&
 				state.scrollDifference > 0 &&
+				(state.isAtBottom || atPreviousEnd) &&
 				!el.hasAttribute("data-reading")
 			) {
-				void scrollToBottom({
-					animation: "instant",
-					preserveScrollPosition: true,
-				});
+				void scrollToBottom("instant");
 			}
 		});
 		viewport.observe(el);

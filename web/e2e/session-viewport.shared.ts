@@ -113,6 +113,15 @@ export function sessionViewport(mobile: boolean) {
 						(el) => el.scrollHeight - el.clientHeight - el.scrollTop,
 					);
 				await expect.poll(fromEnd).toBeLessThan(2);
+				const input = dock.locator("textarea");
+				const initialHeight = (await dock.boundingBox())!.height;
+				await input.fill("Review\nthe\nlast\nchange");
+				await expect
+					.poll(async () => (await dock.boundingBox())!.height)
+					.toBeGreaterThan(initialHeight);
+				await expect.poll(fromEnd).toBeLessThan(2);
+				await input.fill("");
+				await input.blur();
 				const viewport = page.viewportSize()!;
 				await page.setViewportSize({
 					...viewport,
