@@ -42,7 +42,11 @@ export function codexRolloutIdentity(
 		if (entry?.type !== "session_meta" || p?.id !== id) return null;
 		const sub = p.source?.subagent ?? p.source?.subAgent;
 		const spawn = sub?.thread_spawn ?? sub?.threadSpawn;
-		const parent = spawn?.parent_thread_id ?? spawn?.parentThreadId;
+		const spawnedBy = spawn?.parent_thread_id ?? spawn?.parentThreadId;
+		const recordedParent = p.parent_thread_id ?? p.parentThreadId;
+		if (spawnedBy && recordedParent && spawnedBy !== recordedParent)
+			return null;
+		const parent = spawnedBy ?? recordedParent;
 		if (sub && !parent) return null;
 		return identity(
 			id,

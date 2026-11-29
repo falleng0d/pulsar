@@ -1289,18 +1289,27 @@ export class PulsarService {
 			this.sessions.bind(caller, reg.capabilities);
 			return child;
 		}
-		if (reg.role !== "mcp" || !reg.sessionId || reg.meta?.acp === "1")
+		if (
+			(reg.role !== "mcp" && reg.role !== "cli") ||
+			!reg.sessionId ||
+			reg.meta?.acp === "1"
+		)
 			return null;
 		const lookup =
 			reg.harness === "opencode"
 				? opencodeSessionIdentity
-				: reg.harness === "codex" && reg.meta?.nativeToolContext === "1"
+				: reg.harness === "codex"
 					? codexThreadIdentity
 					: null;
 		if (!lookup) return null;
 		const child = await lookup(reg.sessionId);
 		if (!child?.parentId) {
-			if (reg.harness !== "codex") return null;
+			if (
+				reg.role === "cli" ||
+				reg.harness !== "codex" ||
+				reg.meta?.nativeToolContext !== "1"
+			)
+				return null;
 			if (!child || caller.closed.aborted)
 				throw new RpcError(
 					"not_found",
@@ -1386,6 +1395,20 @@ export class PulsarService {
 				"forbidden",
 				"The MCP connection already has a different session",
 			);
+		// A shell command borrows its verified thread identity. It can run while
+		// the child's MCP connection owns the inbox, including while idle.
+		if (reg.role === "cli") {
+			if (!this.registry.get(id)) {
+				agent.cwd = child.cwd;
+				agent.registered = false;
+				if (!discovered) agent.meta.subagentOutboundOnly = "1";
+				this.registry.registerSubagent(agent);
+			}
+			caller.principal = { kind: "agent", agentId: id };
+			this.sessions.bind(caller);
+			return agent;
+		}
+
 		if (
 			[id, oldId].some((key) =>
 				this.sessions

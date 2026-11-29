@@ -16,7 +16,13 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import type { Daemon } from "../src/daemon.ts";
 import { claudeSessionDir } from "../src/harnesses/claude-subagents.ts";
-import { restoreEnv, startDaemon, until } from "./helpers.ts";
+import {
+	agentClient,
+	registration,
+	restoreEnv,
+	startDaemon,
+	until,
+} from "./helpers.ts";
 import { writeClaudeSub } from "./subagent-fixtures.ts";
 
 const cli = join(import.meta.dir, "..", "src", "cli.ts");
@@ -198,7 +204,12 @@ describe("MCP server", () => {
 				join(day, `rollout-2026-11-25T00-00-00-${id}.jsonl`),
 				`${JSON.stringify({
 					type: "session_meta",
-					payload: { id, cwd: "/tmp", source },
+					payload: {
+						id,
+						cwd: "/tmp",
+						source: i === 2 ? "subagent" : source,
+						parent_thread_id: i === 2 ? ids[1] : undefined,
+					},
 				})}\n`,
 			);
 		}
@@ -215,6 +226,20 @@ describe("MCP server", () => {
 			const child = textOf(await invoke(ids[2]!));
 			expect(child).toContain(`codex:${ids[0]}/sub:${ids[2]}`);
 			expect(daemon.service.registry.get(`codex:${ids[2]}`)).toBeUndefined();
+			const shell = await agentClient(
+				registration({
+					role: "cli",
+					harness: "codex",
+					sessionId: ids[2]!,
+				}),
+			);
+			try {
+				expect(shell.agent.id).toBe(`codex:${ids[0]}/sub:${ids[2]}`);
+				expect(daemon.service.registry.get(`codex:${ids[2]}`)).toBeUndefined();
+			} finally {
+				shell.client.close();
+			}
+
 			expect(textOf(await invoke("unverified"))).toContain(
 				"valid invoking thread ID",
 			);
