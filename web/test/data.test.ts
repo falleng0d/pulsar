@@ -328,6 +328,55 @@ describe("stream events patch the right keys", () => {
 		).toBe("busy");
 	});
 
+	test("an older attention fetch cannot erase a new live interaction", async () => {
+		const { client, live } = rig();
+		const empty = { items: [], total: 0 };
+		client.setQueryData(keys.attention(), empty);
+		const pending = Promise.withResolvers<AttentionList>();
+		const fetching = client.fetchQuery({
+			queryKey: keys.attention(),
+			queryFn: () => pending.promise,
+			staleTime: 0,
+		});
+		const input = {
+			id: "new-input",
+			kind: "approval" as const,
+			agent: row("omp"),
+			title: "Commit message",
+			createdAt: 2,
+		};
+		live.onEvent({
+			type: "attention",
+			data: { items: [input], total: 1, full: false },
+		});
+		pending.resolve(empty);
+		await fetching.catch(() => {});
+		expect(client.getQueryData<AttentionList>(keys.attention())?.items).toEqual(
+			[input],
+		);
+	});
+
+	test("an older approval fetch cannot reopen a resolved request", async () => {
+		const { client, live } = rig();
+		const approval = {
+			requestId: "r1",
+			agentId: "a",
+			state: "pending",
+		} as Approval;
+		const pending = Promise.withResolvers<Approval>();
+		const fetching = client.fetchQuery({
+			queryKey: keys.approval(approval.requestId),
+			queryFn: () => pending.promise,
+		});
+		const resolved: Approval = { ...approval, state: "allowed" };
+		live.onEvent({ type: "approval", data: { approval: resolved } });
+		pending.resolve(approval);
+		await fetching.catch(() => {});
+		expect(client.getQueryData(keys.approval(approval.requestId))).toEqual(
+			resolved,
+		);
+	});
+
 	test("attention, count, receipts, results and approvals land on their keys", () => {
 		const { client, live } = rig();
 		const item = {

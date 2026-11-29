@@ -380,6 +380,8 @@ export class LiveSync {
 				this.emit("query", e.data);
 				break;
 			case "attention": {
+				// A pending GET can still return the list from before this event.
+				void c.cancelQueries({ queryKey: keys.attention(), exact: true });
 				const list: AttentionList = {
 					items: e.data.items,
 					total: e.data.total,
@@ -390,6 +392,10 @@ export class LiveSync {
 			}
 			case "approval": {
 				const a = e.data.approval;
+				void c.cancelQueries({
+					queryKey: keys.approval(a.requestId),
+					exact: true,
+				});
 				c.setQueryData(keys.approval(a.requestId), a);
 				const now = this.opts.now();
 				c.setQueryData<ApprovalSeen[]>(keys.approvals(), (prev = []) => [
