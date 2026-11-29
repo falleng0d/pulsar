@@ -130,7 +130,8 @@ const helloAsOldExtension = (pid: number) => helloAs(pid);
 describe("a client that leaks connections can't take the daemon down", () => {
 	test("a 1.x extension reconnecting 300 times without closing: bounded, and others still connect", async () => {
 		const sock = await daemon();
-		const pid = 424242;
+		// The legacy MCP registration verifies that its host PID still exists.
+		const pid = process.pid;
 		// The agent's MCP server (same claimed pid) must survive the churn.
 		const mcp = await raw(sock);
 		expect(
