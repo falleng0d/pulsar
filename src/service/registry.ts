@@ -289,6 +289,7 @@ export class Registry {
 	}
 
 	delete(id: string) {
+		if (!this.closed) this.store.releaseName(id);
 		this.agents.delete(id);
 		this.statusAt.delete(id);
 		this.terminalSeen.delete(id);
@@ -616,7 +617,10 @@ export class Registry {
 		return [...this.agents.values()];
 	}
 
-	uniqueName(wanted: string, selfId: string): string {
+	/** Give sessions time to reconnect or publish a title before releasing old claims. */
+	private initialNamesUntil = Date.now() + FORMER_NAME_MS;
+
+	uniqueName(wanted: string, selfId: string, provisional = false): string {
 		// No agent name may look like the `[human operator]` tag.
 		wanted = neutralizeHumanTag(wanted);
 		// "operator" is the human at the terminal; no agent may take it.
@@ -628,9 +632,32 @@ export class Registry {
 				.filter((a) => a.id !== selfId && a.status !== "gone")
 				.map((a) => a.name),
 		);
-		if (!taken.has(base)) return base;
-		for (let i = 2; ; i++)
-			if (!taken.has(`${base}-${i}`)) return `${base}-${i}`;
+		const prior = this.store.assignedName(selfId);
+		const available = (candidate: string) => {
+			if (taken.has(candidate)) return false;
+			const owner = this.store.nameOwner(candidate);
+			return !owner || owner === selfId;
+		};
+		// Previous schemas only recorded the displayed name, including its numeric suffix.
+		const suffix = prior?.name.startsWith(`${base}-`)
+			? prior.name.slice(base.length + 1)
+			: "";
+		const sameBase =
+			prior?.base === base ||
+			(prior?.base === null &&
+				(prior.name === base ||
+					(/^[1-9]\d*$/.test(suffix) && Number(suffix) >= 2)));
+		if (prior && sameBase && available(prior.name)) {
+			if (prior.base === null) this.store.assignName(selfId, base, prior.name);
+			return prior.name;
+		}
+		let name = base;
+		for (let i = 2; !available(name); i++) name = `${base}-${i}`;
+		// The first scan can precede a title or self identity from the harness.
+		// Keep its established name reserved until the provider reports a title.
+		if (!provisional || !prior || prior.name.includes("@"))
+			this.store.assignName(selfId, base, name);
+		return name;
 	}
 
 	private defaultName(
@@ -772,23 +799,28 @@ export class Registry {
 			name = this.uniqueName(input.name, id);
 			nameFrom = "self";
 		} else if (selfNamed) {
-			name = existing?.name ?? this.uniqueName(saved?.name ?? id, id);
+			name =
+				existing && existing.status !== "gone"
+					? existing.name
+					: this.uniqueName(existing?.name ?? saved?.name ?? id, id);
 			nameFrom = "self";
 		} else if (fromHarness) {
 			// Same harness name as before: keep the name (and its `-2` suffix).
 			name =
 				existing?.meta.nameFrom === "harness" &&
+				existing.status !== "gone" &&
 				harnessNameOf(existing.meta)?.raw === harnessNameOf(meta)?.raw
 					? existing.name
 					: this.uniqueName(fromHarness, id);
 			nameFrom = "harness";
-		} else if (existing) {
+		} else if (existing && existing.status !== "gone") {
 			name = existing.name;
 			nameFrom = existing.meta.nameFrom ?? "pulsar";
 		} else {
 			name = this.uniqueName(
 				this.defaultName(input.harness, input.project, input.cwd),
 				id,
+				true,
 			);
 			nameFrom = "pulsar";
 		}
@@ -1105,6 +1137,7 @@ export class Registry {
 	}
 
 	markGone(agent: Agent) {
+		if (!this.closed) this.store.releaseName(agent.id);
 		this.clearNeedsYou(agent.id);
 		this.cancelIdle(agent.id);
 		const was = agent.status;
@@ -1324,6 +1357,23 @@ export class Registry {
 
 	sweep() {
 		const now = Date.now();
+		if (this.initialNamesUntil && now >= this.initialNamesUntil) {
+			const live = [...this.agents.values()].filter((a) => a.status !== "gone");
+			this.store.releaseAbsentNames(live.map((a) => a.id));
+			for (const agent of live) {
+				if (
+					agent.meta.nameFrom === "pulsar" &&
+					this.store.assignedName(agent.id)?.name !== agent.name
+				) {
+					this.store.assignName(
+						agent.id,
+						this.defaultName(agent.harness, agent.project, agent.cwd),
+						agent.name,
+					);
+				}
+			}
+			this.initialNamesUntil = 0;
+		}
 		for (const agent of [...this.agents.values()]) {
 			if (
 				agent.status !== "gone" &&
@@ -1507,6 +1557,9 @@ export class Registry {
 	 * the agent had until a recent rename, then every prefix match.
 	 */
 	private byName(value: string, targets: Agent[], sender: Agent): Agent[] {
+		const owner = this.store.nameOwner(value);
+		if (owner && !targets.some((a) => a.id === owner && a.name === value))
+			return [];
 		const exact = targets.filter((a) => a.name === value || a.id === value);
 		if (exact.length === 1) return exact;
 		if (exact.length === 0) {

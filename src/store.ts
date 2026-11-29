@@ -406,6 +406,21 @@ CREATE INDEX IF NOT EXISTS usage_native_owner ON usage_native_responses(response
 			);
 		},
 	},
+	// Existing archive links retain the last short name shown for each session.
+	{
+		ensure: (db) => {
+			if (hasColumn(db, "agent_names", "agent_id")) return;
+			db.exec(`CREATE TABLE agent_names (agent_id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, base TEXT);
+				INSERT OR IGNORE INTO agent_names(agent_id,name)
+				SELECT id,name FROM (
+					SELECT agent_id AS id,name,updated_at AS seen FROM identities WHERE name IS NOT NULL
+					UNION ALL
+					SELECT id,json_extract(binding,'$.name') AS name,json_extract(binding,'$.lastSeen') AS seen
+					FROM session_history WHERE json_valid(binding)
+				) WHERE name IS NOT NULL AND instr(id,'/') = 0
+				ORDER BY seen DESC, id;`);
+		},
+	},
 ];
 
 /** The schema version this pulsar writes. */
@@ -1227,6 +1242,38 @@ export class Store {
 					)
 					.all(like, limit);
 		return (rows as Row[]).map(toMessage);
+	}
+
+	assignedName(
+		agentId: string,
+	): { name: string; base: string | null } | undefined {
+		return this.db
+			.prepare("SELECT name,base FROM agent_names WHERE agent_id=?")
+			.get(agentId) as { name: string; base: string | null } | undefined;
+	}
+	nameOwner(name: string): string | null {
+		return (
+			(this.db
+				.prepare("SELECT agent_id FROM agent_names WHERE name=?")
+				.get(name)?.agent_id as string) ?? null
+		);
+	}
+	assignName(agentId: string, base: string, name: string) {
+		this.db
+			.prepare(
+				"INSERT INTO agent_names(agent_id,base,name) VALUES (?,?,?) ON CONFLICT(agent_id) DO UPDATE SET base=excluded.base,name=excluded.name",
+			)
+			.run(agentId, base, name);
+	}
+	releaseName(agentId: string) {
+		this.db.prepare("DELETE FROM agent_names WHERE agent_id=?").run(agentId);
+	}
+	releaseAbsentNames(liveIds: string[]) {
+		this.db
+			.prepare(
+				"DELETE FROM agent_names WHERE agent_id NOT IN (SELECT value FROM json_each(?))",
+			)
+			.run(JSON.stringify(liveIds));
 	}
 
 	saveIdentity(agentId: string, id: SavedIdentity, now: number) {

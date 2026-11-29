@@ -259,6 +259,108 @@ describe("registry naming", () => {
 		}
 	});
 
+	test("duplicate short names still address the original sessions through a reversed restart", () => {
+		const path = join(tempDir(), "names.db");
+		let { svc, store, reg } = service(new Store(path));
+		const first = input({
+			harness: "codex",
+			sessionId: "one",
+			cwd: "/one",
+			meta: { harnessName: "Same title" },
+		});
+		const second = input({
+			harness: "omp",
+			sessionId: "two",
+			cwd: "/two",
+			meta: { harnessName: "Same title" },
+		});
+		expect(reg.upsert(first).name).toBe("same-title");
+		expect(reg.upsert(second).name).toBe("same-title-2");
+		svc.stop();
+		store.close();
+		({ svc, store, reg } = service(new Store(path)));
+		try {
+			const source = sender(reg);
+			const target = (name: string) =>
+				reg.resolvePool(name, source).map((a) => a.id);
+			reg.upsert({ ...second, meta: {} });
+			const b = reg.upsert(second);
+			expect(b.name).toBe("same-title-2");
+			expect(target("same-title")).toEqual([]);
+			expect(target("same-title-2")).toEqual([b.id]);
+			const newAgent = reg.upsert({ ...second, sessionId: "three" });
+			expect(newAgent.name).toBe("same-title-3");
+			const a = reg.upsert(first);
+			expect(target("same-title")).toEqual([a.id]);
+			expect(target("same-title-2")).toEqual([b.id]);
+			reg.markGone(a);
+			reg.applyHarnessName(b, "Other title", "user");
+			const replacement = reg.upsert({ ...first, sessionId: "replacement" });
+			expect(replacement.name).toBe("same-title");
+			expect(reg.upsert(first).name).toBe("same-title-2");
+		} finally {
+			svc.stop();
+			store.close();
+		}
+	});
+	test("a provisional session and absent owner release obsolete names after startup discovery", () => {
+		const path = join(tempDir(), "grace.db");
+		let { svc, store, reg } = service(new Store(path));
+		reg.upsert(
+			input({ sessionId: "present", meta: { harnessName: "Previous title" } }),
+		);
+		reg.upsert(
+			input({ sessionId: "absent", meta: { harnessName: "Missing owner" } }),
+		);
+		svc.stop();
+		store.close();
+		({ svc, store, reg } = service(new Store(path)));
+		try {
+			const present = reg.upsert(input({ sessionId: "present" }));
+			expect(store.nameOwner("previous-title")).toBe(present.id);
+			setSystemTime(new Date(Date.now() + FORMER_NAME_MS + 1000));
+			reg.sweep();
+			expect(store.nameOwner("missing-owner")).toBeNull();
+			expect(store.nameOwner("previous-title")).toBeNull();
+			expect(store.nameOwner(present.name)).toBe(present.id);
+		} finally {
+			svc.stop();
+			store.close();
+		}
+	});
+	test("upgrading restores archived short names and keeps literal numbered titles independent", () => {
+		const path = join(tempDir(), "migration.db");
+		const old = new Store(path);
+		old.db.exec("DROP TABLE agent_names");
+		const insert = old.db.prepare(
+			"INSERT INTO session_history(id,binding) VALUES (?,?)",
+		);
+		for (const [id, name] of [
+			["omp:a", "work"],
+			["omp:b", "work-2"],
+		])
+			insert.run(id!, JSON.stringify({ name, lastSeen: Date.now() }));
+		old.close();
+		const { svc, reg, store } = service(new Store(path));
+		try {
+			const b = reg.upsert(
+				input({ sessionId: "b", meta: { harnessName: "Work" } }),
+			);
+			expect(b.name).toBe("work-2");
+			const a = reg.upsert(
+				input({ sessionId: "a", meta: { harnessName: "Work" } }),
+			);
+			expect(a.name).toBe("work");
+			reg.applyHarnessName(b, "Literal 2", "user");
+			expect(b.name).toBe("literal-2");
+			reg.applyHarnessName(b, "Literal", "user");
+			expect(b.name).toBe("literal");
+		} finally {
+			svc.stop();
+			store.close();
+		}
+	});
+
 	test("a scanned harness rename (Claude /rename, OpenCode title) follows live", () => {
 		const { svc, store, reg } = service();
 		try {
