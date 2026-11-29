@@ -1069,7 +1069,7 @@ describe("the installed-harness probe", () => {
 			[
 				"#!/bin/sh",
 				`echo run >> '${count}'`,
-				`if [ -s '${slow}' ]; then sleep "$(cat '${slow}')"; fi`,
+				`if [ -s '${slow}' ]; then delay=$(cat '${slow}'); if [ "$delay" = timeout ]; then exec sleep 20; fi; sleep "$delay"; fi`,
 				'echo "Welcome back!"',
 				'echo "rc: compinit: insecure directories" >&2',
 				"printf '\\033]1337;RemoteHost=me@mac\\007\\033]1337;CurrentDir=/Users/me\\007\\033[?2004h'",
@@ -1125,8 +1125,10 @@ describe("the installed-harness probe", () => {
 
 	test("a probe that timed out is not kept; the next read asks again", async () => {
 		const f = fakeShell();
-		writeFileSync(f.slow, "2");
-		const l = launches(f.sh, { probeMs: 300, probeWaitMs: 1000 });
+		// A normal catalog probe starts dozens of shell commands. Leave it
+		// time to finish even on a busy machine; only the first run hangs.
+		writeFileSync(f.slow, "timeout");
+		const l = launches(f.sh, { probeMs: 1500, probeWaitMs: 3000 });
 		expect((await l.options()).checked).toBe(false);
 		writeFileSync(f.slow, "");
 		const o = await l.options();
