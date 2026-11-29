@@ -36,6 +36,27 @@ test.skipIf(process.platform === "win32")(
 			expect(
 				daemon.service.registry.get(`omp:pid:${worker.pid}`),
 			).toBeUndefined();
+			const missingPid = 2_000_000_000;
+			const reconnect = new DaemonClient();
+			try {
+				await reconnect.connect(false);
+				await expect(
+					reconnect.call("hello", {
+						protocol: PROTOCOL_VERSION,
+						registration: registration({
+							pid: missingPid,
+							sessionId: null,
+							harness: "omp",
+							role: "mcp",
+						}),
+					}),
+				).rejects.toThrow("Cannot verify the OMP process");
+				expect(
+					daemon.service.registry.get(`omp:pid:${missingPid}`),
+				).toBeUndefined();
+			} finally {
+				reconnect.close();
+			}
 		} finally {
 			worker.stdin.end();
 			client.close();

@@ -1,5 +1,6 @@
 import { access, chmod, unlink } from "node:fs/promises";
 import { connect, createServer, type Server, type Socket } from "node:net";
+import { exec } from "../exec.ts";
 import { gitInfoAsync } from "../git.ts";
 import {
 	antigravityMcpHost,
@@ -220,9 +221,26 @@ export class SocketTransport {
 			if (detected.sessionId && detected.cwd === reg.cwd)
 				reg = { ...reg, sessionId: detected.sessionId };
 		}
-		if (reg?.harness === "omp" && reg.pid && reg.meta?.acp !== "1") {
-			const row = (await freshProcessSnapshot(0, "user"))?.get(reg.pid);
-			if (row && ompWorkerKind(row.args))
+		if (
+			reg?.harness === "omp" &&
+			reg.pid &&
+			reg.meta?.acp !== "1" &&
+			(reg.role === "mcp" || reg.role === "cli") &&
+			process.platform !== "win32"
+		) {
+			// A shared-worker client reconnects with its old PID after daemon
+			// restarts. Inspect only that PID, even when a full scan is unavailable.
+			const processArgs = await exec(
+				"ps",
+				["-ww", "-p", String(reg.pid), "-o", "args="],
+				{ lane: "user" },
+			);
+			if (!processArgs.ok || !processArgs.stdout.trim())
+				throw new RpcError(
+					"unavailable",
+					"Cannot verify the OMP process; retry when its session is available.",
+				);
+			if (ompWorkerKind(processArgs.stdout))
 				throw new RpcError(
 					"unsupported",
 					"An OMP worker has no session identity. Use the local pulsar_ tools from the OMP extension.",
