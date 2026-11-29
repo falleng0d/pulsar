@@ -36,27 +36,9 @@ export function ConversationView({
 				{children}
 			</StickToBottom.Content>
 			{pill ?? <JumpToLatest />}
-			<StopFollowing />
-			<AnchorWhileReading />
+			<ConversationScroll />
 		</StickToBottom>
 	);
-}
-
-/**
- * Stops following the end when something inside asks (a `pulsar:stop-follow`
- * event, e.g. find in messages landing on an older message), as a scroll up
- * by the operator would; Jump to latest follows again.
- */
-function StopFollowing() {
-	const { stopScroll, scrollRef } = useStickToBottomContext();
-	useEffect(() => {
-		const el = scrollRef.current;
-		if (!el) return;
-		const stop = () => stopScroll();
-		el.addEventListener("pulsar:stop-follow", stop);
-		return () => el.removeEventListener("pulsar:stop-follow", stop);
-	}, [scrollRef, stopScroll]);
-	return null;
 }
 
 /** How far above the end the operator counts as reading (use-stick-to-bottom's "near the bottom"). */
@@ -70,8 +52,9 @@ const READING_PX = 70;
  * Set in the scroll event itself: the library's own state arrives a task
  * later, after content may already have moved.
  */
-function AnchorWhileReading() {
-	const { scrollRef } = useStickToBottomContext();
+function ConversationScroll() {
+	const { scrollRef, scrollToBottom, state, stopScroll } =
+		useStickToBottomContext();
 	useEffect(() => {
 		const el = scrollRef.current;
 		if (!el) return;
@@ -84,9 +67,30 @@ function AnchorWhileReading() {
 			else if (el.scrollTop < last) el.setAttribute("data-reading", "");
 			last = el.scrollTop;
 		};
+		// The library observes the transcript. A composer, keyboard or window
+		// resize can change the visible area while every turn keeps its height.
+		const viewport = new ResizeObserver(() => {
+			if (
+				state.isAtBottom &&
+				state.scrollDifference > 0 &&
+				!el.hasAttribute("data-reading")
+			) {
+				void scrollToBottom({
+					animation: "instant",
+					preserveScrollPosition: true,
+				});
+			}
+		});
+		viewport.observe(el);
+		// A transcript search can take the reader away from the newest turn.
+		el.addEventListener("pulsar:stop-follow", stopScroll);
 		el.addEventListener("scroll", update, { passive: true });
-		return () => el.removeEventListener("scroll", update);
-	}, [scrollRef]);
+		return () => {
+			viewport.disconnect();
+			el.removeEventListener("pulsar:stop-follow", stopScroll);
+			el.removeEventListener("scroll", update);
+		};
+	}, [scrollRef, scrollToBottom, state, stopScroll]);
 	return null;
 }
 

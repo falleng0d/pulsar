@@ -108,15 +108,17 @@ export function sessionViewport(mobile: boolean) {
 				}
 			} else {
 				await expect.poll(overflow).toBeGreaterThan(100);
-				// The newest turn is attached before the initial follow-to-bottom
-				// completes. Confirm it has landed before the reader scrolls away.
-				await expect
-					.poll(() =>
-						scroller.evaluate(
-							(el) => el.scrollHeight - el.clientHeight - el.scrollTop,
-						),
-					)
-					.toBeLessThan(2);
+				const fromEnd = () =>
+					scroller.evaluate(
+						(el) => el.scrollHeight - el.clientHeight - el.scrollTop,
+					);
+				await expect.poll(fromEnd).toBeLessThan(2);
+				const viewport = page.viewportSize()!;
+				await page.setViewportSize({
+					...viewport,
+					height: viewport.height - 100,
+				});
+				await expect.poll(fromEnd).toBeLessThan(2);
 				const before = await dock.boundingBox();
 				if (mobile) {
 					await scrollConversationUp(scroller, "top");
@@ -136,6 +138,11 @@ export function sessionViewport(mobile: boolean) {
 				const after = await dock.boundingBox();
 				expect(after!.y).toBeCloseTo(before!.y, 0);
 				expect(await page.evaluate(() => window.scrollY)).toBe(0);
+				await page.setViewportSize(viewport);
+				await expect(
+					session.getByRole("button", { name: "Jump to latest" }),
+				).toBeVisible();
+				expect(await scroller.evaluate((el) => el.scrollTop)).toBeLessThan(2);
 			}
 		});
 	}

@@ -24,7 +24,7 @@
 	overscroll-behavior: contain;
 	scrollbar-gutter: stable;
 }
-/* Reading above the end (AnchorWhileReading): content that loads above
+/* Reading above the end (ConversationScroll): content that loads above
    the operator leaves what they read in place. */
 .ds-scroller > div:first-child[data-reading] {
 	overflow-anchor: auto;

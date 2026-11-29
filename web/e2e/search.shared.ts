@@ -475,7 +475,7 @@ export function searchSuite(platform: "desktop" | "phone") {
 		// Released: a scroll that takes the match off screen is not undone, on
 		// a scroll or a resize (a pin answers both within a frame). Content
 		// growing above is no test: reading above the end turns the browser's
-		// scroll anchoring on (AnchorWhileReading), which holds the match on its
+		// scroll anchoring on (ConversationScroll), which holds the match on its
 		// own, depending on which element the browser anchors to.
 		await current.evaluate((e) => {
 			let p = e.parentElement;
