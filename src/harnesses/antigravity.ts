@@ -228,11 +228,23 @@ export const antigravity: HarnessDriver = {
 				? await paneRoots()
 				: new Map<number, string>();
 			const sessions = await Promise.all(
-				matches.map(async ({ pid }) => {
-					const [{ cwd, sessionId, foreignStore }, birth] = await Promise.all([
-						antigravityProcess(pid, partial === true),
-						processStart(pid, "background"),
-					]);
+				matches.map(async ({ pid, presence }) => {
+					const [{ cwd, sessionId, foreignStore }, birth] = presence
+						? ([
+								{
+									cwd: savedAntigravitySummary(
+										antigravityConversations(),
+										presence.sessionId,
+									).cwd,
+									sessionId: presence.sessionId,
+									foreignStore: false,
+								},
+								presence.birth,
+							] as const)
+						: await Promise.all([
+								antigravityProcess(pid, partial === true),
+								processStart(pid, "background"),
+							]);
 					const meta: Record<string, string> = {};
 					if (birth) meta.processStart = birth;
 					const pane = panes.get(pid);
@@ -253,6 +265,10 @@ export const antigravity: HarnessDriver = {
 							ANTIGRAVITY_SESSION_ID.test(s.sessionId) && s.meta.processStart,
 					)
 				: sessions;
+			if (partial && !verified.length)
+				throw new Error(
+					"Antigravity partial scan could not verify a live lock and process birth",
+				);
 			const summaries = antigravitySummaries(
 				join(dirname(antigravityConversations()), "conversation_summaries.db"),
 				verified

@@ -16,6 +16,7 @@ import {
 	legacyMcpMatchesBirth,
 	nativeAntigravityProcess,
 	nativeAntigravityProcesses,
+	parseAntigravityPresenceOwners,
 } from "../src/harnesses/antigravity-ident.ts";
 import { agentClient, operator, registration, startDaemon } from "./helpers.ts";
 
@@ -111,10 +112,12 @@ test("the Antigravity scan can verify native PIDs when the all-argv snapshot fai
 		const stdout =
 			args[0] === "-axo"
 				? " 130 /opt/bin/agy\n 131 agy\n 132 /opt/bin/not-agy\n 133 node\n"
-				: " 130 55 /opt/bin/agy --continue\n 131 56 agy acp\n";
+				: args[3]?.includes("lstart")
+					? " 130 55 Tue Nov 24 01:02:03 2026 /opt/bin/agy --continue\n 131 56 Tue Nov 24 01:02:03 2026 agy acp\n"
+					: " 130 55 /opt/bin/agy --continue\n 131 56 agy acp\n";
 		return { stdout, ok: true, code: 0, timedOut: false, error: null };
 	};
-	const empty = async () => [];
+	const empty = async () => new Map();
 	const found = await nativeAntigravityProcesses(unavailable, run, empty);
 	expect(found.processes).toEqual([
 		{ pid: 130, ppid: 55, args: "/opt/bin/agy --continue" },
@@ -137,15 +140,34 @@ test("the Antigravity scan can verify native PIDs when the all-argv snapshot fai
 		),
 	).rejects.toThrow("targeted ps names: timed out");
 	commands.length = 0;
+	const observedAt = Date.parse("2026-11-29T00:00:00Z");
 	expect(
 		await nativeAntigravityProcesses(
 			unavailable,
 			run,
-			async () => [130],
+			async () => new Map([[130, { sessionId: first, observedAt }]]),
 			[131],
 		),
-	).toEqual({ processes: found.processes, partial: true });
-	expect(commands).toEqual([["-p", "131,130", "-o", "pid=,ppid=,args="]]);
+	).toEqual({
+		processes: [
+			{
+				...found.processes[0]!,
+				presence: { sessionId: first, birth: "Tue Nov 24 01:02:03 2026" },
+			},
+		],
+		partial: true,
+	});
+	expect(commands).toEqual([
+		["-p", "131,130", "-o", "pid=,ppid=,lstart=,args="],
+	]);
+	const active = `${root}/presence/${first}.lock`;
+	const ambiguous = `${root}/presence/${second}.lock`;
+	expect(
+		parseAntigravityPresenceOwners(
+			`p130\nn${active}\np131\nn${active}\nn${ambiguous}\np133\nn/tmp/${first}.lock`,
+			[active, ambiguous],
+		),
+	).toEqual(new Map([[130, first]]));
 });
 
 test("Antigravity detects an open conversation in a different native store", async () => {

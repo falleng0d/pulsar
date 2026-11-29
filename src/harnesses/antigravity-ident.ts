@@ -83,7 +83,11 @@ export async function antigravityProcess(
 			lane: "background",
 		},
 	);
-	if (requirePresence && !result.ok) return { cwd: null, sessionId: null };
+	if (
+		requirePresence &&
+		(result.timedOut || result.overflow || (!result.ok && result.code !== 1))
+	)
+		return { cwd: null, sessionId: null };
 	// lsof uses canonical paths even when HOME points through a symlink.
 	const directory = antigravityConversations();
 	const canonical = await realpath(dirname(directory)).catch(() =>
@@ -151,13 +155,18 @@ export function nativeAntigravityProcess(args: string) {
 	);
 }
 
-/** Fall back to a short process list when the shared argv snapshot is unavailable. */
+type PresenceOwner = { sessionId: string; observedAt: number };
+type NativeProcess = ProcessInfo & {
+	presence?: { sessionId: string; birth: string };
+};
+
+/** Fall back to exact lock owners when the shared argv snapshot is unavailable. */
 export async function nativeAntigravityProcesses(
 	snapshot = freshProcessSnapshot,
 	run = exec,
-	presencePids = antigravityPresencePids,
+	presenceOwners = antigravityPresenceOwners,
 	knownPids: readonly number[] = [],
-): Promise<{ processes: ProcessInfo[]; partial?: true }> {
+): Promise<{ processes: NativeProcess[]; partial?: true }> {
 	const table = await snapshot();
 	if (table)
 		return {
@@ -167,26 +176,66 @@ export async function nativeAntigravityProcesses(
 		};
 	const command = process.platform === "darwin" ? "/bin/ps" : "ps";
 	const options = { timeoutMs: 5_000, maxBuffer: 4 * 1024 * 1024 };
-	const exact = async (candidates: readonly string[]) => {
+	const exact = async (
+		candidates: readonly string[],
+		owners?: Map<number, PresenceOwner>,
+	): Promise<NativeProcess[]> => {
 		const rows = await run(
 			command,
-			["-p", candidates.join(","), "-o", "pid=,ppid=,args="],
-			options,
+			[
+				"-p",
+				candidates.join(","),
+				"-o",
+				owners?.size ? "pid=,ppid=,lstart=,args=" : "pid=,ppid=,args=",
+			],
+			owners?.size
+				? {
+						...options,
+						timeoutMs: 7_500,
+						env: {
+							PATH: process.env.PATH ?? "/usr/bin:/bin",
+							TZ: "UTC",
+							LC_ALL: "C",
+						},
+					}
+				: options,
 		);
 		if (!rows.ok || !rows.stdout.trim()) throw processListError("argv", rows);
 		return rows.stdout.split("\n").flatMap((line) => {
-			const match = /^\s*(\d+)\s+(\d+)\s+(.+)$/.exec(line);
-			if (!match || !nativeAntigravityProcess(match[3]!)) return [];
+			const match = (
+				owners?.size
+					? /^\s*(\d+)\s+(\d+)\s+(\w{3} \w{3}\s+\d+ \d\d:\d\d:\d\d \d{4})\s+(.+)$/
+					: /^\s*(\d+)\s+(\d+)\s+(.+)$/
+			).exec(line);
+			if (!match) return [];
+			const args = match[4] ?? match[3]!;
+			if (!nativeAntigravityProcess(args)) return [];
+			const pid = Number(match[1]);
+			const owner = owners?.get(pid);
+			const birth = match[4] ? match[3]!.replace(/\s+/g, " ") : null;
+			// If the PID was reused after the lock read began, the new process
+			// cannot inherit the old lock. ps timestamps have one-second precision.
+			const startedAt = birth ? Date.parse(`${birth} UTC`) : NaN;
+			if (owner && !(startedAt < Math.floor(owner.observedAt / 1000) * 1000))
+				return [];
 			return [
-				{ pid: Number(match[1]), ppid: Number(match[2]), args: match[3]! },
+				{
+					pid,
+					ppid: Number(match[2]),
+					args,
+					...(owner && birth
+						? { presence: { sessionId: owner.sessionId, birth } }
+						: {}),
+				},
 			];
 		});
 	};
-	const narrow = [...new Set([...knownPids, ...(await presencePids(run))])]
+	const owners = await presenceOwners(run, knownPids);
+	const narrow = [...new Set([...knownPids, ...owners.keys()])]
 		.slice(0, 256)
 		.map(String);
 	if (narrow.length) {
-		const processes = await exact(narrow).catch(() => []);
+		const processes = await exact(narrow, owners).catch(() => []);
 		if (processes.length) return { processes, partial: true };
 	}
 	const names = await run(command, ["-axo", "pid=,comm="], options);
@@ -201,8 +250,14 @@ export async function nativeAntigravityProcesses(
 	return { processes: await exact(candidates) };
 }
 
-async function antigravityPresencePids(run: typeof exec): Promise<number[]> {
-	const directory = join(dirname(antigravityConversations()), "presence");
+async function antigravityPresenceOwners(
+	run: typeof exec,
+	knownPids: readonly number[],
+): Promise<Map<number, PresenceOwner>> {
+	const directory = await realpath(
+		join(dirname(antigravityConversations()), "presence"),
+	).catch(() => null);
+	if (!directory) return new Map();
 	const entries = await readdir(directory, { withFileTypes: true }).catch(
 		() => [],
 	);
@@ -215,16 +270,60 @@ async function antigravityPresencePids(run: typeof exec): Promise<number[]> {
 		)
 		.slice(0, 256)
 		.map((entry) => join(directory, entry.name));
-	if (!files.length) return [];
-	const result = await run("lsof", ["-n", "-P", "-w", "-t", "--", ...files], {
-		timeoutMs: 7_500,
-		maxBuffer: 64 * 1024,
-	});
-	if (result.timedOut || result.overflow) return [];
-	return result.stdout.split("\n").flatMap((line) => {
-		const value = line.trim();
-		return /^\d{1,9}$/.test(value) ? [Number(value)] : [];
-	});
+	if (!files.length) return new Map();
+	const look = async (pids: readonly number[]) => {
+		const observedAt = Date.now();
+		const result = await run(
+			"lsof",
+			[
+				"-n",
+				"-P",
+				"-w",
+				"-Fpn",
+				...(pids.length ? ["-a", "-p", pids.slice(0, 256).join(",")] : []),
+				"--",
+				...files,
+			],
+			{ timeoutMs: 7_500, maxBuffer: 64 * 1024 },
+		);
+		if (result.timedOut || result.overflow)
+			return new Map<number, PresenceOwner>();
+		const owners = parseAntigravityPresenceOwners(result.stdout, files);
+		return new Map(
+			[...owners].map(([pid, sessionId]) => [pid, { sessionId, observedAt }]),
+		);
+	};
+	if (knownPids.length) {
+		const targeted = await look(knownPids);
+		if (targeted.size) return targeted;
+	}
+	return look([]);
+}
+
+/** Only exact files selected from the native presence directory are eligible. */
+export function parseAntigravityPresenceOwners(
+	output: string,
+	files: readonly string[],
+) {
+	const allowed = new Set(files);
+	const owners = new Map<number, string | null>();
+	let pid = 0;
+	for (const line of output.split("\n")) {
+		if (line.startsWith("p")) {
+			pid = /^p\d{1,9}$/.test(line) ? Number(line.slice(1)) : 0;
+			continue;
+		}
+		if (!pid || !line.startsWith("n") || !allowed.has(line.slice(1))) continue;
+		const sessionId = basename(line.slice(1), ".lock");
+		const previous = owners.get(pid);
+		owners.set(
+			pid,
+			previous === undefined || previous === sessionId ? sessionId : null,
+		);
+	}
+	return new Map(
+		[...owners].flatMap(([pid, id]) => (id ? [[pid, id] as const] : [])),
+	);
 }
 
 function processListError(stage: string, result: ExecResult) {
