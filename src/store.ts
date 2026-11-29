@@ -776,6 +776,22 @@ export class Store {
 		return Number(result.changes) > 0;
 	}
 
+	/** A hook whose daemon exited cannot confirm its last local handoff.
+	 * The host may already have consumed the text, so retry is explicit. */
+	recoverNativeHookReceipts() {
+		this.db
+			.prepare(
+				`UPDATE receipts SET state = 'nacked', due_at = NULL, detail = ?, updated_at = ?
+			 WHERE state = 'sent' AND via = 'native-hook'
+			 AND (instr(agent_id, '/') = 0 OR (instr(agent_id, ':') BETWEEN 1 AND instr(agent_id, '/') - 1
+				 AND substr(agent_id, instr(agent_id, '/'), 5) = '/sub:'))`,
+			)
+			.run(
+				"Delivery unknown: the daemon restarted before the native hook confirmed submission.",
+				Date.now(),
+			);
+	}
+
 	/** Writes a receipt without the guard (`done` after the agent's own reply). */
 	forceReceipt(r: Receipt) {
 		this.writes++;

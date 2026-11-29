@@ -1,4 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { Daemon } from "../src/daemon.ts";
 import { hostMachineName, magicDnsName } from "../src/machine.ts";
 import {
@@ -310,6 +313,99 @@ describe("Caller-scoped waiters", () => {
 		service.stop();
 		store.close();
 	});
+});
+
+test("native hook drains stored messages after restart and preserves sender trust", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "pulsar-hook-restart-"));
+	const file = join(dir, "state.db");
+	let store = new Store(file);
+	let service = new PulsarService({ store, scan: false, machine: "test" });
+	const targetId = "cursor:hook-recipient";
+	const register = (sessionId: string) => {
+		const client = fakeCaller();
+		service.attach(client.caller);
+		service.registerAgent(
+			client.caller,
+			registration({ harness: "cursor", role: "mcp", sessionId }),
+		);
+		return client.caller;
+	};
+	const collect = (caller: Caller) =>
+		service.router.takeForHook(caller, service.registry.get(targetId)!, true);
+	const send = (caller: Caller, body: string) =>
+		service.handle(caller, "send", {
+			to: targetId,
+			body,
+		}) as Promise<SendResult>;
+	try {
+		const recipient = register("hook-recipient");
+		const owner = fakeCaller({
+			kind: "human",
+			login: "owner@example.org",
+			node: "phone",
+			name: "Example Owner",
+			verified: true,
+		});
+		await service.app.send(owner.caller.principal, {
+			ids: [targetId],
+			body: "verified before restart",
+		});
+		const claimed = collect(recipient)[0]!;
+		expect(claimed.text).toStartWith("[human operator - Example Owner]");
+		const pending = await send(
+			register("departed-sender"),
+			"queued by an agent that exited",
+		);
+		await service.app.send(owner.caller.principal, {
+			ids: [targetId],
+			body: "queued before restart",
+		});
+		expect(pending.receipts[0]?.state).toBe("queued");
+		const receipt = store.receipt(claimed.id, targetId)!;
+		const child = `${targetId}/sub:child`;
+		const peer = `peer/${child}`;
+		for (const agentId of [child, peer])
+			store.setReceipt({ ...receipt, agentId });
+		store.setReceipt({
+			...receipt,
+			agentId: "already-confirmed",
+			state: "delivered",
+		});
+		service.stop();
+		store.close();
+		store = new Store(file);
+		service = new PulsarService({ store, scan: false, machine: "test" });
+		service.start();
+		expect(store.receipt(claimed.id, targetId)).toMatchObject({
+			state: "nacked",
+			via: "native-hook",
+			detail: expect.stringContaining("Delivery unknown"),
+		});
+		expect(store.receipt(claimed.id, child)?.state).toBe("nacked");
+		expect(store.receipt(claimed.id, peer)?.state).toBe("sent");
+		expect(store.receipt(claimed.id, "already-confirmed")?.state).toBe(
+			"delivered",
+		);
+		const hook = register("hook-recipient");
+		const messages = collect(hook);
+		expect(messages).toHaveLength(2);
+		const agent = messages.find((m) => m.id === pending.message.id)!;
+		expect(agent.text).toContain("queued by an agent that exited");
+		expect(agent.text).toContain("(unknown)");
+		expect(agent.text).not.toContain("[human operator");
+		expect(messages.find((m) => m.id !== agent.id)?.text).toContain(
+			"not verified as your operator",
+		);
+		expect(store.receipt(agent.id, targetId)).toMatchObject({
+			state: "sent",
+			via: "native-hook",
+		});
+		expect(collect(hook)).toEqual([]);
+	} finally {
+		service.stop();
+		store.close();
+		rmSync(dir, { recursive: true, force: true });
+	}
 });
 
 describe("extension ack and nack", () => {

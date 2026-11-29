@@ -911,6 +911,7 @@ export class PulsarService {
 
 	/** Starts the scanners and background jobs. Call once this daemon owns the socket. */
 	start() {
+		this.store.recoverNativeHookReceipts();
 		this.approvals.expireStale();
 		this.push.start();
 		this.turns.start();

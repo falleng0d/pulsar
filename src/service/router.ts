@@ -367,11 +367,11 @@ export class Router {
 		}
 	}
 
-	private frame(message: PushMessage, sender: Agent) {
+	private frame(message: PushMessage, sender: Agent, name = sender.name) {
 		const framing = this.registry.messageFraming(message.id, sender);
 		return formatPush(
 			message,
-			sender,
+			{ ...sender, name },
 			framing === "verified"
 				? { kind: "human", name: this.registry.operatorNameOf(sender) }
 				: framing === "unverified"
@@ -397,13 +397,9 @@ export class Router {
 				this.activeHandoff(target.id, m.id)
 			)
 				continue;
-			const sender = this.registry.from(m.fromId, m.fromName);
-			if (!sender) continue;
+			const sender = this.registry.senderOf(m);
 			const attempt = pending?.attempt ?? 1;
-			const text = this.frame(
-				{ ...m, priority, attempt },
-				{ ...sender, name: m.fromName },
-			);
+			const text = this.frame({ ...m, priority, attempt }, sender, m.fromName);
 			const receipt = this.receipt(
 				m.id,
 				target,
