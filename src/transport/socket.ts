@@ -9,7 +9,7 @@ import {
 } from "../harnesses/antigravity-ident.ts";
 import { driverFor } from "../harnesses/index.ts";
 import { ompWorkerKind } from "../harnesses/simple-ident.ts";
-import { freshProcessSnapshot } from "../processes.ts";
+import { freshProcessSnapshot, processStart } from "../processes.ts";
 import { type Frame, RpcError, readFrames, writeFrame } from "../rpc.ts";
 import type { Caller } from "../service/caller.ts";
 import type { PulsarService } from "../service/index.ts";
@@ -184,6 +184,11 @@ export class SocketTransport {
 			);
 		}
 		let reg = p.registration as Registration | undefined;
+		if (reg?.meta?.processStart !== undefined) {
+			const meta = { ...reg.meta };
+			delete meta.processStart;
+			reg = { ...reg, meta };
+		}
 		if (
 			reg?.role === "mcp" &&
 			reg.harness === "unknown" &&
@@ -220,6 +225,16 @@ export class SocketTransport {
 			const detected = await antigravityProcess(reg.pid);
 			if (detected.sessionId && detected.cwd === reg.cwd)
 				reg = { ...reg, sessionId: detected.sessionId };
+		}
+		if (
+			reg?.harness === "antigravity" &&
+			reg.role === "mcp" &&
+			reg.meta?.acp !== "1" &&
+			reg.pid &&
+			(!reg.sessionId || reg.sessionId === `pid:${reg.pid}`)
+		) {
+			const birth = await processStart(reg.pid);
+			if (birth) reg = { ...reg, meta: { ...reg.meta, processStart: birth } };
 		}
 		if (
 			reg?.harness === "omp" &&

@@ -2,6 +2,40 @@ import type { ServerEvents } from "../src/api/types.ts";
 import { agentId, expect, ready, test } from "./fixtures.ts";
 
 export function sessionLifecycleTest() {
+	test("the open chat replaces its URL when its provisional identity is verified", async ({
+		page,
+		request,
+	}) => {
+		const [from, to] = await Promise.all([
+			agentId(request, "name=apparish-auth"),
+			agentId(request, "name=codex@apparish"),
+		]);
+		await ready(page);
+		await page.evaluate((id) => {
+			location.hash = `#/a/${encodeURIComponent(id)}`;
+		}, from);
+		await expect(
+			page.getByRole("region", { name: "Session apparish-auth" }),
+		).toBeVisible();
+		const originalLength = await page.evaluate(() => history.length);
+		for (const transition of [
+			{ from: to, to: from },
+			{ from, to },
+		]) {
+			const res = await request.post("/api/v1/__mock/realtime", {
+				data: { action: "session-rekey", ...transition },
+				headers: { "X-Pulsar": "1" },
+			});
+			expect(res.ok()).toBe(true);
+		}
+		await expect(
+			page.getByRole("region", { name: "Session codex@apparish" }),
+		).toBeVisible();
+		expect(await page.evaluate(() => decodeURIComponent(location.hash))).toBe(
+			`#/a/${to}`,
+		);
+		expect(await page.evaluate(() => history.length)).toBe(originalLength);
+	});
 	test("a live conversation title and notice stay with the selected chat", async ({
 		page,
 		request,

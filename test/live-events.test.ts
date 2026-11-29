@@ -141,6 +141,32 @@ const agentIn = (cwd: string, sessionId: string) =>
 		registered: false,
 	});
 
+test("only viewers of the provisional session see its verified replacement", async () => {
+	const from = "antigravity:pid:42",
+		to = "antigravity:verified";
+	const local = await stream(),
+		qualified = await stream(),
+		other = await stream();
+	try {
+		for (const [s, id] of [
+			[local, from],
+			[qualified, `${service.machineId}/${from}`],
+			[other, to],
+		] as const)
+			hub.setSubscription(s.streamId, OWNER, { ...NONE, session: id });
+		service.events.emit("sessionRekey", { from, to });
+		await local.waitFor(JSON.stringify({ from, to }));
+		await qualified.waitFor(
+			JSON.stringify({
+				from: `${service.machineId}/${from}`,
+				to: `${service.machineId}/${to}`,
+			}),
+		);
+		expect(await other.drain(30)).not.toContain("sessionRekey");
+	} finally {
+		await Promise.all([local.cancel(), qualified.cancel(), other.cancel()]);
+	}
+});
 test("only the selected live chat receives a provider notice, with no reconnect replay", async () => {
 	const target = agentIn(dir, "notice-target");
 	const other = agentIn(dir, "other-session");

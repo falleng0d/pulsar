@@ -242,6 +242,16 @@ export class EventHub {
 		const offSecurity = this.service.events.on("security", (data) =>
 			this.publish(topicKey("security"), "security", data),
 		);
+		const offRekey = this.service.events.on("sessionRekey", ({ from, to }) => {
+			for (const prefix of ["", `${this.service.machineId}/`]) {
+				this.publish(
+					topicKey("agent", prefix + from),
+					"sessionRekey",
+					{ from: prefix + from, to: prefix + to },
+					false,
+				);
+			}
+		});
 		const offSessionNotice = this.service.events.on("sessionNotice", (data) => {
 			const addresses = isAddress(data.agentId)
 				? [data.agentId]
@@ -285,6 +295,7 @@ export class EventHub {
 			offSecurity();
 			offNotify();
 			offSessionNotice();
+			offRekey();
 			offLaunch();
 			offLimit();
 			offUsage();

@@ -14,7 +14,7 @@ import { PromptInline, promptCallId } from "../approval/PromptInline.tsx";
 import { Composer } from "../components/Composer.tsx";
 import { useAgent, useLiveEvent, useTranscript } from "../data/index.ts";
 import { Slot } from "../lib/registry.tsx";
-import { hrefFor } from "../lib/router.ts";
+import { hrefFor, navigate, route } from "../lib/router.ts";
 import { observer } from "../lib/signals.ts";
 import {
 	approvalItem,
@@ -62,6 +62,11 @@ function SessionViewImpl({
 	const row = useAgent(id).data;
 	const agent: AgentRow | null = row ?? live;
 	useSessionNotice(id);
+	useLiveEvent("sessionRekey", ({ from, to }) => {
+		const selected = route.peek();
+		if (id === from && selected.view === "agent" && selected.id === from)
+			navigate({ ...selected, id: to }, { replace: true, animated: false });
+	});
 	const t = useTranscript(id);
 	const events = t.events;
 	const err =

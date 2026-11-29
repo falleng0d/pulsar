@@ -1428,6 +1428,8 @@ export type ListUpdate<T> =
  * first; `gap` means replay is gone (refetch, or for a transcript, re-page).
  */
 export interface ServerEvents {
+	/** A live provisional chat acquired its verified conversation ID. */
+	sessionRekey: { from: string; to: string };
 	/** An ephemeral, provider-authored notice for an open conversation. */
 	sessionNotice: {
 		agentId: string;

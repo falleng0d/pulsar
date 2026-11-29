@@ -979,11 +979,11 @@ export class Registry {
 		// One process runs one session: a session of a scanned pid that the scan
 		// no longer shows is one its process left (Claude's /resume, /clear),
 		// still held by a pulsar connection made before the switch.
-		const byPid = new Map<number, Agent>();
+		const byPid = new Map<number, Agent | null>();
 		if (tracksPid)
 			for (const id of seen) {
 				const a = this.agents.get(id);
-				if (a?.pid) byPid.set(a.pid, a);
+				if (a?.pid) byPid.set(a.pid, byPid.has(a.pid) ? null : a);
 			}
 		// Sessions a scanner owns that vanished: gone, unless a pulsar connection
 		// still serves them (an OpenCode session that finished its run is idle).
@@ -1014,7 +1014,7 @@ export class Registry {
 			)
 				continue;
 			const current = agent.pid ? byPid.get(agent.pid) : undefined;
-			if (partial && !current) continue;
+			if (current === null || (partial && !current)) continue;
 			if (
 				current &&
 				agent.harness === "antigravity" &&
@@ -1029,7 +1029,22 @@ export class Registry {
 			if (current) {
 				// A prompt still pending for that id (its approval card, its
 				// needs-you) keeps it until answered; the next scan folds it in.
-				if (!this.needs.has(agent.id)) this.retireSession(agent, current);
+				if (!this.needs.has(agent.id)) {
+					const rekey =
+						agent.pid &&
+						agent.id === `${agent.harness}:pid:${agent.pid}` &&
+						agent.harness === current.harness &&
+						current.sessionId &&
+						current.id !== agent.id &&
+						agent.meta.processStart &&
+						agent.meta.processStart === current.meta.processStart;
+					this.retireSession(agent, current);
+					if (rekey)
+						this.events.emit("sessionRekey", {
+							from: agent.id,
+							to: current.id,
+						});
+				}
 			} else if (this.sessions.forAgent(agent.id).length === 0)
 				this.markGone(agent);
 			else if (

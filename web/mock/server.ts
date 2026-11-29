@@ -1772,6 +1772,7 @@ type RealtimeChange =
 			messageId?: string;
 	  }
 	| { action: "session-title"; id: string; title: string | null }
+	| { action: "session-rekey"; from: string; to: string }
 	| { action: "session-notice"; notice: ServerEvents["sessionNotice"] }
 	| { action: "restore" };
 
@@ -1972,6 +1973,10 @@ function realtime(raw: unknown) {
 		}
 		case "session-title":
 			conversationTitles.set(agentOr404(c.id).id, c.title);
+			break;
+		case "session-rekey":
+			for (const stream of streams.values())
+				write(stream, "sessionRekey", { from: c.from, to: c.to });
 			break;
 		case "session-notice":
 			// Simulate notices already in flight during a session switch.

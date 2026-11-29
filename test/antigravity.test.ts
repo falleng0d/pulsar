@@ -18,6 +18,7 @@ import {
 	nativeAntigravityProcesses,
 	parseAntigravityPresenceOwners,
 } from "../src/harnesses/antigravity-ident.ts";
+import { processStart } from "../src/processes.ts";
 import { agentClient, operator, registration, startDaemon } from "./helpers.ts";
 
 const first = "11111111-1111-4111-8111-111111111111";
@@ -302,6 +303,57 @@ test("Antigravity reads history and only polls when SQLite or its WAL changes", 
 	}
 });
 
+test.skipIf(process.platform === "win32")(
+	"a legacy PID-only connection follows only its proved conversation promotion",
+	async () => {
+		const { daemon, cleanup, home } = await startDaemon();
+		const { client, agent } = await agentClient(
+			registration({
+				harness: "antigravity",
+				role: "mcp",
+				pid: process.pid,
+				sessionId: null,
+				cwd: home,
+				meta: { processStart: "untrusted" },
+			}),
+		);
+		try {
+			const old = daemon.service.registry.get(agent.id)!;
+			const birth = await processStart(process.pid);
+			expect(birth).toBeTruthy();
+			expect(old.meta.processStart).toBe(birth!);
+			old.createdAt = Date.now() - 100;
+			const seen: unknown[] = [];
+			daemon.service.events.on("sessionRekey", (event) => seen.push(event));
+			const scan = (ids: string[], processStart: string) =>
+				daemon.service.registry.runScan("antigravity", {
+					intervalMs: 1,
+					tracksPid: true,
+					sessions: () =>
+						ids.map((sessionId) => ({
+							harness: "antigravity",
+							sessionId,
+							pid: process.pid,
+							cwd: home,
+							status: "unknown",
+							meta: { processStart },
+						})),
+				});
+			await scan([first, second], birth!);
+			expect(seen).toEqual([]);
+			await scan([first], "other process");
+			expect(seen).toEqual([]);
+			await scan([first], birth!);
+			expect(seen).toEqual([{ from: old.id, to: `antigravity:${first}` }]);
+			expect(daemon.service.registry.find(old.id)).toBeUndefined();
+			await scan([second], birth!);
+			expect(seen).toHaveLength(1);
+		} finally {
+			client.close();
+			await cleanup();
+		}
+	},
+);
 test("Antigravity scan adopts a proved MCP process and leaves managed ACP registrations alone", async () => {
 	const { daemon, cleanup, home } = await startDaemon();
 	const old = await agentClient(

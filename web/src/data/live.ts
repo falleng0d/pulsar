@@ -56,6 +56,7 @@ type Listeners = {
 	ready: ServerEvents["ready"];
 	query: ServerEvents["query"];
 	sessionNotice: ServerEvents["sessionNotice"];
+	sessionRekey: ServerEvents["sessionRekey"];
 	notify: ServerEvents["notify"];
 	launch: ServerEvents["launch"];
 	limit: ServerEvents["limit"];
@@ -108,6 +109,7 @@ export class LiveSync {
 		ready: new Set(),
 		query: new Set(),
 		sessionNotice: new Set(),
+		sessionRekey: new Set(),
 		notify: new Set(),
 		launch: new Set(),
 		limit: new Set(),
@@ -425,6 +427,9 @@ export class LiveSync {
 				c.setQueryData(keys.changes(e.data.agent, e.data.mode), e.data);
 				if (e.data.mode === "worktree")
 					c.setQueryData(keys.changesPeek(e.data.agent), e.data);
+				break;
+			case "sessionRekey":
+				this.emit("sessionRekey", e.data);
 				break;
 			case "sessionNotice":
 				this.emit("sessionNotice", e.data);
