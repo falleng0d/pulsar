@@ -12,6 +12,7 @@ import {
 	antigravityIdent,
 	antigravityProcess,
 	nativeAntigravityProcess,
+	nativeAntigravityProcesses,
 } from "./antigravity-ident.ts";
 import {
 	hasAntigravityPane,
@@ -217,11 +218,8 @@ export const antigravity: HarnessDriver = {
 		intervalMs: 20_000,
 		tracksPid: true,
 		async sessions() {
-			const table = await freshProcessSnapshot();
-			if (!table) throw new Error("Antigravity process table unavailable");
-			const matches = [...table.values()].filter((p) =>
-				nativeAntigravityProcess(p.args),
-			);
+			const matches = await nativeAntigravityProcesses();
+			if (!matches) throw new Error("Antigravity process table unavailable");
 			const panes = matches.length
 				? await paneRoots()
 				: new Map<number, string>();

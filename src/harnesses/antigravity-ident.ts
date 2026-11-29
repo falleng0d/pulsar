@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { exec } from "../exec.ts";
 import { currentCli } from "../paths.ts";
-import type { ProcessInfo } from "../processes.ts";
+import { freshProcessSnapshot, type ProcessInfo } from "../processes.ts";
 import { tailAsync } from "../util.ts";
 import type { HarnessIdent } from "./types.ts";
 
@@ -142,6 +142,37 @@ export function nativeAntigravityProcess(args: string) {
 			first,
 		)
 	);
+}
+
+/** Fall back to a short process list when the shared argv snapshot is unavailable. */
+export async function nativeAntigravityProcesses(
+	snapshot = freshProcessSnapshot,
+	run = exec,
+): Promise<ProcessInfo[] | null> {
+	const table = await snapshot();
+	if (table)
+		return [...table.values()].filter((p) => nativeAntigravityProcess(p.args));
+	const command = process.platform === "darwin" ? "/bin/ps" : "ps";
+	const options = { timeoutMs: 5_000, maxBuffer: 4 * 1024 * 1024 };
+	const names = await run(command, ["-axo", "pid=,comm="], options);
+	if (!names.ok || !names.stdout.trim()) return null;
+	const candidates = names.stdout.split("\n").flatMap((line) => {
+		const match = /^\s*(\d+)\s+(.+?)\s*$/.exec(line);
+		return match && basename(match[2]!) === "agy" ? [match[1]!] : [];
+	});
+	if (!candidates.length) return [];
+	if (candidates.length > 256) return null;
+	const rows = await run(
+		command,
+		["-p", candidates.join(","), "-o", "pid=,ppid=,args="],
+		options,
+	);
+	if (!rows.ok) return null;
+	return rows.stdout.split("\n").flatMap((line) => {
+		const match = /^\s*(\d+)\s+(\d+)\s+(.+)$/.exec(line);
+		if (!match || !nativeAntigravityProcess(match[3]!)) return [];
+		return [{ pid: Number(match[1]), ppid: Number(match[2]), args: match[3]! }];
+	});
 }
 
 export const antigravityIdent: HarnessIdent = {

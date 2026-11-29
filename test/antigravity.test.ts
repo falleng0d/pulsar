@@ -15,6 +15,7 @@ import {
 	legacyMcpGeneration,
 	legacyMcpMatchesBirth,
 	nativeAntigravityProcess,
+	nativeAntigravityProcesses,
 } from "../src/harnesses/antigravity-ident.ts";
 import { agentClient, operator, registration, startDaemon } from "./helpers.ts";
 
@@ -100,6 +101,38 @@ test("Antigravity uses only its open conversation databases and own CLI log", ()
 			`${logLine(first)}\n${logLine(second)}\n${logLine(first)} untrusted trailing text`,
 		),
 	).toBe(second);
+});
+
+test("the Antigravity scan can verify native PIDs when the all-argv snapshot fails", async () => {
+	const unavailable = async () => null;
+	const commands: string[][] = [];
+	const found = await nativeAntigravityProcesses(
+		unavailable,
+		async (_cmd, args) => {
+			commands.push(args);
+			const stdout =
+				args[0] === "-axo"
+					? " 130 /opt/bin/agy\n 131 agy\n 132 /opt/bin/not-agy\n 133 node\n"
+					: " 130 55 /opt/bin/agy --continue\n 131 56 agy acp\n";
+			return { stdout, ok: true, code: 0, timedOut: false, error: null };
+		},
+	);
+	expect(found).toEqual([
+		{ pid: 130, ppid: 55, args: "/opt/bin/agy --continue" },
+	]);
+	expect(commands).toEqual([
+		["-axo", "pid=,comm="],
+		["-p", "130,131", "-o", "pid=,ppid=,args="],
+	]);
+	expect(
+		await nativeAntigravityProcesses(unavailable, async () => ({
+			stdout: "",
+			ok: false,
+			code: null,
+			timedOut: true,
+			error: "timeout",
+		})),
+	).toBeNull();
 });
 
 test("Antigravity detects an open conversation in a different native store", async () => {
