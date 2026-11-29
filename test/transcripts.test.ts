@@ -1407,7 +1407,10 @@ describe("service transcripts", () => {
 					project: "demo",
 					branch: null,
 					tags: [],
-					meta: { resumeKey: key },
+					meta: {
+						resumeKey: key,
+						...(harness === "omp" ? { ompVerifiedKey: key } : {}),
+					},
 					registered: true,
 				});
 			const first = row(`${harness}:first`);

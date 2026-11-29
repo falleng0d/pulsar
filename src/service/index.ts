@@ -18,6 +18,7 @@ import {
 import { codexThreadIdentity } from "../harnesses/codex-child-ident.ts";
 import { DRIVERS, driverFor } from "../harnesses/index.ts";
 import { opencodeSessionIdentity } from "../harnesses/opencode-ident.ts";
+import { activeOmpKey } from "../harnesses/pi-sessions.ts";
 import type { LocalAnswerCheck, PromptRef } from "../harnesses/types.ts";
 import { HostedCatalog, hostedReport } from "../hosted/catalog.ts";
 import {
@@ -272,6 +273,11 @@ export class PulsarService {
 	/** Token usage read from harness session files, and its API estimate. */
 	readonly usage: Usage;
 	private readonly history: SessionHistory;
+	private readonly ompSessions = new WeakMap<
+		Agent,
+		{ reported: string; file?: string }
+	>();
+	private readonly ompReads = new WeakMap<Agent, Promise<void>>();
 	readonly hosted = new HostedCatalog();
 	/** This machine's `pulsar doctor` report for the app (src/diagnostics/). */
 	readonly diagnostics: { local: LocalDiagnosticsRunner };
@@ -1030,9 +1036,15 @@ export class PulsarService {
 		jobs.every("refresh:prs", INTERVALS.refreshPrsMs, () =>
 			this.registry.refreshPrs(),
 		);
-		jobs.every("refresh:models", INTERVALS.refreshModelsMs, () =>
-			this.registry.refreshModels(),
-		);
+		jobs.every("refresh:models", INTERVALS.refreshModelsMs, async () => {
+			await Promise.all(
+				this.registry
+					.live()
+					.filter((a) => this.ompSessions.has(a))
+					.map((a) => this.verifyOmpSession(a)),
+			);
+			await this.registry.refreshModels();
+		});
 		// The GitHub issue each agent works on (branch, PR, first message).
 		jobs.every("refresh:issues", INTERVALS.refreshPrsMs, () =>
 			this.issues.refresh(),
@@ -1453,7 +1465,26 @@ export class PulsarService {
 		const protectedMeta = this.checkTakeover(caller, reg);
 		// Sticky per agent: an MCP server with the ack tools makes its agent acks-capable.
 		if (reg.capabilities?.includes("acks")) protectedMeta.acks = "1";
-		if (typeof reg.resumeKey === "string" && reg.resumeKey)
+		const nativeOmp =
+			reg.harness === "omp" && !reg.sessionId && reg.meta?.acp !== "1";
+		const existingOmp =
+			nativeOmp && reg.pid
+				? this.registry.get(this.registry.agentId("omp", null, reg.pid))
+				: undefined;
+		const existingHint = existingOmp && this.ompSessions.get(existingOmp);
+		if (nativeOmp) {
+			delete protectedMeta.resumeKey;
+			delete protectedMeta.ompVerifiedKey;
+			if (
+				existingOmp &&
+				reg.role === "extension" &&
+				existingOmp.meta.resumeKey
+			) {
+				this.history.remember(existingOmp);
+				protectedMeta.resumeKey = "";
+				protectedMeta.ompVerifiedKey = "";
+			}
+		} else if (typeof reg.resumeKey === "string" && reg.resumeKey)
 			protectedMeta.resumeKey = reg.resumeKey.slice(0, 200);
 		const agent = this.registry.upsert({
 			harness: reg.harness,
@@ -1513,9 +1544,16 @@ export class PulsarService {
 		// Tracked messages an earlier session got go again; then anything that
 		// arrived while the session had no pulsar connection is pushed.
 		const role = reg.role;
+		if (nativeOmp && role === "extension") {
+			this.ompSessions.set(agent, {
+				reported: reg.resumeKey ?? "",
+				file: reg.sessionFile,
+			});
+		} else if (existingHint) this.ompSessions.set(agent, existingHint);
 
 		void (async () => {
 			try {
+				await this.verifyOmpSession(agent, true);
 				await this.deliveries.back(agent);
 				if (
 					role === "wake" &&
@@ -1546,6 +1584,38 @@ export class PulsarService {
 			}
 		})();
 		return agent;
+	}
+
+	private verifyOmpSession(agent: Agent, fresh = false): Promise<void> {
+		const hint = this.ompSessions.get(agent);
+		if (!hint || !agent.pid) return Promise.resolve();
+		const prior = this.ompReads.get(agent);
+		if (prior) return prior;
+		const pending = activeOmpKey(agent.pid, hint.file, fresh)
+			.then(async (key) => {
+				if (
+					!key ||
+					this.registry.closed ||
+					this.ompSessions.get(agent) !== hint ||
+					this.registry.get(agent.id) !== agent ||
+					agent.status === "gone"
+				)
+					return;
+				if (agent.meta.resumeKey !== key) {
+					this.history.remember(agent);
+					agent.meta.resumeKey = key;
+					agent.meta.ompVerifiedKey = key;
+					this.history.remember(agent);
+					await this.deliveries.back(agent);
+				}
+				if (hint.reported && hint.reported !== key && !this.registry.closed)
+					await this.history.repairOmpClaim(hint.reported, agent);
+			})
+			.finally(() => {
+				if (this.ompReads.get(agent) === pending) this.ompReads.delete(agent);
+			});
+		this.ompReads.set(agent, pending);
+		return pending;
 	}
 
 	/**
@@ -1759,6 +1829,24 @@ export class PulsarService {
 			case "resume_key": {
 				const me = registry.self(caller);
 				const key = String(p.key ?? "").slice(0, 200);
+				if (me.harness === "omp" && !me.sessionId && me.meta.acp !== "1") {
+					if (caller !== this.sessions.extensionFor(me.id))
+						throw new RpcError(
+							"forbidden",
+							"Only the OMP extension can report a session change.",
+						);
+					const file = typeof p.file === "string" ? p.file : undefined;
+					const prior = this.ompSessions.get(me);
+					if (prior?.reported !== key || prior?.file !== file) {
+						this.history.remember(me);
+						delete me.meta.resumeKey;
+						delete me.meta.ompVerifiedKey;
+						this.ompSessions.set(me, { reported: key, file });
+						this.ompReads.delete(me);
+					}
+					await this.verifyOmpSession(me, true);
+					return { ok: true };
+				}
 				if (key && me.meta.resumeKey !== key) {
 					this.history.remember(me);
 					me.meta.resumeKey = key;

@@ -190,6 +190,7 @@ export default function pulsarExtension(
 	// The host session's id: the agent id is the pid, so this is what lets
 	// tracked messages follow a restarted (resumed) session.
 	let resumeKey: string | undefined;
+	let sessionFile: string | undefined;
 	// The host session's name, as last reported (sent again with each hello).
 	let named: { name: string; source: "user" | "auto" } | null = null;
 
@@ -208,6 +209,7 @@ export default function pulsarExtension(
 			role: "extension",
 			capabilities: hostToolsRegistered ? ["steer", "inbox"] : ["steer"],
 			...(resumeKey ? { resumeKey } : {}),
+			...(sessionFile ? { sessionFile } : {}),
 			...(named
 				? {
 						meta: {
@@ -408,7 +410,10 @@ export default function pulsarExtension(
 	// the name is also read again when a turn ends.
 	for (const event of ["session_info_changed", "session_switch", "turn_end"])
 		pi.on(event, (_e, c) => {
-			if (!boundChild && !isSub(c)) noteName(c ?? ctx);
+			if (!boundChild && !isSub(c)) {
+				noteSession(c ?? ctx);
+				noteName(c ?? ctx);
+			}
 		});
 
 	/** Reports the host session's name once it is known or changes. */
@@ -428,13 +433,17 @@ export default function pulsarExtension(
 	/** Reports the host's session id once it is known or changes (new, resume, fork). */
 	function noteSession(c: HostContext | undefined) {
 		let id: string | undefined;
+		let file: string | undefined;
 		try {
 			id = c?.sessionManager?.getSessionId?.();
+			file =
+				harness === "omp" ? c?.sessionManager?.getSessionFile?.() : undefined;
 		} catch {}
 		const key = id ? `${harness}:${id}` : undefined;
-		if (!key || key === resumeKey) return;
+		if (!key || (key === resumeKey && file === sessionFile)) return;
+		sessionFile = file;
 		resumeKey = key;
-		notify("resume_key", { key: resumeKey });
+		notify("resume_key", { key: resumeKey, ...(file ? { file } : {}) });
 	}
 
 	registerExtensionControls(client, harness, pi, () => ctx);

@@ -1,6 +1,6 @@
-import { readdir, stat } from "node:fs/promises";
+import { readdir, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join } from "node:path";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import { exec } from "../exec.ts";
 import type { TranscriptSource } from "../transcripts/types.ts";
 import { headAsync, statAsync, tailAsync } from "../util.ts";
@@ -205,12 +205,81 @@ export async function piSessionFile(
 /** The pi and omp folders, and whether the harness pads line 1 (omp). */
 const PI_STYLE = { pi: ".pi", omp: ".omp" } as const;
 
+const sessionUuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+async function nativeJournal(file: string, id: string) {
+	let name: string | undefined;
+	for (const line of (await headAsync(file, 128 * 1024)).split("\n", 2)) {
+		let row;
+		try {
+			row = JSON.parse(line);
+		} catch {
+			continue;
+		}
+		if (row?.type === "title" && typeof row.title === "string")
+			name = row.title.trim().slice(0, 200);
+		if (
+			row?.type === "session" &&
+			row.id === id &&
+			typeof row.cwd === "string" &&
+			isAbsolute(row.cwd)
+		) {
+			const stamp = await statAsync(file);
+			if (stamp)
+				return {
+					cwd: row.cwd,
+					lastSeen: stamp.mtimeMs,
+					sessionFile: file,
+					...(name ? { name } : {}),
+				};
+		}
+	}
+	return null;
+}
+
+/** A legacy OMP extension can report its previous session after /resume.
+ * Only a primary journal held by this PID or named by the current extension
+ * establishes the durable ID used for archives and redelivery. */
+export async function activeOmpKey(
+	pid: number,
+	extensionFile?: string,
+	fresh = false,
+) {
+	const root = join(
+		piAgentDir("omp", process.env.HOME || homedir()),
+		"sessions",
+	);
+	const files = fresh
+		? await openFilesSource.fn(pid)
+		: await cachedOpenFiles(pid, openFilesSource.fn);
+	const held = [...new Set(files)].filter((path) =>
+		primarySessionFile(path, root),
+	);
+	const file = held.length === 1 ? held[0] : extensionFile;
+	if (
+		!file ||
+		!primarySessionFile(file, root) ||
+		(held.length > 1 && !held.includes(file))
+	)
+		return null;
+	const resolvedRoot = await realpath(root).catch(() => null);
+	if (
+		!resolvedRoot ||
+		(await realpath(file).catch(() => null)) !==
+			join(resolvedRoot, basename(dirname(file)), basename(file))
+	)
+		return null;
+	const id = basename(file, ".jsonl").split("_").pop() || "";
+	return sessionUuid.test(id) && (await nativeJournal(file, id))
+		? `omp:${id}`
+		: null;
+}
+
 /** Resolve a full session ID in this harness's active profile before passing a file to the CLI. */
 export function piStyleResume(
 	harness: keyof typeof PI_STYLE,
 ): Pick<HarnessDriver, "readSession" | "nativeResume"> {
-	const valid = (id: string) =>
-		/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id);
+	const valid = (id: string) => sessionUuid.test(id);
 	return {
 		nativeResume: {
 			valid,
@@ -227,23 +296,7 @@ export function piStyleResume(
 				id,
 				process.env.HOME || homedir(),
 			);
-			if (!file) return null;
-			for (const line of (await headAsync(file, 128 * 1024)).split("\n", 2)) {
-				try {
-					const row = JSON.parse(line);
-					if (
-						row.type !== "session" ||
-						row.id !== id ||
-						typeof row.cwd !== "string" ||
-						!isAbsolute(row.cwd)
-					)
-						continue;
-					const stamp = await statAsync(file);
-					if (stamp)
-						return { cwd: row.cwd, lastSeen: stamp.mtimeMs, sessionFile: file };
-				} catch {}
-			}
-			return null;
+			return file ? nativeJournal(file, id) : null;
 		},
 	};
 }

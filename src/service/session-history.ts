@@ -1,5 +1,6 @@
 import { basename } from "node:path";
 import { driverFor } from "../harnesses/index.ts";
+import type { SavedNativeSession } from "../harnesses/types.ts";
 import type { SavedSessionHit } from "../http/wire.ts";
 import type { Store } from "../store.ts";
 import { type Agent, isFolderGuess } from "../types.ts";
@@ -23,6 +24,7 @@ type Binding = Pick<
 export function archiveAddress(agent: Agent): string | null {
 	if (agent.sessionId && !agent.sessionId.startsWith("pid:")) return agent.id;
 	const key = agent.meta.resumeKey;
+	if (agent.harness === "omp" && agent.meta.ompVerifiedKey !== key) return null;
 	if (
 		!driverFor(agent.harness)?.extension ||
 		!key?.startsWith(`${agent.harness}:`)
@@ -80,8 +82,43 @@ export class SessionHistory {
 						}
 					: {}),
 				...(agent.meta.resumeKey ? { resumeKey: agent.meta.resumeKey } : {}),
+				...(agent.meta.ompVerifiedKey
+					? { ompVerifiedKey: agent.meta.ompVerifiedKey }
+					: {}),
 			},
 		});
+	}
+
+	/** Repair an old process snapshot only after its running extension proved
+	 * that its reported key identifies a different conversation. */
+	async repairOmpClaim(key: string, current: Agent) {
+		if (!key.startsWith("omp:")) return;
+		const saved = this.get(key);
+		if (
+			!saved ||
+			saved.meta.resumeKey !== key ||
+			saved.meta.ompVerifiedKey === key
+		)
+			return;
+		const base = this.store.assignedName(current.id)?.base ?? current.name;
+		const suffix = saved.name.startsWith(base + "-")
+			? saved.name.slice(base.length + 1)
+			: "";
+		if (
+			saved.name !== current.name &&
+			saved.name !== base &&
+			!(/^[1-9]\d*$/.test(suffix) && Number(suffix) >= 2)
+		)
+			return;
+		const id = key.slice(4);
+		const native = await driverFor("omp")?.readSession?.(id);
+		// A concurrent verified capture wins. Leave the provider's journal alone.
+		const removed = this.store.db
+			.prepare(
+				`DELETE FROM session_history WHERE id=? AND json_extract(binding,'$.meta.resumeKey')=? AND json_extract(binding,'$.meta.ompVerifiedKey') IS NULL`,
+			)
+			.run(key, key);
+		if (removed.changes && native) this.saveNative(key, "omp", id, native);
 	}
 
 	private save(id: string, binding: Binding, recovered = false) {
@@ -145,6 +182,15 @@ export class SessionHistory {
 		const sessionId = key.slice(colon + 1).replaceAll("%2F", "/");
 		const native = await driverFor(harness)?.readSession?.(sessionId);
 		if (!native) return;
+		this.saveNative(key, harness, sessionId, native);
+	}
+
+	private saveNative(
+		key: string,
+		harness: string,
+		sessionId: string,
+		native: SavedNativeSession,
+	) {
 		const project = native.cwd ? basename(native.cwd) : null;
 		this.save(
 			key,
