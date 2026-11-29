@@ -908,10 +908,11 @@ export class Registry {
 		harnesses: Set<string>,
 		startedAt: number,
 		tracksPid = false,
+		partial = false,
 	) {
 		const gits = await gitFor(found.map((s) => s.cwd));
 		const provenMcpHosts = new Map<Agent, number>();
-		if (harnesses.has("antigravity") && found.length) {
+		if (!partial && harnesses.has("antigravity") && found.length) {
 			const legacy = [...this.agents.values()].filter(
 				(agent) =>
 					agent.harness === "unknown" &&
@@ -1013,6 +1014,7 @@ export class Registry {
 			)
 				continue;
 			const current = agent.pid ? byPid.get(agent.pid) : undefined;
+			if (partial && !current) continue;
 			if (
 				current &&
 				agent.harness === "antigravity" &&
@@ -1081,12 +1083,22 @@ export class Registry {
 	/** Runs and applies one driver's scan; never throws. */
 	async runScan(harness: string, scan: NonNullable<HarnessDriver["scan"]>) {
 		const startedAt = Date.now();
-		const found = await scan.sessions();
+		const pids = [...this.agents.values()]
+			.filter(
+				(agent) =>
+					agent.harness === harness &&
+					agent.meta.acp !== "1" &&
+					agent.status !== "gone" &&
+					agent.pid !== null,
+			)
+			.map((agent) => agent.pid!);
+		const found = await scan.sessions(pids);
 		await this.applyScan(
-			found,
+			Array.isArray(found) ? found : found.sessions,
 			new Set([harness]),
 			startedAt,
 			scan.tracksPid === true,
+			!Array.isArray(found),
 		);
 	}
 

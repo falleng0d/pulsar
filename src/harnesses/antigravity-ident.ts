@@ -1,4 +1,4 @@
-import { lstat, realpath } from "node:fs/promises";
+import { lstat, readdir, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { type ExecResult, exec } from "../exec.ts";
@@ -68,18 +68,22 @@ export function antigravityFiles(output: string, directory: string) {
 	};
 }
 
-export async function antigravityProcess(pid: number | null) {
+export async function antigravityProcess(
+	pid: number | null,
+	requirePresence = false,
+) {
 	if (!pid || process.platform === "win32")
 		return { cwd: null, sessionId: null };
 	const result = await exec(
 		"lsof",
 		["-n", "-P", "-w", "-Ffn", "-p", String(pid)],
 		{
-			timeoutMs: 3000,
+			timeoutMs: requirePresence ? 7_500 : 3000,
 			maxBuffer: 4 * 1024 * 1024,
 			lane: "background",
 		},
 	);
+	if (requirePresence && !result.ok) return { cwd: null, sessionId: null };
 	// lsof uses canonical paths even when HOME points through a symlink.
 	const directory = antigravityConversations();
 	const canonical = await realpath(dirname(directory)).catch(() =>
@@ -88,12 +92,14 @@ export async function antigravityProcess(pid: number | null) {
 	return antigravitySession(
 		result.stdout,
 		join(canonical, basename(directory)),
+		requirePresence,
 	);
 }
 
 export async function antigravitySession(
 	descriptors: string,
 	directory: string,
+	requirePresence = false,
 ) {
 	const { cwd, sessions, log, presence, foreignStore } = antigravityFiles(
 		descriptors,
@@ -105,6 +111,7 @@ export async function antigravitySession(
 	// database or subscribes to that child's updates in the same process.
 	if (presence.length)
 		return { cwd, sessionId: presence.length === 1 ? presence[0]! : null };
+	if (requirePresence) return { cwd, sessionId: null };
 	const hint =
 		log &&
 		antigravityActiveConversation(
@@ -148,31 +155,75 @@ export function nativeAntigravityProcess(args: string) {
 export async function nativeAntigravityProcesses(
 	snapshot = freshProcessSnapshot,
 	run = exec,
-): Promise<ProcessInfo[]> {
+	presencePids = antigravityPresencePids,
+	knownPids: readonly number[] = [],
+): Promise<{ processes: ProcessInfo[]; partial?: true }> {
 	const table = await snapshot();
 	if (table)
-		return [...table.values()].filter((p) => nativeAntigravityProcess(p.args));
+		return {
+			processes: [...table.values()].filter((p) =>
+				nativeAntigravityProcess(p.args),
+			),
+		};
 	const command = process.platform === "darwin" ? "/bin/ps" : "ps";
 	const options = { timeoutMs: 5_000, maxBuffer: 4 * 1024 * 1024 };
+	const exact = async (candidates: readonly string[]) => {
+		const rows = await run(
+			command,
+			["-p", candidates.join(","), "-o", "pid=,ppid=,args="],
+			options,
+		);
+		if (!rows.ok || !rows.stdout.trim()) throw processListError("argv", rows);
+		return rows.stdout.split("\n").flatMap((line) => {
+			const match = /^\s*(\d+)\s+(\d+)\s+(.+)$/.exec(line);
+			if (!match || !nativeAntigravityProcess(match[3]!)) return [];
+			return [
+				{ pid: Number(match[1]), ppid: Number(match[2]), args: match[3]! },
+			];
+		});
+	};
+	const narrow = [...new Set([...knownPids, ...(await presencePids(run))])]
+		.slice(0, 256)
+		.map(String);
+	if (narrow.length) {
+		const processes = await exact(narrow).catch(() => []);
+		if (processes.length) return { processes, partial: true };
+	}
 	const names = await run(command, ["-axo", "pid=,comm="], options);
 	if (!names.ok || !names.stdout.trim()) throw processListError("names", names);
 	const candidates = names.stdout.split("\n").flatMap((line) => {
 		const match = /^\s*(\d+)\s+(.+?)\s*$/.exec(line);
 		return match && basename(match[2]!) === "agy" ? [match[1]!] : [];
 	});
-	if (!candidates.length) return [];
+	if (!candidates.length) return { processes: [] };
 	if (candidates.length > 256)
 		throw new Error("Antigravity process list has more than 256 candidates");
-	const rows = await run(
-		command,
-		["-p", candidates.join(","), "-o", "pid=,ppid=,args="],
-		options,
+	return { processes: await exact(candidates) };
+}
+
+async function antigravityPresencePids(run: typeof exec): Promise<number[]> {
+	const directory = join(dirname(antigravityConversations()), "presence");
+	const entries = await readdir(directory, { withFileTypes: true }).catch(
+		() => [],
 	);
-	if (!rows.ok || !rows.stdout.trim()) throw processListError("argv", rows);
-	return rows.stdout.split("\n").flatMap((line) => {
-		const match = /^\s*(\d+)\s+(\d+)\s+(.+)$/.exec(line);
-		if (!match || !nativeAntigravityProcess(match[3]!)) return [];
-		return [{ pid: Number(match[1]), ppid: Number(match[2]), args: match[3]! }];
+	const files = entries
+		.filter(
+			(entry) =>
+				entry.isFile() &&
+				entry.name.endsWith(".lock") &&
+				ANTIGRAVITY_SESSION_ID.test(basename(entry.name, ".lock")),
+		)
+		.slice(0, 256)
+		.map((entry) => join(directory, entry.name));
+	if (!files.length) return [];
+	const result = await run("lsof", ["-n", "-P", "-w", "-t", "--", ...files], {
+		timeoutMs: 7_500,
+		maxBuffer: 64 * 1024,
+	});
+	if (result.timedOut || result.overflow) return [];
+	return result.stdout.split("\n").flatMap((line) => {
+		const value = line.trim();
+		return /^\d{1,9}$/.test(value) ? [Number(value)] : [];
 	});
 }
 

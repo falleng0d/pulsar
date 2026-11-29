@@ -217,15 +217,20 @@ export const antigravity: HarnessDriver = {
 	scan: {
 		intervalMs: 20_000,
 		tracksPid: true,
-		async sessions() {
-			const matches = await nativeAntigravityProcesses();
+		async sessions(knownPids) {
+			const { processes: matches, partial } = await nativeAntigravityProcesses(
+				undefined,
+				undefined,
+				undefined,
+				knownPids,
+			);
 			const panes = matches.length
 				? await paneRoots()
 				: new Map<number, string>();
 			const sessions = await Promise.all(
 				matches.map(async ({ pid }) => {
 					const [{ cwd, sessionId, foreignStore }, birth] = await Promise.all([
-						antigravityProcess(pid),
+						antigravityProcess(pid, partial === true),
 						processStart(pid, "background"),
 					]);
 					const meta: Record<string, string> = {};
@@ -242,13 +247,19 @@ export const antigravity: HarnessDriver = {
 					};
 				}),
 			);
+			const verified = partial
+				? sessions.filter(
+						(s) =>
+							ANTIGRAVITY_SESSION_ID.test(s.sessionId) && s.meta.processStart,
+					)
+				: sessions;
 			const summaries = antigravitySummaries(
 				join(dirname(antigravityConversations()), "conversation_summaries.db"),
-				sessions
+				verified
 					.map((s) => s.sessionId)
 					.filter((id) => ANTIGRAVITY_SESSION_ID.test(id)),
 			);
-			return sessions.map((s) => {
+			const results = verified.map((s) => {
 				const info = summaries.get(s.sessionId);
 				if (info?.title) {
 					s.meta.harnessName = info.title;
@@ -260,6 +271,7 @@ export const antigravity: HarnessDriver = {
 					status: info?.status ?? "unknown",
 				};
 			});
+			return partial ? { sessions: results, partial } : results;
 		},
 	},
 	transcript: {

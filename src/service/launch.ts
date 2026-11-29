@@ -521,7 +521,8 @@ export class Launches {
 			}
 			if (loaded)
 				throw new RpcError("conflict", "This session is already open");
-			const rows = (await driver.scan?.sessions()) ?? [];
+			const scanned = (await driver.scan?.sessions()) ?? [];
+			const rows = Array.isArray(scanned) ? scanned : scanned.sessions;
 			if (!driver.scan && saved.sessionFile) {
 				const open = await exec(
 					"lsof",
@@ -541,6 +542,11 @@ export class Launches {
 			}
 			if (rows.some((row) => row.sessionId === id))
 				throw new RpcError("conflict", "This session is already open");
+			if (!Array.isArray(scanned))
+				throw new RpcError(
+					"unavailable",
+					"Could not check whether the native session is already open",
+				);
 			if (
 				rows.some(
 					(row) =>

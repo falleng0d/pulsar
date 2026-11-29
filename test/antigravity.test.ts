@@ -106,18 +106,17 @@ test("Antigravity uses only its open conversation databases and own CLI log", ()
 test("the Antigravity scan can verify native PIDs when the all-argv snapshot fails", async () => {
 	const unavailable = async () => null;
 	const commands: string[][] = [];
-	const found = await nativeAntigravityProcesses(
-		unavailable,
-		async (_cmd, args) => {
-			commands.push(args);
-			const stdout =
-				args[0] === "-axo"
-					? " 130 /opt/bin/agy\n 131 agy\n 132 /opt/bin/not-agy\n 133 node\n"
-					: " 130 55 /opt/bin/agy --continue\n 131 56 agy acp\n";
-			return { stdout, ok: true, code: 0, timedOut: false, error: null };
-		},
-	);
-	expect(found).toEqual([
+	const run = async (_cmd: string, args: string[]) => {
+		commands.push(args);
+		const stdout =
+			args[0] === "-axo"
+				? " 130 /opt/bin/agy\n 131 agy\n 132 /opt/bin/not-agy\n 133 node\n"
+				: " 130 55 /opt/bin/agy --continue\n 131 56 agy acp\n";
+		return { stdout, ok: true, code: 0, timedOut: false, error: null };
+	};
+	const empty = async () => [];
+	const found = await nativeAntigravityProcesses(unavailable, run, empty);
+	expect(found.processes).toEqual([
 		{ pid: 130, ppid: 55, args: "/opt/bin/agy --continue" },
 	]);
 	expect(commands).toEqual([
@@ -125,14 +124,28 @@ test("the Antigravity scan can verify native PIDs when the all-argv snapshot fai
 		["-p", "130,131", "-o", "pid=,ppid=,args="],
 	]);
 	await expect(
-		nativeAntigravityProcesses(unavailable, async () => ({
-			stdout: "",
-			ok: false,
-			code: null,
-			timedOut: true,
-			error: "timeout",
-		})),
+		nativeAntigravityProcesses(
+			unavailable,
+			async () => ({
+				stdout: "",
+				ok: false,
+				code: null,
+				timedOut: true,
+				error: "timeout",
+			}),
+			empty,
+		),
 	).rejects.toThrow("targeted ps names: timed out");
+	commands.length = 0;
+	expect(
+		await nativeAntigravityProcesses(
+			unavailable,
+			run,
+			async () => [130],
+			[131],
+		),
+	).toEqual({ processes: found.processes, partial: true });
+	expect(commands).toEqual([["-p", "131,130", "-o", "pid=,ppid=,args="]]);
 });
 
 test("Antigravity detects an open conversation in a different native store", async () => {
@@ -322,6 +335,16 @@ test("Antigravity scan adopts a proved MCP process and leaves managed ACP regist
 		const switched = "af53a6d5-ed67-4901-a54e-c9d1941999d5";
 		// The next scan starts after the canonical registration.
 		daemon.service.registry.get(id)!.createdAt = Date.now() - 1;
+		await daemon.service.registry.runScan("antigravity", {
+			intervalMs: 20_000,
+			tracksPid: true,
+			sessions: (pids) => {
+				expect(pids).toContain(42_001);
+				expect(pids).not.toContain(42_002);
+				return { sessions: [], partial: true };
+			},
+		});
+		expect(daemon.service.registry.get(id)?.status).toBe("unknown");
 		await scan(switched);
 		expect(await old.client.call("whoami")).toMatchObject({
 			agent: { id: `antigravity:${switched}` },

@@ -298,7 +298,12 @@ export interface HarnessDriver {
 	/** Live sessions that do not need to run pulsar to be listed. */
 	scan?: {
 		intervalMs: number;
-		sessions(): Scanned[] | Promise<Scanned[]>;
+		sessions(
+			knownPids?: readonly number[],
+		):
+			| Scanned[]
+			| { sessions: Scanned[]; partial: true }
+			| Promise<Scanned[] | { sessions: Scanned[]; partial: true }>;
 		/**
 		 * True when scanned sessions are keyed by a live pid: an agent whose
 		 * pulsar connection closed stays listed while its pid lives.
