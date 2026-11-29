@@ -1214,6 +1214,12 @@ export class PulsarService {
 			agentIdOf(caller.principal)
 		)
 			throw new RpcError("bad_request", "invalid OMP subagent registration");
+		// A child can connect before its parent’s journal check completes.
+		const parent = this.registry.get(
+			this.registry.agentId("omp", null, reg.pid),
+		);
+		if (parent && !parent.meta.ompVerifiedKey)
+			await this.verifyOmpSession(parent);
 		const agent = await this.subagents.ompChild(reg.pid, child.key, child.file);
 		if (caller.closed.aborted || !agent)
 			throw new RpcError("not_found", "no live OMP subagent owns that file");

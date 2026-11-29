@@ -52,6 +52,7 @@ test("a live OMP child has its own socket, selector, mailbox, and reply identity
 			cwd,
 			project: "omp-child",
 			resumeKey: `omp:${sessionId}`,
+			sessionFile: parentLog,
 		});
 		const parent = await agentClient(base);
 		const sender = await agentClient(registration({ name: "sender" }));

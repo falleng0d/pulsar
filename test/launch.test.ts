@@ -249,7 +249,7 @@ function register(
 		}),
 	);
 	agentId = agent.id;
-	return { agent, close: () => controller.abort() };
+	return { agent, caller, close: () => controller.abort() };
 }
 
 const states = new Map<string, LaunchState[]>();
@@ -567,9 +567,14 @@ describe.skipIf(!HAS_TMUX)("launching on this node", () => {
 			expect(resumedArgs.at(-1)).toEqual([harness, "--session", file]);
 			const exact = register(home, launched, harness);
 			try {
-				exact.agent.meta.resumeKey = `${harness}:decoy`;
+				await home.service.handle(exact.caller, "resume_key", {
+					key: `${harness}:decoy`,
+				});
 				expect(now(home, launched.id).agentId).toBeNull();
-				exact.agent.meta.resumeKey = `${harness}:${id}`;
+				await home.service.handle(exact.caller, "resume_key", {
+					key: `${harness}:${id}`,
+					file,
+				});
 				await until(() => now(home, launched.id).step === "done", 5000);
 				expect(now(home, launched.id).agentId).toBe(exact.agent.id);
 				expect(
