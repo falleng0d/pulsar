@@ -332,7 +332,7 @@ export async function meshStatus(client: DaemonClient | null): Promise<number> {
 			? `agent mesh: dev mode for ${cfg.login} (127.0.0.1:${cfg.port})${fromEnv}`
 			: `agent mesh: on (port ${cfg.port})${fromEnv}`,
 	);
-	const app = await appUrlOrReason(cfg);
+	const app = await appUrlOrReason(cfg, undefined, client);
 	console.log("url" in app ? `app: ${app.url}` : `app: ${app.reason}`);
 	if (!client) {
 		console.log(

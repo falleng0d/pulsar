@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { once } from "node:events";
 import {
 	mkdirSync,
 	mkdtempSync,
@@ -7,9 +8,15 @@ import {
 	statSync,
 	writeFileSync,
 } from "node:fs";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { appUrl, remoteConfig } from "../src/http/config.ts";
+import {
+	appUrl,
+	appUrlOrReason,
+	MESH_OFF,
+	remoteConfig,
+} from "../src/http/config.ts";
 import type { TailscaleRunner } from "../src/http/identity.ts";
 import {
 	certsDisabled,
@@ -29,7 +36,11 @@ import {
 	whoisTarget,
 } from "../src/http/identity.ts";
 import { discoverLocalApi, localApiGet } from "../src/http/localapi.ts";
+import { checkedSocketPath } from "../src/paths.ts";
+import { readFrames, writeFrame } from "../src/rpc.ts";
 import { checkBindAddress } from "../src/transport/http.ts";
+import type { AppStatus } from "../src/types.ts";
+import { restoreEnv } from "./helpers.ts";
 
 /**
  * Hand-written from Tailscale's documented `status --json` / `whois --json`
@@ -387,6 +398,50 @@ describe("remote config", () => {
 			await appUrl({ mode: "tailscale", port: 1 }, async () => null),
 		).toBeNull();
 		expect(await appUrl({ mode: "off" })).toBeNull();
+	});
+
+	test("CLI URL prefers a serving daemon and preserves off and discovery fallbacks", async () => {
+		const home = mkdtempSync(join(tmpdir(), "pulsar-url-"));
+		const previous = process.env.PULSAR_HOME;
+		process.env.PULSAR_HOME = home;
+		const url = "https://daemon.tail1234.ts.net:8443/";
+		let status: AppStatus = { state: "serving", url, hosts: ["100.64.0.1"] };
+		const calls: string[] = [];
+		const server = createServer((socket) => {
+			readFrames(socket, (frame) => {
+				if (!("method" in frame)) return;
+				calls.push(frame.method);
+				writeFrame(socket, {
+					id: frame.id,
+					result: frame.method === "status" ? { app: status } : {},
+				});
+			});
+		});
+		try {
+			server.listen(await checkedSocketPath());
+			await once(server, "listening");
+			const cfg = { mode: "tailscale", port: 7337 } as const;
+			const unknown = async () => null;
+			expect(await appUrlOrReason({ mode: "off" }, unknown)).toEqual({
+				reason: MESH_OFF,
+			});
+			expect(calls).toEqual([]);
+			expect(await appUrlOrReason(cfg, unknown)).toEqual({ url });
+			expect(calls).toEqual(["hello", "status"]);
+
+			status = { state: "starting" };
+			const self = async () => parseStatusSelf(fixture("status.json"));
+			expect(await appUrlOrReason(cfg, self)).toEqual({
+				url: "https://studio.tail1234.ts.net:7337/",
+			});
+			expect(await appUrlOrReason(cfg, unknown)).toMatchObject({
+				reason: expect.stringContaining("Tailscale has no name"),
+			});
+		} finally {
+			await new Promise<void>((done) => server.close(() => done()));
+			restoreEnv("PULSAR_HOME", previous);
+			rmSync(home, { recursive: true, force: true });
+		}
 	});
 });
 

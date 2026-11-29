@@ -1,7 +1,9 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import type { DaemonClient } from "../client.ts";
 import { stateDir } from "../paths.ts";
+import { type AppStatus, PROTOCOL_VERSION } from "../types.ts";
 import { type TailscaleSelf, tailscaleSelf } from "./identity.ts";
 
 /** The port the app and API listen on. */
@@ -149,13 +151,40 @@ export async function appUrl(
 export async function appUrlOrReason(
 	cfg: RemoteConfig = remoteConfig(),
 	self: () => Promise<TailscaleSelf | null> = () => tailscaleSelf(),
+	client?: DaemonClient | null,
 ): Promise<{ url: string } | { reason: string }> {
 	if (cfg.mode === "off") return { reason: MESH_OFF };
-	const url = await appUrl(cfg, self);
+	const url = (await servingAppUrl(client)) ?? (await appUrl(cfg, self));
 	return url
 		? { url }
 		: {
 				reason:
 					"Tailscale has no name for this node (is it running and signed in?)",
 			};
+}
+
+/** Prefer the bound URL without starting a daemon during a read-only command. */
+async function servingAppUrl(
+	client?: DaemonClient | null,
+): Promise<string | null> {
+	if (client === null) return null;
+	const owned = client === undefined;
+	try {
+		if (!client) {
+			const { DaemonClient } = await import("../client.ts");
+			client = new DaemonClient();
+			await client.connect(false);
+			await client.call(
+				"hello",
+				{ protocol: PROTOCOL_VERSION, registration: { role: "cli" } },
+				1_000,
+			);
+		}
+		const { app } = await client.call<{ app?: AppStatus }>("status", {}, 1_000);
+		return app?.state === "serving" ? app.url : null;
+	} catch {
+		return null;
+	} finally {
+		if (owned) client?.close();
+	}
 }
