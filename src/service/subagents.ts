@@ -174,6 +174,7 @@ export class Subagents {
 	private readonly registry: Registry;
 	private readonly events: EventBus;
 	private entries = new Map<string, Entry>();
+	piHostRows: (parent: Agent) => FoundSubagent[] = () => [];
 	/** Set by the service when the node joins a pool. */
 	pool: PoolView | null = null;
 	/** A verified Claude hook can collect mail for this exact child. */
@@ -253,7 +254,10 @@ export class Subagents {
 				let found: FoundSubagent[] = [];
 				let fresh = true;
 				try {
-					found = await driver.subagents!.list(agent);
+					found =
+						agent.harness === "pi" && agent.meta.acp !== "1"
+							? this.piHostRows(agent)
+							: await driver.subagents!.list(agent);
 				} catch {
 					fresh = false;
 					found = e.found;

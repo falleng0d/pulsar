@@ -23,6 +23,10 @@ import {
 	ompChildMessaging,
 	registerOmpTools,
 } from "./extension-omp.ts";
+import {
+	type PiChildEvents,
+	piChildMessaging,
+} from "./extension-pi-children.ts";
 import { gitInfoAsync } from "./git.ts";
 import { ACP_IDENTITY_ENV } from "./harnesses/acp-identity.ts";
 import { extensionHostFor } from "./harnesses/ident.ts";
@@ -127,6 +131,7 @@ const traceStatus = (line: string) => {
 
 /** The subset of the pi / omp ExtensionAPI this extension uses. */
 interface HostApi extends OmpChildApi {
+	events?: PiChildEvents;
 	on(
 		event: string,
 		handler: (event: unknown, ctx: HostContext | undefined) => unknown,
@@ -178,7 +183,40 @@ export default function pulsarExtension(
 	)
 		return;
 	const child = harness === "omp" ? ompChildMessaging(pi) : null;
-	const isSub = isOmpChild;
+	// pi-subagents loads extensions inside the same process for each child.
+	// Only the top-level host instance may register this PID or its MCP server.
+	const ownership = Symbol.for("pulsar.pi.host");
+	const processOwners = process as typeof process & { [ownership]?: symbol };
+	const instance = Symbol();
+	const nestedPi = () =>
+		harness === "pi" &&
+		!!processOwners[ownership] &&
+		processOwners[ownership] !== instance;
+	const isSub = (context: OmpChildContext | undefined) =>
+		nestedPi() || isOmpChild(context);
+	if (harness === "pi") {
+		pi.on("session_start", () => {
+			processOwners[ownership] ??= instance;
+		});
+		pi.on("tool_call", (event) => {
+			if (!boundChild && !nestedPi()) return;
+			const call = (event ?? {}) as {
+				toolName?: string;
+				input?: { server?: string; uri?: string; path?: string };
+			};
+			if (
+				/(?:^|_)pulsar_/.test(call.toolName ?? "") ||
+				call.input?.server === "pulsar" ||
+				call.input?.uri?.startsWith("pulsar://") ||
+				(call.toolName === "read" &&
+					/(?:mcp:\/\/)?pulsar:\/\/inbox\b/i.test(call.input?.path ?? ""))
+			)
+				return {
+					block: true,
+					reason: "This pi child has no verified Pulsar sender identity.",
+				};
+		});
+	}
 	let boundChild = false;
 	let boundParent = false;
 	if (child)
@@ -186,6 +224,8 @@ export default function pulsarExtension(
 			child.blockParentMcp(event, c, hostToolsRegistered && boundParent),
 		);
 	const client = new DaemonClient();
+	const piChildren =
+		harness === "pi" && pi.events ? piChildMessaging(pi.events, client) : null;
 	let stopped = false;
 	// The host session's id: the agent id is the pid, so this is what lets
 	// tracked messages follow a restarted (resumed) session.
@@ -253,6 +293,7 @@ export default function pulsarExtension(
 				registration: reg,
 			});
 			boundAgent = hello.agent;
+			piChildren?.connected();
 			if (stopped) return client.close();
 			const model = ctx?.model?.id;
 			if (model) notify("set_identity", { model });
@@ -308,6 +349,7 @@ export default function pulsarExtension(
 
 	client.onClose(() => {
 		boundAgent = null;
+		piChildren?.disconnected();
 		reconnectLater();
 	});
 
@@ -615,11 +657,14 @@ export default function pulsarExtension(
 	// retired one and, once closed, reconnect and take pushes back.
 	pi.on("session_shutdown", (_e, c) => {
 		if (boundChild) {
+			piChildren?.close();
 			child?.stop();
 			return;
 		}
 		if (isSub(c)) return;
 		stopped = true;
+		if (processOwners[ownership] === instance) delete processOwners[ownership];
+		piChildren?.close();
 		if (reconnectTimer) clearTimeout(reconnectTimer);
 		stopWatchingJobs();
 		client.close();

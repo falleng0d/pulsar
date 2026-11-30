@@ -46,6 +46,7 @@ export const OPS = [
 	"interaction.ask",
 	"interaction.local",
 	"acp.children",
+	"pi.child",
 	"acp.notice",
 	/**
 	 * Passkeys: list, and remove (from the socket after a presence check; from
@@ -152,6 +153,7 @@ const AGENT_ONLY: ReadonlySet<Op> = new Set<Op>([
 	"interaction.ask",
 	"interaction.local",
 	"acp.children",
+	"pi.child",
 	"acp.notice",
 	"whoami",
 	"set_identity",

@@ -99,6 +99,7 @@ import { Mailbox } from "./mailbox.ts";
 import { BACKFILL_MS, MessageSearch } from "./message-search.ts";
 import { SqlitePasskeyStore } from "./passkey-store.ts";
 import { Passkeys } from "./passkeys.ts";
+import { PiChildren } from "./pi-children.ts";
 import {
 	isLocalSubagentId,
 	isRemote,
@@ -234,6 +235,7 @@ export class PulsarService {
 	readonly store: Store;
 	readonly events = new EventBus();
 	readonly sessions = new Sessions();
+	private readonly piChildren = new PiChildren(this);
 	readonly waiters = new Waiters();
 	readonly registry: Registry;
 	readonly router: Router;
@@ -350,6 +352,8 @@ export class PulsarService {
 			registry: this.registry,
 			events: this.events,
 		});
+		this.registry.hasNativePiChildren = (agent) => this.piChildren.has(agent);
+		this.subagents.piHostRows = (agent) => this.piChildren.list(agent);
 		this.registry.onAttentionChange = (id) => {
 			const child = isLocalSubagentId(id)
 				? id
@@ -2128,6 +2132,8 @@ export class PulsarService {
 				this.events.emit("sessionNotice", notice);
 				return { ok: true };
 			}
+			case "pi.child":
+				return this.piChildren.handle(caller, p);
 			case "acp.children": {
 				const me = registry.self(caller);
 				if (me.meta.acp !== "1" || caller !== this.sessions.extensionFor(me.id))

@@ -1,0 +1,121 @@
+import type { DaemonClient } from "./client.ts";
+import { lazyCrypto } from "./lazy.ts";
+
+interface Bus {
+	on(channel: string, callback: (data: unknown) => void): () => void;
+	emit(channel: string, data: unknown): void;
+}
+type Info = { name: string; description: string };
+const object = (data: unknown) => (data ?? {}) as Record<string, unknown>;
+
+/** pi-subagents protocol v2 exposes steer/stop on exact, first-level child IDs. */
+export function piChildMessaging(
+	events: Bus,
+	client: Pick<DaemonClient, "call" | "on">,
+) {
+	const live = new Map<string, Info>();
+	const unsubscribe: Array<() => void> = [];
+	let bound = false;
+	let protocol: Promise<boolean> | undefined;
+	const report = (
+		key: string,
+		action: string,
+		extra: Record<string, unknown> = {},
+	) => client.call("pi.child", { key, action, ...extra }).catch(() => {});
+	const rpc = (command: string, args: Record<string, unknown>) =>
+		new Promise<{ success?: boolean; error?: string; data?: unknown }>(
+			(resolve) => {
+				const requestId = lazyCrypto().randomUUID();
+				const channel = `subagents:rpc:${command}`;
+				const off = events.on(`${channel}:reply:${requestId}`, (reply) => {
+					clearTimeout(timer);
+					off();
+					resolve(object(reply));
+				});
+				const timer = setTimeout(() => {
+					off();
+					resolve({ error: "pi did not confirm the request." });
+				}, 3000);
+				timer.unref?.();
+				events.emit(channel, { requestId, ...args });
+			},
+		);
+	function announce(key: string, info: Info) {
+		protocol ??= rpc("ping", {}).then(
+			(reply) => reply.success === true && object(reply.data).version === 2,
+		);
+		void protocol.then((supported) => {
+			if (supported && bound && live.get(key) === info)
+				void report(key, "started", info);
+		});
+	}
+	unsubscribe.push(
+		events.on("subagents:started", (data) => {
+			const { id, type, description } = object(data);
+			if (
+				typeof id !== "string" ||
+				!/^[a-zA-Z0-9_-]{1,100}$/.test(id) ||
+				live.size >= 200
+			)
+				return;
+			const info = {
+				name: typeof type === "string" ? type : id,
+				description: typeof description === "string" ? description : "",
+			};
+			live.set(id, info);
+			if (bound) announce(id, info);
+		}),
+	);
+	for (const event of ["completed", "failed"])
+		unsubscribe.push(
+			events.on(`subagents:${event}`, (data) => {
+				const { id } = object(data);
+				if (typeof id === "string" && live.delete(id) && bound)
+					void report(id, "finished");
+			}),
+		);
+	client.on("pi.child", async (frame) => {
+		const { key, event, data } = object(frame);
+		if (typeof key !== "string" || !live.has(key) || !bound) return;
+		const payload = object(data);
+		if (event === "interrupt" && typeof payload.requestId === "string") {
+			const result = await rpc("stop", { agentId: key });
+			await report(key, "interrupt_result", {
+				requestId: payload.requestId,
+				result: result.success ? "interrupted" : "unsupported",
+				detail: result.error,
+			});
+		} else if (
+			event === "push" &&
+			typeof payload.text === "string" &&
+			typeof object(payload.message).id === "string"
+		) {
+			const result = await rpc("steer", {
+				agentId: key,
+				message: payload.text,
+			});
+			// A lost reply can follow successful delivery. Keep its receipt sent.
+			if (typeof result.success !== "boolean") return;
+			await report(key, result.success ? "ack" : "nack", {
+				messageId: object(payload.message).id,
+				via: "extension",
+				reason: result.error,
+			});
+		}
+	});
+	return {
+		connected() {
+			bound = true;
+			for (const [key, info] of live) announce(key, info);
+		},
+		disconnected() {
+			bound = false;
+		},
+		close() {
+			bound = false;
+			live.clear();
+			for (const off of unsubscribe) off();
+		},
+	};
+}
+export type PiChildEvents = Bus;

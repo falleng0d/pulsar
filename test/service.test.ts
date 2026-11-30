@@ -66,6 +66,7 @@ describe("authorize matrix", () => {
 		"native.hook.collect",
 		"native.hook.continue",
 		"acp.children",
+		"pi.child",
 		"acp.notice",
 		"claude.subagent.bind",
 		"acp.tool.bind",

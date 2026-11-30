@@ -22,6 +22,8 @@ export const pi: HarnessDriver = {
 	...piStyleResume("pi"),
 	activity: piStyleActivity,
 	model: piStyleModel,
+	// Native children are reported by the owning extension when pi-subagents runs.
+	subagents: { list: async () => [] },
 
 	transcript: {
 		locate: (agent) => locatePiStyle("pi", agent),

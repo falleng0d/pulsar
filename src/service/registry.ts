@@ -175,6 +175,7 @@ export class Registry {
 	/** Child status for waits, independent of delivery or presence. */
 	observedSubagents: () => Agent[] = () => [];
 	readonly childReportsStatus = new WeakSet<Agent>();
+	hasNativePiChildren: (parent: Agent) => boolean = () => false;
 	observedSubagent: (id: string) => Agent | undefined = () => undefined;
 	/** Set by the service to include native addressed child sessions without adding presence. */
 	discoveredSubagents: () => Agent[] = () => [];
@@ -593,7 +594,11 @@ export class Registry {
 				transcript: acp || !!driver?.transcript,
 				subagents:
 					!child &&
-					(acp ? agent.meta.acpSubagents === "1" : !!driver?.subagents),
+					(acp
+						? agent.meta.acpSubagents === "1"
+						: agent.harness === "pi"
+							? this.hasNativePiChildren(agent)
+							: !!driver?.subagents),
 				...(acp
 					? {
 							resume: agent.meta.acpResume === "1",

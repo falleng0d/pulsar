@@ -76,7 +76,10 @@ function fakeHost(
 	) => {
 		if (event === "agent_start") idle = false;
 		if (event === "agent_settled" || event === "agent_end") idle = true;
-		for (const fn of handlers.get(event) ?? []) await fn(payload, as);
+		const replies = [];
+		for (const fn of handlers.get(event) ?? [])
+			replies.push(await fn(payload, as));
+		return replies;
 	};
 	return {
 		jobs,
@@ -512,6 +515,35 @@ describe("omp: busy for the whole user turn", () => {
 });
 
 describe("extension lifecycle", () => {
+	test("a native pi child sharing its host PID cannot replace the parent connection", async () => {
+		const { daemon, cleanup } = await startDaemon();
+		const parent = fakeHost(),
+			child = fakeHost();
+		try {
+			await parent.fire("session_start");
+			const [agent] = daemon.service.registry.live();
+			const before = daemon.service.sessions.extensionFor(agent!.id);
+			await child.fire("session_start");
+			await child.fire("agent_start");
+			const call = { toolName: "mcp_pulsar_send" };
+			expect(await child.fire("tool_call", call)).toContainEqual(
+				expect.objectContaining({ block: true }),
+			);
+			expect(await parent.fire("tool_call", call)).not.toContainEqual(
+				expect.objectContaining({ block: true }),
+			);
+			expect(daemon.service.sessions.extensionFor(agent!.id)).toBe(before);
+			expect(daemon.service.sessions.forAgent(agent!.id)).toHaveLength(1);
+			await child.quit();
+			expect(daemon.service.sessions.extensionFor(agent!.id)).toBe(before);
+		} finally {
+			await child.quit();
+			await parent.quit();
+			await daemon.stop();
+			cleanup();
+		}
+	});
+
 	test("pi's /new tears the old instance down: its connection closes and never comes back", async () => {
 		const { daemon, cleanup } = await startDaemon();
 		const old = fakeHost();
