@@ -20,6 +20,8 @@ import { peerFrom } from "./messages.ts";
 export interface SubagentColorScope {
 	agentId: string | null;
 	parentSubId?: string;
+	rootSessionId?: string | null;
+	rootName?: string;
 	senders: ReadonlyMap<string, AgentColor>;
 }
 
@@ -59,6 +61,41 @@ export interface DotProps {
 const ListedDot = lazy(() =>
 	import("./ListedDot.tsx").then((m) => ({ default: m.ListedDot })),
 );
+
+const ListedRecipient = lazy(() =>
+	import("./ListedDot.tsx").then((m) => ({ default: m.ListedRecipient })),
+);
+
+/** Show the recorded recipient's address until we can resolve its exact name. */
+export function MessageRecipient({ address }: { address: string }) {
+	const scope = useContext(SubagentColors);
+	if (
+		scope.rootName &&
+		(address === scope.rootSessionId || address === scope.agentId)
+	)
+		return (
+			<span className="ds-tool-target mono" title={address}>
+				{scope.rootName}
+			</span>
+		);
+	const fallback = (
+		<>
+			<AgentMark color={pickColor({ name: address, knownOnly: true }, scope)} />
+			<span className="ds-tool-target mono">{address}</span>
+		</>
+	);
+	return scope.agentId ? (
+		<Suspense fallback={fallback}>
+			<ListedRecipient
+				address={address}
+				scope={scope}
+				agentId={scope.agentId}
+			/>
+		</Suspense>
+	) : (
+		fallback
+	);
+}
 
 /** The dot next to a subagent's name in its parent's conversation. */
 export function SubagentDot(p: DotProps) {

@@ -112,7 +112,10 @@ export interface TranscriptProps {
 	 * The agent whose subagent list colors the subagent names here, when it
 	 * is not `agent` (a subagent's page: its parent, for its siblings).
 	 */
-	subagent?: Pick<SubagentRow, "id" | "parentId">;
+	subagent?: Pick<SubagentRow, "id" | "parentId"> & {
+		rootSessionId?: string | null;
+		rootName?: string;
+	};
 }
 
 /** What a message action gets: the turn, who wrote it, its exact text. */
@@ -206,9 +209,19 @@ export const Transcript = memo(function Transcript({
 			agentId:
 				subagent?.parentId ?? (agent?.id && agent.subagents ? agent.id : null),
 			parentSubId: subagent?.id,
+			rootSessionId: subagent?.rootSessionId,
+			rootName: subagent?.rootName,
 			senders,
 		}),
-		[subagent?.parentId, subagent?.id, agent?.id, !!agent?.subagents, senders],
+		[
+			subagent?.parentId,
+			subagent?.id,
+			subagent?.rootSessionId,
+			subagent?.rootName,
+			agent?.id,
+			!!agent?.subagents,
+			senders,
+		],
 	);
 	return (
 		<C.Provider value={ctx}>
