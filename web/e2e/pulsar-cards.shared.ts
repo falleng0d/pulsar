@@ -16,6 +16,28 @@ async function openCard(card: Locator) {
  * body with the message and reply, raw JSON only under "Show details".
  */
 export function pulsarCardsSuite(platform: "desktop" | "phone") {
+	test(`Lost handoffs and withdrawals have distinct receipts (${platform})`, async ({
+		page,
+		request,
+	}) => {
+		const id = await agentId(request, "fixture=blocks");
+		await page.goto(`/#/a/${encodeURIComponent(id)}`);
+		const cards = page
+			.locator(".ds-conv")
+			.first()
+			.locator(".ds-tool.is-pulsar");
+		for (const [label, note] of [
+			["unconfirmed", "Pulsar could not confirm delivery."],
+			["withdrawn", "The operator withdrew it."],
+		] as const) {
+			const card = cards
+				.filter({ has: page.locator(".ds-tool-head", { hasText: label }) })
+				.first();
+			await openCard(card);
+			await expect(card.locator(".ds-tool-note")).toHaveText(note);
+			await expect(card.locator(".ds-pulsar-state")).toHaveText(label);
+		}
+	});
 	for (const scheme of ["light", "dark"] as const)
 		test(`Pulsar tool calls get the Pulsar card (${platform}, ${scheme})`, async ({
 			page,

@@ -156,6 +156,16 @@ export function pulsarClaudeLog(): string {
 		{},
 		"You are builder (claude:demo-builder)\nharness: claude\nmodel: claude-demo-1\nactivity: Fixing the flaky retry test\nbranch: main\nproject: demo\ntags: harness:claude, project:demo, pr:12, role:author\ninbound: accept\nreach: push\nunread: 0",
 	);
+	tool(
+		"send",
+		{ to: "reviewer", body: "Check the handoff", await_reply: true },
+		"m_receipt was declined: - reviewer: nacked (Delivery unknown: the session closed before confirming.)",
+	);
+	tool(
+		"send",
+		{ to: "reviewer", body: "Check the withdrawn request", await_reply: true },
+		"m_withdrawn was withdrawn by the operator: - reviewer: withdrawn",
+	);
 	return lines(out);
 }
 
