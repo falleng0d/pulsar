@@ -104,7 +104,9 @@ const ZERO: UsageTokens = {
 };
 
 function tokens(r: Row): UsageTokens {
+	const writes = Number(r.cache_write_unspecified) || 0;
 	return {
+		...(writes > 0 && { cacheWriteUnspecified: writes }),
 		input: Number(r.input) || 0,
 		cacheRead: Number(r.cache_read) || 0,
 		cacheWrite5m: Number(r.cache_write_5m) || 0,
@@ -115,7 +117,10 @@ function tokens(r: Row): UsageTokens {
 }
 
 function addTokens(a: UsageTokens, b: UsageTokens): UsageTokens {
+	const writes =
+		(a.cacheWriteUnspecified ?? 0) + (b.cacheWriteUnspecified ?? 0);
 	return {
+		...(writes > 0 && { cacheWriteUnspecified: writes }),
 		input: a.input + b.input,
 		cacheRead: a.cacheRead + b.cacheRead,
 		cacheWrite5m: a.cacheWrite5m + b.cacheWrite5m,
@@ -132,7 +137,9 @@ function cleanTokens(v: unknown): UsageTokens {
 		const x = Number(o[k]);
 		return Number.isFinite(x) && x > 0 ? Math.floor(x) : 0;
 	};
+	const writes = n("cacheWriteUnspecified");
 	return {
+		...(writes > 0 && { cacheWriteUnspecified: writes }),
 		input: n("input"),
 		cacheRead: n("cacheRead"),
 		cacheWrite5m: n("cacheWrite5m"),
@@ -339,6 +346,7 @@ export class Usage {
 				`SELECT ${t} AS t, harness, model,
 	SUM(input) AS input, SUM(cache_read) AS cache_read,
 	SUM(cache_write_5m) AS cache_write_5m, SUM(cache_write_1h) AS cache_write_1h,
+	SUM(cache_write_unspecified) AS cache_write_unspecified,
 	SUM(output) AS output, SUM(records) AS records
 FROM usage_hourly WHERE hour >= ? GROUP BY 1, harness, model ORDER BY 1`,
 			)
@@ -428,6 +436,7 @@ WHERE hour >= ? GROUP BY harness`,
 			.prepare(
 				`SELECT model, MIN(hour) AS firstHour, MAX(hour) AS lastHour, SUM(input) AS input, SUM(cache_read) AS cache_read,
 	SUM(cache_write_5m) AS cache_write_5m, SUM(cache_write_1h) AS cache_write_1h,
+	SUM(cache_write_unspecified) AS cache_write_unspecified,
 	SUM(output) AS output, SUM(records) AS records
 FROM usage_hourly WHERE harness = ? AND session = ? GROUP BY model`,
 			)
@@ -472,6 +481,7 @@ ORDER BY (path LIKE '%' || ? || '.jsonl') DESC, last_at DESC LIMIT 1`,
 		const table = priceTable(this.custom());
 		const cache = new Map<string, Price | null>();
 		return (model: string, t: UsageTokens, harness: string): number | null => {
+			if (t.cacheWriteUnspecified) return null;
 			const key = `${harness}\0${model}`;
 			let p = cache.get(key);
 			if (p === undefined) {

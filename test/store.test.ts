@@ -83,7 +83,7 @@ describe("migrations", () => {
 		old.close();
 
 		const store = new Store(path);
-		expect(SCHEMA_VERSION).toBe(17);
+		expect(SCHEMA_VERSION).toBe(18);
 		expect(
 			store.db.prepare("SELECT COUNT(*) AS n FROM usage_native_responses").get()
 				?.n,
@@ -140,6 +140,33 @@ describe("migrations", () => {
 		expect(again.machineId()).toBe(id);
 		expect(again.getMessage("m2")?.body).toBe("hi back");
 		again.close();
+	});
+
+	test("schema 17 usage keeps existing counts and starts untimed writes at zero", () => {
+		const path = tempDb();
+		const before = new Store(path);
+		before.db.exec(`ALTER TABLE usage_hourly DROP COLUMN cache_write_unspecified;
+			INSERT INTO usage_hourly (hour,harness,model,project,session,cache_write_5m,cache_write_1h,records)
+				VALUES (123,'claude','sonnet','','existing',5,7,1);
+			PRAGMA user_version=17;`);
+		before.close();
+		const after = new Store(path);
+		try {
+			expect(after.version()).toBe(18);
+			expect(
+				after.db
+					.prepare(
+						"SELECT cache_write_5m,cache_write_1h,cache_write_unspecified FROM usage_hourly",
+					)
+					.get(),
+			).toMatchObject({
+				cache_write_5m: 5,
+				cache_write_1h: 7,
+				cache_write_unspecified: 0,
+			});
+		} finally {
+			after.close();
+		}
 	});
 
 	test("hot reads use their indexes (queued receipts, replies)", () => {

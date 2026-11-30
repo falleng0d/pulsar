@@ -271,6 +271,12 @@ export function ModelSheet({
 					</dd>
 				</div>
 			</dl>
+			{Boolean(tokens.cacheWriteUnspecified) && (
+				<p className="usage-muted">
+					{compact(tokens.cacheWriteUnspecified ?? 0)} cache write tokens with
+					no reported lifetime
+				</p>
+			)}
 			<UsageChart
 				buckets={chart.buckets}
 				series={chart.series}

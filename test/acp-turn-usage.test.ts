@@ -9,7 +9,8 @@ const reading = {
 	inputTokens: 18,
 	outputTokens: 4,
 	cachedReadTokens: 5,
-	totalTokens: 27,
+	cachedWriteTokens: 9,
+	totalTokens: 36,
 };
 
 test("only verified prompt usage contributes reconciled counts", () => {
@@ -34,7 +35,8 @@ test("only verified prompt usage contributes reconciled counts", () => {
 		{ ...reading, totalTokens: 23 },
 		{ ...reading, inputTokens: Infinity },
 		{ ...reading, cachedReadTokens: "5" },
-		{ ...reading, cachedWriteTokens: 1, totalTokens: 28 },
+		{ ...reading, cachedWriteTokens: 1 },
+		{ ...reading, cachedWriteTokens: -1 },
 	])
 		expect(acpTurnUsage("opencode", value)).toBeNull();
 });
@@ -71,6 +73,9 @@ async function checkUsage(harness: string) {
 		expect(perAgent.tokens).toMatchObject({
 			input: 53,
 			cacheRead: 5,
+			cacheWrite5m: 0,
+			cacheWrite1h: 0,
+			cacheWriteUnspecified: 9,
 			output: 11,
 			records: 2,
 		});
@@ -80,7 +85,12 @@ async function checkUsage(harness: string) {
 			costSources: ["unavailable"],
 		});
 		expect(cleanLocalUsage(usage.local("24h", 0))?.rows).toMatchObject([
-			{ harness, model: ACP_UNATTRIBUTED_MODEL, records: 2 },
+			{
+				harness,
+				model: ACP_UNATTRIBUTED_MODEL,
+				records: 2,
+				cacheWriteUnspecified: 9,
+			},
 		]);
 		const report = await usage.report(
 			"24h",

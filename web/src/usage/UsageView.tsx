@@ -22,6 +22,7 @@ import {
 	byHarness,
 	byModel,
 	cacheSavings,
+	cacheWrites,
 	compact,
 	costByType,
 	type Filters,
@@ -547,7 +548,7 @@ export function TypeShares({
 			(a, r) => ({
 				input: a.input + r.input,
 				read: a.read + r.cacheRead,
-				write: a.write + r.cacheWrite5m + r.cacheWrite1h,
+				write: a.write + cacheWrites(r),
 				output: a.output + r.output,
 			}),
 			{ input: 0, read: 0, write: 0, output: 0 },

@@ -26,7 +26,8 @@ export function acpTurnUsage(harness: string, value: unknown) {
 	const total = count(row.totalTokens);
 	const cachedRead = count(row.cachedReadTokens ?? 0);
 	const thought = count(row.thoughtTokens ?? 0);
-	// These providers' input omits their explicit cache reads. Keep only disjoint
+	const cachedWrite = count(row.cachedWriteTokens ?? 0);
+	// These providers' input omits their explicit cache reads and writes. Keep only disjoint
 	// counters that reconcile with the provider's published total. The wire
 	// does not identify a write TTL, so do not invent one.
 	if (
@@ -34,15 +35,16 @@ export function acpTurnUsage(harness: string, value: unknown) {
 		output === null ||
 		cachedRead === null ||
 		thought === null ||
+		cachedWrite === null ||
 		!total ||
-		input + output + cachedRead + thought !== total ||
-		(row.cachedWriteTokens != null && row.cachedWriteTokens !== 0)
+		input + output + cachedRead + cachedWrite + thought !== total
 	)
 		return null;
 	return {
 		inputTokens: input,
 		outputTokens: output,
 		cachedReadTokens: cachedRead,
+		cachedWriteTokens: cachedWrite,
 		thoughtTokens: thought,
 		totalTokens: total,
 	};
@@ -79,10 +81,11 @@ export function storeAcpTurnUsage(
 			.run(key, at).changes;
 		if (first)
 			db.prepare(
-				`INSERT INTO usage_hourly (hour,harness,model,project,session,input,cache_read,output,records)
-				VALUES (?,?,?,?,?,?,?,?,1)
+				`INSERT INTO usage_hourly (hour,harness,model,project,session,input,cache_read,cache_write_unspecified,output,records)
+				VALUES (?,?,?,?,?,?,?,?,?,1)
 				ON CONFLICT (hour,harness,model,project,session) DO UPDATE SET
 				input = input + excluded.input, cache_read = cache_read + excluded.cache_read,
+				cache_write_unspecified = cache_write_unspecified + excluded.cache_write_unspecified,
 				output = output + excluded.output,
 				records = records + 1`,
 			).run(
@@ -93,6 +96,7 @@ export function storeAcpTurnUsage(
 				agent.sessionId,
 				usage.inputTokens,
 				usage.cachedReadTokens,
+				usage.cachedWriteTokens,
 				usage.outputTokens + usage.thoughtTokens,
 			);
 		db.exec("COMMIT");

@@ -91,12 +91,18 @@ export const ZERO: UsageTokens = {
 	records: 0,
 };
 
+export const cacheWrites = (t: UsageTokens) =>
+	t.cacheWrite5m + t.cacheWrite1h + (t.cacheWriteUnspecified ?? 0);
+
 /** Every token the models read or wrote. */
 export const processed = (t: UsageTokens) =>
-	t.input + t.cacheRead + t.cacheWrite5m + t.cacheWrite1h + t.output;
+	t.input + t.cacheRead + cacheWrites(t) + t.output;
 
 export function addTokens(a: UsageTokens, b: UsageTokens): UsageTokens {
+	const writes =
+		(a.cacheWriteUnspecified ?? 0) + (b.cacheWriteUnspecified ?? 0);
 	return {
+		...(writes > 0 && { cacheWriteUnspecified: writes }),
 		input: a.input + b.input,
 		cacheRead: a.cacheRead + b.cacheRead,
 		cacheWrite5m: a.cacheWrite5m + b.cacheWrite5m,
@@ -289,7 +295,7 @@ export function cacheSavings(rows: UsageRow[], prices: UsagePrice[]) {
 
 /** Cached share of all input (0..1). */
 export function cacheHitRate(t: UsageTokens) {
-	const input = t.input + t.cacheRead + t.cacheWrite5m + t.cacheWrite1h;
+	const input = t.input + t.cacheRead + cacheWrites(t);
 	return input > 0 ? t.cacheRead / input : 0;
 }
 

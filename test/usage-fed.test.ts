@@ -6,6 +6,7 @@ import {
 	setDefaultTimeout,
 	test,
 } from "bun:test";
+import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -21,6 +22,7 @@ import { PulsarService } from "../src/service/index.ts";
 import { SessionHistory } from "../src/service/session-history.ts";
 import { Store } from "../src/store.ts";
 import { HttpTransport } from "../src/transport/http.ts";
+import { storeAcpTurnUsage } from "../src/usage/acp-turn.ts";
 import { FakeTailnet } from "./fake-tailnet.ts";
 import { until } from "./helpers.ts";
 import {
@@ -337,4 +339,60 @@ describe("remote usage errors", () => {
 		const [r] = await new RemoteUsage(fed).usage("7d", 0);
 		expect(r!.error).toBe("upgrade pulsar on old");
 	});
+});
+
+test("usage preserves cache writes without a lifetime across the mesh", async () => {
+	const sessionId = "ses_mesh_untimed";
+	const agent = home.service.registry.upsert({
+		harness: "kilo",
+		sessionId,
+		pid: null,
+		cwd: "/work/cache",
+		project: "cache",
+		branch: null,
+		tags: [],
+		name: "cache",
+		meta: { acp: "1" },
+		registered: false,
+	});
+	try {
+		expect(
+			storeAcpTurnUsage(
+				home.store,
+				{ harness: "kilo", sessionId, project: agent.project },
+				{
+					id: randomUUID(),
+					at: T,
+					usage: {
+						inputTokens: 23,
+						outputTokens: 4,
+						cachedReadTokens: 5,
+						cachedWriteTokens: 9,
+						totalTokens: 41,
+					},
+				},
+			),
+		).toBe(true);
+		const addr = `${home.service.machineId}/${agent.id}`;
+		const perAgent = await api<AgentUsage>(
+			"viewer",
+			`/agents/${enc(addr)}/usage`,
+		);
+		expect(perAgent.status).toBe(200);
+		expect(perAgent.body).toMatchObject({
+			tokens: { cacheWriteUnspecified: 9, cacheWrite5m: 0, cacheWrite1h: 0 },
+			cost: null,
+		});
+		const report = await api<UsageReport>("viewer", "/usage?period=7d&tz=0");
+		expect(report.body.rows.find((r) => r.harness === "kilo")).toMatchObject({
+			cacheWriteUnspecified: 9,
+			cacheWrite5m: 0,
+			cacheWrite1h: 0,
+			cost: null,
+		});
+	} finally {
+		home.store.db
+			.prepare("DELETE FROM usage_hourly WHERE session=?")
+			.run(sessionId);
+	}
 });

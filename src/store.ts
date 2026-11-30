@@ -448,6 +448,15 @@ CREATE INDEX IF NOT EXISTS usage_native_owner ON usage_native_responses(response
 		AND NOT EXISTS (SELECT 1 FROM identities i WHERE i.agent_id=a.agent_id AND i.name IS NOT NULL AND instr(i.name,'@')=0);
 	DROP TABLE imported_name_aliases;
 	`,
+	// ACP may report cache writes without a provider TTL.
+	{
+		ensure: (db) => {
+			if (!hasColumn(db, "usage_hourly", "cache_write_unspecified"))
+				db.exec(
+					"ALTER TABLE usage_hourly ADD COLUMN cache_write_unspecified INTEGER NOT NULL DEFAULT 0",
+				);
+		},
+	},
 ];
 
 /** The schema version this pulsar writes. */

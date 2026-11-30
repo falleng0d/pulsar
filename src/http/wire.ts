@@ -1570,6 +1570,8 @@ export interface UsageTokens {
 	cacheRead: number;
 	cacheWrite5m: number;
 	cacheWrite1h: number;
+	/** Cache writes whose lifetime the provider did not report. */
+	cacheWriteUnspecified?: number;
 	output: number;
 	/** Model responses or ACP prompt totals counted, depending on the source. */
 	records: number;

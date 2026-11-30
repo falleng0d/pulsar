@@ -10,6 +10,7 @@ import {
 	costSourcesLabel,
 	modelName,
 	money,
+	processed,
 	tokenSourcesLabel,
 } from "./model.ts";
 import "./usage.css";
@@ -22,12 +23,7 @@ export default function AgentUsage({ agentId }: { agentId: string }) {
 	const pct = c?.window
 		? Math.min(100, Math.round((c.used / c.window) * 100))
 		: null;
-	const total =
-		u.tokens.input +
-		u.tokens.cacheRead +
-		u.tokens.cacheWrite5m +
-		u.tokens.cacheWrite1h +
-		u.tokens.output;
+	const total = processed(u.tokens);
 	const tokenSources = u.tokenSources ?? [
 		u.tokens.records > 0 ? "reported" : "unavailable",
 	];

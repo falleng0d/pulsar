@@ -10,6 +10,7 @@ import {
 	filterRows,
 	money,
 	percent,
+	processed,
 	series,
 	totals,
 	usageSourceLabel,
@@ -129,6 +130,21 @@ describe("usage model", () => {
 	});
 
 	test("cache numbers", () => {
+		const usage = {
+			input: 1,
+			cacheRead: 3,
+			cacheWrite5m: 0,
+			cacheWrite1h: 0,
+			cacheWriteUnspecified: 2,
+			output: 9,
+			records: 1,
+		};
+		expect(cacheHitRate(usage)).toBe(0.5);
+		expect(processed(usage)).toBe(15);
+		expect(
+			totals(report, [row(usage), row(usage)], { machine: null, harness: null })
+				.tokens.cacheWriteUnspecified,
+		).toBe(4);
 		expect(cacheSavings(report.rows, report.prices)).toBeCloseTo(3.8, 6);
 		expect(
 			cacheHitRate({
