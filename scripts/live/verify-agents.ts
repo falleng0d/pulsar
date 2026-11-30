@@ -21,9 +21,8 @@
  * - idle-while-writing: idle, but the session log was written in the last 20 s
  * - status: Claude's own session record disagrees with the agent's status
  *
- * `--scanned-only` checks only Claude and OpenCode, the harnesses the daemon
- * finds by scanning; omp, pi, Codex, Cursor and Copilot appear only once they
- * connect (for a scratch daemon of a new build that no agent connects to).
+ * `--scanned-only` checks native Claude, Antigravity and OpenCode sessions the daemon
+ * finds by scanning. Use it for a scratch daemon without connected agents.
  *
  * Exit code 1 when there is a mismatch.
  */
@@ -31,7 +30,12 @@ import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { basename, join } from "node:path";
-import { piSessionFile } from "../../src/harnesses/pi-sessions.ts";
+import {
+	antigravityProcess,
+	nativeAntigravityProcess,
+} from "../../src/harnesses/antigravity-ident.ts";
+import { locatePiStyle } from "../../src/harnesses/pi-sessions.ts";
+import { ompWorkerKind } from "../../src/harnesses/simple-ident.ts";
 
 const args = process.argv.slice(2);
 const asJson = args.includes("--json");
@@ -48,6 +52,7 @@ const QUIET_MS = 10 * 60_000;
 const WRITING_MS = 20_000;
 
 type Harness =
+	| "antigravity"
 	| "claude"
 	| "codex"
 	| "codex-app-server"
@@ -117,6 +122,8 @@ function classify(p: Proc): Harness | null {
 	const argv = p.args.split(/\s+/);
 	const exe = basename(argv[0] ?? "").toLowerCase();
 	const sub = argv[1] ?? "";
+	if (nativeAntigravityProcess(p.args)) return "antigravity";
+	if (ompWorkerKind(p.args)) return null;
 	if (exe === "claude" || /\/claude\/versions\//.test(argv[0] ?? ""))
 		return "claude";
 	if (exe === "codex") {
@@ -411,6 +418,7 @@ async function main() {
 			h &&
 			(!scannedOnly ||
 				h === "claude" ||
+				h === "antigravity" ||
 				h === "opencode" ||
 				h === "opencode-serve")
 		)
@@ -418,10 +426,21 @@ async function main() {
 	}
 	const rows: Row[] = [];
 	for (const p of byHarness.get("claude") ?? []) rows.push(claudeRow(p));
+	for (const p of byHarness.get("antigravity") ?? []) {
+		const identity = await antigravityProcess(p.pid, true, "user");
+		rows.push({ ...simpleRow("antigravity", p), session: identity.sessionId });
+	}
 	for (const h of ["omp", "pi"] as const)
 		for (const p of byHarness.get(h) ?? []) {
 			const row = simpleRow(h, p);
-			row.logAt = mtime(await piSessionFile(`.${h}`, row.cwd));
+			const source = await locatePiStyle(
+				h,
+				{ harness: h, pid: p.pid, sessionId: null, cwd: row.cwd },
+				undefined,
+				undefined,
+				true,
+			);
+			if (source?.kind === "file") row.logAt = mtime(source.path);
 			rows.push(row);
 		}
 	for (const h of ["codex", "codex-app-server", "cursor", "copilot"] as const)
@@ -447,7 +466,8 @@ async function main() {
 				(r.harness === "codex" || r.harness === "codex-app-server"
 					? a.harness === "codex"
 					: a.harness === r.harness) &&
-				(r.session ? a.sessionId === r.session : a.pid === r.pid),
+				(r.session ? a.sessionId === r.session : a.pid === r.pid) &&
+				(r.harness !== "antigravity" || a.pid === r.pid),
 		);
 		if (r.harness === "claude") {
 			const forPid = live.filter(
@@ -493,7 +513,10 @@ async function main() {
 				"missing",
 				`${r.harness} pid ${r.pid}${r.session ? ` session ${r.session}` : ""} (${r.cwd ?? "?"})`,
 			);
-		} else if (mine.length > 1 && (r.harness === "omp" || r.harness === "pi")) {
+		} else if (
+			mine.length > 1 &&
+			["omp", "pi", "antigravity"].includes(r.harness)
+		) {
 			problem(
 				"duplicate",
 				`${r.harness} pid ${r.pid}: ${mine.map(label).join(", ")}`,
