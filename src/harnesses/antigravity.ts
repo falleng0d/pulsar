@@ -14,6 +14,7 @@ import {
 	type TranscriptPage,
 } from "../transcripts/types.ts";
 import { antigravityChildSupport } from "./antigravity-children.ts";
+import { antigravityTerminalWait } from "./antigravity-dialog.ts";
 import {
 	ANTIGRAVITY_SESSION_ID,
 	antigravityConversations,
@@ -581,6 +582,10 @@ export const antigravity: HarnessDriver = {
 					...s,
 					model: antigravityModel(s.sessionId),
 					status: info?.status ?? "unknown",
+					waitingFor:
+						s.meta.processStart && !s.meta.foreignAntigravityStore
+							? antigravityTerminalWait(s.sessionId)
+							: null,
 				};
 			});
 			return partial ? { sessions: results, partial } : results;

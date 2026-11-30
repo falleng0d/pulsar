@@ -15,6 +15,7 @@ import {
 	antigravityToolMediaByCall,
 	readAntigravitySession,
 } from "../src/harnesses/antigravity.ts";
+import { antigravityTerminalWait } from "../src/harnesses/antigravity-dialog.ts";
 import {
 	antigravityActiveConversation,
 	antigravityFiles,
@@ -700,6 +701,75 @@ test("Antigravity tool attachments require the exact public result, session, and
 		expect(
 			(await antigravityToolMediaByCall(first, new Set(["read"]), dir)).size,
 		).toBe(0);
+	} finally {
+		db.close();
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("native attention follows the selected session's pending terminal dialog", () => {
+	const dir = mkdtempSync(join(tmpdir(), "pulsar-agy-dialog-"));
+	const { DatabaseSync } = createRequire(import.meta.url)(
+		"node:sqlite",
+	) as typeof import("node:sqlite");
+	const db = new DatabaseSync(join(dir, `${first}.db`));
+	const str = (field: number, value: string) =>
+		embedded(field, [...Buffer.from(value)]);
+	const step = (dialog: number[]) =>
+		Uint8Array.from([8, ...variable(132), 32, 9, ...embedded(56, dialog)]);
+	try {
+		db.exec(
+			"CREATE TABLE trajectory_meta(cascade_id TEXT); CREATE TABLE steps(idx INTEGER PRIMARY KEY,step_type INTEGER,status INTEGER,step_format INTEGER,step_payload BLOB)",
+		);
+		db.prepare("INSERT INTO trajectory_meta VALUES (?)").run(first);
+		const insert = db.prepare("INSERT INTO steps VALUES(?,132,9,0,?)");
+		insert.run(
+			1,
+			step(
+				embedded(
+					21,
+					embedded(1, [...str(1, "command"), ...str(2, "printf fixture")]),
+				),
+			),
+		);
+		expect(antigravityTerminalWait(first, dir)).toBe(
+			"Run this command? printf fixture",
+		);
+		db.exec("UPDATE steps SET status=3");
+		expect(antigravityTerminalWait(first, dir)).toBeNull();
+		insert.run(
+			2,
+			step(
+				embedded(
+					22,
+					embedded(1, [
+						...str(1, "Pick a marker"),
+						...embedded(2, str(2, "Green")),
+						...embedded(2, str(2, "Blue")),
+					]),
+				),
+			),
+		);
+		expect(antigravityTerminalWait(first, dir)).toBe(
+			"Pick a marker (Green / Blue)",
+		);
+		insert.run(
+			3,
+			step(
+				embedded(
+					21,
+					embedded(1, [...str(1, "read_file"), ...str(2, "/outside/test.txt")]),
+				),
+			),
+		);
+		expect(antigravityTerminalWait(first, dir)).toBe(
+			"Read file? /outside/test.txt",
+		);
+		db.prepare("UPDATE trajectory_meta SET cascade_id=?").run(second);
+		expect(antigravityTerminalWait(first, dir)).toBeNull();
+		db.prepare("UPDATE trajectory_meta SET cascade_id=?").run(first);
+		db.exec("INSERT INTO steps VALUES(4,15,3,0,NULL)");
+		expect(antigravityTerminalWait(first, dir)).toBeNull();
 	} finally {
 		db.close();
 		rmSync(dir, { recursive: true, force: true });
