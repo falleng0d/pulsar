@@ -56,6 +56,7 @@ import { AcpPlans, isPlanUpdate, planKey } from "./acp-plan.ts";
 import { acpPrompt } from "./acp-prompt.ts";
 import { antigravityQuestion, elicitationQuestions } from "./acp-questions.ts";
 import { compactionEvent, conversationTitle } from "./acp-session-info.ts";
+import { normalizeAcpToolMedia } from "./acp-tool-media.ts";
 import { AcpToolResults, acpToolMedia } from "./acp-tool-results.ts";
 import {
 	acpChildrenIndexPath,
@@ -234,23 +235,27 @@ class Bridge {
 			.onRequest("elicitation/create", ({ params: request, signal }) =>
 				this.elicitation(request, signal),
 			)
-			.onNotification("session/update", ({ params: { sessionId, update } }) => {
-				if (this.stopping) return;
-				if (!this.ready) {
-					if (
-						this.startupConfig &&
-						sessionId === this.sessionId &&
-						update.sessionUpdate === "config_option_update"
-					) {
-						this.controls.update(update);
+			.onNotification(
+				"session/update",
+				({ params: { sessionId, update: incoming } }) => {
+					if (this.stopping) return;
+					const update = normalizeAcpToolMedia(incoming);
+					if (!this.ready) {
+						if (
+							this.startupConfig &&
+							sessionId === this.sessionId &&
+							update.sessionUpdate === "config_option_update"
+						) {
+							this.controls.update(update);
+							return;
+						}
+						this.bufferSetupUpdate(sessionId, update);
 						return;
 					}
-					this.bufferSetupUpdate(sessionId, update);
-					return;
-				}
-				if (this.childUpdate(sessionId, update)) return;
-				if (sessionId === this.sessionId) this.sessionUpdate(update);
-			});
+					if (this.childUpdate(sessionId, update)) return;
+					if (sessionId === this.sessionId) this.sessionUpdate(update);
+				},
+			);
 		this.daemon.on("control", (data) => {
 			const { requestId, ...request } = data as {
 				requestId: string;
