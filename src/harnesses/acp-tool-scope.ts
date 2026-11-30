@@ -1,5 +1,6 @@
 import type { SessionUpdate } from "@agentclientprotocol/sdk";
 import { lazyCrypto } from "../lazy.ts";
+import { ANTIGRAVITY_SESSION_ID } from "./antigravity-ident.ts";
 
 export const ACP_TOOL_KEY = "PULSAR_ACP_TOOL_KEY";
 
@@ -28,12 +29,68 @@ export function acpToolProof(
 	return lazyCrypto().createHmac("sha256", key).update(payload).digest("hex");
 }
 
-/** Only the live provider stream can establish which session produced an ID. */
+/** Antigravity sets both UUIDs in MCP request metadata. The model supplies only tool arguments. */
+export function antigravityToolClaim(
+	key: string,
+	root: string,
+	meta: Record<string, unknown> | undefined,
+	tool: string,
+) {
+	const id = meta?.["antigravity.google/conversation_id"];
+	if (
+		!ANTIGRAVITY_SESSION_ID.test(root) ||
+		meta?.["antigravity.google/root_conversation_id"] !== root ||
+		typeof id !== "string" ||
+		!ANTIGRAVITY_SESSION_ID.test(id)
+	)
+		return;
+	const callId = `${id}_${Date.now().toString(36)}_${lazyCrypto().randomUUID()}`;
+	const proof = acpToolProof(key, callId, tool, { root });
+	return proof ? { callId, proof } : undefined;
+}
+
+/** Accept only identities attested by the provider stream or private MCP transport. */
 export class AcpToolScopes {
 	private readonly calls = new Map<
 		string,
 		{ session: string; proof: string; tool: string; expires: number }
 	>();
+	private readonly claims = new Map<string, number>();
+	consumeAntigravity(
+		root: string,
+		callId: unknown,
+		proof: unknown,
+		tool: unknown,
+	) {
+		if (typeof callId !== "string" || typeof proof !== "string") return;
+		const parts = callId.split("_");
+		const [session, timestamp, nonce] = parts;
+		if (
+			parts.length !== 3 ||
+			!session ||
+			!timestamp ||
+			!nonce ||
+			!ANTIGRAVITY_SESSION_ID.test(session) ||
+			!ANTIGRAVITY_SESSION_ID.test(nonce) ||
+			!/^[a-z0-9]{7,10}$/.test(timestamp)
+		)
+			return;
+		const issued = parseInt(timestamp, 36),
+			now = Date.now(),
+			expires = issued + 30_000;
+		if (
+			issued > now ||
+			now >= expires ||
+			this.claims.has(callId) ||
+			acpToolProof(this.key, callId, tool, { root }) !== proof
+		)
+			return;
+		for (const [id, until] of this.claims)
+			if (until <= now) this.claims.delete(id);
+		if (this.claims.size >= 4096) return;
+		this.claims.set(callId, expires);
+		return session;
+	}
 	private readonly seen = new Set<string>();
 	private readonly key: string;
 	constructor(key: string) {

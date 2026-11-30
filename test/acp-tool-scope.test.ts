@@ -6,6 +6,7 @@ import { AcpChildren } from "../src/harnesses/acp-children.ts";
 import {
 	AcpToolScopes,
 	acpToolProof,
+	antigravityToolClaim,
 } from "../src/harnesses/acp-tool-scope.ts";
 import { acpTranscriptPath } from "../src/harnesses/acp-transcript.ts";
 import type { Message } from "../src/types.ts";
@@ -68,6 +69,62 @@ test("managed MCP claims bind each invocation once to its own session, transport
 		scopes.consume("tool-c", acpToolProof(key, "tool-c", "send", args), "send"),
 	).toBeUndefined();
 	expect(scopes.consume(undefined, undefined, "send")).toBeUndefined();
+});
+
+test("Antigravity signs host-supplied session metadata and consumes a claim once for its own bridge, root and operation", () => {
+	const root = crypto.randomUUID(),
+		child = crypto.randomUUID(),
+		other = crypto.randomUUID();
+	const meta = {
+		"antigravity.google/conversation_id": child,
+		"antigravity.google/root_conversation_id": root,
+	};
+	const scopes = new AcpToolScopes("key");
+	expect(antigravityToolClaim("key", root, {}, "send")).toBeUndefined();
+	expect(antigravityToolClaim("key", other, meta, "send")).toBeUndefined();
+	const claim = antigravityToolClaim("key", root, meta, "send")!;
+	expect(
+		new AcpToolScopes("another").consumeAntigravity(
+			root,
+			claim.callId,
+			claim.proof,
+			"send",
+		),
+	).toBeUndefined();
+	expect(
+		scopes.consumeAntigravity(other, claim.callId, claim.proof, "send"),
+	).toBeUndefined();
+	expect(
+		scopes.consumeAntigravity(
+			root,
+			claim.callId.replace(child, other),
+			claim.proof,
+			"send",
+		),
+	).toBeUndefined();
+	expect(
+		scopes.consumeAntigravity(root, claim.callId, claim.proof, "inbox"),
+	).toBeUndefined();
+	expect(
+		scopes.consumeAntigravity(root, claim.callId, claim.proof, "send"),
+	).toBe(child);
+	expect(
+		scopes.consumeAntigravity(root, claim.callId, claim.proof, "send"),
+	).toBeUndefined();
+	const expired =
+		child +
+		"_" +
+		(Date.now() - 60_000).toString(36) +
+		"_" +
+		crypto.randomUUID();
+	expect(
+		scopes.consumeAntigravity(
+			root,
+			expired,
+			acpToolProof("key", expired, "send", { root }),
+			"send",
+		),
+	).toBeUndefined();
 });
 
 test("the owning ACP connection binds a child inbox without exposing a sibling or the root", async () => {
@@ -213,6 +270,103 @@ test("the owning ACP connection binds a child inbox without exposing a sibling o
 	} finally {
 		for (const c of clients) c.close();
 		await isolated.daemon.stop();
+		isolated.cleanup();
+	}
+});
+
+test("managed Antigravity lists native children and offers a direct inbox after the child's first authenticated tool", async () => {
+	const isolated = await startDaemon();
+	const previousHome = process.env.HOME;
+	process.env.HOME = isolated.home;
+	const { DatabaseSync } = await import("node:sqlite");
+	const { antigravityConversations } = await import(
+		"../src/harnesses/antigravity-ident.ts"
+	);
+	const dir = dirname(antigravityConversations());
+	await mkdir(dir, { recursive: true });
+	const db = new DatabaseSync(dir + "/conversation_summaries.db");
+	const clients: DaemonClient[] = [];
+	try {
+		const root = crypto.randomUUID(),
+			child = crypto.randomUUID(),
+			other = crypto.randomUUID();
+		db.exec(
+			"CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY,parent_conversation_id TEXT,title TEXT,last_modified_time TEXT,status TEXT,killed INTEGER)",
+		);
+		const insert = db.prepare(
+			"INSERT INTO conversation_summaries VALUES (?,?,'Worker',?,'CASCADE_RUN_STATUS_BUSY',0)",
+		);
+		insert.run(other, crypto.randomUUID(), new Date().toISOString());
+		const reg = registration({
+			harness: "antigravity",
+			sessionId: root,
+			pid: process.pid,
+			meta: { acp: "1", acpToolScope: "1" },
+		});
+		const host = await agentClient(reg);
+		clients.push(host.client);
+		const scopes = new AcpToolScopes("test-transport");
+		host.client.on("control", (data) => {
+			const r = data as {
+				requestId: string;
+				callId: string;
+				proof: string;
+				tool: string;
+			};
+			const sessionId = scopes.consumeAntigravity(
+				root,
+				r.callId,
+				r.proof,
+				r.tool,
+			);
+			void host.client.call("control_result", {
+				requestId: r.requestId,
+				result: sessionId ? "ok" : "unsupported",
+				sessionId,
+			});
+		});
+		const bind = async (session: string) => {
+			const { client } = await agentClient({ ...reg, role: "cli" });
+			clients.push(client);
+			const claim = antigravityToolClaim(
+				"test-transport",
+				root,
+				{
+					"antigravity.google/conversation_id": session,
+					"antigravity.google/root_conversation_id": root,
+				},
+				"inbox",
+			)!;
+			const result = await client.call<{ agent: { id: string } }>(
+				"acp.tool.bind",
+				{ ...claim, tool: "inbox" },
+			);
+			return result.agent.id;
+		};
+		const id = host.agent.id + "/sub:" + child;
+		const pending = bind(child);
+		const timer = setTimeout(
+			() => insert.run(child, root, new Date().toISOString()),
+			100,
+		);
+		try {
+			expect(await pending).toBe(id);
+		} finally {
+			clearTimeout(timer);
+		}
+		await until(async () =>
+			(await isolated.daemon.service.subagents.list(host.agent.id)).items.some(
+				(row) => row.id === id && row.messaging.mode === "direct",
+			),
+		);
+		expect(await bind(root)).toBe(host.agent.id);
+		await expect(bind(other)).rejects.toThrow("did not verify");
+	} finally {
+		db.close();
+		for (const c of clients) c.close();
+		await isolated.daemon.stop();
+		if (previousHome === undefined) delete process.env.HOME;
+		else process.env.HOME = previousHome;
 		isolated.cleanup();
 	}
 });

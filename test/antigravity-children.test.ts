@@ -7,7 +7,11 @@ import {
 	antigravitySource,
 	readAntigravitySession,
 } from "../src/harnesses/antigravity.ts";
-import { antigravityChildSupport } from "../src/harnesses/antigravity-children.ts";
+import {
+	antigravityChildOf,
+	antigravityChildSupport,
+	waitForAntigravityChild,
+} from "../src/harnesses/antigravity-children.ts";
 import { agentRecord } from "./subagent-fixtures.ts";
 
 test("native Antigravity lists only explicit descendants, including nested children", async () => {
@@ -111,6 +115,32 @@ test("native Antigravity lists only explicit descendants, including nested child
 			source: { kind: "poll" },
 		});
 		expect(await support.transcript!(agent, children[1]!)).toBeNull();
+		expect(antigravityChildOf(conversations, root, grandchild)).toBeFalse();
+		expect(antigravityChildOf(conversations, root, unrelated)).toBeFalse();
+		const late = crypto.randomUUID();
+		const wait = waitForAntigravityChild(
+			root,
+			late,
+			AbortSignal.timeout(3000),
+			conversations,
+		);
+		insert.run(
+			late,
+			child,
+			"Late",
+			"",
+			now,
+			"CASCADE_RUN_STATUS_RUNNING",
+			0,
+			0,
+		);
+		expect(await wait).toBeTrue();
+		summary
+			.prepare(
+				"UPDATE conversation_summaries SET killed=1 WHERE conversation_id=?",
+			)
+			.run(child);
+		expect(antigravityChildOf(conversations, root, late)).toBeFalse();
 		expect(support.direct).toBeUndefined();
 		expect(support.interruptBySession).toBeUndefined();
 	} finally {

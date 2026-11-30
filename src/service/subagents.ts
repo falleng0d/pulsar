@@ -63,7 +63,52 @@ const STALE_SWEEP_MS = 10 * 60_000;
 export const DONE_KEEP_MS = 24 * 60 * 60_000;
 type ChildDriver = Pick<HarnessDriver, "label" | "subagents" | "transcript">;
 
+// Current Antigravity versions report native child tools on the ACP root.
+// Prefer protocol announcements when a provider supplies both representations.
+const antigravityManagedChildren: ChildDriver = {
+	label: "Antigravity",
+	subagents: {
+		async stamp(agent) {
+			const values = await Promise.all([
+				driverFor("antigravity")?.subagents?.stamp?.(agent),
+				managedAcpSubagentDriver.subagents?.stamp?.(agent),
+			]);
+			return values.join(":");
+		},
+		async list(agent) {
+			const [managed, native] = await Promise.all([
+				managedAcpSubagentDriver.subagents!.list(agent),
+				driverFor("antigravity")!.subagents!.list(agent),
+			]);
+			const sessions = new Map(managed.map((row) => [row.sessionId, row.key]));
+			return [
+				...managed,
+				...native
+					.filter((row) => !sessions.has(row.sessionId))
+					.map((row) =>
+						row.parentKey && sessions.has(row.parentKey)
+							? { ...row, parentKey: sessions.get(row.parentKey)! }
+							: row,
+					),
+			];
+		},
+		async transcript(parent, child) {
+			const source =
+				child.key === child.sessionId
+					? driverFor("antigravity")
+					: managedAcpSubagentDriver;
+			return (await source?.subagents?.transcript?.(parent, child)) ?? null;
+		},
+	},
+};
+
 function childDriver(agent: Agent): ChildDriver | null {
+	if (
+		agent.harness === "antigravity" &&
+		agent.meta.acp === "1" &&
+		agent.meta.acpToolScope === "1"
+	)
+		return antigravityManagedChildren;
 	return agent.meta.acp === "1"
 		? managedAcpSubagentDriver
 		: attachedDriver(agent);
@@ -863,10 +908,7 @@ export class Subagents {
 		if (!hit) return null;
 		const { parent, sub } = hit;
 		if (sub.fileAvailable === false) return null;
-		const driver =
-			parent.meta.acp === "1"
-				? managedAcpSubagentDriver
-				: driverFor(parent.harness);
+		const driver = childDriver(parent);
 		const own = await driver?.subagents?.transcript?.(parent, sub);
 		if (own)
 			return {

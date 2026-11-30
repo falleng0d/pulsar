@@ -573,7 +573,9 @@ class Bridge {
 				acp: "1",
 				acpResume: canResume || canLoad ? "1" : "0",
 				...(this.toolScopes &&
-				initialized.agentInfo?.name === "@agentclientprotocol/claude-agent-acp"
+				(initialized.agentInfo?.name ===
+					"@agentclientprotocol/claude-agent-acp" ||
+					this.antigravityPromptSteering)
 					? { acpToolScope: "1" }
 					: {}),
 				acpQuestions: "1",
@@ -1711,6 +1713,18 @@ class Bridge {
 				detail: "The ACP session is unavailable.",
 			};
 		if (request.kind === "acp.tool.scope") {
+			if (this.options.harness === "antigravity") {
+				const sessionId = this.toolScopes?.consumeAntigravity(
+					this.sessionId,
+					request.callId,
+					request.proof,
+					request.tool,
+				);
+				// The daemon independently resolves an active descendant in the native conversation index.
+				return sessionId
+					? { result: "ok", sessionId }
+					: { result: "unsupported" };
+			}
 			const sessionId = this.toolScopes?.consume(
 				request.callId,
 				request.proof,
@@ -2184,7 +2198,9 @@ export async function runAcpBridge(options: AcpBridgeOptions): Promise<void> {
 	const cwd = resolve(options.cwd);
 	const identityDir = await mkdtemp(join(tmpdir(), "pulsar-acp-"));
 	const identityPath = join(identityDir, "session.json");
-	const toolKey = options.harness === "claude" ? randomUUID() : undefined;
+	const toolKey = ["claude", "antigravity"].includes(options.harness)
+		? randomUUID()
+		: undefined;
 	const mcp: McpServerStdio = {
 		name: "pulsar",
 		command: process.execPath,

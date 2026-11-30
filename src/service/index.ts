@@ -381,7 +381,6 @@ export class PulsarService {
 			refresh: (id) => this.subagents.refresh(id),
 		});
 		this.subagents.managedInbox = (parent, key) =>
-			parent.harness === "claude" &&
 			parent.meta.acpToolScope === "1" &&
 			this.claudeChildHooks.managedInbox(
 				this.sessions.extensionFor(parent.id),
@@ -1943,6 +1942,24 @@ export class PulsarService {
 					);
 				if (resolved.sessionId === parent.sessionId)
 					return { agent: this.publicAgent(parent) };
+				if (parent.harness === "antigravity") {
+					const { waitForAntigravityChild } = await import(
+						"../harnesses/antigravity-children.ts"
+					);
+					if (
+						!parent.sessionId ||
+						!(await waitForAntigravityChild(
+							parent.sessionId,
+							resolved.sessionId,
+							caller.closed,
+						))
+					) {
+						throw new RpcError(
+							"forbidden",
+							"Antigravity did not verify the active descendant.",
+						);
+					}
+				}
 				const target = await this.acpInteractionChild(
 					owner,
 					resolved.sessionId,

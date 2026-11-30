@@ -1,7 +1,11 @@
 import { lstat, stat } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
-import { ANTIGRAVITY_SESSION_ID } from "./antigravity-ident.ts";
+import { setTimeout as delay } from "node:timers/promises";
+import {
+	ANTIGRAVITY_SESSION_ID,
+	antigravityConversations,
+} from "./antigravity-ident.ts";
 import type {
 	FoundSubagent,
 	HarnessDriver,
@@ -111,6 +115,22 @@ export function antigravityChildOf(
 			continue;
 		if (id === child) return true;
 		active.add(id);
+	}
+	return false;
+}
+
+/** A child can call an MCP tool before Antigravity commits its first summary.
+ * Retry only for a request authenticated by the live bridge. */
+export async function waitForAntigravityChild(
+	root: string,
+	child: string,
+	signal: AbortSignal,
+	directory = antigravityConversations(),
+) {
+	for (const ms of [0, 50, 150, 350, 700, 1000]) {
+		if (ms) await delay(ms, undefined, { signal });
+		if (signal.aborted) return false;
+		if (antigravityChildOf(directory, root, child)) return true;
 	}
 	return false;
 }

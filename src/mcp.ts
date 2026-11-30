@@ -5,7 +5,11 @@ import { messageText } from "./format.ts";
 import { idleCompactor } from "./gc.ts";
 import { gitInfoAsync } from "./git.ts";
 import { ACP_IDENTITY_ENV, acpRegistration } from "./harnesses/acp-identity.ts";
-import { ACP_TOOL_KEY, acpToolProof } from "./harnesses/acp-tool-scope.ts";
+import {
+	ACP_TOOL_KEY,
+	acpToolProof,
+	antigravityToolClaim,
+} from "./harnesses/acp-tool-scope.ts";
 import { ANTIGRAVITY_SESSION_ID } from "./harnesses/antigravity-ident.ts";
 import { codexToolThreadId } from "./harnesses/codex-ident.ts";
 import { IDENTS, identFor } from "./harnesses/ident.ts";
@@ -328,14 +332,14 @@ export async function runMcp() {
 				{ proof, tool, ...(callId && { callId }) },
 			);
 			if (!agent?.id || (!callId && !agent.id.includes("/sub:")))
-				throw new Error("Pulsar could not bind the Claude child.");
+				throw new Error("Pulsar could not bind this tool to its session.");
 			return {
 				me: agent,
 				call(method, params, timeoutMs) {
 					if (!client.connected)
 						throw new RpcError(
 							"closed",
-							"Claude child tool connection closed.",
+							"The scoped tool connection closed.",
 						);
 					return client.call(method, params, timeoutMs);
 				},
@@ -372,6 +376,22 @@ export async function runMcp() {
 			const registration = await acpRegistration("mcp");
 			if (!registration)
 				throw new Error("The managed ACP session is unavailable");
+			if (
+				registration.harness === "antigravity" &&
+				registration.meta?.acpToolScope === "1"
+			) {
+				const key = process.env[ACP_TOOL_KEY];
+				const claim =
+					key &&
+					tool &&
+					registration.sessionId &&
+					antigravityToolClaim(key, registration.sessionId, meta, tool);
+				if (!claim || !tool)
+					throw new Error(
+						"Antigravity did not verify the invoking conversation.",
+					);
+				return scopedTool(registration, claim.proof, tool, claim.callId);
+			}
 			if (
 				registration.harness === "claude" &&
 				(registration.meta?.acpToolScope === "1" || !!process.env[ACP_TOOL_KEY])
