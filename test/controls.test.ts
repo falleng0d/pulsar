@@ -1257,7 +1257,7 @@ test("mode pickers follow the write path for busy sessions, terminal drafts and 
 			agents: [a],
 			pane,
 			codexReady: true,
-			opencode: async () => ({ ok: true, body: { agent: "build" } }),
+			opencode: () => ({ ok: true, body: { agent: "build" } }),
 		});
 		expect(await controls.modes(a.id)).toMatchObject({ canSwitch: false });
 		pane.dialog = true;
