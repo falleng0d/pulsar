@@ -959,7 +959,9 @@ export class Store {
 	pendingFor(agentId: string): PendingDelivery[] {
 		return (
 			this.db
-				.prepare(`${PENDING_SELECT} AND r.agent_id = ? ORDER BY m.created_at`)
+				.prepare(
+					`${PENDING_SELECT} AND r.agent_id = ? ORDER BY m.created_at, m.rowid`,
+				)
 				.all(agentId) as Row[]
 		).map(toPending);
 	}
@@ -968,7 +970,9 @@ export class Store {
 	pendingByResumeKey(key: string): PendingDelivery[] {
 		return (
 			this.db
-				.prepare(`${PENDING_SELECT} AND r.resume_key = ? ORDER BY m.created_at`)
+				.prepare(
+					`${PENDING_SELECT} AND r.resume_key = ? ORDER BY m.created_at, m.rowid`,
+				)
 				.all(key) as Row[]
 		).map(toPending);
 	}
@@ -978,7 +982,7 @@ export class Store {
 		return (
 			this.db
 				.prepare(
-					`${PENDING_SELECT} AND r.due_at IS NOT NULL AND r.due_at <= ? ORDER BY r.due_at LIMIT ?`,
+					`${PENDING_SELECT} AND r.due_at IS NOT NULL AND r.due_at <= ? ORDER BY r.due_at, m.created_at, m.rowid LIMIT ?`,
 				)
 				.all(now, limit) as Row[]
 		).map(toPending);
@@ -1193,10 +1197,17 @@ export class Store {
 				.prepare(
 					`SELECT m.* FROM messages m JOIN receipts r ON r.message_id = m.id
 					 WHERE r.agent_id = ? AND r.state = 'queued'
-					 AND (m.created_at, m.id) > (?, ?)
-					 ORDER BY m.created_at, m.id LIMIT ?`,
+					 AND (? IS NULL OR (m.created_at, m.rowid) >
+					   (SELECT created_at, rowid FROM messages WHERE id = ? AND created_at = ?))
+					 ORDER BY m.created_at, m.rowid LIMIT ?`,
 				)
-				.all(agentId, after?.createdAt ?? -1, after?.id ?? "", limit) as Row[]
+				.all(
+					agentId,
+					after?.id ?? null,
+					after?.id ?? null,
+					after?.createdAt ?? null,
+					limit,
+				) as Row[]
 		).map(toMessage);
 	}
 
@@ -1234,7 +1245,7 @@ export class Store {
 			this.db
 				.prepare(
 					`SELECT m.* FROM messages m JOIN receipts r ON r.message_id = m.id
-					 WHERE r.agent_id = ? AND r.state = 'held' ORDER BY m.created_at ASC`,
+					 WHERE r.agent_id = ? AND r.state = 'held' ORDER BY m.created_at, m.rowid`,
 				)
 				.all(agentId) as Row[]
 		).map(toMessage);
@@ -1257,7 +1268,7 @@ export class Store {
 				   r.attempt AS r_attempt, r.due_at AS r_due_at
 				 FROM messages m JOIN receipts r ON r.message_id = m.id
 				 WHERE r.agent_id = ? AND r.state IN ('queued', 'held', 'sent')
-				 ORDER BY m.created_at ASC LIMIT ?`,
+				 ORDER BY m.created_at, m.rowid LIMIT ?`,
 			)
 			.all(agentId, limit) as Row[];
 		return rows.map((r) => ({

@@ -239,6 +239,19 @@ describe("Store", () => {
 		});
 	});
 
+	test("queue and unread pages preserve arrival order within a millisecond", () => {
+		const ids = ["mz", "mb", "ma"];
+		for (const id of ids) {
+			store.addMessage(message({ id, createdAt: 1000, tracked: 1 }));
+			store.setReceipt(receipt({ messageId: id }));
+		}
+		expect(store.queueFor("b").map((r) => r.message.id)).toEqual(ids);
+		expect(store.pendingFor("b").map((r) => r.receipt.messageId)).toEqual(ids);
+		const [first] = store.unread("b", 1);
+		expect(first?.id).toBe(ids[0]);
+		expect(store.unread("b", 2, first).map((m) => m.id)).toEqual(ids.slice(1));
+	});
+
 	test("unread, markRead and unreadCount track queued receipts", () => {
 		store.addMessage(message());
 		store.addMessage(message({ id: "m2", createdAt: 2000 }));
