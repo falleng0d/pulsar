@@ -11,6 +11,7 @@ import type { MediaType, TranscriptPage } from "../transcripts/types.ts";
 import type { Agent } from "../types.ts";
 import type { Principal } from "./caller.ts";
 import { OPERATOR_ID } from "./caller.ts";
+import type { OutgoingPreviews } from "./outgoing-previews.ts";
 import { isLocalSubagentId, type RemoteTranscripts } from "./pool.ts";
 
 /**
@@ -83,6 +84,7 @@ export function subagentMissing(agent: Agent): TranscriptMissing {
  */
 export class Transcripts {
 	readonly tailer: TranscriptTailer;
+	private readonly previews?: OutgoingPreviews;
 	private readonly lookup: (agentId: string) => Agent | undefined;
 	private readonly resolve: (
 		agent: Agent,
@@ -109,6 +111,7 @@ export class Transcripts {
 		lookup: (agentId: string) => Agent | undefined,
 		opts: {
 			pollMs?: number;
+			previews?: OutgoingPreviews;
 			resolveMs?: number;
 			/** Why an agent has no transcript; the driver's answer by default. */
 			missing?: (agent: Agent) => TranscriptMissing;
@@ -120,6 +123,7 @@ export class Transcripts {
 		} = {},
 	) {
 		this.lookup = lookup;
+		this.previews = opts.previews;
 		this.isHomeAddress = opts.isHomeAddress ?? (() => false);
 		this.ensure = opts.ensure ?? (async () => {});
 		const resolve = opts.resolve ?? driverTranscript;
@@ -228,7 +232,11 @@ export class Transcripts {
 			throw e;
 		}
 		return page
-			? { ...page, available: true }
+			? {
+					...page,
+					events: this.previews?.events(agent.id, page.events) ?? page.events,
+					available: true,
+				}
 			: {
 					events: [],
 					cursor: null,
@@ -249,7 +257,12 @@ export class Transcripts {
 	): Promise<{ mediaType: MediaType; data: Buffer }> {
 		if (this.remoteId(agentId)) return this.remote!.image(agentId, imageId, as);
 		if (!this.lookup(agentId)) await this.ensure(agentId);
-		this.agent(agentId);
+		const agent = this.agent(agentId);
+		if (imageId.startsWith("outgoing:")) {
+			const media = await this.previews?.read(agent.id, imageId);
+			if (media) return media;
+			throw new RpcError("not_found", "No such outgoing attachment");
+		}
 		const r = await this.tailer.image(agentId, imageId);
 		if (r.ok) return { mediaType: r.mediaType, data: r.data };
 		if (r.reason === "too_large")
@@ -268,6 +281,10 @@ export class Transcripts {
 	/** Live events for an agent; returns the unsubscribe function. */
 	subscribe(agentId: string, fn: TranscriptListener): () => void {
 		if (this.remoteId(agentId)) return this.remote!.subscribe(agentId, fn);
+		const listener: TranscriptListener = this.previews
+			? (events) =>
+					fn(this.previews!.events(this.lookup(agentId)?.id ?? agentId, events))
+			: fn;
 		if (!this.lookup(agentId)) {
 			// Resolve a saved conversation or discover a child before following it.
 			let off: (() => void) | null = null;
@@ -275,7 +292,7 @@ export class Transcripts {
 			void this.ensure(agentId)
 				.then(() => {
 					if (!closed && this.lookup(agentId))
-						off = this.tailer.subscribe(agentId, fn);
+						off = this.tailer.subscribe(agentId, listener);
 				})
 				.catch(() => {
 					/* The transcript page reports lookup errors. */
@@ -286,7 +303,7 @@ export class Transcripts {
 			};
 		}
 		this.agent(agentId);
-		return this.tailer.subscribe(agentId, fn);
+		return this.tailer.subscribe(agentId, listener);
 	}
 
 	/** Resolves once a local agent's live watcher is attached. */

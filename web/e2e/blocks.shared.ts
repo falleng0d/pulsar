@@ -1,6 +1,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
+import { SAMPLE_PDF } from "../mock/images.ts";
 import { expectCleanCopy } from "./copy.ts";
 import { agentId, expect, test } from "./fixtures.ts";
 
@@ -52,6 +53,58 @@ export function blocksSuite(platform: "desktop" | "phone") {
 		await expect(page.locator('[data-ev-id="plan-cleared"]')).toHaveCount(0);
 	});
 
+	test("an outgoing PDF opens once and the other file stays in the message", async ({
+		page,
+		request,
+	}) => {
+		const agent = await agentId(request, "fixture=blocks");
+		const upload = "Q".repeat(24);
+		const id = `outgoing:m_qa:${upload}`;
+		const url = `/api/v1/agents/${encodeURIComponent(agent)}/transcript/images/${encodeURIComponent(id)}`;
+		await page.route("**/transcript", (route) =>
+			route.fulfill({
+				json: {
+					available: true,
+					cursor: null,
+					events: [
+						{
+							id: "attachment",
+							ts: Date.now(),
+							role: "user",
+							kind: "text",
+							text: `Read these\n\nAttached: /fixture/up_${upload}-manual.pdf (application/pdf, 868 B)\nAttached: /fixture/up_${"R".repeat(24)}-report.csv (text/csv, 4 B)`,
+							documents: [
+								{
+									id,
+									url,
+									name: "manual.pdf",
+									mediaType: "application/pdf",
+									bytes: SAMPLE_PDF.length,
+								},
+							],
+						},
+					],
+				},
+			}),
+		);
+		await page.route("**/images/*", (route) =>
+			route.fulfill({
+				contentType: "application/pdf",
+				body: Buffer.from(SAMPLE_PDF),
+			}),
+		);
+		await page.goto(`/#/a/${encodeURIComponent(agent)}`);
+		await expect(page.getByText("manual.pdf", { exact: true })).toHaveCount(1);
+		await expect(page.getByText("report.csv", { exact: true })).toBeVisible();
+		const bytes = page.waitForResponse((r) =>
+			r.url().includes(encodeURIComponent(id)),
+		);
+		await page.getByRole("button", { name: "Open manual.pdf" }).click();
+		expect((await (await bytes).body()).equals(Buffer.from(SAMPLE_PDF))).toBe(
+			true,
+		);
+		await expect(page.getByRole("dialog")).toBeVisible();
+	});
 	test("a reasoning attachment opens from its disclosure", async ({
 		page,
 		request,

@@ -2,11 +2,13 @@ import { randomUUID } from "node:crypto";
 import { chmod } from "node:fs/promises";
 import { createRequire } from "node:module";
 import type { DatabaseSync as DatabaseSyncType } from "node:sqlite";
+import { attachedUploadId, splitAttached } from "./attached-text.ts";
 import {
 	ACP_STEER_OWNED,
 	PI_STEER_OWNED,
 } from "./harnesses/acp-steer-receipt.ts";
 import { daemonLog } from "./log.ts";
+import type { OutgoingPreview } from "./service/outgoing-previews.ts";
 import type { Agent, Message, Receipt, ReceiptState } from "./types.ts";
 import { retainedImageRefs, type UploadedImage } from "./upload-images.ts";
 
@@ -479,6 +481,22 @@ CREATE INDEX IF NOT EXISTS usage_native_owner ON usage_native_responses(response
 	WHERE harness='claude' AND json_valid(state) AND session IN (
 		SELECT session FROM usage_hourly WHERE harness='claude' AND model LIKE '%haiku-5-5%'
 	);`,
+	`CREATE TABLE IF NOT EXISTS outgoing_previews (
+		agent TEXT NOT NULL, message_id TEXT NOT NULL, upload TEXT NOT NULL, ref TEXT NOT NULL,
+		published INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(agent, message_id, upload)
+	);
+	CREATE INDEX IF NOT EXISTS outgoing_previews_message ON outgoing_previews(message_id);
+	CREATE TABLE IF NOT EXISTS outgoing_media(agent TEXT NOT NULL, digest TEXT NOT NULL, bytes INTEGER NOT NULL, PRIMARY KEY(agent,digest));` +
+		["INSERT", "UPDATE OF state"]
+			.map(
+				(event, index) => `
+		CREATE TRIGGER IF NOT EXISTS publish_outgoing_preview_${index} AFTER ${event} ON receipts
+		WHEN NEW.state IN ('sent','delivered','read','replied','acked','done','nacked')
+		BEGIN
+			UPDATE outgoing_previews SET published=1 WHERE agent=NEW.agent_id AND message_id=NEW.message_id AND published=0;
+		END;`,
+			)
+			.join(""),
 ];
 
 /** The schema version this pulsar writes. */
@@ -803,6 +821,38 @@ export class Store {
 			images.push(image);
 		}
 		return images;
+	}
+
+	/** Reserve the same per-session budget as a managed transcript; duplicate bytes count once. */
+	reserveOutgoingMedia(agent: string, digest: string, bytes: number): boolean {
+		this.db
+			.prepare(`INSERT OR IGNORE INTO outgoing_media(agent,digest,bytes)
+			SELECT ?,?,? WHERE (SELECT count(*)<256 AND coalesce(sum(bytes),0)+? <= 33554432 FROM outgoing_media WHERE agent=?)`)
+			.run(agent, digest, bytes, bytes, agent);
+		return Boolean(
+			this.db
+				.prepare(
+					"SELECT 1 FROM outgoing_media WHERE agent=? AND digest=? AND bytes=?",
+				)
+				.get(agent, digest, bytes),
+		);
+	}
+
+	saveOutgoingPreview(agent: string, messageId: string, ref: OutgoingPreview) {
+		this.db
+			.prepare(
+				"INSERT OR IGNORE INTO outgoing_previews(agent,message_id,upload,ref) VALUES(?,?,?,?)",
+			)
+			.run(agent, messageId, ref.upload, JSON.stringify(ref));
+	}
+
+	outgoingPreviews(agent: string, messageId: string): OutgoingPreview[] {
+		return this.db
+			.prepare(
+				"SELECT ref FROM outgoing_previews WHERE agent=? AND message_id=? AND published=1 ORDER BY rowid",
+			)
+			.all(agent, messageId)
+			.map((row) => JSON.parse(String(row.ref)) as OutgoingPreview);
 	}
 
 	getMessage(id: string): Message | null {
@@ -1317,6 +1367,18 @@ export class Store {
 		this.db
 			.prepare("UPDATE messages SET body = ?, image_refs = ? WHERE id = ?")
 			.run(body, refs?.length ? JSON.stringify(refs) : null, messageId);
+		if (old?.body.includes("Attached: ")) {
+			const kept = new Set(splitAttached(body).files.map((f) => f.path));
+			for (const file of splitAttached(old.body).files) {
+				const id = attachedUploadId(file.path);
+				if (id && !kept.has(file.path))
+					this.db
+						.prepare(
+							"DELETE FROM outgoing_previews WHERE message_id=? AND upload=? AND published=0",
+						)
+						.run(messageId, id);
+			}
+		}
 	}
 
 	/**
@@ -1457,6 +1519,11 @@ export class Store {
 		this.db
 			.prepare(
 				"DELETE FROM receipts WHERE message_id IN (SELECT id FROM messages WHERE created_at < ?)",
+			)
+			.run(cutoff);
+		this.db
+			.prepare(
+				"DELETE FROM outgoing_previews WHERE published=0 AND message_id IN (SELECT id FROM messages WHERE created_at < ?)",
 			)
 			.run(cutoff);
 		this.db.prepare("DELETE FROM messages WHERE created_at < ?").run(cutoff);

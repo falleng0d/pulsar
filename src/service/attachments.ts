@@ -366,13 +366,16 @@ export class Attachments {
 					: undefined;
 			const forwardRef =
 				upload.forwardScope && this.o.rememberImage ? f.id : undefined;
-			const type = savedType(f.spec.type, f.image);
+			const pdf = /^%PDF-(1\.[0-7]|2\.0)\s/.test(f.header.toString("latin1"));
+			const type = pdf ? "application/pdf" : savedType(f.spec.type, f.image);
 			try {
 				await rename(`${f.path}.part`, f.path);
 				try {
-					const ref = imageRef ?? forwardRef;
-					if (ref)
-						this.o.rememberImage!(ref, login, upload.forwardScope ?? agent, {
+					const ref = imageRef ?? forwardRef ?? (pdf ? f.id : undefined);
+					const scope =
+						upload.forwardScope ?? (imageRef ? agent : `preview:${agent}`);
+					if (ref && this.o.rememberImage)
+						this.o.rememberImage(ref, login, scope, {
 							path: f.path,
 							mimeType: type,
 							size: f.spec.size,

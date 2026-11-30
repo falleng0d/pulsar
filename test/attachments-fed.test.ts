@@ -18,6 +18,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { attachedLine, attachedUploadId } from "../src/attached-text.ts";
 import { Federation } from "../src/federation/index.ts";
 import { PoolMembers } from "../src/federation/members.ts";
 import {
@@ -31,6 +32,7 @@ import { PulsarService } from "../src/service/index.ts";
 import { Store } from "../src/store.ts";
 import { HttpTransport } from "../src/transport/http.ts";
 import { FakeTailnet } from "./fake-tailnet.ts";
+import { SAMPLE_PDF } from "./fixtures/sample-pdf.ts";
 import { g } from "./git-repo.ts";
 import { registration, until } from "./helpers.ts";
 import { SoftAuthenticator } from "./webauthn.ts";
@@ -299,6 +301,48 @@ describe("attachments for an agent on another machine", () => {
 		);
 	});
 
+	test("a signed PDF stays on the target machine and opens through the peer after the upload is gone", async () => {
+		const bytes = Buffer.from(SAMPLE_PDF);
+		const upload = await openRemote({
+			nonce: "fed-preview-pdf-00001",
+			files: [
+				{
+					name: "manual.pdf",
+					type: "",
+					size: bytes.length,
+					sha256: sha(bytes),
+				},
+			],
+		});
+		const saved = await relay.service.attachments.receive(
+			USER,
+			address(),
+			upload.upload,
+			0,
+			streamOf(bytes),
+		);
+		const key = attachedUploadId(saved.file.path)!;
+		expect(saved.file.imageRef).toBeUndefined();
+		expect(home.store.uploadedImages([key], OWNER, homeAgent)).toBeNull();
+		const sent = await relay.service.app.send(USER, {
+			ids: [address()],
+			body: `Read this file\n\n${attachedLine(saved.file)}`,
+		});
+		if (sent.dryRun) throw Error("expected send");
+		await until(
+			() =>
+				home.store.outgoingPreviews(homeAgent, sent.message.id).length === 1,
+		);
+		rmSync(saved.file.path);
+		const id = `outgoing:${sent.message.id}:${key}`;
+		const media = await relay.service.transcripts.image(address(), id, USER);
+		expect(media.mediaType).toBe("application/pdf");
+		expect(media.data.equals(bytes)).toBe(true);
+		const other = agentOn(home, "different-preview-agent");
+		await expect(
+			home.service.transcripts.image(other.id, id, USER),
+		).rejects.toMatchObject({ code: "not_found" });
+	});
 	test("bytes that don't match the signed hash are not kept", async () => {
 		const data = Buffer.from("the real file");
 		const up = await openRemote({

@@ -25,6 +25,7 @@ import {
 	useMemo,
 	useState,
 } from "react";
+import { attachedUploadId } from "../../../src/attached-text.ts";
 import { describeCall } from "../../../src/transcripts/describe.ts";
 import { visibleSystemTitle } from "../../../src/transcripts/system-title.ts";
 import type { SubagentRow, TranscriptEvent } from "../api/types.ts";
@@ -454,7 +455,7 @@ function MessageView({
 					<div className="ds-peer-body">
 						{/* Kept for search and tests: "from codex@apparish". */}
 						<span className="sr-only">from {name}</span>
-						{text && <TextWithFiles text={text} />}
+						{text && <TextWithFiles text={text} event={m.ev} />}
 						<EventMedia ev={m.ev} />
 					</div>
 					{app && <BubbleState ev={m.ev} last={sentKey(m.ev) === lastSentId} />}
@@ -869,8 +870,22 @@ export function TranscriptImage({
 
 /** A user turn's body: a slash command, a `!` shell command, or Markdown. */
 /** A message's text, and the files it names (`Attached:` lines) as chips. */
-function TextWithFiles({ text }: { text: string }) {
-	const { text: body, files } = splitAttached(text);
+function TextWithFiles({
+	text,
+	event,
+}: {
+	text: string;
+	event: TranscriptEvent;
+}) {
+	const { text: body, files: attached } = splitAttached(text);
+	const shown = new Set(
+		[...(event.images ?? []), ...(event.documents ?? [])].flatMap((media) =>
+			media.id.startsWith("outgoing:") ? [media.id.split(":")[2]] : [],
+		),
+	);
+	const files = attached.filter(
+		(file) => !shown.has(attachedUploadId(file.path)),
+	);
 	return (
 		<>
 			{body && <MessageResponse>{body}</MessageResponse>}
@@ -902,7 +917,7 @@ function UserBody({ ev }: { ev: TranscriptEvent }) {
 				<InlineCode code={text} lang="bash" className="ds-user-shell-cmd" />
 			</p>
 		);
-	return <TextWithFiles text={text} />;
+	return <TextWithFiles text={text} event={ev} />;
 }
 
 /**

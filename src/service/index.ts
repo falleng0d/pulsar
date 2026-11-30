@@ -100,6 +100,7 @@ import { INTERVALS, LIMITS } from "./limits.ts";
 import { Lookup } from "./lookup.ts";
 import { Mailbox } from "./mailbox.ts";
 import { BACKFILL_MS, MessageSearch } from "./message-search.ts";
+import { OutgoingPreviews } from "./outgoing-previews.ts";
 import { SqlitePasskeyStore } from "./passkey-store.ts";
 import { Passkeys } from "./passkeys.ts";
 import { PiChildren } from "./pi-children.ts";
@@ -672,6 +673,7 @@ export class PulsarService {
 			},
 			{
 				...opts.transcripts,
+				previews: new OutgoingPreviews(this.store),
 				isHomeAddress: (id) => id.startsWith(`${this.machineId}/`),
 				resolve: (agent) =>
 					agent.meta.subagentOf

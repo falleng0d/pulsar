@@ -51,3 +51,7 @@ export function splitAttached(text: string): {
 	if (!files.length) return { text, files };
 	return { text: lines.slice(0, end).join("\n").trimEnd(), files };
 }
+
+/** The opaque ID in the home daemon’s saved upload filename. */
+export const attachedUploadId = (path: string) =>
+	/(?:^|[/\\])up_([\w-]{24})-[^/\\]+$/.exec(path)?.[1];

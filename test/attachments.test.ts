@@ -14,7 +14,11 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { splitAttached } from "../src/attached-text.ts";
+import {
+	attachedLine,
+	attachedUploadId,
+	splitAttached,
+} from "../src/attached-text.ts";
 import type { runGit } from "../src/git-write.ts";
 import { acpPrompt } from "../src/harnesses/acp-prompt.ts";
 import { StaticIdentity } from "../src/http/identity.ts";
@@ -31,8 +35,11 @@ import {
 } from "../src/service/attachments.ts";
 import { Files, MAX_PATHS, rankFiles } from "../src/service/files.ts";
 import { PulsarService } from "../src/service/index.ts";
+import { OutgoingPreviews } from "../src/service/outgoing-previews.ts";
 import { Store } from "../src/store.ts";
+import type { TranscriptEvent } from "../src/transcripts/types.ts";
 import { HttpTransport } from "../src/transport/http.ts";
+import type { Message } from "../src/types.ts";
 import { withUploadedImagePaths } from "../src/upload-images.ts";
 import { cleanupRepos, g, gitRepo, tmpFolder } from "./git-repo.ts";
 
@@ -824,4 +831,95 @@ describe("@ files", () => {
 		]);
 		expect(rankFiles(items, "zzz")).toEqual([]);
 	});
+});
+
+test("only the signed target and delivered message can publish and reopen a preview", async () => {
+	const upload = await open({
+		nonce: nonce(),
+		files: [spec("proof.png", PNG, "image/png")],
+	});
+	const file = (
+		await service.attachments.write(OWNER, agentId, upload.upload, 0, 0, PNG)
+	).file!;
+	const key = attachedUploadId(file.path)!;
+	const body = `Display the photo\n\n${attachedLine(file)}`;
+	const message: Message = {
+		id: "m_previewgrant",
+		threadId: "t_1",
+		fromId: `user:${OWNER}`,
+		fromName: "user",
+		to: agentId,
+		body,
+		priority: "normal",
+		replyTo: null,
+		expectReply: false,
+		createdAt: Date.now(),
+	};
+	const event: TranscriptEvent = {
+		id: "event",
+		ts: Date.now(),
+		role: "user",
+		kind: "text",
+		text: body,
+		pulsar: { sender: "operator", messageId: message.id },
+	};
+	const previews = new OutgoingPreviews(store);
+	store.addMessage(message);
+	const id = `outgoing:${message.id}:${key}`;
+	const deliver = (m: string) =>
+		store.setReceipt({
+			messageId: m,
+			agentId,
+			agentName: "fixture",
+			state: "delivered",
+			via: "test",
+			detail: null,
+			updatedAt: Date.now(),
+		});
+	await previews.remember(agentId, "different-owner", message);
+	await previews.remember("other-agent", OWNER, message);
+	await previews.remember(agentId, OWNER, {
+		...message,
+		body: body.replace(file.path, `/etc/up_${key}-proof.png`),
+	});
+	expect(
+		store.db
+			.prepare("SELECT count(*) AS n FROM outgoing_previews WHERE message_id=?")
+			.get(message.id)?.n,
+	).toBe(0);
+	await previews.remember(agentId, OWNER, message);
+	expect(await previews.read(agentId, id)).toBeNull();
+	deliver(message.id);
+	expect(previews.events(agentId, [event])[0]?.images?.[0]?.id).toBe(id);
+	expect(
+		previews.events(agentId, [{ ...event, role: "assistant" }])[0]?.images,
+	).toBeUndefined();
+	expect(
+		previews.events(agentId, [
+			{ ...event, text: body.replace(file.path, `/wrong/up_${key}-proof.png`) },
+		])[0]?.images,
+	).toBeUndefined();
+	expect(
+		previews.events(agentId, [
+			{ ...event, pulsar: { sender: "operator", messageId: "m_wrong" } },
+		])[0]?.images,
+	).toBeUndefined();
+	expect(await previews.read("other-agent", id)).toBeNull();
+	const next = { ...message, id: "m_previewedit" };
+	store.addMessage(next);
+	await previews.remember(agentId, OWNER, next);
+	store.setMessageBody(next.id, "caption only");
+	deliver(next.id);
+	expect(store.outgoingPreviews(agentId, next.id)).toEqual([]);
+	rmSync(file.path);
+	const reopened = new Store(join(dir, "pulsar.db"));
+	try {
+		expect(
+			(await new OutgoingPreviews(reopened).read(agentId, id))?.data.equals(
+				PNG,
+			),
+		).toBe(true);
+	} finally {
+		reopened.close();
+	}
 });

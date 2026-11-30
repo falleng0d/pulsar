@@ -8,6 +8,7 @@ import type { Agent, Message, Receipt } from "../types.ts";
 import { type UploadedImage, usesInlineImagePrompt } from "../upload-images.ts";
 import type { Caller } from "./caller.ts";
 import { LIMITS } from "./limits.ts";
+import { OutgoingPreviews } from "./outgoing-previews.ts";
 import { isLocalSubagentId, isRemote } from "./pool.ts";
 import type { Registry } from "./registry.ts";
 import type { Sessions } from "./sessions.ts";
@@ -40,6 +41,7 @@ type Continuation = {
  */
 export class Router {
 	private readonly store: Store;
+	private readonly previews: OutgoingPreviews;
 	private readonly registry: Registry;
 	private readonly sessions: Sessions;
 	private readonly waiters: Waiters;
@@ -184,6 +186,7 @@ export class Router {
 		resolveSubagent?: (id: string) => Promise<Agent | undefined>;
 	}) {
 		this.store = deps.store;
+		this.previews = new OutgoingPreviews(deps.store);
 		this.registry = deps.registry;
 		this.sessions = deps.sessions;
 		this.waiters = deps.waiters;
@@ -209,6 +212,18 @@ export class Router {
 			? await this.resolveSubagent(target.id)
 			: target;
 		if (!current) return this.unavailableSubagent(message.id, target);
+		if (
+			!current.id.includes(":pid:") &&
+			message.body.includes("Attached: ") &&
+			this.registry.userFraming(sender)
+		) {
+			const login = (sender.meta.localId ?? sender.id).slice("user:".length);
+			await this.previews
+				.remember(current.id, login, message)
+				.catch(() =>
+					daemonLog("Could not preserve an outgoing attachment preview"),
+				);
+		}
 		const r = await this.route(message, sender, current);
 		return this.handedOff(message, current, r);
 	}

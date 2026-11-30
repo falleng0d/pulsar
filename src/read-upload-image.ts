@@ -13,8 +13,19 @@ export interface UploadedImageContent {
 export async function readUploadedImage(
 	image: UploadedImage,
 ): Promise<UploadedImageContent> {
+	const bytes = await readVerifiedUpload(image);
+	return {
+		type: "image",
+		mimeType: image.mimeType,
+		data: bytes.toString("base64"),
+	};
+}
+
+export async function readVerifiedUpload(
+	image: UploadedImage,
+): Promise<Buffer> {
 	if (image.expiresAt <= Date.now())
-		throw new Error("An uploaded image expired. Attach it again.");
+		throw new Error("An uploaded file expired. Attach it again.");
 	const file = await open(
 		image.path,
 		constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
@@ -42,11 +53,7 @@ export async function readUploadedImage(
 			createHash("sha256").update(bytes).digest("hex") !== image.sha256
 		)
 			throw new Error("An uploaded image changed. Attach it again.");
-		return {
-			type: "image",
-			mimeType: image.mimeType,
-			data: bytes.toString("base64"),
-		};
+		return bytes;
 	} finally {
 		await file.close();
 	}
