@@ -4,7 +4,7 @@ import { isBroadcast, matches, parseSelector } from "../selector.ts";
 import type { Store } from "../store.ts";
 import type { Agent, Message, Priority, Receipt } from "../types.ts";
 import { type Caller, OPERATOR_ID } from "./caller.ts";
-import { trackLevel } from "./delivery.ts";
+import { terminalReplyEvent, trackLevel } from "./delivery.ts";
 import type { EventBus } from "./events.ts";
 import { INTERVALS, LIMITS } from "./limits.ts";
 import {
@@ -564,8 +564,8 @@ export class Mailbox {
 			const message = this.store.getMessage(target);
 			if (message?.fromId === me.id && message.tracked === 2) {
 				const receipt = this.store.receiptsFor(target)[0];
-				if (receipt?.state === "nacked")
-					return Promise.resolve({ event: "nacked", receipt });
+				const event = receipt && terminalReplyEvent(receipt.state);
+				if (event) return Promise.resolve({ event, receipt });
 			}
 		} else {
 			const queued = this.store.unread(me.id, 1)[0];

@@ -11,6 +11,13 @@ import type { Router } from "./router.ts";
 import { newId } from "./util.ts";
 import type { Waiters } from "./waiters.ts";
 
+/** The reply wait outcome for a tracked message that ended without a reply. */
+export function terminalReplyEvent(state: ReceiptState) {
+	if (state === "nacked" || state === "withdrawn") return state;
+	if (state === "dead" || state === "expired") return "dead";
+	return null;
+}
+
 /** Redelivery timers. */
 export interface DeliveryConfig {
 	/** How often the scheduler looks for due receipts. */
@@ -481,17 +488,14 @@ export class Deliveries {
 	 * receipts a peer sends back.
 	 */
 	settle(messageId: string, receipt: Receipt) {
-		if (!["nacked", "dead", "expired", "withdrawn"].includes(receipt.state))
-			return;
+		const event = terminalReplyEvent(receipt.state);
+		if (!event) return;
 		const message = this.store.getMessage(messageId);
 		if (message?.tracked !== 2) return;
 		// A copy a peer delivered: the receipt goes back; the origin settles.
 		if (this.store.originOf(messageId)) return;
 		this.waiters.resolveReplyWaiters(messageId, {
-			event:
-				receipt.state === "nacked" || receipt.state === "withdrawn"
-					? receipt.state
-					: "dead",
+			event,
 			receipt,
 		});
 		if (receipt.state === "nacked") return;

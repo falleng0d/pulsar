@@ -642,6 +642,9 @@ describe("dead letters", () => {
 		const q = await ask(a, b.agent.name, "never answered", 8);
 		const answer = await q.waiting;
 		expect(answer.event).toBe("dead");
+		expect(
+			await a.call("wait", { for: `reply:${q.id}`, timeoutSeconds: 1 }),
+		).toMatchObject({ event: "dead", receipt: { state: "dead" } });
 		expect(b.pushes.filter((p) => p.message.id === q.id)).toHaveLength(
 			FAST.maxAttempts,
 		);
@@ -669,6 +672,9 @@ describe("dead letters", () => {
 		await b.kill();
 		const answer = await q.waiting;
 		expect(answer.event).toBe("dead");
+		expect(
+			await a.call("wait", { for: `reply:${q.id}`, timeoutSeconds: 1 }),
+		).toMatchObject({ event: "dead", receipt: { state: "expired" } });
 		expect((await receiptOf(a, q.id)).state).toBe("expired");
 	});
 });
