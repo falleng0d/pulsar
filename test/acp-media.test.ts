@@ -8,6 +8,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { acpContentText } from "../src/harnesses/acp-content.ts";
 import { AcpMediaWriter } from "../src/harnesses/acp-media.ts";
 import { acpTranscript } from "../src/harnesses/acp-transcript.ts";
 import {
@@ -148,6 +149,58 @@ test("embedded PDFs are digest-bound, share the archive budget and expose only s
 			"acpImages",
 		])
 			expect(JSON.stringify(event)).not.toContain(privateText);
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("typed inline PDF links use archive ownership and never expose their encoded URI", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "pulsar-acp-pdf-link-"));
+	try {
+		const transcript = join(dir, "root.jsonl");
+		const bytes = Buffer.from(SAMPLE_PDF);
+		const blob = bytes.toString("base64");
+		const link = {
+			type: "resource_link",
+			uri: `data:application/pdf;base64,${blob}`,
+			name: "Field guide.pdf",
+		} as const;
+		const writer = new AcpMediaWriter(transcript, "replay", bytes.length);
+		const ref = writer.save(link)!;
+		expect(ref).toMatchObject({
+			mediaType: "application/pdf",
+			name: link.name,
+			bytes: bytes.length,
+		});
+		expect(await readAcpMedia(transcript, ref)).toEqual(bytes);
+		expect(await readAcpMedia(join(dir, "other.jsonl"), ref)).toBeNull();
+		expect(acpContentText(link)).toBe("[document]");
+		expect(acpContentText({ type: "text", text: link.uri })).toBe(link.uri);
+		expect(
+			writer.save({ ...link, uri: `DATA:APPLICATION/PDF;BASE64,${blob}` }),
+		).toEqual(ref);
+		expect(
+			writer.save({ ...link, name: "../elsewhere.pdf" })?.name,
+		).toBeUndefined();
+		expect(writer.save({ ...link, mimeType: "image/png" })).toBeNull();
+		expect(
+			acpContentText({ ...link, mimeType: "image/png", name: link.uri }),
+		).toBe("[resource]");
+		expect(
+			writer.save({
+				...link,
+				uri: `data:application/pdf;base64,${PNG_BASE64}`,
+			}),
+		).toBeNull();
+		expect(
+			writer.save({ ...link, uri: "https://example.invalid/report.pdf" }),
+		).toBeNull();
+		const overBudget = new AcpMediaWriter(
+			join(dir, "limited.jsonl"),
+			undefined,
+			bytes.length - 1,
+		);
+		expect(overBudget.save(link)).toBeNull();
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}

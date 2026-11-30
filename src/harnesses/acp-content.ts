@@ -1,6 +1,8 @@
 import type { ContentBlock, SessionUpdate } from "@agentclientprotocol/sdk";
 
-/** Only inline bytes are eligible. A resource link or URI never supplies file content. */
+const PDF_DATA_PREFIX = "data:application/pdf;base64,";
+
+/** Only inline bytes are eligible. External URIs never supply file content. */
 export function acpMediaPayload(block: ContentBlock): string | undefined {
 	if (block.type === "image" && typeof block.data === "string")
 		return block.data;
@@ -11,6 +13,15 @@ export function acpMediaPayload(block: ContentBlock): string | undefined {
 		typeof block.resource.blob === "string"
 	)
 		return block.resource.blob;
+	if (
+		block.type === "resource_link" &&
+		(block.mimeType == null ||
+			(typeof block.mimeType === "string" &&
+				block.mimeType.toLowerCase() === "application/pdf")) &&
+		typeof block.uri === "string" &&
+		block.uri.slice(0, PDF_DATA_PREFIX.length).toLowerCase() === PDF_DATA_PREFIX
+	)
+		return block.uri.slice(PDF_DATA_PREFIX.length);
 	return undefined;
 }
 
@@ -29,7 +40,13 @@ export function acpContentText(block: ContentBlock): string {
 				? "[resource]"
 				: block.resource.uri;
 		case "resource_link":
-			return /^data:/i.test(block.uri) ? block.name || "[resource]" : block.uri;
+			if (acpMediaPayload(block) !== undefined) return "[document]";
+			if (!/^data:/i.test(block.uri)) return block.uri;
+			return block.name &&
+				block.name.length <= 200 &&
+				!/data:/i.test(block.name)
+				? block.name
+				: "[resource]";
 	}
 }
 

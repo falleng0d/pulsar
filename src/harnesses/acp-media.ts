@@ -72,9 +72,8 @@ export class AcpMediaWriter {
 
 	save(block: ContentBlock): AcpMediaRef | null {
 		const encoded = acpMediaPayload(block);
-		if (!encoded || (block.type !== "image" && block.type !== "resource"))
-			return null;
-		const pdf = block.type === "resource" ? block.resource : undefined;
+		if (!encoded) return null;
+		const pdf = block.type !== "image";
 		const max = Math.min(
 			this.limit,
 			pdf ? DOCUMENT_MAX_BYTES : IMAGE_MAX_BYTES,
@@ -100,9 +99,18 @@ export class AcpMediaWriter {
 			return null;
 		if (!/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) return null;
 		const ref = this.saveBytes(Buffer.from(encoded, "base64"), mediaType);
-		if (ref && pdf && typeof pdf.uri === "string" && pdf.uri.length <= 4096) {
+		if (!ref) return null;
+		if (block.type === "resource_link") {
+			const name = acpPdfName(block.name);
+			if (name) ref.name = name;
+		}
+		if (
+			block.type === "resource" &&
+			typeof block.resource.uri === "string" &&
+			block.resource.uri.length <= 4096
+		) {
 			try {
-				const url = new URL(pdf.uri);
+				const url = new URL(block.resource.uri);
 				if (!["data:", "javascript:", "blob:", "urn:"].includes(url.protocol)) {
 					const name = acpPdfName(
 						decodeURIComponent(url.pathname.split("/").at(-1) ?? ""),

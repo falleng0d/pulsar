@@ -15,6 +15,13 @@ const pdfResource = {
 	},
 } as const;
 
+const pdfLink = {
+	type: "resource_link",
+	name: "field-guide.pdf",
+	mimeType: "application/pdf",
+	uri: `data:application/pdf;base64,${pdfResource.resource.blob}`,
+} as const;
+
 const mode = process.env.ACP_FIXTURE_MODE;
 const providerArchive = mode?.startsWith("provider-archive");
 const loadOnly = [
@@ -236,7 +243,7 @@ for await (const line of lines) {
 				emitUpdate(sessionId, {
 					sessionUpdate: "user_message_chunk",
 					messageId: "saved-image",
-					content: pdfResource,
+					content: pdfLink,
 				});
 				emitUpdate(sessionId, {
 					sessionUpdate: "subagent_update",
@@ -514,7 +521,7 @@ for await (const line of lines) {
 					kind: "read",
 					status: "completed",
 					content: [
-						{ type: "content", content: pdfResource },
+						{ type: "content", content: pdfLink },
 						{
 							type: "content",
 							content: {

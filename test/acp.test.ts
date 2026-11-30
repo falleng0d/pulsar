@@ -1360,6 +1360,11 @@ test("managed ACP sends prompts, renders transcript, binds MCP tools, denies per
 				(row) => row.id === savedChild,
 			),
 		);
+		await until(async () =>
+			(await daemon.service.transcripts.page(savedChild)).events.some(
+				(event) => event.documents?.length,
+			),
+		);
 		const recoveredChildPage =
 			await daemon.service.transcripts.page(savedChild);
 		const savedDiagram = recoveredChildPage.events.flatMap(
