@@ -61,11 +61,12 @@ function backgroundResult(
 			firstLine,
 		);
 	const batch = /^\d+ background jobs have completed\.[^\n]*/i.test(raw);
-	const jobs = obj(rec.details)?.jobs;
-	const job = Array.isArray(jobs) && jobs.length === 1 ? obj(jobs[0]) : null;
+	const entries = obj(rec.details)?.jobs;
+	const jobs = Array.isArray(entries) ? entries : [];
+	const job = jobs.length === 1 ? obj(jobs[0]) : null;
 	const jobId = str(job?.jobId) ?? header?.[1];
 	const status = str(job?.status) ?? header?.[2];
-	const outcome =
+	let outcome =
 		status === "failed"
 			? "failed"
 			: status === "cancelled" || status === "canceled"
@@ -73,12 +74,23 @@ function backgroundResult(
 				: status === "completed"
 					? "completed"
 					: "finished";
-	const count = Array.isArray(jobs) && jobs.length > 1 ? jobs.length : null;
-	const summary = count
+	const count = jobs.length > 1 ? jobs.length : null;
+	let summary = count
 		? `${count} background jobs finished`
 		: batch
 			? "Background jobs finished"
 			: `Background job${jobId && /^[\w.-]{1,80}$/.test(jobId) ? ` ${jobId}` : ""} ${outcome}`;
+	if (count) {
+		const statuses = jobs.map((entry) => obj(entry)?.status);
+		const failed = statuses.filter((s) => s === "failed").length;
+		const cancelled = statuses.filter(
+			(s) => s === "cancelled" || s === "canceled",
+		).length;
+		if (failed) summary += ` · ${failed} failed`;
+		if (cancelled) summary += ` · ${cancelled} cancelled`;
+		if (failed) outcome = "failed";
+		else if (cancelled) outcome = "cancelled";
+	}
 	const body = (header || batch ? raw.slice(firstLine.length).trimStart() : raw)
 		.replace(/^Resume your work using the result below\.\s*/, "")
 		.trim();

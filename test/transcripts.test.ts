@@ -397,6 +397,28 @@ describe("pi and omp transcripts", () => {
 		);
 	});
 
+	test("a batch notice names failed and cancelled jobs before expanding the output", () => {
+		const line = JSON.stringify({
+			type: "custom_message",
+			customType: "async-result",
+			id: "batch",
+			content: "3 background jobs have completed.\nOutput details",
+			details: {
+				jobs: ["completed", "failed", "canceled"].map((status) => ({ status })),
+			},
+		});
+		for (const harness of ["omp", "pi"] as const) {
+			const [event] = support(harness).parse(line, newParseState());
+			expect(event).toMatchObject({
+				notice: {
+					status: "failed",
+					summary: "3 background jobs finished · 1 failed · 1 cancelled",
+				},
+				text: "Output details",
+			});
+		}
+	});
+
 	function parsePiFile() {
 		return parseFile("pi", PI);
 	}
