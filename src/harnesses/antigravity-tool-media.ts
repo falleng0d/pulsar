@@ -77,7 +77,7 @@ export async function recoverAntigravityToolMedia(
 			continue;
 		const ref = writer.saveBytes(item.data, item.mediaType);
 		if (ref) {
-			if (match.media[0].name) ref.name = match.media[0].name;
+			if (item.name) ref.name = item.name;
 			refs.set(id, [ref]);
 		}
 	}
