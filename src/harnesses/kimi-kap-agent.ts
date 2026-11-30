@@ -60,7 +60,13 @@ export class KimiKapAgent {
 
 	readonly client: KapTransport;
 	private readonly cwd: string;
-	constructor(client: KapTransport, cwd: string) {
+	private readonly recordOwner?: (id: string) => Promise<void>;
+	constructor(
+		client: KapTransport,
+		cwd: string,
+		recordOwner?: (id: string) => Promise<void>,
+	) {
+		this.recordOwner = recordOwner;
 		this.client = client;
 		this.controls = new KimiKapControls(client);
 		this.cwd = cwd;
@@ -121,6 +127,7 @@ export class KimiKapAgent {
 	private async open(id?: string, replay = false) {
 		if (this.session) throw new Error("Kimi session already open");
 		this.session = await KimiKapSession.open(this.client, this.cwd, id);
+		if (!id) await this.recordOwner?.(this.session.id);
 		// Existing transcripts already contain completed turns. Prime their
 		// item offsets before starting live observation or resuming a request.
 		if (id) {
@@ -567,7 +574,7 @@ export class KimiKapAgent {
 				toolCall: {
 					toolCallId: req.interaction_id,
 					title: req.request.tool_name ?? "Kimi tool",
-					rawInput: req.request.tool_input_display ?? {
+					rawInput: visibleInput(req.request.tool_input_display) ?? {
 						action: req.request.action,
 					},
 				},

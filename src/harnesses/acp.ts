@@ -3064,7 +3064,8 @@ export async function runAcpBridge(options: AcpBridgeOptions): Promise<void> {
 				{ ...env, [ACP_IDENTITY_ENV]: ACP_UNSCOPED_SHELL },
 				controller.signal,
 			);
-			kap = new KimiKapAgent(client, cwd);
+			const { markKimiKapOwner } = await import("./kimi-kap-owner.ts");
+			kap = new KimiKapAgent(client, cwd, markKimiKapOwner);
 			bridge = new Bridge(
 				{ ...options, cwd },
 				identityPath,
@@ -3078,10 +3079,6 @@ export async function runAcpBridge(options: AcpBridgeOptions): Promise<void> {
 				controller.signal,
 				[],
 			);
-			if (!options.sessionId)
-				await import("./kimi-kap-owner.ts").then((module) =>
-					module.markKimiKapOwner(sessionId),
-				);
 			const { KimiKapSender } = await import("./kimi-kap-sender.ts");
 			const owner = bridge;
 			kap.sender = new KimiKapSender((request) =>

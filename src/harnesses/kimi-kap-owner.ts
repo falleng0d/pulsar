@@ -1,11 +1,13 @@
 import { constants } from "node:fs";
-import { open, writeFile } from "node:fs/promises";
+import { mkdir, open, writeFile } from "node:fs/promises";
+import { dirname } from "node:path";
 import { acpTranscriptPath } from "./acp-transcript.ts";
 import { KIMI_SESSION } from "./kimi-state.ts";
 
 const path = (id: string) => `${acpTranscriptPath("kimi", id)}.kap`;
 export async function markKimiKapOwner(id: string) {
 	if (!KIMI_SESSION.test(id)) throw new Error("Invalid Kimi session owner");
+	await mkdir(dirname(path(id)), { recursive: true, mode: 0o700 });
 	await writeFile(path(id), id, { mode: 0o600, flag: "wx" });
 }
 export async function isKimiKapOwner(id: string) {
