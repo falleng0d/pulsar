@@ -387,7 +387,7 @@ class Bridge {
 					text,
 					images,
 					reply,
-					()=>this.notify("wake_result",{requestId,started:true}),
+					() => this.notify("wake_result", { requestId, started: true }),
 				);
 			else reply(false);
 		});
