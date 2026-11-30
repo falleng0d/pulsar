@@ -1148,12 +1148,18 @@ describe("the / menu", () => {
 		);
 		mk(
 			join(home, ".claude", "settings.json"),
-			JSON.stringify({ enabledPlugins: { "gh@m": true, "off@m": false } }),
+			JSON.stringify({
+				enabledPlugins: { "broken@m": true, "gh@m": true, "off@m": false },
+			}),
 		);
 		mk(
 			join(home, ".claude", "plugins", "installed_plugins.json"),
 			JSON.stringify({
-				plugins: { "gh@m": [{ scope: "user", installPath: plug }] },
+				padding: "x".repeat(70 * 1024),
+				plugins: {
+					"broken@m": {},
+					"gh@m": [null, { scope: "user", installPath: plug }],
+				},
 			}),
 		);
 		const pane = new FakePane("claude", CLAUDE_CYCLE);

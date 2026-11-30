@@ -146,7 +146,11 @@ async function claudePlugins(
 	} | null;
 	const out: Array<{ name: string; path: string }> = [];
 	for (const key of enabled) {
-		const installs = installed?.plugins?.[key] ?? [];
+		const raw = installed?.plugins?.[key];
+		if (!Array.isArray(raw)) continue;
+		const installs = raw.filter(
+			(item) => typeof item?.installPath === "string",
+		);
 		const pick =
 			installs.find(
 				(i) =>

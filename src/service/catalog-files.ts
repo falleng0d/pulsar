@@ -40,13 +40,16 @@ export function oneLine(s: string | undefined): string {
 	return t.length > 200 ? `${t.slice(0, 197)}…` : t;
 }
 
-export async function readText(path: string): Promise<string | null> {
+export async function readText(
+	path: string,
+	limit = MAX_FILE,
+): Promise<string | null> {
 	try {
 		const s = await stat(path);
 		if (!s.isFile()) return null;
 		const file = await open(path, "r");
 		try {
-			const buf = Buffer.alloc(Math.min(s.size, MAX_FILE));
+			const buf = Buffer.alloc(Math.min(s.size, limit));
 			const { bytesRead } = await file.read(buf, 0, buf.length, 0);
 			return buf.toString("utf8", 0, bytesRead);
 		} finally {
@@ -130,7 +133,8 @@ export async function projectDirs(
 }
 
 export async function readJson(path: string): Promise<unknown> {
-	const text = await readText(path);
+	// Plugin indexes and settings must fit in full, unlike Markdown headers.
+	const text = await readText(path, 4 * 1024 * 1024);
 	if (text === null) return null;
 	try {
 		return JSON.parse(text);
