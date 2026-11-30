@@ -1,0 +1,72 @@
+import { expect, test } from "bun:test";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+	diracTaskJournal,
+	diracWhisperReceipt,
+	diracWhisperText,
+} from "../src/harnesses/acp-dirac-steering.ts";
+
+test("Dirac whispers take ordinary prose and keep command-shaped tokens on the regular path", () => {
+	for (const text of [
+		"help /permissions now",
+		"/compact",
+		"first line\n/plugin:command arg",
+		"/config.set x",
+	])
+		expect(diracWhisperText(text)).toBe(false);
+	for (const text of [
+		"use https://example.org/help",
+		"look at src/service/index.ts",
+		"check a / b",
+	])
+		expect(diracWhisperText(text)).toBe(true);
+});
+
+test("a sent Dirac id must identify the exact user message for this session and workspace", async () => {
+	const cwd = await mkdtemp(join(tmpdir(), "pulsar-dirac-"));
+	const session = "abcdef01-2345-4567-8901-23456789abcd",
+		id = "123456789-2",
+		text = "hello m_unique";
+	const env = { DIRAC_DATA_DIR: cwd };
+	const map = join(cwd, "acp-session-runtime-configs", `${session}.json`);
+	const journal = join(cwd, "tasks", "12345", "ui_messages.jsonl");
+	const row = {
+		type: "create",
+		message: {
+			id,
+			content: {
+				role: "user",
+				type: "markdown",
+				content: text,
+				steering: { status: "queued" },
+			},
+		},
+	};
+	try {
+		await mkdir(join(cwd, "acp-session-runtime-configs"));
+		await mkdir(join(cwd, "tasks", "12345"), { recursive: true });
+		await writeFile(map, JSON.stringify({ cwd, taskId: "12345" }));
+		expect(await diracTaskJournal(session, cwd, env)).toBe(journal);
+		expect(await diracTaskJournal(session, tmpdir(), env)).toBe(null);
+		expect(await diracTaskJournal("../outside", cwd, env)).toBe(null);
+		await writeFile(journal, JSON.stringify(row));
+		expect(await diracWhisperReceipt(journal, text, new Set([id]))).toBe(id);
+		expect(await diracWhisperReceipt(journal, text, new Set(["other"]))).toBe(
+			false,
+		);
+		expect(await diracWhisperReceipt(journal, "different", new Set([id]))).toBe(
+			false,
+		);
+		await writeFile(
+			journal,
+			[row, row].map((r) => JSON.stringify(r)).join("\n"),
+		);
+		expect(await diracWhisperReceipt(journal, text, new Set([id]))).toBe(false);
+		await writeFile(map, JSON.stringify({ cwd, taskId: "../../elsewhere" }));
+		expect(await diracTaskJournal(session, cwd, env)).toBe(null);
+	} finally {
+		await rm(cwd, { recursive: true, force: true });
+	}
+});

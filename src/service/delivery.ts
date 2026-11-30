@@ -1,4 +1,4 @@
-import { PI_STEER_OWNED } from "../harnesses/acp-pi-receipt.ts";
+import { ownsSteering } from "../harnesses/acp-steer-receipt.ts";
 import { pidAlive } from "../processes.ts";
 import { RpcError } from "../rpc.ts";
 import type { PendingDelivery, Store } from "../store.ts";
@@ -128,7 +128,7 @@ export class Deliveries {
 	 * `ask`/`wait`, an inbox read): which session, and the next deadline.
 	 */
 	handedOff(message: Message, agent: Agent, receipt: Receipt) {
-		if (!message.tracked || receipt.via === PI_STEER_OWNED) return;
+		if (!message.tracked || ownsSteering(receipt.via)) return;
 		if (!HANDED.has(receipt.state)) {
 			// Not in a session yet (inbox, held, push failed): it still expires.
 			if (
@@ -167,8 +167,7 @@ export class Deliveries {
 		// The daemon is stopping: every connection closes, no session ended.
 		if (this.registry.closed || isRemote(agent)) return;
 		for (const p of this.store.pendingFor(agent.id)) {
-			if (!HANDED.has(p.receipt.state) || p.receipt.via === PI_STEER_OWNED)
-				continue;
+			if (!HANDED.has(p.receipt.state) || ownsSteering(p.receipt.via)) continue;
 			this.store.setReceipt({
 				...p.receipt,
 				detail: `waiting for ${agent.name} to come back (attempt ${p.receipt.attempt ?? 1} reached it before it stopped)`,
@@ -191,7 +190,7 @@ export class Deliveries {
 		const key = agent.meta.resumeKey;
 		if (key) {
 			for (const p of this.store.pendingByResumeKey(key)) {
-				if (p.receipt.via === PI_STEER_OWNED) continue;
+				if (ownsSteering(p.receipt.via)) continue;
 				const from = p.receipt.agentId;
 				if (from === agent.id) continue;
 				const old = this.registry.get(from);
@@ -204,7 +203,7 @@ export class Deliveries {
 			const p = this.fresh(listed);
 			if (
 				!p ||
-				p.receipt.via === PI_STEER_OWNED ||
+				ownsSteering(p.receipt.via) ||
 				!HANDED.has(p.receipt.state) ||
 				p.deliveredGen === null
 			)
@@ -326,17 +325,22 @@ export class Deliveries {
 		}
 	}
 
-	/** Pi owns the prompt after the bridge reserves it. No automatic retry. */
-	finishPiSteer(
+	/** The provider owns the prompt after the bridge reserves it. No automatic retry. */
+	finishAcpSteer(
 		agent: Agent,
 		messageId: string,
 		outcome: "injected" | "later" | "uncertain",
 	) {
 		const r = this.store.receipt(messageId, agent.id);
-		const owner = this.store.piSteerOwner(messageId, agent.id);
-		if (!r || !owner || owner !== agent.meta.acpPiOwner) return;
+		const owner = this.store.acpSteerOwner(messageId, agent.id);
+		if (
+			!r ||
+			!owner ||
+			owner !== (agent.meta.acpSteerOwner ?? agent.meta.acpPiOwner)
+		)
+			return;
 		if (outcome === "uncertain") {
-			this.uncertainPiSteer(r);
+			this.uncertainAcpSteer(r);
 			return;
 		}
 		const receipt: Receipt = {
@@ -344,7 +348,11 @@ export class Deliveries {
 			state: "delivered",
 			via: outcome === "later" ? "acp" : "acp-steer",
 			detail:
-				outcome === "later" ? "Pi consumed the message in a later turn" : null,
+				outcome === "later"
+					? agent.harness === "dirac"
+						? "Dirac confirmed the whisper in a later turn"
+						: "Pi consumed the message in a later turn"
+					: null,
 			updatedAt: Date.now(),
 		};
 		this.store.setReceipt(receipt);
@@ -353,23 +361,27 @@ export class Deliveries {
 		if (message) this.handedOff(message, agent, receipt);
 	}
 
-	private uncertainPiSteer(receipt: Receipt) {
+	private uncertainAcpSteer(receipt: Receipt) {
 		this.finish(
 			receipt.messageId,
 			{ id: receipt.agentId, name: receipt.agentName },
 			"nacked",
-			"Pi could no longer confirm the message; delivery is unknown",
+			receipt.agentId.startsWith("dirac:")
+				? "Dirac did not confirm the whisper. Delivery is unknown. Pulsar will not resend it."
+				: "Pi could no longer confirm the message; delivery is unknown",
 		);
 	}
 
 	/** One scheduler pass: timeouts, leases, retries after backoff, expiry. */
 	async tick(now = Date.now()) {
 		if (this.registry.closed) return;
-		for (const { receipt, owner } of this.store.pendingPiSteers(now)) {
+		for (const { receipt, owner } of this.store.pendingAcpSteers(now)) {
 			const agent = this.registry.get(receipt.agentId);
 			const pid = Number(owner.split(".", 1)[0]);
 			const sameOwner =
-				agent && agent.status !== "gone" && agent.meta.acpPiOwner === owner;
+				agent &&
+				agent.status !== "gone" &&
+				(agent.meta.acpSteerOwner ?? agent.meta.acpPiOwner) === owner;
 			if (
 				(agent && agent.status !== "gone" && !sameOwner) ||
 				!Number.isSafeInteger(pid) ||
@@ -377,7 +389,7 @@ export class Deliveries {
 				!pidAlive(pid) ||
 				(!sameOwner && now >= receipt.updatedAt + this.config.ttlMs)
 			)
-				this.uncertainPiSteer(receipt);
+				this.uncertainAcpSteer(receipt);
 			else
 				this.store.setDelivery(receipt.messageId, receipt.agentId, {
 					dueAt: now + 5_000,
@@ -386,7 +398,7 @@ export class Deliveries {
 		for (const listed of this.store.dueDeliveries(now)) {
 			if (this.registry.closed) return;
 			const p = this.fresh(listed);
-			if (!p || p.receipt.via === PI_STEER_OWNED) continue;
+			if (!p || ownsSteering(p.receipt.via)) continue;
 			const { messageId, agentId } = p.receipt;
 			const agent = this.registry.get(agentId);
 			const live = !!agent && agent.status !== "gone";

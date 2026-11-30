@@ -2147,22 +2147,25 @@ export class PulsarService {
 						await this.acpInteractionChild(caller, p.childSessionId),
 					),
 				};
-			case "acp.pi.steer": {
+			case "acp.pi.steer":
+			case "acp.steer": {
 				const me = registry.self(caller);
+				const owner = me.meta.acpSteerOwner ?? me.meta.acpPiOwner;
 				if (
-					me.harness !== "pi" ||
+					(me.harness !== "pi" &&
+						(me.harness !== "dirac" || method !== "acp.steer")) ||
 					me.meta.acp !== "1" ||
 					this.sessions.extensionFor(me.id) !== caller ||
-					!me.meta.acpPiOwner
+					!owner
 				)
 					throw new RpcError(
 						"forbidden",
-						"This connection does not own managed Pi steering",
+						"This connection does not own managed ACP steering",
 					);
 				const messageId = String(p.messageId ?? "");
 				if (p.phase === "reserve")
 					return {
-						ok: this.store.reservePiSteer(messageId, me.id, me.meta.acpPiOwner),
+						ok: this.store.reserveAcpSteer(messageId, me.id, owner, me.harness),
 					};
 				if (
 					p.phase !== "injected" &&
@@ -2171,9 +2174,9 @@ export class PulsarService {
 				)
 					throw new RpcError(
 						"bad_request",
-						"Invalid managed Pi steering phase",
+						"Invalid managed ACP steering phase",
 					);
-				this.deliveries.finishPiSteer(me, messageId, p.phase);
+				this.deliveries.finishAcpSteer(me, messageId, p.phase);
 				return { ok: true };
 			}
 			case "acp.notice": {

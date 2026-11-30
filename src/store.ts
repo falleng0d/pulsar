@@ -2,7 +2,10 @@ import { randomUUID } from "node:crypto";
 import { chmod } from "node:fs/promises";
 import { createRequire } from "node:module";
 import type { DatabaseSync as DatabaseSyncType } from "node:sqlite";
-import { PI_STEER_OWNED } from "./harnesses/acp-pi-receipt.ts";
+import {
+	ACP_STEER_OWNED,
+	PI_STEER_OWNED,
+} from "./harnesses/acp-steer-receipt.ts";
 import { daemonLog } from "./log.ts";
 import type { Agent, Message, Receipt, ReceiptState } from "./types.ts";
 import { retainedImageRefs, type UploadedImage } from "./upload-images.ts";
@@ -867,45 +870,54 @@ export class Store {
 		return row ? toReceipt(row) : null;
 	}
 
-	/** Reserves this already-dispatched attempt before the bridge calls Pi. */
-	reservePiSteer(message: string, agent: string, owner: string): boolean {
+	/** Reserves this already-dispatched attempt before the bridge submits native ACP steering. */
+	reserveAcpSteer(
+		message: string,
+		agent: string,
+		owner: string,
+		harness: "pi" | "dirac",
+	): boolean {
+		const via = harness === "pi" ? PI_STEER_OWNED : ACP_STEER_OWNED;
 		const result = this.db
 			.prepare(
 				`UPDATE receipts SET via = ?, delivered_gen = ?, due_at = ?, detail = ?, updated_at = ?
 			 WHERE message_id = ? AND agent_id = ? AND state = 'sent'
+			   AND EXISTS (SELECT 1 FROM messages WHERE id = receipts.message_id AND priority = 'urgent')
 			   AND (via = 'extension' OR (via = ? AND delivered_gen = ?))`,
 			)
 			.run(
-				PI_STEER_OWNED,
+				via,
 				owner,
 				Date.now() + 5_000,
-				"Waiting for Pi to consume the message",
+				harness === "pi"
+					? "Waiting for Pi to consume the message"
+					: "Waiting for Dirac to confirm the whisper",
 				Date.now(),
 				message,
 				agent,
-				PI_STEER_OWNED,
+				via,
 				owner,
 			);
 		if (result.changes) this.writes++;
 		return !!result.changes;
 	}
 
-	piSteerOwner(message: string, agent: string): string | null {
+	acpSteerOwner(message: string, agent: string): string | null {
 		const row = this.db
 			.prepare(
-				"SELECT delivered_gen FROM receipts WHERE message_id = ? AND agent_id = ? AND state = 'sent' AND via = ?",
+				"SELECT delivered_gen FROM receipts WHERE message_id = ? AND agent_id = ? AND state = 'sent' AND via IN (?,?)",
 			)
-			.get(message, agent, PI_STEER_OWNED) as Row | undefined;
+			.get(message, agent, PI_STEER_OWNED, ACP_STEER_OWNED) as Row | undefined;
 		return (row?.delivered_gen as string | null | undefined) ?? null;
 	}
 
-	pendingPiSteers(now: number): { receipt: Receipt; owner: string }[] {
+	pendingAcpSteers(now: number): { receipt: Receipt; owner: string }[] {
 		return (
 			this.db
 				.prepare(
-					"SELECT * FROM receipts WHERE due_at <= ? AND state = 'sent' AND via = ? ORDER BY due_at LIMIT 200",
+					"SELECT * FROM receipts WHERE due_at <= ? AND state = 'sent' AND via IN (?,?) ORDER BY due_at LIMIT 200",
 				)
-				.all(now, PI_STEER_OWNED) as Row[]
+				.all(now, PI_STEER_OWNED, ACP_STEER_OWNED) as Row[]
 		).map((row) => ({
 			receipt: toReceipt(row),
 			owner: String(row.delivered_gen ?? ""),

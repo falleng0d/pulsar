@@ -49,6 +49,11 @@ import { AcpChildren } from "./acp-children.ts";
 import { AcpCommandCatalog } from "./acp-commands.ts";
 import { acpMessageChunk, acpTranscriptUpdate } from "./acp-content.ts";
 import { type AcpSelectorCommand, AcpSessionControls } from "./acp-controls.ts";
+import {
+	diracTaskJournal,
+	diracWhisperReceipt,
+	diracWhisperText,
+} from "./acp-dirac-steering.ts";
 import { ACP_IDENTITY_ENV } from "./acp-identity.ts";
 import { type AcpMediaRef, AcpMediaWriter } from "./acp-media.ts";
 import { permissionArguments } from "./acp-permission.ts";
@@ -104,7 +109,7 @@ const TRANSCRIPT_UPDATE_MS = 250;
 const DETACHED_QUIET_MS = 30_000;
 
 type ReceiptUpdate = {
-	method: "ack" | "nack" | "msg.nack" | "acp.pi.steer";
+	method: "ack" | "nack" | "msg.nack" | "acp.pi.steer" | "acp.steer";
 	params: unknown;
 };
 
@@ -255,6 +260,17 @@ class Bridge {
 	private steering?: Promise<void>;
 	private steeringProtocol?: AcpSteeringProtocol;
 	private antigravityPromptSteering = false;
+	private diracSteering = false;
+	private diracInput?: {
+		turn: Turn;
+		prompt: Prompt;
+		sent: Map<string, "injected" | "later">;
+		checks: number;
+		journal: string;
+		deadline?: ReturnType<typeof setTimeout>;
+		timer?: ReturnType<typeof setTimeout>;
+		checking?: Promise<void>;
+	};
 	private qwenSteering = false;
 	private qwenInput?: { item: QwenSteeringInput; prompt: Prompt };
 	private reconnect?: ReturnType<typeof setTimeout>;
@@ -274,7 +290,7 @@ class Bridge {
 
 	private readonly toolScopes?: AcpToolScopes;
 	private readonly piSteering?: PiAcpSteering;
-	private readonly piOwner?: string;
+	private readonly steerOwner?: string;
 
 	constructor(
 		options: AcpBridgeOptions,
@@ -283,7 +299,8 @@ class Bridge {
 		piSteering?: PiAcpSteering,
 	) {
 		this.piSteering = piSteering;
-		if (piSteering) this.piOwner = `${process.pid}.${randomUUID()}`;
+		if (piSteering || options.harness === "dirac")
+			this.steerOwner = `${process.pid}.${randomUUID()}`;
 		if (piSteering)
 			piSteering.onChange = () => {
 				this.refreshCapabilities();
@@ -337,6 +354,34 @@ class Bridge {
 					if (this.openCodeChildren?.directUpdate(sessionId, update)) return;
 					if (this.childUpdate(sessionId, update)) return;
 					if (sessionId === this.sessionId) this.sessionUpdate(update);
+				},
+			);
+		if (options.harness === "dirac")
+			this.app.onNotification(
+				"dev.dirac/steering_status",
+				(raw: unknown) => raw,
+				({ params }) => {
+					const p = params as {
+						sessionId?: unknown;
+						status?: unknown;
+						steeringMessageId?: unknown;
+					} | null;
+					const input = this.diracInput;
+					if (
+						!input ||
+						p?.sessionId !== this.sessionId ||
+						p?.status !== "sent" ||
+						typeof p.steeringMessageId !== "string" ||
+						!/^\d{1,20}-\d{1,12}$/.test(p.steeringMessageId) ||
+						input.sent.size >= 32
+					)
+						return;
+					if (!input.sent.has(p.steeringMessageId))
+						input.sent.set(
+							p.steeringMessageId,
+							this.turn === input.turn ? "injected" : "later",
+						);
+					this.checkDiracWhisper();
 				},
 			);
 		if (options.harness === "qwen")
@@ -493,6 +538,13 @@ class Bridge {
 			initialized.agentInfo?.name === "Antigravity ACP Server" &&
 			versionAtLeast(initialized.agentInfo.version, [1, 5, 18]);
 		this.steeringProtocol = acpSteeringProtocol(initialized);
+		this.diracSteering =
+			this.options.harness === "dirac" &&
+			initialized.agentInfo?.name === "dirac" &&
+			initialized.agentInfo.version === "0.6.3" &&
+			initialized.agentCapabilities?._meta?.["dev.dirac/whisper"] === true &&
+			initialized.agentCapabilities?._meta?.["dev.dirac/steering_status"] ===
+				true;
 		this.qwenSteering =
 			this.options.harness === "qwen" &&
 			initialized.agentInfo?.name === "qwen-code" &&
@@ -677,7 +729,10 @@ class Bridge {
 			model: this.controls.model,
 			meta: {
 				acp: "1",
-				...(this.piOwner && { acpPiOwner: this.piOwner }),
+				...(this.steerOwner &&
+					(this.options.harness === "pi"
+						? { acpPiOwner: this.steerOwner }
+						: { acpSteerOwner: this.steerOwner })),
 				acpResume: canResume || canLoad ? "1" : "0",
 				...(this.toolScopes &&
 				(initialized.agentInfo?.name ===
@@ -1032,22 +1087,28 @@ class Bridge {
 			(this.steeringProtocol ||
 				((this.antigravityPromptSteering ||
 					this.piSteering?.canSubmit ||
+					(this.diracSteering && !this.diracInput) ||
 					this.qwenSteering) &&
 					turn.providerPromptInFlight)) &&
 			(this.steeringProtocol !== "goose" || turn.gooseRunId)
 		) {
 			const index = this.queue.findIndex(
 				(prompt) =>
-					prompt.urgent && !(this.piSteering?.ready && prompt.images?.length),
+					prompt.urgent &&
+					!(this.piSteering?.ready && prompt.images?.length) &&
+					(!this.diracSteering ||
+						(!prompt.images?.length && diracWhisperText(prompt.text))),
 			);
 			if (index >= 0) {
-				const delivery = this.qwenSteering
-					? this.steerQwen(index, turn)
-					: this.antigravityPromptSteering
-						? this.steerAntigravity(index, turn)
-						: this.piSteering?.canSubmit
-							? this.steerPi(index, turn, this.piSteering)
-							: this.steer(index);
+				const delivery = this.diracSteering
+					? this.steerDirac(index, turn)
+					: this.qwenSteering
+						? this.steerQwen(index, turn)
+						: this.antigravityPromptSteering
+							? this.steerAntigravity(index, turn)
+							: this.piSteering?.canSubmit
+								? this.steerPi(index, turn, this.piSteering)
+								: this.steer(index);
 				this.steering = delivery.finally(() => {
 					this.steering = undefined;
 					if (!this.turn && !this.queue.length)
@@ -1061,6 +1122,136 @@ class Bridge {
 			this.draining = undefined;
 			this.drainQueue();
 		});
+	}
+
+	private async steerDirac(index: number, turn: Turn) {
+		const prompt = this.queue[index],
+			session = this.sessionId,
+			connection = this.connection;
+		if (!prompt?.messageId || !session || !connection) return;
+		const messageId = prompt.messageId;
+		this.queue.splice(index, 1);
+		const journal = await diracTaskJournal(session, this.options.cwd, {
+			...process.env,
+			...this.options.env,
+		});
+		if (
+			!journal ||
+			turn.cancelled ||
+			this.turn !== turn ||
+			!turn.providerPromptInFlight
+		) {
+			if (this.stopping) {
+				this.received.delete(messageId);
+				this.receipt(
+					messageId,
+					false,
+					"Session closed before whisper submission",
+				);
+			} else {
+				prompt.urgent = undefined;
+				this.queue.splice(index, 0, prompt);
+			}
+			return;
+		}
+
+		try {
+			const reservation = await this.daemon.call<{ ok: boolean }>(
+				"acp.steer",
+				{ messageId, phase: "reserve" },
+				4000,
+			);
+			if (!reservation.ok) {
+				this.received.delete(messageId);
+				return;
+			}
+		} catch {
+			prompt.urgent = undefined;
+			this.queue.splice(index, 0, prompt);
+			return;
+		}
+		if (this.stopping) {
+			this.received.delete(messageId);
+			this.receipt(
+				messageId,
+				false,
+				"Session closed before whisper submission",
+			);
+			return;
+		}
+		if (this.turn !== turn || turn.cancelled || !turn.providerPromptInFlight) {
+			prompt.urgent = undefined;
+			this.queue.splice(index, 0, prompt);
+			return;
+		}
+		this.diracInput = { turn, prompt, sent: new Map(), journal, checks: 0 };
+		try {
+			await connection.agent.notify("dev.dirac/whisper", {
+				sessionId: session,
+				text: prompt.text,
+			});
+		} catch {
+			this.finishDiracWhisper("uncertain");
+		}
+	}
+
+	private checkDiracWhisper() {
+		const input = this.diracInput,
+			session = this.sessionId;
+		if (!input || !session || !input.sent.size || input.checking)
+			return input?.checking;
+		input.checks++;
+		const text = input.prompt.text.trim();
+		const ids = new Set(input.sent.keys());
+		input.checking = (async () => {
+			const receipt = await diracWhisperReceipt(input.journal, text, ids);
+			if (receipt) return receipt;
+			// A later turn can have a new native task in the same ACP session.
+			const current = await diracTaskJournal(session, this.options.cwd, {
+				...process.env,
+				...this.options.env,
+			});
+			return current && current !== input.journal
+				? diracWhisperReceipt(current, text, ids)
+				: false;
+		})()
+			.then((proven) => {
+				if (this.diracInput !== input) return;
+				if (proven) this.finishDiracWhisper(input.sent.get(proven)!);
+				else if (input.checks < 5 && !input.timer)
+					input.timer = setTimeout(() => {
+						input.timer = undefined;
+						this.checkDiracWhisper();
+					}, 250);
+			})
+			.finally(() => {
+				input.checking = undefined;
+			});
+		return input.checking;
+	}
+
+	private finishDiracWhisper(phase: "injected" | "later" | "uncertain") {
+		const input = this.diracInput;
+		if (!input) return;
+		this.diracInput = undefined;
+		clearTimeout(input.timer);
+		clearTimeout(input.deadline);
+		const { prompt } = input,
+			messageId = prompt.messageId!;
+		if (phase !== "uncertain") {
+			if (this.turn) {
+				this.confirmDelivery(this.turn);
+				this.writeBlock(this.turn);
+				this.turn.block = undefined;
+			}
+			this.recordPrompt(prompt);
+		}
+		this.received.delete(messageId);
+		this.saveReceipt(messageId, {
+			method: "acp.steer",
+			params: { messageId, phase },
+		});
+		this.drainQueue();
 	}
 
 	private async steerQwen(index: number, turn: Turn) {
@@ -1376,7 +1567,11 @@ class Bridge {
 					sessionId,
 					prompt: content,
 				});
-				if (this.antigravityPromptSteering || this.qwenSteering)
+				if (
+					this.antigravityPromptSteering ||
+					this.qwenSteering ||
+					this.diracSteering
+				)
 					this.drainQueue();
 				const result = await response;
 				this.confirmDelivery(turn);
@@ -1406,6 +1601,21 @@ class Bridge {
 					);
 			} finally {
 				turn.providerPromptInFlight = false;
+				const retained = this.diracInput;
+				if (retained?.turn === turn) {
+					await this.checkDiracWhisper();
+					// Dirac can silently retain input for the next turn. Give its exact
+					// native receipt time to arrive without blocking regular prompts.
+					if (this.diracInput === retained) {
+						retained.deadline = setTimeout(async () => {
+							if (this.diracInput !== retained) return;
+							await this.checkDiracWhisper();
+							if (this.diracInput === retained)
+								this.finishDiracWhisper("uncertain");
+						}, SETUP_TIMEOUT_MS);
+						retained.deadline.unref?.();
+					}
+				}
 				if (this.qwenInput) await this.qwenInput.item.finish();
 				this.piSteering?.turnSettled();
 				if (this.antigravityPromptSteering && this.steering) {
@@ -1792,6 +2002,7 @@ class Bridge {
 				this.steeringProtocol ||
 				this.antigravityPromptSteering ||
 				this.qwenSteering ||
+				this.diracSteering ||
 				this.piSteering?.ready
 					? "1"
 					: "0",
@@ -2451,6 +2662,8 @@ class Bridge {
 	async close() {
 		this.stopping = true;
 		this.piSteering?.close();
+		await this.checkDiracWhisper();
+		this.finishDiracWhisper("uncertain");
 		void this.qwenInput?.item.finish();
 		this.finishStartup();
 		for (const id of this.childInteractions.keys())
