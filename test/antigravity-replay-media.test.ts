@@ -107,3 +107,86 @@ test("managed Antigravity import restores only a unique, matching, image-free us
 		await rm(dir, { recursive: true, force: true });
 	}
 });
+
+test("managed Antigravity restores only exact completed binary tool results in one native lookup", async () => {
+	const dir = await mkdtemp(join(tmpdir(), "pulsar-agy-tool-replay-"));
+	try {
+		const data = Buffer.from(PNG_BASE64, "base64");
+		const text = "Showing binary file of type image/png";
+		const ids = Array.from(
+			{ length: 8 },
+			(_, n) => `abcdef01-0000-4000-8000-${String(n).padStart(12, "0")}`,
+		);
+		const result = (i: number) => ({
+			id: `acp:tool:${ids[i]}:result`,
+			ts: 1,
+			role: "tool",
+			kind: "tool_result",
+			text,
+			tool: {
+				name: "read_file",
+				callId: ids[i]!,
+				isError: false,
+				truncated: false,
+			},
+		});
+		const rows = [
+			result(0),
+			result(1),
+			{ ...result(2), text: "previous" },
+			result(2),
+			result(3),
+			result(3),
+			{ ...result(4), text: `${text}extra` },
+			{ ...result(5), tool: { ...result(5).tool, isError: true } },
+			{ ...result(6), acpImages: [{ digest: "provider" }] },
+			result(7),
+		];
+		const path = join(dir, "root.jsonl");
+		const stage = join(dir, "stage");
+		const raw = `${rows.map((row) => JSON.stringify(row)).join("\n")}\n`;
+		await writeFile(stage, raw);
+		const media = new AcpMediaWriter(path, "replay");
+		let calls = 0;
+		await restoreAntigravityReplayMedia(
+			session,
+			stage,
+			Buffer.byteLength(raw),
+			1 << 20,
+			media,
+			dir,
+			undefined,
+			async (sid, requested, db) => {
+				calls++;
+				expect(sid).toBe(session);
+				expect(db).toBe(
+					join(dir, ".gemini", "antigravity-cli", "conversations"),
+				);
+				expect([...requested]).toEqual([ids[0]!, ids[1]!, ids[7]!]);
+				return new Map(
+					[...requested].map((id) => [
+						id,
+						{
+							name: id === ids[1] ? "another_tool" : "read_file",
+							output:
+								"Created At: 2026-11-29T20:37:03-07:00\nCompleted At: 2026-11-29T20:37:03-07:00\n" +
+								(id === ids[7] ? "other" : text),
+							media: [{ data, mediaType: "image/png" as const }],
+						},
+					]),
+				);
+			},
+		);
+		expect(calls).toBe(1);
+		const recovered = (await readFile(stage, "utf8"))
+			.trimEnd()
+			.split("\n")
+			.map((line) => JSON.parse(line));
+		expect(recovered.slice(1)).toEqual(rows.slice(1));
+		const { acpImages, ...event } = recovered[0];
+		expect(event).toEqual(rows[0]);
+		expect(await readAcpMedia(path, acpImages[0])).toEqual(data);
+	} finally {
+		await rm(dir, { recursive: true, force: true });
+	}
+});

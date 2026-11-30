@@ -64,6 +64,10 @@ import {
 	acpUsagePath,
 } from "./acp-transcript.ts";
 import { antigravitySkillPrompt } from "./antigravity-commands.ts";
+import {
+	confirmedToolMedia,
+	recoverAntigravityToolMedia,
+} from "./antigravity-tool-media.ts";
 import { codewhaleMcpConfig } from "./codewhale-mcp.ts";
 
 export interface AcpBridgeOptions {
@@ -199,6 +203,8 @@ class Bridge {
 	private children?: AcpChildren;
 	private media?: AcpMediaWriter;
 	private bufferedMediaBytes = 0;
+	private readonly pendingToolMedia = new Map<string, TranscriptEvent>();
+	private nativeMediaFlush?: Promise<void>;
 	private readonly childInteractions = new Map<string, Turn>();
 	private detachedActivity?: "usage-settled" | "quiet";
 	private detachedTimeout?: ReturnType<typeof setTimeout>;
@@ -1003,6 +1009,7 @@ class Bridge {
 				if (turn.printed) this.print("\n");
 				if ((!this.queue.length && !this.steering) || this.stopping)
 					this.notify("set_status", { status: "idle" });
+				await this.flushNativeToolMedia();
 			}
 		}
 	}
@@ -1521,6 +1528,7 @@ class Bridge {
 		this.writeBlock(turn);
 		if (turn.printed) this.print("\n");
 		this.turn = undefined;
+		void this.flushNativeToolMedia();
 		this.notify("set_status", { status: "idle" });
 		this.drainQueue();
 	}
@@ -1822,8 +1830,50 @@ class Bridge {
 			false,
 			permissionScope,
 			this.media ? acpToolMedia(update, this.media) : undefined,
-		))
-			this.record(event);
+		)) {
+			const row = { ...event, ts: Date.now() };
+			this.record(row);
+			if (
+				this.options.harness !== "antigravity" ||
+				event.kind !== "tool_result" ||
+				!event.tool
+			)
+				continue;
+			const id = event.tool.callId;
+			this.pendingToolMedia.delete(id);
+			if (this.pendingToolMedia.size < 256 && confirmedToolMedia(event))
+				this.pendingToolMedia.set(id, row);
+		}
+		if (!this.turn) void this.flushNativeToolMedia();
+	}
+
+	/** Reuse the live transcript's stable event ID and original timestamp when
+	 * the native store confirms a completed read. Look up one batch per turn. */
+	private flushNativeToolMedia(): Promise<void> | undefined {
+		if (this.nativeMediaFlush) return this.nativeMediaFlush;
+		const session = this.sessionId;
+		const writer = this.media;
+		if (!session || !writer || !this.pendingToolMedia.size) return;
+		this.nativeMediaFlush = (async () => {
+			while (this.pendingToolMedia.size) {
+				const rows = new Map(this.pendingToolMedia);
+				const refs = await recoverAntigravityToolMedia(
+					session,
+					rows,
+					writer,
+					this.options.env?.HOME,
+				).catch(() => new Map<string, AcpMediaRef[]>());
+				for (const [id, row] of rows) {
+					if (this.pendingToolMedia.get(id) !== row) continue;
+					this.pendingToolMedia.delete(id);
+					const acpImages = refs.get(id);
+					if (acpImages) this.record({ ...row, acpImages });
+				}
+			}
+		})().finally(() => {
+			this.nativeMediaFlush = undefined;
+		});
+		return this.nativeMediaFlush;
 	}
 
 	private writeBlock(turn: Turn) {
@@ -1941,6 +1991,7 @@ class Bridge {
 		await this.children?.flush();
 		await this.steering;
 		await this.usageWriter?.finish();
+		await this.flushNativeToolMedia();
 		this.daemon.close();
 		if (this.transcript !== undefined) closeSync(this.transcript);
 		await this.discardRootReplay();

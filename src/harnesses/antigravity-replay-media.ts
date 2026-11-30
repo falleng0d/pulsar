@@ -1,12 +1,17 @@
 import { constants } from "node:fs";
 import { open, rename, rm } from "node:fs/promises";
 import { parsePush } from "../push-frame.ts";
-import type { AcpMediaWriter } from "./acp-media.ts";
+import type { TranscriptEvent } from "../transcripts/types.ts";
+import type { AcpMediaRef, AcpMediaWriter } from "./acp-media.ts";
 import { antigravityImagesByEnvelope } from "./antigravity.ts";
 import {
 	ANTIGRAVITY_SESSION_ID,
 	antigravityConversations,
 } from "./antigravity-ident.ts";
+import {
+	confirmedToolMedia,
+	recoverAntigravityToolMedia,
+} from "./antigravity-tool-media.ts";
 
 const MAX_IDS = 256;
 const IMAGE_PARAGRAPH = "\n\n[image]";
@@ -19,8 +24,10 @@ interface Candidate {
 
 /** User events retain provider images as adjacent paragraphs. An ambiguous split
  * user turn must keep its provider replay, including any existing attachments. */
-function uniqueFrames(lines: string[]) {
+function replayCandidates(lines: string[]) {
 	const frames = new Map<string, Candidate | null>();
+	const tools = new Map<string, { line: number; event: TranscriptEvent }>();
+	const seenToolIds = new Set<string>();
 	let run: string[] = [];
 	let hasMedia = false;
 	const endUserTurn = () => {
@@ -31,6 +38,17 @@ function uniqueFrames(lines: string[]) {
 	for (const [line, raw] of lines.entries()) {
 		if (!raw) continue;
 		const event = JSON.parse(raw);
+		if (
+			event.kind === "tool_result" &&
+			ANTIGRAVITY_SESSION_ID.test(event.tool?.callId ?? "") &&
+			seenToolIds.size <= 4096 &&
+			tools.size <= MAX_IDS
+		) {
+			const id = event.tool.callId;
+			if (seenToolIds.has(id)) tools.delete(id);
+			else if (confirmedToolMedia(event)) tools.set(id, { line, event });
+			seenToolIds.add(id);
+		}
 		if (event.role !== "user" || event.kind !== "text") {
 			endUserTurn();
 			continue;
@@ -42,14 +60,22 @@ function uniqueFrames(lines: string[]) {
 			frame = frame.slice(0, -IMAGE_PARAGRAPH.length).trimEnd();
 		const id = parsePush(frame)?.messageId;
 		if (!id || !/^m_[a-z0-9]{8,64}$/.test(id)) continue;
+		if (frames.size > MAX_IDS) continue;
 		frames.set(id, frames.has(id) ? null : { line, text });
-		if (frames.size > MAX_IDS) return new Map<string, Candidate>();
 		run.push(id);
 	}
 	endUserTurn();
-	return new Map(
-		[...frames].flatMap(([id, value]) => (value ? [[id, value] as const] : [])),
-	);
+	if (tools.size > MAX_IDS || seenToolIds.size > 4096) tools.clear();
+	return {
+		frames: new Map(
+			frames.size > MAX_IDS
+				? []
+				: [...frames].flatMap(([id, value]) =>
+						value ? [[id, value] as const] : [],
+					),
+		),
+		tools,
+	};
 }
 
 /** Recover only on a complete managed load with no existing Pulsar archive.
@@ -63,6 +89,7 @@ export async function restoreAntigravityReplayMedia(
 	media: AcpMediaWriter,
 	home?: string,
 	lookup = antigravityImagesByEnvelope,
+	toolLookup?: Parameters<typeof recoverAntigravityToolMedia>[4],
 ) {
 	if (!ANTIGRAVITY_SESSION_ID.test(session) || !bytes || bytes > limit) return;
 	const original = await open(
@@ -88,28 +115,47 @@ export async function restoreAntigravityReplayMedia(
 		await original.close();
 	}
 	const lines = buffer.toString("utf8").split("\n");
-	const candidates = uniqueFrames(lines);
-	if (!candidates.size) return;
-	const matches = await lookup(
-		session,
-		new Set(candidates.keys()),
-		antigravityConversations(home),
-	);
+	const { frames, tools } = replayCandidates(lines);
 	let changed = false;
-	for (const [id, candidate] of candidates) {
-		const match = matches.get(id);
-		if (!match || normalized(match.text) !== candidate.text) continue;
-		const images = match.images.flatMap(
-			({ data, mediaType }) => media.saveBytes(data, mediaType) ?? [],
-		);
-		if (!images.length) continue;
-		const original = lines[candidate.line]!;
-		const row = JSON.stringify({ ...JSON.parse(original), acpImages: images });
+	const attach = (line: number, refs: AcpMediaRef[]) => {
+		if (!refs.length) return;
+		const original = lines[line]!;
+		const row = JSON.stringify({ ...JSON.parse(original), acpImages: refs });
 		const added = Buffer.byteLength(row) - Buffer.byteLength(original);
-		if (added + bytes > limit) continue;
+		if (added + bytes > limit) return;
 		bytes += added;
-		lines[candidate.line] = row;
+		lines[line] = row;
 		changed = true;
+	};
+	if (frames.size) {
+		const matches = await lookup(
+			session,
+			new Set(frames.keys()),
+			antigravityConversations(home),
+		);
+		for (const [id, candidate] of frames) {
+			const match = matches.get(id);
+			if (!match || normalized(match.text) !== candidate.text) continue;
+			attach(
+				candidate.line,
+				match.images.flatMap(
+					({ data, mediaType }) => media.saveBytes(data, mediaType) ?? [],
+				),
+			);
+		}
+	}
+	if (tools.size) {
+		const rows = new Map(
+			[...tools].map(([id, candidate]) => [id, candidate.event]),
+		);
+		const matches = await recoverAntigravityToolMedia(
+			session,
+			rows,
+			media,
+			home,
+			toolLookup,
+		);
+		for (const [id, refs] of matches) attach(tools.get(id)!.line, refs);
 	}
 	if (changed) {
 		const enriched = `${stage}.images.tmp`;
