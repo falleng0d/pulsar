@@ -102,3 +102,14 @@ test("overlapping inputs, wrong final readings and failed prompts are excluded",
 	tally.begin();
 	expect(finish(tally, resumed)).toBeNull();
 });
+
+test("a steered turn is withheld while an explicit refusal preserves usage", () => {
+	const tally = new VibeAcpUsage();
+	tally.observe(fresh.update);
+	tally.begin();
+	tally.guardSteering();
+	expect(finish(tally, first)).toBeNull();
+	tally.begin();
+	tally.guardSteering()();
+	expect(finish(tally, second)?.totalTokens).toBe(43);
+});

@@ -1925,7 +1925,7 @@ test("managed OpenCode opens steering only on a compatible advertised release", 
 	}
 }, 15_000);
 
-test.each(["omp", "goose"] as const)(
+test.each(["omp", "goose", "mistral-vibe"] as const)(
 	"managed %s retries as a new prompt only after an explicit idle steering refusal",
 	async (harness) => {
 		const env = await startDaemon();
@@ -1933,7 +1933,10 @@ test.each(["omp", "goose"] as const)(
 		const cli = new URL("../src/cli.ts", import.meta.url).pathname;
 		const fixture = new URL("./fixtures/acp-agent.ts", import.meta.url)
 			.pathname;
-		const binary = join(env.home, harness);
+		const binary = join(
+			env.home,
+			harness === "mistral-vibe" ? "vibe-acp" : harness,
+		);
 		writeFileSync(
 			binary,
 			`#!/bin/sh\nexec "${process.execPath}" "${fixture}" "$@"\n`,

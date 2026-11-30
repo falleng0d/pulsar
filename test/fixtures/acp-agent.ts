@@ -27,9 +27,11 @@ const openCodeSteeringVersion = mode?.match(/^opencode-steering-(.+)$/)?.[1];
 const steeringFallback =
 	mode === "omp-steer-fallback"
 		? "omp"
-		: mode === "goose-steer-fallback"
-			? "goose"
-			: undefined;
+		: mode === "mistral-vibe-steer-fallback"
+			? "vibe"
+			: mode === "goose-steer-fallback"
+				? "goose"
+				: undefined;
 const fallbackRun = "run_11111111-1111-4111-8111-111111111111";
 const providerArchive = mode?.startsWith("provider-archive");
 const loadOnly = [
@@ -205,7 +207,15 @@ for await (const line of lines) {
 								agentInfo: { name: "omp", version: "19.1.1" },
 								_meta: { steering: { supported: true } },
 							}
-						: { agentInfo: { name: "goose", version: "1.61.1" } }
+						: steeringFallback === "vibe"
+							? {
+									agentInfo: {
+										name: "@mistralai/mistral-vibe",
+										version: "3.1.5",
+									},
+									_meta: { "pulsar.vibe.activeSteer": true },
+								}
+							: { agentInfo: { name: "goose", version: "1.61.1" } }
 					: {}),
 				...(openCodeSteeringVersion
 					? {
@@ -1109,6 +1119,7 @@ for await (const line of lines) {
 			break;
 		}
 		case "_goose/unstable/session/steer":
+		case "_pulsar/vibe/steer":
 		case "_session/steering": {
 			if (steeringFallback) {
 				if (
@@ -1133,6 +1144,10 @@ for await (const line of lines) {
 							},
 						})}\n`,
 					);
+				} else if (steeringFallback === "vibe") {
+					if (method !== "_pulsar/vibe/steer" || params.sessionId !== sessionId)
+						throw new Error("Fixture expected exact Vibe session");
+					reply(id, { outcome: "promptRequired", reason: "noRunningTurn" });
 				} else {
 					if (
 						method !== "_session/steering" ||

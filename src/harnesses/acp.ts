@@ -94,6 +94,11 @@ import {
 	acpUsagePath,
 } from "./acp-transcript.ts";
 import {
+	VIBE_STEER_CAPABILITY,
+	VIBE_STEER_METHOD,
+	vibeSteeringCommand,
+} from "./acp-vibe-steering.ts";
+import {
 	childEditDirectory,
 	namespacedChild,
 } from "./antigravity-child-edits.ts";
@@ -159,12 +164,18 @@ function versionAtLeast(actual: string | undefined, minimum: number[]) {
 	return difference === -1 || parts[difference]! > minimum[difference]!;
 }
 
-type AcpSteeringProtocol = "host-owned" | "omp" | "goose";
+type AcpSteeringProtocol = "host-owned" | "omp" | "goose" | "vibe";
 
 function acpSteeringProtocol(
 	initialized: InitializeResponse,
 ): AcpSteeringProtocol | undefined {
 	const info = initialized.agentInfo;
+	if (
+		info?.name === "@mistralai/mistral-vibe" &&
+		info.version === "3.1.5" &&
+		initialized._meta?.[VIBE_STEER_CAPABILITY] === true
+	)
+		return "vibe";
 	if (info?.name === "goose" && versionAtLeast(info.version, [1, 61, 1]))
 		return "goose";
 	const steering = initialized._meta?.steering as
@@ -861,8 +872,7 @@ class Bridge {
 			initialized.agentInfo?.name ?? "",
 		);
 		if (this.options.harness === "mistral-vibe") {
-			this.providerTurnUsage &&=
-				initialized.agentInfo?.version === "3.1.5" && !this.steeringProtocol;
+			this.providerTurnUsage &&= initialized.agentInfo?.version === "3.1.5";
 			if (this.providerTurnUsage) this.vibeUsage = new VibeAcpUsage();
 		}
 		const usageSession = {
@@ -1322,7 +1332,8 @@ class Bridge {
 					(this.diracSteering && !this.diracInput) ||
 					this.qwenSteering) &&
 					turn.providerPromptInFlight)) &&
-			(this.steeringProtocol !== "goose" || turn.gooseRunId)
+			(this.steeringProtocol !== "goose" || turn.gooseRunId) &&
+			(this.steeringProtocol !== "vibe" || turn.providerPromptInFlight)
 		) {
 			const index = this.queue.findIndex(
 				(prompt) =>
@@ -1651,6 +1662,8 @@ class Bridge {
 		let submitted = false;
 		try {
 			const content = await this.preparePrompt(prompt);
+			const refuseUsageSteer =
+				protocol === "vibe" ? this.vibeUsage?.guardSteering() : undefined;
 			submitted = true;
 			const result = await connection.agent.request<{
 				outcome?: unknown;
@@ -1659,7 +1672,11 @@ class Bridge {
 				messageId?: unknown;
 				queue?: unknown;
 			}>(
-				run ? "_goose/unstable/session/steer" : "_session/steering",
+				run
+					? "_goose/unstable/session/steer"
+					: protocol === "vibe"
+						? VIBE_STEER_METHOD
+						: "_session/steering",
 				{
 					sessionId,
 					prompt: content,
@@ -1693,6 +1710,7 @@ class Bridge {
 					(protocol === "omp" && result.queue === "steering")) &&
 				requeue()
 			) {
+				refuseUsageSteer?.();
 				return;
 			} else {
 				this.unconfirmedHandoff(
@@ -1703,12 +1721,13 @@ class Bridge {
 		} catch (error) {
 			if (run && gooseRunRejected(error, run) && requeue()) return;
 			// The request may already have been applied. Never replay it.
-			if (submitted)
+			if (submitted) {
 				this.unconfirmedHandoff(
 					messageId,
 					"ACP did not confirm in-turn delivery",
 				);
-			else this.receipt(messageId, false, "ACP prompt was not submitted", true);
+			} else
+				this.receipt(messageId, false, "ACP prompt was not submitted", true);
 		} finally {
 			if (!deferred) this.received.delete(messageId);
 		}
@@ -1806,7 +1825,8 @@ class Bridge {
 				if (
 					this.antigravityPromptSteering ||
 					this.qwenSteering ||
-					this.diracSteering
+					this.diracSteering ||
+					this.steeringProtocol === "vibe"
 				)
 					this.drainQueue();
 				const result = await response;
@@ -3312,7 +3332,10 @@ export async function runAcpBridge(options: AcpBridgeOptions): Promise<void> {
 			candidate.close();
 		}
 	}
-	const child = spawn(binary, args, {
+	const [program, launchArgs] = (options.harness === "mistral-vibe"
+		? await vibeSteeringCommand(binary, args, cwd, env.PATH ?? "")
+		: undefined) ?? [binary, args];
+	const child = spawn(program, launchArgs, {
 		cwd,
 		env,
 		stdio: ["pipe", "pipe", "inherit"],

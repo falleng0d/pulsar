@@ -38,6 +38,7 @@ interface Flight {
 	update: { counts: Counters; lastTurn: number } | null;
 	userId?: string;
 	ambiguous?: true;
+	steering?: number;
 }
 
 /** The verified Vibe 3.1.5 snapshots report cumulative input inclusive of
@@ -87,6 +88,15 @@ export class VibeAcpUsage {
 		else flight.userId = id;
 	}
 
+	/** Withhold an overlapping turn until native steering is explicitly refused. */
+	guardSteering() {
+		const flight = this.flight;
+		if (flight) flight.steering = (flight.steering ?? 0) + 1;
+		return () => {
+			if (flight?.steering) flight.steering--;
+		};
+	}
+
 	invalidate() {
 		this.baseline = null;
 		if (this.flight) this.flight.ambiguous = true;
@@ -106,10 +116,11 @@ export class VibeAcpUsage {
 				row.cachedReadTokens ?? 0,
 				row.totalTokens,
 			);
-		if (!flight || flight.ambiguous || !after) return null;
+		if (!flight || !after) return null;
 		// A valid response is a baseline for a later prompt, even when the first
 		// one followed an unavailable baseline or the provider reset its counters.
-		this.baseline = after;
+		if (!flight.ambiguous || flight.steering) this.baseline = after;
+		if (flight.ambiguous || flight.steering) return null;
 		const { before, update, userId } = flight;
 		if (!before || !update || !userId || stopReason !== "end_turn") return null;
 		if (
