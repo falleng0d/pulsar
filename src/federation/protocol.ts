@@ -292,7 +292,13 @@ export type FedAction =
 			offset: number;
 			data: string;
 	  }
-	| { op: "attachments.forward"; agent: string; child: string; refs: string[] }
+	| {
+			op: "attachments.forward";
+			agent: string;
+			child: string;
+			refs: string[];
+			session?: string;
+	  }
 	| { op: "files.search"; agent: string; q: string }
 	/** An agent's modes or its `/` menu (src/service/controls.ts). */
 	| { op: "controls.read"; agent: string; what: "modes" | "commands" }

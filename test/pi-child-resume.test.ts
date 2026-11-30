@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdir, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { cleanSubagentList } from "../src/federation/subagents.ts";
 import { forParentBody } from "../src/service/subagents.ts";
@@ -65,6 +65,13 @@ test("a finished pi child resumes only by explicit delivery to its verified pare
 		const list = await daemon.service.subagents.list(parent.agent.id);
 		const child = list.items.find((row) => row.id.endsWith(chosen.key))!;
 		expect(child.piResumeSessionId).toBe(chosen.id);
+		expect(child.canForwardAttachments).toBe(true);
+		const savedScope = await daemon.service.subagents.attachmentForwardScope(
+			parent.agent.id,
+			child.id,
+			chosen.id,
+		);
+		expect(savedScope).toBeTruthy();
 		const body = 'Read this exactly:\n"resume":"sibling"';
 		const message = { ids: [child.id], body };
 		await expect(daemon.service.app.send(user, message)).rejects.toMatchObject({
@@ -92,6 +99,51 @@ test("a finished pi child resumes only by explicit delivery to its verified pare
 		expect(
 			forParentBody({ ...peer, piResumeSessionId: "malformed" }, body),
 		).not.toContain("native Agent tool");
+		// A new journal binding for this same plugin key invalidates the old SDK destination.
+		const rebound = crypto.randomUUID();
+		await writeFile(
+			path(rebound),
+			lines([
+				{
+					type: "session",
+					id: rebound,
+					cwd: home,
+					parentSession: path(rootId),
+				},
+			]),
+		);
+
+		await appendFile(
+			path(rootId),
+			lines([
+				{
+					type: "custom",
+					customType: "subagents:record",
+					data: {
+						id: chosen.key,
+						type: "reviewer",
+						status: "completed",
+						startedAt: Date.now() - 1000,
+						completedAt: Date.now(),
+						sessionFile: path(rebound),
+					},
+				},
+			]),
+		);
+		expect(
+			await daemon.service.subagents.attachmentForwardScope(
+				parent.agent.id,
+				child.id,
+				chosen.id,
+			),
+		).toBeUndefined();
+		expect(
+			await daemon.service.subagents.attachmentForwardScope(
+				parent.agent.id,
+				child.id,
+				rebound,
+			),
+		).not.toBe(savedScope);
 	} finally {
 		parent.client.close();
 		restoreEnv("PI_CODING_AGENT_DIR", previous);

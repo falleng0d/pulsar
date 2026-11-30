@@ -92,6 +92,16 @@ export function cleanSubagentList(
 			id.slice(prefix.length),
 			x.parentMessageRecipient,
 		);
+		const piSession =
+			x.harness === "pi" &&
+			x.state === "done" &&
+			!x.parentSubId &&
+			piResumeSession(
+				localParent,
+				id.slice(prefix.length),
+				x.piResumeSessionId,
+			);
+
 		items.push({
 			id: `${machineId}/${id}`,
 			parentId: `${machineId}/${localParent}`,
@@ -134,15 +144,12 @@ export function cleanSubagentList(
 						canForwardAttachments: true as const,
 					}),
 			}),
-			...(x.harness === "pi" &&
-				state === "done" &&
-				!x.parentSubId && {
-					piResumeSessionId: piResumeSession(
-						localParent,
-						id.slice(prefix.length),
-						x.piResumeSessionId,
-					),
+			...(piSession && {
+				piResumeSessionId: piSession,
+				...(x.canForwardAttachments === true && {
+					canForwardAttachments: true as const,
 				}),
+			}),
 			messaging: {
 				mode: mode === "direct" ? "direct" : "parent",
 				note:

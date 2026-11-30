@@ -98,6 +98,7 @@ export class AppApi {
 		parent: string,
 		child: string,
 		refs: string[],
+		session?: string,
 	) => Promise<string[]>;
 	/** Features the service adds when they are on (message search). */
 	extraFeatures: () => Feature[] = () => [];
@@ -593,12 +594,14 @@ export class AppApi {
 							address?.localId ?? id,
 							forwardRefs,
 							p,
+							row.piResumeSessionId,
 						)
 					: await this.forwardedAttachments(
 							p.login,
 							parent.id,
 							address?.localId ?? id,
 							forwardRefs,
+							row.piResumeSessionId,
 						);
 				if (!lines?.length)
 					throw new RpcError(

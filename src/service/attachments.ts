@@ -175,7 +175,7 @@ interface UploadFile {
 
 interface Upload {
 	id: string;
-	forwardTo?: string;
+	forwardScope?: string;
 	agent: string;
 	login: string;
 	expiresAt: number;
@@ -183,7 +183,11 @@ interface Upload {
 }
 
 export interface AttachmentsOptions {
-	canForward?: (parent: string, child: string) => Promise<boolean>;
+	forwardScope?: (
+		parent: string,
+		child: string,
+		expectedSession?: string | null,
+	) => Promise<string | undefined>;
 	uploaded?: (
 		ids: string[],
 		login: string,
@@ -208,10 +212,6 @@ export interface AttachmentsOptions {
 const agentFolder = (id: string) =>
 	id.replace(/[^A-Za-z0-9_.-]/g, "_").slice(0, 200);
 
-// The private scope cannot collide with a real harness/agent identity.
-const forwardScope = (parent: string, child: string) =>
-	JSON.stringify([parent, child]);
-
 const randomId = (bytes: number) => randomBytes(bytes).toString("base64url");
 
 export class Attachments {
@@ -231,21 +231,22 @@ export class Attachments {
 		if (!agent)
 			throw new RpcError("bad_request", "attachments: agent required");
 		const manifest = parseManifest(params);
-		if (
+		const scope =
 			manifest.forwardTo &&
-			!(await this.o.canForward?.(agent, manifest.forwardTo))
-		)
+			(await this.o.forwardScope?.(agent, manifest.forwardTo));
+		if (manifest.forwardTo && !scope)
 			throw new RpcError(
 				"not_found",
 				"Attachment forwarding is unavailable for this child",
 			);
-		return this.open(user.login, agent, manifest);
+		return this.open(user.login, agent, manifest, scope);
 	};
 
 	private async open(
 		login: string,
 		agent: string,
 		manifest: AttachmentManifest,
+		scope?: string,
 	): Promise<AttachmentUpload> {
 		await this.expire();
 		const root = this.o.dir();
@@ -254,7 +255,7 @@ export class Attachments {
 		await mkdir(dir, { recursive: true, mode: 0o700 });
 		const upload: Upload = {
 			id: randomId(18),
-			forwardTo: manifest.forwardTo,
+			forwardScope: scope,
 			agent,
 			login,
 			expiresAt: this.now() + ATTACH_LIMITS.uploadMs,
@@ -360,27 +361,24 @@ export class Attachments {
 				);
 			}
 			const imageRef =
-				!upload.forwardTo && f.image && this.o.rememberImage ? f.id : undefined;
+				!upload.forwardScope && f.image && this.o.rememberImage
+					? f.id
+					: undefined;
 			const forwardRef =
-				upload.forwardTo && this.o.rememberImage ? f.id : undefined;
+				upload.forwardScope && this.o.rememberImage ? f.id : undefined;
 			const type = savedType(f.spec.type, f.image);
 			try {
 				await rename(`${f.path}.part`, f.path);
 				try {
 					const ref = imageRef ?? forwardRef;
 					if (ref)
-						this.o.rememberImage!(
-							ref,
-							login,
-							upload.forwardTo ? forwardScope(agent, upload.forwardTo) : agent,
-							{
-								path: f.path,
-								mimeType: type,
-								size: f.spec.size,
-								sha256: digest,
-								expiresAt: this.now() + ATTACH_LIMITS.keepMs,
-							},
-						);
+						this.o.rememberImage!(ref, login, upload.forwardScope ?? agent, {
+							path: f.path,
+							mimeType: type,
+							size: f.spec.size,
+							sha256: digest,
+							expiresAt: this.now() + ATTACH_LIMITS.keepMs,
+						});
 				} catch (error) {
 					await unlink(f.path);
 					throw error;
@@ -413,13 +411,19 @@ export class Attachments {
 		parent: string,
 		child: string,
 		refs: unknown,
+		expectedSession?: string,
 	): Promise<string[]> {
-		if (!validImageRefs(refs) || !(await this.o.canForward?.(parent, child)))
+		const scope = await this.o.forwardScope?.(
+			parent,
+			child,
+			expectedSession ?? null,
+		);
+		if (!scope || !validImageRefs(refs))
 			throw new RpcError(
 				"bad_request",
 				"Attachments can only be forwarded to their selected child",
 			);
-		const files = this.o.uploaded?.(refs, login, forwardScope(parent, child));
+		const files = this.o.uploaded?.(refs, login, scope);
 		if (
 			!files ||
 			!(await Promise.all(files.map(checkForwardFile))).every(Boolean)

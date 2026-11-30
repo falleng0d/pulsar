@@ -327,6 +327,7 @@ export interface RemoteAttachments {
 		child: string,
 		refs: string[],
 		as: Principal,
+		session?: string,
 	): Promise<string[]>;
 	chunk(
 		address: string,

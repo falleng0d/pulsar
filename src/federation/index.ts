@@ -2730,6 +2730,7 @@ export class Federation implements PoolView {
 					action.agent,
 					action.child,
 					action.refs,
+					action.session,
 				);
 				return { ok: true, lines };
 			}

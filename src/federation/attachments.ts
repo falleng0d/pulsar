@@ -176,10 +176,17 @@ export class RemoteAttachmentsRelay
 		child: string,
 		refs: string[],
 		as: Principal,
+		session?: string,
 	): Promise<string[]> {
 		const r = await this.fed.act(
 			parent,
-			{ op: "attachments.forward", agent: localId(parent), child, refs },
+			{
+				op: "attachments.forward",
+				agent: localId(parent),
+				child,
+				refs,
+				...(session && { session }),
+			},
 			as,
 		);
 		if (

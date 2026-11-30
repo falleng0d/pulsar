@@ -207,7 +207,7 @@ export function forParentBody(
 			description: "Continue the existing task",
 			prompt: body,
 		};
-		return `Use your native Agent tool to resume the completed pi child. Its full Agent ID is ${key} and its pi session ID is ${piSession}. Pass these tool arguments unchanged. If the child cannot be resumed, report that to the sender. Do not start another agent.\n\n${JSON.stringify(args)}`;
+		return `Use your native Agent tool to resume the completed pi child. Its full Agent ID is ${key} and its pi session ID is ${piSession}. Pass these tool arguments unchanged.${forwardAttachments ? " Leave file reads to the child." : ""} If the child cannot be resumed, report that to the sender. Do not start another agent.\n\n${JSON.stringify(args)}`;
 	}
 	const instruction = parentMessageInstruction(
 		sub.parentId,
@@ -267,11 +267,13 @@ function childRow(
 	};
 	if (row.parentMessageRecipient && row.messaging.mode === "parent")
 		row.messaging.note = `Send via parent asks ${agent.name} to forward to this exact child. The delivery receipt is for the parent.`;
-	if (row.piResumeSessionId)
+	if (row.piResumeSessionId) {
+		row.canForwardAttachments = true;
 		row.messaging = {
 			mode: "parent",
 			note: `Send via parent asks ${agent.name} to resume this exact pi child. The delivery receipt is for the parent.`,
 		};
+	}
 	if (row.cwd && row.hasTranscript) row.canReadChanges = true;
 	return row;
 }
@@ -748,18 +750,32 @@ export class Subagents {
 	}
 
 	/** Only the home can grant attachments for this verified child/parent pair. */
-	async canForwardAttachments(
+	async attachmentForwardScope(
 		parentId: string,
 		childId: string,
-	): Promise<boolean> {
+		expectedSession?: string | null,
+	): Promise<string | undefined> {
 		if (
 			!isLocalSubagentId(childId) ||
 			splitSubagentId(childId)?.parentId !== parentId
 		)
-			return false;
+			return;
 		const parent = this.registry.get(parentId);
-		if (!parent || parent.status === "gone") return false;
-		return (await this.row(childId))?.canForwardAttachments === true;
+		if (!parent || parent.status === "gone") return;
+		const row = await this.row(childId);
+		if (
+			!row?.canForwardAttachments ||
+			(expectedSession !== undefined &&
+				(row.piResumeSessionId ?? null) !== expectedSession)
+		)
+			return;
+		// A pi plugin record key and an SDK session UUID are separate identities.
+		// A stored upload must not follow a re-bound plugin key.
+		return JSON.stringify(
+			row.piResumeSessionId
+				? [parentId, childId, row.piResumeSessionId]
+				: [parentId, childId],
+		);
 	}
 
 	/** A local subagent’s row by id, listing its parent when needed. */

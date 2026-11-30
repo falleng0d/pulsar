@@ -781,7 +781,7 @@ describe("attachments for an agent on another machine", () => {
 		}
 	});
 
-	const providers = ["antigravity", "claude", "codex"] as const;
+	const providers = ["antigravity", "claude", "codex", "pi"] as const;
 	test.each(providers)(
 		"%s parent relays signed files to the exact child",
 		relayAttachment,
@@ -812,37 +812,80 @@ describe("attachments for an agent on another machine", () => {
 				: "22222222-1234-4222-8333-444455556666";
 		const sessionOf = (id: string) =>
 			harness === "codex" ? `${session}:subagent:${id}` : id;
+		const pluginKey = (native: string) => native.slice(0, 17);
+		const piDir = join(home.dir, "pi-child-attachments"),
+			piPath = (uuid: string) =>
+				join(piDir, "sessions", "--relay--", `native_${uuid}.jsonl`);
+		const previousPi = process.env.PI_CODING_AGENT_DIR;
+		if (harness === "pi") {
+			process.env.PI_CODING_AGENT_DIR = piDir;
+			mkdirSync(dirname(piPath(session)), { recursive: true });
+			const records = [left, right].map((id) => ({
+				type: "custom",
+				customType: "subagents:record",
+				data: {
+					id: pluginKey(id),
+					type: "reviewer",
+					status: "completed",
+					startedAt: Date.now() - 2000,
+					completedAt: Date.now(),
+					sessionFile: piPath(id),
+				},
+			}));
+			const rootJournal = [
+				{ type: "session", id: session, cwd: home.dir },
+				...records,
+			];
+			writeFileSync(
+				piPath(session),
+				`${rootJournal.map((row) => JSON.stringify(row)).join("\n")}\n`,
+			);
+			for (const id of [left, right])
+				writeFileSync(
+					piPath(id),
+					`${JSON.stringify({ type: "session", id, cwd: home.dir, parentSession: piPath(session) })}\n`,
+				);
+		}
 		const parent = home.service.registerAgent(
 			caller,
 			registration({
 				harness,
-				sessionId: session,
-				meta: { acp: "1", acpImage: "1" },
+				...(harness === "pi"
+					? {
+							pid: process.pid,
+							sessionId: null,
+							resumeKey: `pi:${session}`,
+							sessionFile: piPath(session),
+							meta: {},
+						}
+					: { sessionId: session, meta: { acp: "1", acpImage: "1" } }),
 			}),
 		);
 		try {
-			const path = acpChildrenIndexPath(
-				acpTranscriptPath(parent.harness, session),
-			);
-			mkdirSync(dirname(path), { recursive: true });
-			writeFileSync(
-				path,
-				JSON.stringify(
-					[left, right].map(sessionOf).map((sessionId) => ({
-						sessionId,
-						key: sha(Buffer.from(sessionId)),
-						kind: "session",
-						name: "same name",
-						state: harness === "antigravity" ? "idle" : "done",
-						finishedAt: Date.now(),
-						startedAt: Date.now(),
-						updatedAt: Date.now(),
-					})),
-				),
-			);
+			if (harness !== "pi") {
+				const path = acpChildrenIndexPath(
+					acpTranscriptPath(parent.harness, session),
+				);
+				mkdirSync(dirname(path), { recursive: true });
+				writeFileSync(
+					path,
+					JSON.stringify(
+						[left, right].map(sessionOf).map((sessionId) => ({
+							sessionId,
+							key: sha(Buffer.from(sessionId)),
+							kind: "session",
+							name: "same name",
+							state: harness === "antigravity" ? "idle" : "done",
+							finishedAt: Date.now(),
+							startedAt: Date.now(),
+							updatedAt: Date.now(),
+						})),
+					),
+				);
+			}
 			await home.service.subagents.refresh(parent.id);
 			const local = (native: string) =>
-				`${parent.id}/sub:${sha(Buffer.from(sessionOf(native)))}`;
+				`${parent.id}/sub:${harness === "pi" ? pluginKey(native) : sha(Buffer.from(sessionOf(native)))}`;
 			const remote = (id: string) => `${home.service.machineId}/${id}`;
 			await until(() => !!relay.service.registry.find(remote(parent.id)));
 			const data = [
@@ -920,6 +963,20 @@ describe("attachments for an agent on another machine", () => {
 						forwardRefs,
 					),
 				).rejects.toMatchObject({ code: "bad_request" });
+				if (harness === "pi") {
+					const lookup = (sdk: string) =>
+						home.service.attachments.forwardLines(
+							OWNER,
+							parent.id,
+							local(left),
+							forwardRefs,
+							sdk,
+						);
+					await expect(lookup(right)).rejects.toMatchObject({
+						code: "bad_request",
+					});
+					expect(await lookup(left)).toHaveLength(2);
+				}
 				const send = (id: string, refs = forwardRefs) =>
 					node.service.app.send(USER, {
 						ids: [id],
@@ -962,7 +1019,10 @@ describe("attachments for an agent on another machine", () => {
 						sent.message.id,
 				);
 				const text = (frame as { text: string }).text;
-				expect(text).toContain(`"${left}"`);
+				if (harness === "pi") {
+					expect(text).toContain(`"resume":"${pluginKey(left)}"`);
+					expect(text).toContain(left);
+				} else expect(text).toContain(`"${left}"`);
 				expect(text).not.toContain(right);
 				expect(text).toContain("Leave file reads to the child.");
 				expect(frame).not.toHaveProperty("images");
@@ -977,6 +1037,10 @@ describe("attachments for an agent on another machine", () => {
 			expect(frames).toHaveLength(2);
 		} finally {
 			closed.abort();
+			if (harness === "pi") {
+				if (previousPi === undefined) delete process.env.PI_CODING_AGENT_DIR;
+				else process.env.PI_CODING_AGENT_DIR = previousPi;
+			}
 			if (previous === undefined) delete process.env.PULSAR_HOME;
 			else process.env.PULSAR_HOME = previous;
 		}
