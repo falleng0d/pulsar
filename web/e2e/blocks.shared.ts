@@ -52,6 +52,48 @@ export function blocksSuite(platform: "desktop" | "phone") {
 		await expect(page.locator('[data-ev-id="plan-cleared"]')).toHaveCount(0);
 	});
 
+	test("a reasoning attachment opens from its disclosure", async ({
+		page,
+		request,
+	}) => {
+		const id = await agentId(request, "fixture=blocks");
+		const url = `/api/v1/agents/${encodeURIComponent(id)}/transcript/images/thought-image`;
+		await page.route("**/transcript", (route) =>
+			route.fulfill({
+				json: {
+					available: true,
+					cursor: null,
+					events: [
+						{
+							id: "thought",
+							role: "assistant",
+							kind: "thinking",
+							ts: Date.now(),
+							text: "",
+							images: [{ id: "thought-image", mediaType: "image/png", url }],
+						},
+					],
+				},
+			}),
+		);
+		await page.route("**/images/thought-image", (route) =>
+			route.fulfill({
+				contentType: "image/png",
+				body: Buffer.from(
+					"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR42mNgAAIAAAUAAen63NgAAAAASUVORK5CYII=",
+					"base64",
+				),
+			}),
+		);
+		await page.goto(`/#/a/${encodeURIComponent(id)}`);
+		const thought = page.locator(".ds-reason");
+		await thought.getByRole("button", { name: "Thought", exact: true }).click();
+		await thought.getByRole("button", { name: "Open image" }).click();
+		await expect(page.locator(".ds-lightbox img")).toBeVisible();
+		await page.keyboard.press("Escape");
+		await expect(thought.locator(".ds-thumb")).toBeVisible();
+	});
+
 	/** Opens every closed card and waits for the lazy bodies. */
 	async function openAll(page: Page) {
 		const conv = page.locator(".ds-conv").first();

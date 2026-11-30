@@ -523,6 +523,7 @@ function PartView({ part, next }: { part: Item; next?: Item }) {
 			return (
 				<ReasoningRow
 					text={part.ev.text}
+					media={part.ev}
 					live={growing(part.ev)}
 					harness={agent?.harness}
 					hidden={part.ev.subtype === "hidden"}
@@ -601,6 +602,7 @@ function PartView({ part, next }: { part: Item; next?: Item }) {
 /** "Thought for 12 s", collapsed; "Thinking" with a shimmer while live. */
 export function ReasoningRow({
 	text,
+	media,
 	live,
 	ms,
 	hidden,
@@ -608,6 +610,7 @@ export function ReasoningRow({
 	defaultOpen = false,
 }: {
 	text: string;
+	media?: TranscriptEvent;
 	live?: boolean;
 	ms?: number;
 	/** The model keeps its reasoning private: a quiet row with nothing to open. */
@@ -621,7 +624,10 @@ export function ReasoningRow({
 	let label = "Thought";
 	if (live) label = "Thinking";
 	else if (ms && ms >= 1000) label = `Thought for ${duration(ms)}`;
-	if (hidden || !text.trim()) {
+	if (
+		hidden ||
+		(!text.trim() && !media?.images?.length && !media?.documents?.length)
+	) {
 		// Nothing to open: no chevron, no hover. An info button says why.
 		const note =
 			harness === "claude"
@@ -665,7 +671,8 @@ export function ReasoningRow({
 				<ChevronRightIcon aria-hidden="true" className="ds-reason-chev" />
 			</Collapsible.Trigger>
 			<Collapsible.Content className="ds-reason-body">
-				<MessageResponse>{text}</MessageResponse>
+				{text && <MessageResponse>{text}</MessageResponse>}
+				{media && <EventMedia ev={media} />}
 			</Collapsible.Content>
 		</Collapsible.Root>
 	);
