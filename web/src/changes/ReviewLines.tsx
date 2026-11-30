@@ -39,8 +39,9 @@ export function ReviewLines({
 		(r) => r.view === "agent" || r.view === "subagent",
 	);
 	const origin = pages[found];
-	const childId =
-		typeof history.state?.reviewChild === "string"
+	const childId = agentId.includes("/sub:")
+		? agentId
+		: typeof history.state?.reviewChild === "string"
 			? (history.state.reviewChild as string)
 			: origin?.view === "subagent"
 				? origin.id
@@ -56,7 +57,9 @@ export function ReviewLines({
 	const [chooseChat, setChooseChat] = useState(false);
 	const [otherId, setOtherId] = useState("");
 	const agents = useAgents({ selector: "", sort: "name", enabled: chooseChat });
-	const sourceAgent = useAgent(chooseChat ? agentId : null).data;
+	const sourceAgent = useAgent(
+		chooseChat && childId !== agentId ? agentId : null,
+	).data;
 	const last = first + lines.length - 1;
 	function reviewText() {
 		const lo = Number(start),
@@ -94,7 +97,11 @@ export function ReviewLines({
 					return;
 				}
 				const recipient =
-					!destination && child?.parentId === agentId ? child : null;
+					!destination &&
+					child &&
+					(child.id === agentId || child.parentId === agentId)
+						? child
+						: null;
 				if (
 					(!destination && childId && !recipient) ||
 					(recipient && !recipient.messaging)
@@ -102,11 +109,14 @@ export function ReviewLines({
 					setError("Open the chat again to check where this review will go.");
 					return;
 				}
-				const sourceLocation = sourceAgent
-					? [sourceAgent.name, sourceAgent.machineId, sourceAgent.cwd]
-							.filter(Boolean)
-							.join(" · ")
-					: agentId;
+				const sourceLocation =
+					child?.id === agentId
+						? [child.name, child.cwd].filter(Boolean).join(" · ")
+						: sourceAgent
+							? [sourceAgent.name, sourceAgent.machineId, sourceAgent.cwd]
+									.filter(Boolean)
+									.join(" · ")
+							: agentId;
 				const issue = addAgentDraftText(
 					destination || recipient?.id || agentId,
 					destination && destination !== agentId
@@ -121,7 +131,12 @@ export function ReviewLines({
 				onClose();
 				if (
 					!destination &&
-					(recipient || (origin?.view === "agent" && origin.id === agentId)) &&
+					((recipient &&
+						origin?.view === "subagent" &&
+						origin.id === recipient.id) ||
+						(!recipient &&
+							origin?.view === "agent" &&
+							origin.id === agentId)) &&
 					found >= 0 &&
 					found < pages.length - 1
 				)

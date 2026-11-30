@@ -373,7 +373,8 @@ export function useSubagents(agentId: string | null, enabled = true) {
 }
 
 /** One subagent (its page): name, state, parent, where messages go. */
-export const useSubagent = (id: string) => useLive(defs.subagent(id));
+export const useSubagent = (id: string | null) =>
+	useLive(defs.subagent(id ?? ""), { enabled: id !== null });
 
 export const useSessions = () => useLive(defs.sessions());
 export const usePasskeys = () => useLive(defs.passkeys());

@@ -116,3 +116,86 @@ export async function expectFileKeys(view: Locator) {
 	await expect(status).toHaveText("Line 4 of 12");
 	await expect(view.locator(".fv-hl")).toContainText("const lock");
 }
+
+/** A child in its own worktree must read and quote the child's version. */
+export async function expectChildFile(page: Page) {
+	const parent = await agentId(page.request, "name=apparish-auth");
+	const url = (id: string) => `/api/v1/agents/${encodeURIComponent(id)}`;
+	const list = await (
+		await page.request.get(`${url(parent)}/subagents`, {
+			headers: { "X-Pulsar": "1" },
+		})
+	).json();
+	const child = list.items[0];
+	const cwd = "/work/separate-child";
+	const path = "README.md";
+	await page.route(
+		(u) => u.pathname === `/api/v1/subagents/${encodeURIComponent(child.id)}`,
+		(route) => route.fulfill({ json: { ...child, cwd } }),
+	);
+	await page.route(
+		(u) => u.pathname === `${url(child.id)}/transcript`,
+		(route) =>
+			route.fulfill({
+				json: {
+					available: true,
+					cursor: null,
+					events: [
+						{
+							id: "child-worktree-link",
+							ts: Date.now(),
+							role: "assistant",
+							kind: "text",
+							text: `[Child README](${cwd}/${path})`,
+						},
+					],
+				},
+			}),
+	);
+	await page.route(
+		(u) => u.pathname === `${url(child.id)}/files/content`,
+		(route) =>
+			route.fulfill({
+				json: {
+					agent: child.id,
+					path,
+					available: true,
+					kind: "text",
+					text: "Child worktree contents",
+				},
+			}),
+	);
+	await page.route(
+		(u) => u.pathname === `${url(child.id)}/files/tree`,
+		(route) =>
+			route.fulfill({
+				json: {
+					agent: child.id,
+					path: "",
+					available: true,
+					entries: [{ name: path, path, kind: "file" }],
+				},
+			}),
+	);
+	const chat = `#/s/${encodeURIComponent(child.id)}`;
+	await page.goto("/" + chat);
+	await page.getByRole("button", { name: "Child README", exact: true }).click();
+	await expect(page).toHaveURL(fileUrl(child.id, path));
+	await expect(
+		page.getByText("Child worktree contents", { exact: true }).first(),
+	).toBeVisible();
+	await page.getByRole("button", { name: "Copy path", exact: true }).click();
+	expect(await copies(page)).toContain(`${cwd}/${path}`);
+	const file = page.url();
+	await page.getByRole("button", { name: "Review lines", exact: true }).click();
+	await page.getByRole("button", { name: "Add to chat", exact: true }).click();
+	await expect(page).toHaveURL((u) => u.hash === chat);
+	await expect(page.locator(".composer textarea:visible")).toHaveValue(
+		/Child worktree contents/,
+	);
+	await page.goto(file);
+	await page
+		.getByRole("button", { name: "Close file viewer", exact: true })
+		.click();
+	await expect(page).toHaveURL((u) => u.hash === chat);
+}

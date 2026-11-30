@@ -34,6 +34,7 @@ export function useGitStatus(agentId: string) {
 		{
 			queryKey: gitKey(agentId),
 			queryFn: () => api.gitStatus(agentId),
+			enabled: !!agentId,
 			// Stops on an error (the agent left; an older daemon): no failing poll.
 			refetchInterval: (q) => (covered || q.state.error ? false : 15_000),
 			staleTime: 5_000,

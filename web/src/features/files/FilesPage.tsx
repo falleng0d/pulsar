@@ -17,10 +17,10 @@ import {
 } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { api } from "../../api/client.ts";
-import type { AgentRow, FileContent, FileEntry } from "../../api/types.ts";
+import type { FileContent, FileEntry } from "../../api/types.ts";
 import { useChangesPeek } from "../../changes/data.ts";
 import { queryClient, useLiveEvent } from "../../data/hooks.ts";
-import { useAgent } from "../../data/index.ts";
+import { useAgent, useSubagent } from "../../data/index.ts";
 import { humanSize as formatBytes } from "../../lib/attachments.ts";
 import { fileRoute } from "../../lib/file-links.ts";
 import type { PageProps } from "../../lib/registry.tsx";
@@ -88,8 +88,11 @@ export function useTarget({ arg, params }: PageProps) {
 	const path = (params.path ?? "").replace(/^\/+|\/+$/g, "");
 	const n = Number(params.line);
 	const line = Number.isSafeInteger(n) && n > 0 ? n : undefined;
-	const agent = useAgent(agentId || null).data as AgentRow | undefined;
-	useLiveFiles(agentId);
+	const childId = agentId.includes("/sub:") ? agentId : null;
+	const parent = useAgent(childId ? null : agentId || null).data;
+	const child = useSubagent(childId).data;
+	const agent = childId ? child : parent;
+	useLiveFiles(childId ? "" : agentId);
 	// Show for a secret-looking file: this file only, until the page changes.
 	const [shown, setShown] = useState<string | null>(null);
 	const key = `${agentId}\u0000${path}`;
@@ -104,12 +107,17 @@ export function useTarget({ arg, params }: PageProps) {
 	return { agentId, path, line, agent, content, isDir, reveal };
 }
 
+export type FileWorkspace = { cwd?: string | null };
+
 export const nameOf = (p: string) => p.split("/").pop() ?? p;
 
-export function fullPath(agent: AgentRow | undefined, path: string): string {
-	const cwd = agent?.cwd?.replace(/\/+$/, "");
-	if (!cwd) return path;
-	return path ? `${cwd}/${path}` : cwd;
+export function fullPath(
+	agent: FileWorkspace | undefined,
+	path: string,
+): string {
+	const cwd = agent?.cwd;
+	if (!cwd || !path) return cwd || path;
+	return `${cwd.replace(/\/+$/, "")}/${path}`;
 }
 
 /** Copies a path and says so. */
@@ -147,7 +155,7 @@ export function Breadcrumb({
 	replace,
 }: {
 	agentId: string;
-	agent: AgentRow | undefined;
+	agent: FileWorkspace | undefined;
 	path: string;
 	replace: boolean;
 }) {
@@ -198,7 +206,11 @@ export function CloseFileViewer({ agentId }: { agentId: string }) {
 			(r) => r.view !== "page" || r.name !== "file" || r.arg !== agentId,
 		);
 		if (origin > 0) backBy(pages.length - 1 - origin);
-		else navigate({ view: "agent", id: agentId }, { replace: true });
+		else
+			navigate(
+				{ view: agentId.includes("/sub:") ? "subagent" : "agent", id: agentId },
+				{ replace: true },
+			);
 	}
 	return (
 		<button
@@ -221,11 +233,11 @@ function Actions({
 	content,
 }: {
 	agentId: string;
-	agent: AgentRow | undefined;
+	agent: FileWorkspace | undefined;
 	path: string;
 	content: FileContent | undefined;
 }) {
-	const changes = useChangesPeek(agentId).data;
+	const changes = useChangesPeek(agentId.includes("/sub:") ? "" : agentId).data;
 	const repoPath = content?.available ? content.repoPath : null;
 	const changed =
 		!!repoPath &&

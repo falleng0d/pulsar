@@ -144,7 +144,7 @@ export function SubagentView({
 					working={sub?.state === "running" && windowed.at(-1)?.role === "user"}
 					// Its siblings' names here take their colors from the parent's list.
 					subagentsOf={parentId}
-					fileWorkspace={parent}
+					fileWorkspace={sub?.cwd && sub.cwd !== parent?.cwd ? sub : parent}
 				/>
 				{item?.approval && <PromptInline item={item} mobile={mobile} />}
 			</ConversationView>

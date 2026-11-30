@@ -8,7 +8,7 @@
 
 import { Block, Button, List, ListItem } from "konsta/react";
 import { CopyIcon, FileDiffIcon } from "lucide-react";
-import type { AgentRow, FileContent } from "../../api/types.ts";
+import type { FileContent } from "../../api/types.ts";
 import { useChangesPeek } from "../../changes/data.ts";
 import { fileRoute } from "../../lib/file-links.ts";
 import type { PageProps } from "../../lib/registry.tsx";
@@ -20,6 +20,7 @@ import {
 	copyPath,
 	EntryIcon,
 	FileBody,
+	type FileWorkspace,
 	fullPath,
 	nameOf,
 	unavailableText,
@@ -36,11 +37,11 @@ function Actions({
 	content,
 }: {
 	agentId: string;
-	agent: AgentRow | undefined;
+	agent: FileWorkspace | undefined;
 	path: string;
 	content: FileContent | undefined;
 }) {
-	const changes = useChangesPeek(agentId).data;
+	const changes = useChangesPeek(agentId.includes("/sub:") ? "" : agentId).data;
 	const repoPath = content?.available ? content.repoPath : null;
 	const changed =
 		!!repoPath &&

@@ -1,5 +1,6 @@
 import {
 	copies,
+	expectChildFile,
 	expectCopyOutside,
 	expectFileKeys,
 	expectRefs,
@@ -16,6 +17,12 @@ import { contrastFailures } from "./ui-audit.ts";
 test.describe("file viewer", () => {
 	test.beforeEach(async ({ page }) => {
 		await recordCopies(page);
+	});
+
+	test("a child file opens in its own worktree and closes to its chat", async ({
+		page,
+	}) => {
+		await expectChildFile(page);
 	});
 
 	test("keyboard controls find text and move between source lines", async ({
