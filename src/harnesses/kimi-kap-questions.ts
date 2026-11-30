@@ -126,9 +126,9 @@ export async function kimiKapQuestion(
 			},
 			{ cancellationSignal: signal, stopWaitingOnCancel: true },
 		);
+		if (signal.aborted || result.action !== "accept") return dismissed;
 		const content = record(result.content);
-		if (signal.aborted || result.action !== "accept" || !content)
-			return dismissed;
+		if (!content) return dismissed;
 		const answers = new Map<string, QuestionAnswer>();
 		for (const [id, q] of questions) {
 			const value = content[q.choice];
