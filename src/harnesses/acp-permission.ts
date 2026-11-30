@@ -1,5 +1,15 @@
 import type { RequestPermissionRequest } from "@agentclientprotocol/sdk";
 
+/** Antigravity emits descendant permissions on its root session with a namespaced call ID. */
+export function antigravityPermissionChild(
+	toolCallId: unknown,
+): string | undefined {
+	if (typeof toolCallId !== "string" || toolCallId.length !== 73) return;
+	return /^([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}):[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.exec(
+		toolCallId,
+	)?.[1];
+}
+
 /** ACP permits a file edit to describe the full proposed change as a diff. */
 export function permissionArguments(
 	tool: RequestPermissionRequest["toolCall"],

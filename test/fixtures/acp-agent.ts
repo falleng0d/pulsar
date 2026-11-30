@@ -49,7 +49,7 @@ const sessionId = openCodeSteeringVersion
 				? "fixture/drift"
 				: "fixture/configured"
 			: "fixture/acp";
-const childSessionId = "fixture/child";
+const childSessionId = "11111111-1111-4111-8111-111111111111";
 const grandchildSessionId = "fixture/grandchild";
 const reply = (id: number, result: unknown) =>
 	process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id, result })}\n`);
@@ -80,6 +80,7 @@ const childPermissionId = 991;
 const childWaitingPermissionId = 992;
 const childQuestionId = 993;
 const strangerPermissionId = 994;
+const foreignPermissionId = 995;
 let currentMode = "ask";
 let currentModel: string | undefined;
 let currentEffort = "low";
@@ -824,16 +825,33 @@ for await (const line of lines) {
 					emit(
 						"session/request_permission",
 						{
-							sessionId: target,
+							sessionId: id === childPermissionId ? sessionId : target,
 							options: permissions,
 							toolCall: {
 								title,
-								toolCallId: String(id),
+								toolCallId:
+									id === childPermissionId
+										? `${target}:22222222-2222-4222-8222-222222222222`
+										: String(id),
 								rawInput: { operation: "fixture-only" },
 							},
 						},
 						id,
 					);
+				emit(
+					"session/request_permission",
+					{
+						sessionId,
+						options: permissions,
+						toolCall: {
+							title: "Foreign namespaced permission",
+							toolCallId:
+								"55555555-5555-4555-8555-555555555555:22222222-2222-4222-8222-222222222222",
+							rawInput: { operation: "must not use the parent" },
+						},
+					},
+					foreignPermissionId,
+				);
 				emit(
 					"elicitation/create",
 					{
@@ -1193,7 +1211,8 @@ for await (const line of lines) {
 			if (
 				id === childPermissionId ||
 				id === childWaitingPermissionId ||
-				id === strangerPermissionId
+				id === strangerPermissionId ||
+				id === foreignPermissionId
 			)
 				process.stderr.write(
 					`Fixture permission ${id} ${result?.outcome?.optionId ?? result?.outcome?.outcome}\n`,

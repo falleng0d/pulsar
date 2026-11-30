@@ -1023,7 +1023,10 @@ test("managed ACP sends prompts, renders transcript, binds MCP tools, denies per
 				Boolean(
 					bridge?.output().includes("Fixture permission 991 child-allow"),
 				) &&
-				Boolean(bridge?.output().includes("Fixture permission 994 cancelled")),
+				Boolean(
+					bridge?.output().includes("Fixture permission 994 cancelled"),
+				) &&
+				Boolean(bridge?.output().includes("Fixture permission 995 child-deny")),
 		);
 		expect(await op.call("stop", { agent: grandchild.id })).toMatchObject({
 			result: "unsupported",

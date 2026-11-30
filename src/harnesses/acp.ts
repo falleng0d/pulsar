@@ -60,7 +60,10 @@ import {
 } from "./acp-dirac-steering.ts";
 import { ACP_IDENTITY_ENV, ACP_UNSCOPED_SHELL } from "./acp-identity.ts";
 import { type AcpMediaRef, AcpMediaWriter } from "./acp-media.ts";
-import { permissionArguments } from "./acp-permission.ts";
+import {
+	antigravityPermissionChild,
+	permissionArguments,
+} from "./acp-permission.ts";
 import { PI_ACP_STEERING, PiAcpSteering } from "./acp-pi-steering.ts";
 import { AcpPlans, isPlanUpdate, planKey } from "./acp-plan.ts";
 import { acpPrompt } from "./acp-prompt.ts";
@@ -1733,7 +1736,18 @@ class Bridge {
 		const select = (optionId: string): RequestPermissionResponse => ({
 			outcome: { outcome: "selected", optionId },
 		});
-		const turn = this.turnForInteraction(request.sessionId);
+		const owner =
+			this.options.harness === "antigravity" &&
+			request.sessionId === this.sessionId
+				? antigravityPermissionChild(request.toolCall.toolCallId)
+				: undefined;
+		const child = owner !== this.sessionId ? owner : undefined;
+		// The daemon rechecks the child against the live parent before issuing
+		// an approval. A rejected descendant claim never becomes a root prompt.
+		const turn = this.turnForInteraction(
+			child ?? request.sessionId,
+			child !== undefined,
+		);
 		if (!turn) return cancelled;
 		this.confirmDelivery(turn);
 		if (
@@ -2158,9 +2172,15 @@ class Bridge {
 		}
 	}
 
-	private turnForInteraction(sessionId: unknown): Turn | undefined {
+	private turnForInteraction(
+		sessionId: unknown,
+		providerChild = false,
+	): Turn | undefined {
 		if (!this.ready || this.stopping) return;
-		if (typeof sessionId === "string" && this.children?.announced(sessionId)) {
+		if (
+			typeof sessionId === "string" &&
+			(providerChild || this.children?.announced(sessionId))
+		) {
 			let turn = this.childInteractions.get(sessionId);
 			if (!turn && this.childInteractions.size < MAX_PERMISSION_REQUESTS) {
 				turn = {
