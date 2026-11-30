@@ -754,6 +754,27 @@ describe("@ files", () => {
 		});
 	});
 
+	test("a removed workspace has its own reason for browsing, search and file links", async () => {
+		const cwd = join(tmpFolder(), "temporary-worktree");
+		const files = new Files(() => ({ cwd }));
+		const outcomes = () =>
+			Promise.all([
+				files.tree("child", ""),
+				files.search("child", "readme"),
+				files.read("child", "README.md"),
+			]);
+		expect((await outcomes()).map((r) => r.reason)).toEqual(
+			Array(3).fill("workspace_missing"),
+		);
+		mkdirSync(cwd);
+		expect(await files.tree("child", "")).toMatchObject({
+			available: true,
+			entries: [],
+		});
+		expect(await files.read("child", "README.md")).toMatchObject({
+			reason: "not_found",
+		});
+	});
 	test("git that times out is unavailable, not 'no repository'; a cut list says so", async () => {
 		const fail = (async (_cwd: string) => ({
 			ok: false,

@@ -788,15 +788,17 @@ function useMentions(
 	if (!open || !agent) return [null, text];
 	const pick = (h: FileHit) => pickRef.current?.(h);
 	const empty =
-		reason === "not_git"
-			? "No git repository in this agent's folder."
-			: reason === "unavailable"
-				? "Couldn't list the files in this agent's folder."
-				: reason === "no_cwd"
-					? "This agent has no folder."
-					: reason === "unsupported"
-						? "That machine runs an older Pulsar."
-						: (reason ?? "No matching files or folders.");
+		reason === "workspace_missing"
+			? "The workspace folder is no longer on this machine."
+			: reason === "not_git"
+				? "No git repository in this agent's folder."
+				: reason === "unavailable"
+					? "Couldn't list the files in this agent's folder."
+					: reason === "no_cwd"
+						? "This agent has no folder."
+						: reason === "unsupported"
+							? "That machine runs an older Pulsar."
+							: (reason ?? "No matching files or folders.");
 	// Docked above the whole composer (the field's box clips what overflows it).
 	const root = p.textarea.current?.closest<HTMLElement>(".composer");
 	const el = (

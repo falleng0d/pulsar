@@ -9,7 +9,6 @@
 import { Block, Button, List, ListItem } from "konsta/react";
 import { CopyIcon, FileDiffIcon } from "lucide-react";
 import type { FileContent } from "../../api/types.ts";
-import { useChangesPeek } from "../../changes/data.ts";
 import { fileRoute } from "../../lib/file-links.ts";
 import type { PageProps } from "../../lib/registry.tsx";
 import { navigate } from "../../lib/router.ts";
@@ -24,6 +23,7 @@ import {
 	fullPath,
 	nameOf,
 	unavailableText,
+	useChangedFile,
 	useTarget,
 	useTree,
 } from "./FilesPage.tsx";
@@ -41,15 +41,10 @@ function Actions({
 	path: string;
 	content: FileContent | undefined;
 }) {
-	const changes = useChangesPeek(agentId.includes("/sub:") ? "" : agentId).data;
-	const repoPath = content?.available ? content.repoPath : null;
-	const changed =
-		!!repoPath &&
-		!!changes?.available &&
-		changes.files.some((f) => f.path === repoPath);
+	const repoPath = useChangedFile(agentId, agent, content);
 	return (
 		<div className="fv-actions">
-			{changed && (
+			{repoPath && (
 				<Button
 					tonal
 					rounded

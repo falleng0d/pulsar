@@ -107,7 +107,22 @@ export function useTarget({ arg, params }: PageProps) {
 	return { agentId, path, line, agent, content, isDir, reveal };
 }
 
-export type FileWorkspace = { cwd?: string | null };
+export type FileWorkspace = { cwd?: string | null; canReadChanges?: boolean };
+
+export function useChangedFile(
+	agentId: string,
+	agent: FileWorkspace | undefined,
+	content: FileContent | undefined,
+) {
+	const repoPath = content?.available ? content.repoPath : null;
+	const canRead = !agentId.includes("/sub:") || agent?.canReadChanges;
+	const changes = useChangesPeek(repoPath && canRead ? agentId : "").data;
+	return repoPath &&
+		changes?.available &&
+		changes.files.some((f) => f.path === repoPath)
+		? repoPath
+		: null;
+}
 
 export const nameOf = (p: string) => p.split("/").pop() ?? p;
 
@@ -132,6 +147,8 @@ export async function copyPath(path: string): Promise<void> {
 
 export function unavailableText(reason: string | undefined): string {
 	switch (reason) {
+		case "workspace_missing":
+			return "The workspace folder is no longer on this machine.";
 		case "no_cwd":
 			return "This agent has no folder.";
 		case "refused":
@@ -237,15 +254,10 @@ function Actions({
 	path: string;
 	content: FileContent | undefined;
 }) {
-	const changes = useChangesPeek(agentId.includes("/sub:") ? "" : agentId).data;
-	const repoPath = content?.available ? content.repoPath : null;
-	const changed =
-		!!repoPath &&
-		!!changes?.available &&
-		changes.files.some((f) => f.path === repoPath);
+	const repoPath = useChangedFile(agentId, agent, content);
 	return (
 		<div className="fv-actions">
-			{changed && (
+			{repoPath && (
 				<button
 					type="button"
 					className="fv-btn"

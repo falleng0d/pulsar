@@ -52,6 +52,30 @@ type Listed =
  */
 type Workspace = { cwd: string | null };
 
+async function workspaceFolder(
+	cwd: string | null,
+): Promise<
+	| { ok: true; base: string }
+	| { ok: false; reason: "no_cwd" | "workspace_missing" | "unavailable" }
+> {
+	if (!cwd) return { ok: false, reason: "no_cwd" };
+	try {
+		const base = await realpath(cwd);
+		return (await stat(base)).isDirectory()
+			? { ok: true, base }
+			: { ok: false, reason: "workspace_missing" };
+	} catch (e) {
+		const code = (e as NodeJS.ErrnoException).code;
+		return {
+			ok: false,
+			reason:
+				code === "ENOENT" || code === "ENOTDIR"
+					? "workspace_missing"
+					: "unavailable",
+		};
+	}
+}
+
 export class Files {
 	remote: RemoteAttachments | null = null;
 	private readonly lookup: (
@@ -86,9 +110,15 @@ export class Files {
 				return this.remote.files(agentId, q, as);
 			throw new RpcError("not_found", `no agent ${agentId}`);
 		}
-		if (!agent.cwd)
-			return { agent: agentId, available: false, reason: "no_cwd", items: [] };
-		const listed = await this.list(agent.cwd);
+		const folder = await workspaceFolder(agent.cwd);
+		if (!folder.ok)
+			return {
+				agent: agentId,
+				available: false,
+				reason: folder.reason,
+				items: [],
+			};
+		const listed = await this.list(folder.base);
 		if (!listed.ok)
 			return {
 				agent: agentId,
@@ -130,16 +160,12 @@ export class Files {
 			reason,
 			entries: [],
 		});
-		if (!agent.cwd) return none("no_cwd");
+		const folder = await workspaceFolder(agent.cwd);
+		if (!folder.ok) return none(folder.reason);
 		const dir = cleanPath(path, true);
 		if (dir === null) return none("not_found");
-		let base: string;
-		try {
-			base = await realpath(agent.cwd);
-		} catch {
-			return none("not_found");
-		}
-		const listed = await this.list(agent.cwd);
+		const { base } = folder;
+		const listed = await this.list(base);
 		let entries: FileEntry[] | null = null;
 		if (
 			listed.ok &&
@@ -207,7 +233,7 @@ export class Files {
 				reason: opened.reason,
 			};
 		const { file, size, rel } = opened;
-		const listed = await this.list(agent.cwd!);
+		const listed = await this.list(opened.base);
 		const out: FileContent = {
 			agent: agentId,
 			path: rel,
@@ -264,15 +290,16 @@ export class Files {
 		agent: Workspace,
 		path: string,
 	): Promise<
-		| { ok: true; file: string; size: number; rel: string }
+		| { ok: true; file: string; size: number; rel: string; base: string }
 		| { ok: false; reason: string }
 	> {
-		if (!agent.cwd) return { ok: false, reason: "no_cwd" };
+		const folder = await workspaceFolder(agent.cwd);
+		if (!folder.ok) return folder;
 		const rel = cleanPath(path, false);
 		if (rel === null) return { ok: false, reason: "not_found" };
 		if (isGitPath(rel)) return { ok: false, reason: "refused" };
 		try {
-			const base = await realpath(agent.cwd);
+			const { base } = folder;
 			const abs = await insideRepo(base, rel);
 			if (!abs) return { ok: false, reason: "not_found" };
 			// A link must end inside the folder, and not in its `.git`.
@@ -283,19 +310,13 @@ export class Files {
 				return { ok: false, reason: "refused" };
 			const st = await stat(real);
 			if (!st.isFile()) return { ok: false, reason: "not_file" };
-			return { ok: true, file: real, size: st.size, rel };
+			return { ok: true, file: real, size: st.size, rel, base };
 		} catch {
 			return { ok: false, reason: "not_found" };
 		}
 	}
 
-	private async list(cwd: string): Promise<Listed> {
-		let base: string;
-		try {
-			base = await realpath(cwd);
-		} catch {
-			return { ok: false, reason: "not_git" };
-		}
+	private async list(base: string): Promise<Listed> {
 		const hit = this.cache.get(base);
 		if (hit && this.now() - hit.at < CACHE_MS)
 			return {
