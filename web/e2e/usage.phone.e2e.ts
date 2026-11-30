@@ -6,7 +6,7 @@
  */
 import type { Page } from "@playwright/test";
 import type { UsageReport } from "../src/api/types.ts";
-import { expect, test } from "./fixtures.ts";
+import { agentId, expect, test } from "./fixtures.ts";
 import { contrastFailures } from "./ui-audit.ts";
 
 const top = (page: Page) =>
@@ -18,6 +18,81 @@ async function openUsage(page: Page) {
 	await expect(page).toHaveURL(/#\/usage$/);
 	await expect(top(page).getByTestId("usage-total")).toHaveText(/^\$[\d,.]+$/);
 }
+
+test("More shows the current session's model usage at 375px", async ({
+	page,
+	request,
+}) => {
+	await page.setViewportSize({ width: 375, height: 812 });
+	const id = await agentId(request, "name=codex@apparish");
+	await page.route(/\/api\/v1\/agents\/[^/]+\/usage$/, async (route) => {
+		const source = await route.fetch();
+		await route.fulfill({
+			response: source,
+			json: {
+				...(await source.json()),
+				cost: 3070.94,
+				costSources: ["estimated"],
+				period: {
+					firstHour: Date.UTC(2026, 10, 9, 18),
+					lastHour: Date.UTC(2026, 10, 30, 18),
+				},
+				byModel: [
+					{
+						model: "claude-opus-5-5",
+						cost: 2637.73,
+						records: 18973,
+						totalTokens: 1234567890,
+					},
+					{
+						model: "claude-haiku-5-5",
+						cost: 0.09,
+						records: 10,
+						totalTokens: 455850,
+					},
+				],
+			},
+		});
+	});
+	await page.goto(`/#/a/${encodeURIComponent(id)}`);
+	const more = top(page).getByRole("button", { name: "More", exact: true });
+	await more.click();
+	await page
+		.getByRole("menuitem", { name: "Session usage", exact: true })
+		.click();
+	await expect(
+		page.getByRole("dialog", { name: "Session usage by model" }),
+	).toBeVisible();
+	const sheet = page.getByTestId("session-usage-sheet");
+	await expect(sheet).toBeVisible();
+	await expect(sheet.getByRole("row", { name: /claude-opus/ })).toContainText(
+		"$2,637.73",
+	);
+	await expect(
+		sheet.getByRole("cell", { name: "1,234,567,890" }),
+	).toBeVisible();
+	await expect(sheet.getByRole("row", { name: /claude-haiku/ })).toContainText(
+		"$0.09",
+	);
+	await expect(sheet).toContainText(/Nov.*9.*30/);
+	const layout = await sheet.locator("table").evaluate((el) => ({
+		right: el.getBoundingClientRect().right,
+		left: el.getBoundingClientRect().left,
+		body: document.documentElement.scrollWidth,
+	}));
+	expect(layout.left).toBeGreaterThanOrEqual(0);
+	expect(layout.right).toBeLessThanOrEqual(375);
+	expect(layout.body).toBe(375);
+	await sheet.getByRole("button", { name: "Close" }).click();
+	await expect(sheet).toHaveCount(0);
+	await more.click();
+	await page
+		.getByRole("menuitem", { name: "Session usage", exact: true })
+		.click();
+	await expect(sheet).toBeVisible();
+	await page.keyboard.press("Escape");
+	await expect(sheet).toHaveCount(0);
+});
 
 test.describe("usage tab", () => {
 	test("period, metric, pickers, model sheet", async ({ page }) => {

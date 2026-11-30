@@ -15,10 +15,21 @@ import {
 } from "./model.ts";
 import "./usage.css";
 
-export default function AgentUsage({ agentId }: { agentId: string }) {
+export default function AgentUsage({
+	agentId,
+	expanded = false,
+}: {
+	agentId: string;
+	expanded?: boolean;
+}) {
 	const q = useAgentUsage(agentId);
 	const u = q.data;
-	if (!u) return null;
+	if (!u)
+		return expanded ? (
+			<p role="status">
+				{q.isError ? "Session usage unavailable." : "Loading session usage…"}
+			</p>
+		) : null;
 	const c = u.context;
 	const pct = c?.window
 		? Math.min(100, Math.round((c.used / c.window) * 100))
@@ -49,7 +60,7 @@ export default function AgentUsage({ agentId }: { agentId: string }) {
 	const period =
 		u.period && dates.formatRange(u.period.firstHour, u.period.lastHour);
 	const scopeLabel =
-		u.byModel?.length && label === "API estimate"
+		!expanded && u.byModel?.length && label === "API estimate"
 			? u.period &&
 				dates.format(u.period.firstHour) !== dates.format(u.period.lastHour)
 				? `API estimate · ${period}`
@@ -61,93 +72,104 @@ export default function AgentUsage({ agentId }: { agentId: string }) {
 			: u.cost === null
 				? label
 				: `${money(u.cost)} · ${scopeLabel}`;
+	const breakdown = (
+		<>
+			{period && <p>{period}</p>}
+			{!!u.byModel?.length && (
+				<table>
+					<thead>
+						<tr>
+							<th>Model</th>
+							<th>Responses</th>
+							{hasModelTokens && <th>Tokens</th>}
+							<th>Estimate</th>
+						</tr>
+					</thead>
+					<tbody>
+						{u.byModel?.map((row) => (
+							<tr key={row.model}>
+								<td>{modelName(row.model)}</td>
+								<td>{row.records.toLocaleString()}</td>
+								{hasModelTokens && (
+									<td>{row.totalTokens?.toLocaleString() ?? "—"}</td>
+								)}
+								<td>
+									{row.cost === null
+										? "Unpriced"
+										: row.cost >= 1000
+											? row.cost.toLocaleString("en-US", {
+													style: "currency",
+													currency: "USD",
+												})
+											: money(row.cost)}
+								</td>
+							</tr>
+						))}
+					</tbody>
+				</table>
+			)}
+			{u.pricedSubtotal !== undefined && (
+				<p>The subtotal includes only models with a price.</p>
+			)}
+			{!!u.byModel?.length &&
+				(providerTotal ? (
+					<p>The provider supplies one cost for the session.</p>
+				) : (
+					<p>Includes recorded subagent usage. Estimates use API rates.</p>
+				))}
+		</>
+	);
 	return (
-		<span className="usage-agent" data-high={pct !== null && pct >= 80}>
-			{pct !== null && c?.window && (
-				<span
-					className="usage-agent-ctx"
-					title={`${c.used.toLocaleString()} of ${c.window.toLocaleString()} tokens`}
-				>
-					<span>Context: {pct}% used</span>
+		<>
+			<span className="usage-agent" data-high={pct !== null && pct >= 80}>
+				{pct !== null && c?.window && (
 					<span
-						className="usage-bar"
-						role="meter"
-						aria-label="Context used"
-						aria-valuemin={0}
-						aria-valuemax={100}
-						aria-valuenow={pct}
+						className="usage-agent-ctx"
+						title={`${c.used.toLocaleString()} of ${c.window.toLocaleString()} tokens`}
 					>
-						<span style={{ width: `${pct}%` }} />
+						<span>Context: {pct}% used</span>
+						<span
+							className="usage-bar"
+							role="meter"
+							aria-label="Context used"
+							aria-valuemin={0}
+							aria-valuemax={100}
+							aria-valuenow={pct}
+						>
+							<span style={{ width: `${pct}%` }} />
+						</span>
 					</span>
-				</span>
-			)}
-			{u.byModel?.length ? (
-				<Popover.Root>
-					<Popover.Trigger asChild>
-						<button
-							type="button"
-							className="usage-session-cost"
-							title="Session usage by model"
-						>
-							{costLabel}
-						</button>
-					</Popover.Trigger>
-					<Popover.Portal>
-						<Popover.Content
-							className="usage-cost-detail"
-							sideOffset={6}
-							collisionPadding={8}
-							aria-label="Session usage by model"
-						>
-							<strong>Session usage by model</strong>
-							{period && <p>{period}</p>}
-							<table>
-								<thead>
-									<tr>
-										<th>Model</th>
-										<th>Responses</th>
-										{hasModelTokens && <th>Tokens</th>}
-										<th>Estimate</th>
-									</tr>
-								</thead>
-								<tbody>
-									{u.byModel.map((row) => (
-										<tr key={row.model}>
-											<td>{modelName(row.model)}</td>
-											<td>{row.records.toLocaleString()}</td>
-											{hasModelTokens && (
-												<td>{row.totalTokens?.toLocaleString() ?? "—"}</td>
-											)}
-											<td>
-												{row.cost === null
-													? "Unpriced"
-													: row.cost >= 1000
-														? row.cost.toLocaleString("en-US", {
-																style: "currency",
-																currency: "USD",
-															})
-														: money(row.cost)}
-											</td>
-										</tr>
-									))}
-								</tbody>
-							</table>
-							{u.pricedSubtotal !== undefined && (
-								<p>The subtotal includes only models with a price.</p>
-							)}
-							{providerTotal ? (
-								<p>The provider supplies one cost for the session.</p>
-							) : (
-								<p>
-									Includes recorded subagent usage. Estimates use API rates.
-								</p>
-							)}
-						</Popover.Content>
-					</Popover.Portal>
-				</Popover.Root>
-			) : (
-				<span>{costLabel}</span>
-			)}
-		</span>
+				)}
+				{expanded ? (
+					<strong>{costLabel}</strong>
+				) : u.byModel?.length ? (
+					<Popover.Root>
+						<Popover.Trigger asChild>
+							<button
+								type="button"
+								className="usage-session-cost"
+								title="Session usage by model"
+							>
+								{costLabel}
+							</button>
+						</Popover.Trigger>
+						<Popover.Portal>
+							<Popover.Content
+								className="usage-cost-detail usage-cost-breakdown"
+								sideOffset={6}
+								collisionPadding={8}
+								aria-label="Session usage by model"
+							>
+								<strong>Session usage by model</strong>
+								{breakdown}
+							</Popover.Content>
+						</Popover.Portal>
+					</Popover.Root>
+				) : (
+					<span>{costLabel}</span>
+				)}
+			</span>
+			{expanded && breakdown}
+		</>
 	);
 }

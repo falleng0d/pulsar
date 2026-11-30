@@ -7,6 +7,7 @@
  */
 import {
 	BookMarkedIcon,
+	ChartColumnIcon,
 	CircleDotIcon,
 	CircleStopIcon,
 	CopyIcon,
@@ -31,6 +32,7 @@ import { useAgent } from "../data/index.ts";
 import { gitOffered, showGit } from "../features/git/open.ts";
 import { openFind } from "../features/search/state.ts";
 import { shortModel } from "../lib/format.ts";
+import { lazy } from "../lib/lazy.tsx";
 import { Slot } from "../lib/registry.tsx";
 import { route } from "../lib/router.ts";
 import { observer } from "../lib/signals.ts";
@@ -80,9 +82,16 @@ const ACTION_ICON: Record<ActionId, LucideIcon> = {
 };
 const menuIcon = (I: LucideIcon) => <I className="size-5" aria-hidden="true" />;
 
+const UsageSheet = lazy<{ agentId: string; onClose: () => void }>(
+	() => import("../usage/SessionUsageSheet.tsx"),
+	undefined,
+	{ layer: true },
+);
+
 /** The ••• button and its menu (a Konsta popover anchored to it). */
 const MoreMenu = observer(function MoreMenu({ a }: { a: AgentRow | null }) {
 	const [open, setOpen] = useState(false);
+	const [usageId, setUsageId] = useState<string | null>(null);
 	const btn = useRef<HTMLIonButtonElement | null>(null);
 	const inRepo = !!useChangesPeek(a?.archived ? "" : (a?.id ?? "")).data
 		?.available;
@@ -95,6 +104,12 @@ const MoreMenu = observer(function MoreMenu({ a }: { a: AgentRow | null }) {
 			disabled: !gitOffered.value.get(a.id),
 			icon: menuIcon(GitBranchIcon),
 			onSelect: () => showGit(a.id),
+		});
+	if (a && can("usage") && !a.id.includes("/sub:"))
+		items.push({
+			label: "Session usage",
+			icon: menuIcon(ChartColumnIcon),
+			onSelect: () => setUsageId(a.id),
 		});
 	if (a && findInMore)
 		items.push({
@@ -124,6 +139,9 @@ const MoreMenu = observer(function MoreMenu({ a }: { a: AgentRow | null }) {
 			>
 				<EllipsisIcon aria-hidden="true" />
 			</IonButton>
+			{usageId && a?.id === usageId && (
+				<UsageSheet agentId={usageId} onClose={() => setUsageId(null)} />
+			)}
 			{a && (
 				<Menu
 					open={open}

@@ -673,22 +673,34 @@
 	color: var(--ds-text);
 	box-shadow: var(--ds-shadow-md);
 }
-.usage-cost-detail table {
+.usage-cost-breakdown table {
 	width: 100%;
 	margin-block: 8px;
 	font-variant-numeric: tabular-nums;
 }
-.usage-cost-detail :is(td, th) {
+.usage-cost-breakdown :is(td, th) {
 	text-align: right;
 	padding: 3px 6px;
 }
-.usage-cost-detail :is(td, th):first-child {
+.usage-cost-breakdown :is(td, th):first-child {
 	text-align: left;
 	overflow-wrap: anywhere;
 }
-.usage-cost-detail p {
+.usage-cost-breakdown p {
 	color: var(--ds-text-2);
 	font-size: var(--ds-text-caption);
+}
+.p-session-usage {
+	padding: 12px;
+	font-size: var(--ds-text-caption);
+}
+.p-session-usage .usage-agent {
+	display: flex;
+	flex-wrap: wrap;
+	white-space: normal;
+}
+.p-session-usage :is(td, th) {
+	padding-inline: 3px;
 }
 .usage-agent .usage-bar {
 	width: 48px;
