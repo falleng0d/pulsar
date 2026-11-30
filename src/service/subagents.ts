@@ -1,6 +1,7 @@
 import { realpath } from "node:fs/promises";
 import { cachedGitInfo, gitInfoAsync } from "../git.ts";
 import { managedAcpSubagentDriver } from "../harnesses/acp-child-index.ts";
+import { antigravityChildRecipient } from "../harnesses/antigravity-child-message.ts";
 import { attachedDriver, driverFor, pushFor } from "../harnesses/index.ts";
 import type { FoundSubagent, HarnessDriver } from "../harnesses/types.ts";
 import type {
@@ -166,7 +167,15 @@ function messagingFor(
 
 /** The text a redirected message carries, so the parent knows who it is for. */
 export function forParentBody(sub: SubagentRow, body: string): string {
-	return `For your subagent "${sub.name}" (${sub.id.slice(sub.id.lastIndexOf(SUB_MARK) + SUB_MARK.length)}): ${body}`;
+	const key = sub.id.slice(sub.id.lastIndexOf(SUB_MARK) + SUB_MARK.length);
+	const recipient = antigravityChildRecipient(
+		sub.parentId,
+		key,
+		sub.parentMessageRecipient,
+	);
+	if (recipient)
+		return `Use Antigravity send_message with Recipient "${recipient}" to forward the following message to your subagent.\n\n${body}`;
+	return `For your subagent "${sub.name}" (${key}): ${body}`;
 }
 
 export class Subagents {
@@ -351,6 +360,13 @@ export class Subagents {
 		}
 		e.rows = found.map((f) => ({
 			id: idOf(f.key),
+			...(agent.harness === "antigravity" && {
+				parentMessageRecipient: antigravityChildRecipient(
+					agent.id,
+					f.key,
+					f.sessionId,
+				),
+			}),
 			parentId: agent.id,
 			cwd: f.cwd ?? agent.cwd,
 			name: e.direct.get(idOf(f.key))?.name ?? f.name,

@@ -1,4 +1,5 @@
 import { posix, win32 } from "node:path";
+import { antigravityChildRecipient } from "../harnesses/antigravity-child-message.ts";
 import { conversationTitle } from "../harnesses/acp-session-info.ts";
 import type {
 	SubagentCounts,
@@ -82,6 +83,11 @@ export function cleanSubagentList(
 			? (x.state as SubagentState)
 			: "done";
 		const mode = (x.messaging as Record<string, unknown> | undefined)?.mode;
+		const recipient = antigravityChildRecipient(
+			localParent,
+			id.slice(prefix.length),
+			x.parentMessageRecipient,
+		);
 		items.push({
 			id: `${machineId}/${id}`,
 			parentId: `${machineId}/${localParent}`,
@@ -116,6 +122,7 @@ export function cleanSubagentList(
 				}),
 			...(typeof x.canSteer === "boolean" && { canSteer: x.canSteer }),
 			...(x.needsYou === true && state !== "done" ? { needsYou: true } : {}),
+			...(recipient && { parentMessageRecipient: recipient }),
 			messaging: {
 				mode: mode === "direct" ? "direct" : "parent",
 				note:

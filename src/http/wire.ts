@@ -176,6 +176,8 @@ export interface SubagentRow {
 	/** This child has its own advertised command catalog. */
 	canCommands?: boolean;
 	controlsRevision?: string;
+	/** Verified native Antigravity address for explicit forwarding by the parent. */
+	parentMessageRecipient?: string;
 	messaging: SubagentMessaging;
 }
 
