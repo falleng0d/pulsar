@@ -59,7 +59,10 @@ export type Target =
 			ids: string[];
 			label: string;
 			workspaceAgent?: string;
-			commandAgent?: Pick<AgentRow, "id" | "name" | "harness" | "model">;
+			commandAgent?: Pick<
+				AgentRow,
+				"id" | "name" | "harness" | "model" | "status"
+			>;
 	  };
 
 /**

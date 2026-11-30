@@ -13,13 +13,11 @@ import type {
 import { showToast } from "../../lib/store.ts";
 
 const CATALOG_MS = 30_000;
-const MODES_MS = 4_000;
 
 const catalogs = new Map<
 	string,
 	{ at: number; capabilities: string; p: Promise<CommandCatalog> }
 >();
-const modes = new Map<string, { at: number; p: Promise<AgentModes> }>();
 
 export function catalogFor(
 	agentId: string,
@@ -44,15 +42,6 @@ export function catalogFor(
 		)
 			forget();
 	}, forget);
-	return p;
-}
-
-export function modesFor(agentId: string, fresh = false): Promise<AgentModes> {
-	const hit = modes.get(agentId);
-	if (!fresh && hit && Date.now() - hit.at < MODES_MS) return hit.p;
-	const p = api.modes(agentId);
-	modes.set(agentId, { at: Date.now(), p });
-	p.catch(() => modes.delete(agentId));
 	return p;
 }
 
@@ -101,7 +90,6 @@ export async function switchMode(
 ): Promise<ControlResult | null> {
 	try {
 		const r = await api.setMode(agent.id, mode);
-		modes.delete(agent.id);
 		showToast(
 			r.result === "ok"
 				? `${agent.name} is in ${label} mode${r.detail ? ` (${r.detail})` : ""}`
@@ -123,7 +111,7 @@ export async function switchMode(
 export async function chooseMode(agent: AgentRow) {
 	let m: AgentModes;
 	try {
-		m = await modesFor(agent.id, true);
+		m = await api.modes(agent.id);
 	} catch (e) {
 		showToast(
 			`Couldn't read ${agent.name}'s mode: ${(e as Error).message}`,

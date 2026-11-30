@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { api } from "../../api/client.ts";
 import type {
 	AgentModes,
 	AgentRow,
@@ -40,7 +41,6 @@ import {
 import {
 	catalogFor,
 	chooseMode,
-	modesFor,
 	noteRecent,
 	recentFor,
 	switchMode,
@@ -83,11 +83,14 @@ function replaceText(
 }
 
 /** The agent's `/` list, loaded once the menu or sheet first needs it. */
-type CommandAgent = Pick<AgentRow, "id" | "harness" | "model" | "capabilities">;
+type CommandAgent = Pick<
+	AgentRow,
+	"id" | "harness" | "model" | "capabilities" | "status"
+>;
 
 function useCatalog(agent: CommandAgent | null | undefined, want: boolean) {
 	const agentId = agent?.id;
-	const capabilities = `${agent?.capabilities?.commands}/${agent?.capabilities?.skills}/${agent?.model ?? ""}`;
+	const capabilities = `${agent?.capabilities?.commands}/${agent?.capabilities?.skills}/${agent?.status}/${agent?.model ?? ""}`;
 	const [cat, setCat] = useState<CommandCatalog | null>(null);
 	const [error, setError] = useState<string | null>(null);
 	useEffect(() => {
@@ -446,20 +449,23 @@ function CommandSheet({
 
 // -------------------------------------------------------------- mode chip
 
-function useModes(agentId: string | null) {
+function useModes(agent: AgentRow | null) {
+	const agentId = agent?.id;
+	const status = agent?.status;
+	const supported = agent?.capabilities?.modes;
 	const [m, setM] = useState<AgentModes | null>(null);
 	const [tick, setTick] = useState(0);
 	useEffect(() => {
 		if (!agentId) return;
 		let live = true;
-		modesFor(agentId).then(
+		api.modes(agentId).then(
 			(x) => live && setM(x),
 			() => live && setM(null),
 		);
 		return () => {
 			live = false;
 		};
-	}, [agentId, tick]);
+	}, [agentId, status, supported, tick]);
 	return {
 		m: m?.agentId === agentId ? m : null,
 		refresh: () => setTick((t) => t + 1),
@@ -468,7 +474,7 @@ function useModes(agentId: string | null) {
 
 function ModeChipImpl(p: ComposerSlotProps) {
 	const agent = agentOf(p);
-	const { m, refresh } = useModes(agent?.id ?? null);
+	const { m, refresh } = useModes(agent);
 	const [menu, setMenu] = useState(false);
 	const [busy, setBusy] = useState(false);
 	const box = useRef<HTMLDivElement>(null);

@@ -173,6 +173,12 @@ export function SubagentView({
 									name: sub.name,
 									harness: sub.harness,
 									model: sub.model ?? null,
+									status:
+										sub.state === "running"
+											? "busy"
+											: sub.state === "done"
+												? "gone"
+												: sub.state,
 								},
 							}),
 						label: !viaParent ? sub.name : `${parentName}, for ${sub.name}`,

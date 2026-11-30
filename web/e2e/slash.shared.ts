@@ -184,6 +184,51 @@ export function slashSuite(platform: "desktop" | "phone") {
 		});
 	});
 
+	test(`an open command menu follows the session from busy to idle (${platform})`, async ({
+		page,
+		request,
+	}) => {
+		const id = await agentId(request, "name=apparish-auth");
+		const headers = { "X-Pulsar": "1" };
+		const snapshot = await request.get(
+			`/api/v1/agents/${encodeURIComponent(id)}`,
+			{ headers },
+		);
+		const previous = (await snapshot.json()).status;
+		let busy = true;
+		const setStatus = async (status: string) => {
+			const response = await request.post("/api/v1/__mock/realtime", {
+				headers,
+				data: { action: "status", id, status },
+			});
+			expect(response.ok()).toBe(true);
+		};
+		await setStatus("busy");
+		try {
+			await page.route("**/api/v1/agents/*/commands", async (route) => {
+				const response = await route.fetch();
+				await route.fulfill({
+					response,
+					json: {
+						...(await response.json()),
+						runnable: !busy,
+						reason: busy ? "Wait for the current turn" : undefined,
+					},
+				});
+			});
+			const composer = await openAgent(page, request, "name=apparish-auth");
+			await composer.locator(".composer-input").fill("/");
+			const menu = page.getByRole("listbox", { name: "Commands" });
+			await expect(menu).toContainText("Wait for the current turn");
+			busy = false;
+			await setStatus("idle");
+			await expect(menu).not.toContainText("Wait for the current turn");
+			await expect(menu).toContainText("/compact");
+		} finally {
+			await setStatus(previous);
+		}
+	});
+
 	test(`reopening the picker loads commands advertised after startup (${platform})`, async ({
 		page,
 		request,
