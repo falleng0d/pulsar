@@ -56,6 +56,7 @@ import { PI_ACP_STEERING, PiAcpSteering } from "./acp-pi-steering.ts";
 import { AcpPlans, isPlanUpdate, planKey } from "./acp-plan.ts";
 import { acpPrompt } from "./acp-prompt.ts";
 import { antigravityQuestion, elicitationQuestions } from "./acp-questions.ts";
+import { QwenSteeringInput } from "./acp-qwen-steering.ts";
 import { compactionEvent, conversationTitle } from "./acp-session-info.ts";
 import { normalizeAcpToolMedia } from "./acp-tool-media.ts";
 import { AcpToolResults, acpToolMedia } from "./acp-tool-results.ts";
@@ -254,6 +255,8 @@ class Bridge {
 	private steering?: Promise<void>;
 	private steeringProtocol?: AcpSteeringProtocol;
 	private antigravityPromptSteering = false;
+	private qwenSteering = false;
+	private qwenInput?: { item: QwenSteeringInput; prompt: Prompt };
 	private reconnect?: ReturnType<typeof setTimeout>;
 	private retryMs = 500;
 	private stopping = false;
@@ -336,6 +339,32 @@ class Bridge {
 					if (sessionId === this.sessionId) this.sessionUpdate(update);
 				},
 			);
+		if (options.harness === "qwen")
+			this.app.onRequest(
+				"craft/drainMidTurnQueue",
+				(params: unknown) => params,
+				({ params }) => {
+					const active = this.qwenInput;
+					const turn = this.turn;
+					if (
+						!active ||
+						!turn?.providerPromptInFlight ||
+						turn.cancelled ||
+						this.stopping
+					)
+						return { items: [] };
+					const reply = active.item.drain(params);
+					if (reply.items.length) {
+						this.recordTurnPrompt(turn);
+						this.writeBlock(turn);
+						turn.block = undefined;
+						// Qwen took this input. The journal separately proves delivery.
+						this.recordPrompt(active.prompt);
+					}
+					return reply;
+				},
+			);
+
 		this.daemon.on("control", (data) => {
 			const { requestId, ...request } = data as {
 				requestId: string;
@@ -464,6 +493,10 @@ class Bridge {
 			initialized.agentInfo?.name === "Antigravity ACP Server" &&
 			versionAtLeast(initialized.agentInfo.version, [1, 5, 18]);
 		this.steeringProtocol = acpSteeringProtocol(initialized);
+		this.qwenSteering =
+			this.options.harness === "qwen" &&
+			initialized.agentInfo?.name === "qwen-code" &&
+			initialized.agentInfo.version === "0.29.1";
 		if (this.options.harness === "antigravity")
 			this.detachedActivity = "usage-settled";
 		// Vibe forwards scheduled turns and their callbacks via a live ACP
@@ -997,7 +1030,9 @@ class Bridge {
 			turn &&
 			!turn.cancelled &&
 			(this.steeringProtocol ||
-				((this.antigravityPromptSteering || this.piSteering?.canSubmit) &&
+				((this.antigravityPromptSteering ||
+					this.piSteering?.canSubmit ||
+					this.qwenSteering) &&
 					turn.providerPromptInFlight)) &&
 			(this.steeringProtocol !== "goose" || turn.gooseRunId)
 		) {
@@ -1006,11 +1041,13 @@ class Bridge {
 					prompt.urgent && !(this.piSteering?.ready && prompt.images?.length),
 			);
 			if (index >= 0) {
-				const delivery = this.antigravityPromptSteering
-					? this.steerAntigravity(index, turn)
-					: this.piSteering?.canSubmit
-						? this.steerPi(index, turn, this.piSteering)
-						: this.steer(index);
+				const delivery = this.qwenSteering
+					? this.steerQwen(index, turn)
+					: this.antigravityPromptSteering
+						? this.steerAntigravity(index, turn)
+						: this.piSteering?.canSubmit
+							? this.steerPi(index, turn, this.piSteering)
+							: this.steer(index);
 				this.steering = delivery.finally(() => {
 					this.steering = undefined;
 					if (!this.turn && !this.queue.length)
@@ -1024,6 +1061,80 @@ class Bridge {
 			this.draining = undefined;
 			this.drainQueue();
 		});
+	}
+
+	private async steerQwen(index: number, turn: Turn) {
+		const connection = this.connection;
+		const session = this.sessionId;
+		const prompt = this.queue[index];
+		if (!connection || !session || !prompt?.messageId) return;
+		const { messageId } = prompt;
+		this.queue.splice(index, 1);
+		let item: QwenSteeringInput | undefined;
+		let submitted = false;
+		let result: "recorded" | "unclaimed" | "unconfirmed" = "unclaimed";
+		try {
+			const content = await this.preparePrompt(prompt);
+			item = await QwenSteeringInput.prepare(
+				this.options.cwd,
+				session,
+				prompt.text,
+				content,
+				{ ...process.env, ...this.options.env },
+			);
+			if (
+				item &&
+				this.turn === turn &&
+				turn.providerPromptInFlight &&
+				!turn.cancelled &&
+				!this.stopping
+			) {
+				this.qwenInput = { item, prompt };
+				submitted = true;
+				const pending = item;
+				const timer = setTimeout(() => void pending.finish(), SETUP_TIMEOUT_MS);
+				try {
+					void connection.agent
+						.request(
+							"craft/midTurnSendNow",
+							{ sessionId: session },
+							{
+								cancellationSignal: AbortSignal.timeout(SETUP_TIMEOUT_MS),
+								stopWaitingOnCancel: true,
+							},
+						)
+						.catch(() => pending.finish());
+					result = await pending.result;
+				} finally {
+					clearTimeout(timer);
+				}
+			}
+		} catch {
+			/* The regular prompt still owns input that was never drained. */
+		} finally {
+			if (this.qwenInput?.item === item) this.qwenInput = undefined;
+			await item?.close();
+		}
+		if (result === "unclaimed" && submitted) {
+			// A late drain carries no turn ID. Let it return empty even if a
+			// different turn starts with another urgent message.
+			this.qwenSteering = false;
+			this.refreshCapabilities();
+		}
+		if (result === "unclaimed" && !this.stopping) {
+			prompt.urgent = undefined;
+			this.queue.splice(index, 0, prompt);
+			return;
+		}
+		this.received.delete(messageId);
+		this.receipt(
+			messageId,
+			result === "recorded",
+			result === "recorded"
+				? undefined
+				: "Qwen did not confirm in-turn delivery",
+			true,
+		);
 	}
 
 	/** Reserve the receipt before Pi sees an input that could outlive this turn. */
@@ -1265,7 +1376,8 @@ class Bridge {
 					sessionId,
 					prompt: content,
 				});
-				if (this.antigravityPromptSteering) this.drainQueue();
+				if (this.antigravityPromptSteering || this.qwenSteering)
+					this.drainQueue();
 				const result = await response;
 				this.confirmDelivery(turn);
 				if (prompt.messageId && !turn.confirmLaunch)
@@ -1294,6 +1406,7 @@ class Bridge {
 					);
 			} finally {
 				turn.providerPromptInFlight = false;
+				if (this.qwenInput) await this.qwenInput.item.finish();
 				this.piSteering?.turnSettled();
 				if (this.antigravityPromptSteering && this.steering) {
 					await this.steering;
@@ -1329,6 +1442,7 @@ class Bridge {
 		const turn = this.turn;
 		if (!turn || !this.connection || !this.sessionId) return "not-running";
 		turn.cancelled = true;
+		void this.qwenInput?.item.finish();
 		this.finishPermissions(turn);
 		await this.connection.agent.notify("session/cancel", {
 			sessionId: this.sessionId,
@@ -1667,6 +1781,7 @@ class Bridge {
 			acpSteer:
 				this.steeringProtocol ||
 				this.antigravityPromptSteering ||
+				this.qwenSteering ||
 				this.piSteering?.ready
 					? "1"
 					: "0",
@@ -2326,6 +2441,7 @@ class Bridge {
 	async close() {
 		this.stopping = true;
 		this.piSteering?.close();
+		void this.qwenInput?.item.finish();
 		this.finishStartup();
 		for (const id of this.childInteractions.keys())
 			this.cancelChildInteractions(id);
