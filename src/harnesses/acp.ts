@@ -1017,6 +1017,13 @@ class Bridge {
 		);
 	}
 
+	private unconfirmedHandoff(messageId: string, reason: string) {
+		this.saveReceipt(messageId, {
+			method: "msg.nack",
+			params: { messageId, reason, unconfirmed: true },
+		});
+	}
+
 	private saveReceipt(messageId: string, receipt: ReceiptUpdate) {
 		if (this.receipts.size >= MAX_RECEIPTS) {
 			const oldest = this.receipts.keys().next().value;
@@ -1322,14 +1329,18 @@ class Bridge {
 			return;
 		}
 		this.received.delete(messageId);
-		this.receipt(
-			messageId,
-			result === "recorded",
-			result === "recorded"
-				? undefined
-				: "Qwen did not confirm in-turn delivery",
-			true,
-		);
+		if (result === "unconfirmed")
+			this.unconfirmedHandoff(
+				messageId,
+				"Qwen did not confirm in-turn delivery",
+			);
+		else
+			this.receipt(
+				messageId,
+				result === "recorded",
+				result === "unclaimed" ? "Session closed before submission" : undefined,
+				true,
+			);
 	}
 
 	/** Reserve the receipt before Pi sees an input that could outlive this turn. */
@@ -1416,7 +1427,10 @@ class Bridge {
 			deferred = true;
 			return true;
 		};
+		let submitted = false;
 		try {
+			const content = await this.preparePrompt(prompt);
+			submitted = true;
 			const result = await connection.agent.request<{
 				outcome?: unknown;
 				reason?: unknown;
@@ -1427,7 +1441,7 @@ class Bridge {
 				run ? "_goose/unstable/session/steer" : "_session/steering",
 				{
 					sessionId,
-					prompt: await this.preparePrompt(prompt),
+					prompt: content,
 					...(run
 						? { expectedRunId: run }
 						: { _meta: { steering: { idleBehavior: "promptRequired" } } }),
@@ -1460,22 +1474,20 @@ class Bridge {
 			) {
 				return;
 			} else {
-				this.receipt(
+				this.unconfirmedHandoff(
 					messageId,
-					false,
 					"ACP did not confirm in-turn delivery",
-					true,
 				);
 			}
 		} catch (error) {
 			if (run && gooseRunRejected(error, run) && requeue()) return;
 			// The request may already have been applied. Never replay it.
-			this.receipt(
-				messageId,
-				false,
-				"ACP did not confirm in-turn delivery",
-				true,
-			);
+			if (submitted)
+				this.unconfirmedHandoff(
+					messageId,
+					"ACP did not confirm in-turn delivery",
+				);
+			else this.receipt(messageId, false, "ACP prompt was not submitted", true);
 		} finally {
 			if (!deferred) this.received.delete(messageId);
 		}
@@ -1518,14 +1530,12 @@ class Bridge {
 				throw new Error("ACP did not confirm completion");
 			this.receipt(messageId, true, undefined, true);
 		} catch {
-			this.receipt(
-				messageId,
-				false,
-				submitted
-					? "ACP did not confirm the Antigravity prompt"
-					: "ACP prompt was not submitted",
-				true,
-			);
+			if (submitted)
+				this.unconfirmedHandoff(
+					messageId,
+					"ACP did not confirm the Antigravity prompt",
+				);
+			else this.receipt(messageId, false, "ACP prompt was not submitted", true);
 		} finally {
 			if (!deferred) this.received.delete(messageId);
 		}
@@ -1595,7 +1605,17 @@ class Bridge {
 				const detail = String(error).slice(0, MAX_TEXT);
 				console.error(detail);
 				this.record({ role: "system", kind: "system", text: detail });
-				if (prompt.messageId && !(turn.confirmLaunch && turn.delivered))
+				// A transport loss or internal provider error can follow acceptance
+				// before the first observable session update. Replaying can send twice.
+				const code = (error as { code?: unknown } | null)?.code;
+				if (
+					prompt.messageId &&
+					turn.providerPromptInFlight &&
+					!turn.delivered &&
+					(typeof code !== "number" || code === -32603)
+				)
+					this.unconfirmedHandoff(prompt.messageId, detail);
+				else if (prompt.messageId && !(turn.confirmLaunch && turn.delivered))
 					this.receipt(
 						prompt.messageId,
 						turn.delivered,

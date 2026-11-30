@@ -576,6 +576,14 @@ export class Deliveries {
 		return { ok: true, state: "done" as const };
 	}
 
+	unconfirmed(me: Agent, messageId: string, reason: string) {
+		const receipt = this.mine(me, messageId);
+		if (FINAL_STATES.has(receipt.state))
+			return { ok: true, state: receipt.state };
+		this.finish(messageId, me, "nacked", `Delivery unknown: ${reason}`);
+		return { ok: true, state: "nacked" as const };
+	}
+
 	/** `nack`: declined; with `retry`, delivered again after a backoff. */
 	async nack(me: Agent, messageId: string, reason: string, retry: boolean) {
 		const r = this.mine(me, messageId);

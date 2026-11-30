@@ -1049,6 +1049,9 @@ test("managed ACP sends prompts, renders transcript, binds MCP tools, denies per
 				daemon.store.receipt(unconfirmed.message.id, agentId)?.state ===
 				"nacked",
 		);
+		expect(daemon.store.receipt(unconfirmed.message.id, agentId)?.detail).toBe(
+			"Delivery unknown: ACP did not confirm in-turn delivery",
+		);
 		expect(await control().modes(agentId)).toMatchObject({
 			current: "plan-v2",
 			canSwitch: false,
@@ -1147,6 +1150,19 @@ test("managed ACP sends prompts, renders transcript, binds MCP tools, denies per
 		await prompt("fixture-tools");
 		await until(() => (bridge?.output().split(agentId).length ?? 0) >= 3);
 		await until(async () => (await current())?.status === "idle");
+		const uncertainPrompt = await op.call<{ message: { id: string } }>("send", {
+			to: agentId,
+			body: "fixture-uncertain-prompt",
+			expectReply: true,
+		});
+		await until(
+			() =>
+				daemon.store.receipt(uncertainPrompt.message.id, agentId)?.state ===
+				"nacked",
+		);
+		expect(
+			daemon.store.receipt(uncertainPrompt.message.id, agentId)?.detail,
+		).toMatch(/^Delivery unknown: .*Fixture lost the result/);
 		await prompt("fixture-rejected");
 		await until(() =>
 			Boolean(bridge?.output().includes("Fixture prompt rejected")),

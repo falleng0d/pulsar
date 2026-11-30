@@ -1864,13 +1864,33 @@ export class PulsarService {
 				if (unsent) throw unsent;
 				return done;
 			}
-			case "msg.nack":
+			case "msg.nack": {
+				const me = claudeChild ?? registry.self(caller);
+				if (p.unconfirmed === true) {
+					if (
+						me.meta.acp !== "1" ||
+						this.sessions.extensionFor(me.id) !== caller
+					)
+						throw new RpcError(
+							"forbidden",
+							"Only the managed session bridge can report an unconfirmed handoff.",
+						);
+					return this.deliveries.unconfirmed(
+						me,
+						String(p.messageId ?? ""),
+						String(p.reason ?? "the provider did not confirm submission").slice(
+							0,
+							500,
+						),
+					);
+				}
 				return await this.deliveries.nack(
-					claudeChild ?? registry.self(caller),
+					me,
 					String(p.messageId ?? ""),
 					String(p.reason ?? "no reason given").slice(0, 500),
 					p.retry === true,
 				);
+			}
 			case "harness_name": {
 				// The pi/omp extension reports its host's session name (and renames).
 				const me = registry.self(caller);

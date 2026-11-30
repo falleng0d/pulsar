@@ -676,6 +676,10 @@ for await (const line of lines) {
 			} else if (text.includes("fixture-idle-wake")) {
 				update("Fixture woke from idle");
 				reply(id, { stopReason: "end_turn" });
+			} else if (text.includes("fixture-uncertain-prompt")) {
+				process.stdout.write(
+					`${JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32603, message: "Fixture lost the result after accepting input" } })}\n`,
+				);
 			} else if (text.includes("fixture-rejected")) {
 				process.stdout.write(
 					`${JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32602, message: "Fixture prompt rejected" } })}\n`,
