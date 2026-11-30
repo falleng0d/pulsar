@@ -97,6 +97,7 @@ interface AgentRow {
 	status: string;
 	state: string;
 	stateSince: number;
+	needsYou?: { reason: string } | null;
 }
 
 // ---- processes ----
@@ -501,7 +502,15 @@ async function main() {
 							? // Blocked on a dialog: needs-you (relayed, or in the terminal).
 								"needs-you"
 							: "idle";
-				if (!want.split("|").includes(a.state))
+				// A Pulsar approval or operator question can coexist with a
+				// busy or idle native record. A terminal dialog comes from that record.
+				const observed =
+					rec !== "waiting" &&
+					a.state === "needs-you" &&
+					(a.needsYou?.reason === "asked" || a.needsYou?.reason === "approval")
+						? a.status
+						: a.state;
+				if (want !== observed)
 					problem("status", `${label(a)}: Claude's record says ${r.reported}`);
 			}
 		} else if (r.harness === "codex-app-server") {
