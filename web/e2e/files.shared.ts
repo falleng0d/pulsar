@@ -118,7 +118,7 @@ export async function expectFileKeys(view: Locator) {
 }
 
 /** A child in its own worktree must read and quote the child's version. */
-export async function expectChildFile(page: Page) {
+export async function expectChildFile(page: Page, shared = false) {
 	const parent = await agentId(page.request, "name=apparish-auth");
 	const url = (id: string) => `/api/v1/agents/${encodeURIComponent(id)}`;
 	const list = await (
@@ -127,7 +127,14 @@ export async function expectChildFile(page: Page) {
 		})
 	).json();
 	const child = list.items[0];
-	const cwd = "/work/separate-child";
+	const cwd = shared
+		? (
+				await (
+					await page.request.get(url(parent), { headers: { "X-Pulsar": "1" } })
+				).json()
+			).cwd
+		: "/work/separate-child";
+	expect(cwd).toBeTruthy();
 	const path = "README.md";
 	await page.route(
 		(u) => u.pathname === `/api/v1/subagents/${encodeURIComponent(child.id)}`,
@@ -178,7 +185,13 @@ export async function expectChildFile(page: Page) {
 			}),
 	);
 	const chat = `#/s/${encodeURIComponent(child.id)}`;
-	await page.goto("/" + chat);
+	await page.goto(`/${chat}`);
+	await page.getByRole("button", { name: "Files", exact: true }).click();
+	await expect(page).toHaveURL(
+		(u) => u.hash === `#/file/${encodeURIComponent(child.id)}`,
+	);
+	await page.getByRole("button", { name: "Close file viewer" }).click();
+	await expect(page).toHaveURL((u) => u.hash === chat);
 	await page.getByRole("button", { name: "Child README", exact: true }).click();
 	await expect(page).toHaveURL(fileUrl(child.id, path));
 	await expect(

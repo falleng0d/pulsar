@@ -25,6 +25,12 @@ test.describe("file viewer", () => {
 		await expectChildFile(page);
 	});
 
+	test("a child sharing its parent folder keeps file quotes in its own chat", async ({
+		page,
+	}) => {
+		await expectChildFile(page, true);
+	});
+
 	test("keyboard controls find text and move between source lines", async ({
 		page,
 		request,

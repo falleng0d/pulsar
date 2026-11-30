@@ -5,6 +5,7 @@
  * (session/file-ref.tsx).
  */
 import { FolderTreeIcon } from "lucide-react";
+import { createElement } from "react";
 import { fileRoute } from "../../lib/file-links.ts";
 import { lazy } from "../../lib/lazy.tsx";
 import {
@@ -20,19 +21,36 @@ const FilesPhone = lazy<PageProps>(() => import("./FilesPhone.tsx"));
 
 registerPage({ name: "file", desktop: FilesDesktop, phone: FilesPhone });
 
+function FilesButton({
+	agent,
+	mobile,
+}: SlotProps["session.header"] | SlotProps["subagent.header"]) {
+	if (!agent.cwd) return null;
+	const open = () => navigate(fileRoute(agent.id, ""));
+	return mobile ? (
+		createElement(
+			"ion-button",
+			{ "aria-label": "Files", title: "Files", onClick: open },
+			<FolderTreeIcon aria-hidden="true" />,
+		)
+	) : (
+		<button
+			type="button"
+			className="d-btn ghost sm icon"
+			aria-label="Files"
+			title="Files"
+			onMouseEnter={() => void FilesDesktop.preload()}
+			onClick={open}
+		>
+			<FolderTreeIcon aria-hidden="true" />
+		</button>
+	);
+}
+
+// Parent chats on the phone already offer Files in their action menu.
 registerSlot("session.header", {
 	id: "files",
-	component: ({ agent, mobile }: SlotProps["session.header"]) =>
-		!mobile && agent.cwd && !agent.id.includes("/sub:") ? (
-			<button
-				type="button"
-				className="d-btn ghost sm icon"
-				aria-label="Files"
-				title="Files"
-				onMouseEnter={() => void FilesDesktop.preload()}
-				onClick={() => navigate(fileRoute(agent.id, ""))}
-			>
-				<FolderTreeIcon />
-			</button>
-		) : null,
+	only: "desktop",
+	component: FilesButton,
 });
+registerSlot("subagent.header", { id: "files", component: FilesButton });
