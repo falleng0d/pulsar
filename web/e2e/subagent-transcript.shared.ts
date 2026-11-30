@@ -2,6 +2,65 @@ import { copies, recordCopies } from "./files.shared.ts";
 import { agentId, expect, test } from "./fixtures.ts";
 
 export function subagentTranscriptTests() {
+	test("a nested task opens only the child started in this chat", async ({
+		page,
+		request,
+	}) => {
+		const root = await agentId(request, "name=apparish-auth");
+		const parent = `${root}/sub:a2fix`;
+		const nested = `${root}/sub:a3nested`;
+		const callId = "child-local-call";
+		await page.route(
+			`**/api/v1/agents/${encodeURIComponent(root)}/subagents*`,
+			async (route) => {
+				const response = await route.fetch();
+				const list = await response.json();
+				for (const row of list.items) {
+					if (row.id === nested || row.id === `${root}/sub:a1explore`)
+						row.callId = callId;
+				}
+				await route.fulfill({ response, json: list });
+			},
+		);
+		await page.route(
+			`**/api/v1/agents/${encodeURIComponent(parent)}/transcript*`,
+			(route) =>
+				route.fulfill({
+					json: {
+						available: true,
+						cursor: null,
+						events: [
+							{
+								id: "child-task",
+								ts: 1,
+								role: "assistant",
+								kind: "tool_call",
+								text: "",
+								tool: {
+									name: "Task",
+									callId,
+									input: { description: "Inspect compiler flags" },
+									done: true,
+								},
+							},
+						],
+					},
+				}),
+		);
+		await page.goto(`/#/s/${encodeURIComponent(parent)}`);
+		const card = page.locator(
+			`[data-subagent-page="${parent}"]:visible .ds-task[data-call-id="${callId}"]`,
+		);
+		await card.locator(".ds-tool-head").click();
+		await expect(card.locator("[data-subagent-link]")).toHaveAttribute(
+			"data-subagent-link",
+			nested,
+		);
+		await card.locator("[data-subagent-link]").click();
+		await expect(
+			page.locator(`[data-subagent-page="${nested}"]:visible`),
+		).toContainText("--rerun-each");
+	});
 	test("copy a child reply preserves its original markdown", async ({
 		page,
 		request,

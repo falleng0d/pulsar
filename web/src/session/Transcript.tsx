@@ -26,7 +26,7 @@ import {
 	useState,
 } from "react";
 import { describeCall } from "../../../src/transcripts/describe.ts";
-import type { TranscriptEvent } from "../api/types.ts";
+import type { SubagentRow, TranscriptEvent } from "../api/types.ts";
 import { MessageResponse } from "../components/ai-elements/message.tsx";
 import { AgentAvatar, harnessName } from "../components/ui/agent-avatar.tsx";
 import { LOCAL_PREFIX, useLocalSend } from "../data/pending.ts";
@@ -112,7 +112,7 @@ export interface TranscriptProps {
 	 * The agent whose subagent list colors the subagent names here, when it
 	 * is not `agent` (a subagent's page: its parent, for its siblings).
 	 */
-	subagentsOf?: string | null;
+	subagent?: Pick<SubagentRow, "id" | "parentId">;
 }
 
 /** What a message action gets: the turn, who wrote it, its exact text. */
@@ -149,7 +149,7 @@ export const Transcript = memo(function Transcript({
 	className,
 	messageActions,
 	promptAt,
-	subagentsOf,
+	subagent,
 }: TranscriptProps) {
 	const messages = useMemo(() => toMessages(buildItems(events)), [events]);
 	const lastSentId = useMemo(() => {
@@ -203,10 +203,12 @@ export const Transcript = memo(function Transcript({
 	const senders = useMemo(() => sendersOf(events), [events]);
 	const colors = useMemo(
 		() => ({
-			agentId: subagentsOf ?? (agent?.id && agent.subagents ? agent.id : null),
+			agentId:
+				subagent?.parentId ?? (agent?.id && agent.subagents ? agent.id : null),
+			parentSubId: subagent?.id,
 			senders,
 		}),
-		[subagentsOf, agent?.id, !!agent?.subagents, senders],
+		[subagent?.parentId, subagent?.id, agent?.id, !!agent?.subagents, senders],
 	);
 	return (
 		<C.Provider value={ctx}>
@@ -484,6 +486,7 @@ function tsOf(p: Item | undefined): number | undefined {
 
 function PartView({ part, next }: { part: Item; next?: Item }) {
 	const { streaming, variant, agent, promptAt } = useContext(C);
+	const group = useContext(SubagentColors);
 	const growing = (ev: TranscriptEvent) => streaming.has(ev.id);
 	switch (part.t) {
 		case "msg": {
@@ -571,10 +574,11 @@ function PartView({ part, next }: { part: Item; next?: Item }) {
 					result={part.result?.text}
 					failed={!!(part.result?.tool?.isError ?? part.call.tool?.isError)}
 					link={
-						agent?.id && agent.subagents && part.call.tool?.callId ? (
+						group.agentId && part.call.tool?.callId ? (
 							<Suspense fallback={null}>
 								<SubagentLink
-									agentId={agent.id}
+									agentId={group.agentId}
+									parentSubId={group.parentSubId}
 									callId={part.call.tool.callId}
 								/>
 							</Suspense>

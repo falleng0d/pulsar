@@ -11,13 +11,19 @@ import { SubagentDot } from "./subagent-colors.tsx";
  */
 export function SubagentLink({
 	agentId,
+	parentSubId,
 	callId,
 }: {
 	agentId: string;
+	parentSubId?: string;
 	callId: string;
 }) {
 	const list = useSubagents(agentId).data;
-	const sub = list?.items.find((s) => s.callId === callId);
+	const candidates = list?.items.filter(
+		(s) =>
+			s.callId === callId && (!parentSubId || s.parentSubId === parentSubId),
+	);
+	const sub = candidates?.length === 1 ? candidates[0] : undefined;
 	if (!sub) return null;
 	return (
 		<button

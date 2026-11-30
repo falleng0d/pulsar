@@ -19,6 +19,7 @@ import { peerFrom } from "./messages.ts";
  */
 export interface SubagentColorScope {
 	agentId: string | null;
+	parentSubId?: string;
 	senders: ReadonlyMap<string, AgentColor>;
 }
 
