@@ -61,8 +61,9 @@ export function ReviewLines({
 	const [otherId, setOtherId] = useState("");
 	const agents = useAgents({ selector: "", sort: "name", enabled: chooseChat });
 	const sourceAgent = useAgent(
-		chooseChat && childId !== agentId ? agentId : null,
+		!childId || (chooseChat && childId !== agentId) ? agentId : null,
 	).data;
+	const archived = childId ? child?.archived : sourceAgent?.archived;
 	const last = first + lines.length - 1;
 	function reviewText() {
 		const lo = Number(start),
@@ -96,6 +97,7 @@ export function ReviewLines({
 				const quote = reviewText();
 				if (!quote) return;
 				const destination = chooseChat ? otherId : "";
+				if (archived && !destination) return;
 				if (
 					destination &&
 					!agents.items.some((a) => a.id === destination && !a.archived)
@@ -205,7 +207,9 @@ export function ReviewLines({
 							setError("");
 						}}
 					>
-						<option value="">Current chat</option>
+						<option value="">
+							{archived ? "Choose a chat" : "Current chat"}
+						</option>
 						{agents.items
 							.filter((a) => !a.archived)
 							.map((a) => (
@@ -243,7 +247,11 @@ export function ReviewLines({
 					Choose another chat
 				</button>
 			)}
-			<button type="submit" className="d-btn sm">
+			<button
+				type="submit"
+				className="d-btn sm"
+				disabled={archived && !(chooseChat && otherId)}
+			>
 				Add to chat
 			</button>
 			<button

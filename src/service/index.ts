@@ -730,10 +730,13 @@ export class PulsarService {
 			const address = splitAddress(id);
 			if (address && address.machineId !== this.machineId) return undefined;
 			const localId = address?.localId ?? id;
-			if (!isLocalSubagentId(localId)) return localAgent(localId);
-			// A file deep link can be the first request to discover this child.
-			if (await this.subagents.row(localId))
-				return this.subagents.agentFor(localId);
+			// Files needs only a workspace. Resolve the exact historical owner
+			// through the same read-only bindings as its transcript.
+			const owner = isLocalSubagentId(localId)
+				? await this.subagents.readRow(localId)
+				: (localAgent(localId) ?? (await history.resolve(localId)));
+			if (owner?.id === localId)
+				return { cwd: owner.cwd && isAbsolute(owner.cwd) ? owner.cwd : null };
 		});
 		this.controls = new Controls({
 			hasAntigravityHook: (agent) => this.registry.hasNativeHook(agent),

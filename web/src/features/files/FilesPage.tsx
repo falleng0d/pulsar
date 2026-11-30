@@ -92,7 +92,7 @@ export function useTarget({ arg, params }: PageProps) {
 	const parent = useAgent(childId ? null : agentId || null).data;
 	const child = useSubagent(childId).data;
 	const agent = childId ? child : parent;
-	useLiveFiles(childId ? "" : agentId);
+	useLiveFiles(!childId && parent && !parent.archived ? agentId : "");
 	// Show for a secret-looking file: this file only, until the page changes.
 	const [shown, setShown] = useState<string | null>(null);
 	const key = `${agentId}\u0000${path}`;
@@ -107,7 +107,11 @@ export function useTarget({ arg, params }: PageProps) {
 	return { agentId, path, line, agent, content, isDir, reveal };
 }
 
-export type FileWorkspace = { cwd?: string | null; canReadChanges?: boolean };
+export type FileWorkspace = {
+	archived?: boolean;
+	cwd?: string | null;
+	canReadChanges?: boolean;
+};
 
 export function useChangedFile(
 	agentId: string,
@@ -115,7 +119,10 @@ export function useChangedFile(
 	content: FileContent | undefined,
 ) {
 	const repoPath = content?.available ? content.repoPath : null;
-	const canRead = !agentId.includes("/sub:") || agent?.canReadChanges;
+	const canRead =
+		agent &&
+		!agent.archived &&
+		(!agentId.includes("/sub:") || agent.canReadChanges);
 	const changes = useChangesPeek(repoPath && canRead ? agentId : "").data;
 	return repoPath &&
 		changes?.available &&

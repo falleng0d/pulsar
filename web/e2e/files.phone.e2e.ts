@@ -29,6 +29,12 @@ test.describe("file viewer", () => {
 		await expectChildFile(page);
 	});
 
+	test("an archived child's file opens in its own worktree for read-only review", async ({
+		page,
+	}) => {
+		await expectChildFile(page, false, true);
+	});
+
 	test("a child sharing its parent folder keeps file quotes in its own chat", async ({
 		page,
 	}) => {

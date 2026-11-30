@@ -15,6 +15,7 @@ import {
 	mkdtempSync,
 	readFileSync,
 	rmSync,
+	symlinkSync,
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -36,7 +37,9 @@ import type { FoundSubagent, HarnessDriver } from "../src/harnesses/types.ts";
 import type {
 	AgentRow,
 	ChangesSummary,
+	FileContent,
 	FileDiff,
+	FileTree,
 	QueueList,
 	SubagentList,
 	SubagentRow,
@@ -1346,8 +1349,16 @@ async function checkSavedChildren(mode: "native" | "managed") {
 		decoyId = randomUUID();
 	const parentId = `claude:${sessionId}`,
 		otherId = `claude:${decoyId}`;
-	const cwd = "/work/original",
-		childCwd = native ? cwd : "/work/exact-child";
+	const cwd = join(home.dir, sessionId, "parent"),
+		childCwd = native ? cwd : join(home.dir, sessionId, "child"),
+		siblingCwd = join(home.dir, decoyId, "child");
+	for (const dir of new Set([cwd, childCwd, siblingCwd])) {
+		mkdirSync(dir, { recursive: true });
+		writeFileSync(join(dir, "README.md"), dir);
+		execFileSync("git", ["init", "-q", dir]);
+	}
+	symlinkSync(join(siblingCwd, "README.md"), join(childCwd, "outside.md"));
+	writeFileSync(join(childCwd, ".env"), "PRIVATE=fixture");
 	const nativeKey = "owned",
 		decoyKey = "other";
 	const key = native ? nativeKey : hash(nativeKey);
@@ -1390,7 +1401,7 @@ async function checkSavedChildren(mode: "native" | "managed") {
 						{
 							key: hash(child),
 							sessionId: child,
-							cwd: childCwd,
+							cwd: id === parentId ? childCwd : siblingCwd,
 							name: "Same title",
 							kind: "session",
 							state: "running",
@@ -1419,6 +1430,54 @@ async function checkSavedChildren(mode: "native" | "managed") {
 			["home", ""],
 			["viewer", `${home.service.machineId}/`],
 		]) {
+			// A file can be the first read after the parent leaves the registry.
+			const files = `/agents/${enc(prefix + childId)}/files`;
+			const content = await api<FileContent>(
+				machine!,
+				`${files}/content?path=README.md`,
+			);
+			expect(content.body).toMatchObject({ available: true, text: childCwd });
+			const search = await api<{ items: { path: string }[] }>(
+				machine!,
+				`${files}?q=README`,
+			);
+			expect(search.body.items.map((item) => item.path)).toEqual(["README.md"]);
+			const hidden = await api<FileContent>(
+				machine!,
+				`${files}/content?path=.env`,
+			);
+			expect(hidden.body.kind).toBe("sensitive");
+			expect(hidden.body.text).toBeUndefined();
+			const tree = await api<FileTree>(machine!, `${files}/tree`);
+			expect(tree.body.available).toBeTrue();
+			expect(tree.body.entries.map((e) => e.name)).toContain("README.md");
+			expect(tree.body.entries.map((e) => e.name)).not.toContain("outside.md");
+			expect(
+				(await api<FileContent>(machine!, `${files}/content?path=outside.md`))
+					.body.available,
+			).toBeFalse();
+			expect(
+				(
+					await api<FileContent>(
+						machine!,
+						`${files}/content?path=../parent/README.md`,
+					)
+				).body.available,
+			).toBeFalse();
+			expect(
+				(
+					await api<FileContent>(
+						machine!,
+						`/agents/${enc(prefix + parentId)}/files/content?path=README.md`,
+					)
+				).body.text,
+			).toBe(cwd);
+			const foreign = await api<FileContent>(
+				machine!,
+				`/agents/${enc(prefix + falseId)}/files/content?path=README.md`,
+			);
+			expect(foreign.body.available).not.toBe(true);
+			expect(foreign.body.text).toBeUndefined();
 			// The transcript deep link works before either child list is loaded.
 			const page = await api<{ available: boolean; events: TranscriptEvent[] }>(
 				machine!,
@@ -1465,6 +1524,27 @@ async function checkSavedChildren(mode: "native" | "managed") {
 			expect(
 				(await api(machine!, `/subagents/${enc(prefix + falseId)}`)).status,
 			).toBe(404);
+		}
+		await expect(
+			viewer.fed.act(
+				`${home.service.machineId}/${childId}`,
+				{ op: "files.read", agent: childId, path: "README.md" },
+				{ kind: "agent", agentId: otherId },
+			),
+		).rejects.toMatchObject({ code: "forbidden" });
+		rmSync(childCwd, { recursive: true });
+		for (const [machine, prefix] of [
+			["home", ""],
+			["viewer", `${home.service.machineId}/`],
+		]) {
+			const removed = await api<FileContent>(
+				machine!,
+				`/agents/${enc(prefix + childId)}/files/content?path=README.md`,
+			);
+			expect(removed.body).toMatchObject({
+				available: false,
+				reason: "workspace_missing",
+			});
 		}
 		expect(home.service.subagents.agentFor(childId)).toBeUndefined();
 		expect(await home.service.subagents.row(childId)).toBeUndefined();

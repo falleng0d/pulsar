@@ -118,7 +118,11 @@ export async function expectFileKeys(view: Locator) {
 }
 
 /** A child in its own worktree must read and quote the child's version. */
-export async function expectChildFile(page: Page, shared = false) {
+export async function expectChildFile(
+	page: Page,
+	shared = false,
+	archived = false,
+) {
 	const parent = await agentId(page.request, "name=apparish-auth");
 	const url = (id: string) => `/api/v1/agents/${encodeURIComponent(id)}`;
 	const list = await (
@@ -138,7 +142,23 @@ export async function expectChildFile(page: Page, shared = false) {
 	const path = "README.md";
 	await page.route(
 		(u) => u.pathname === `/api/v1/subagents/${encodeURIComponent(child.id)}`,
-		(route) => route.fulfill({ json: { ...child, cwd } }),
+		(route) =>
+			route.fulfill({
+				json: {
+					...child,
+					cwd,
+					...(archived && {
+						archived: true,
+						state: "done",
+						canReadChanges: false,
+						canStop: false,
+						messaging: {
+							mode: "parent",
+							note: "This archived conversation is read-only.",
+						},
+					}),
+				},
+			}),
 	);
 	await page.route(
 		(u) => u.pathname === `${url(child.id)}/transcript`,
@@ -251,6 +271,19 @@ export async function expectChildFile(page: Page, shared = false) {
 	expect(await copies(page)).toContain(`${cwd}/${path}`);
 	const file = page.url();
 	await page.getByRole("button", { name: "Review lines", exact: true }).click();
+	if (archived) {
+		await expect(
+			page.getByRole("button", { name: "Add to chat", exact: true }),
+		).toBeDisabled();
+		await page.getByRole("button", { name: "Copy quote" }).click();
+		expect(await copies(page)).toContain(
+			"README.md:2 (File)\n\n    Child worktree contents\n\n",
+		);
+		await page.getByRole("button", { name: "Close file viewer" }).click();
+		await expect(page).toHaveURL((u) => u.hash === chat);
+		await expect(page.locator(".composer textarea:visible")).toHaveCount(0);
+		return;
+	}
 	await page.getByRole("button", { name: "Add to chat", exact: true }).click();
 	await expect(page).toHaveURL((u) => u.hash === chat);
 	await expect(page.locator(".composer textarea:visible")).toHaveValue(

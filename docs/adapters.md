@@ -183,6 +183,8 @@ Built-in commands in the `/` menu come from a list kept per CLI version (src/har
 
 A local or pool session link can open the conversation’s transcript after the process exits or Pulsar restarts. Pulsar saves supported conversations when you open them, when the process closes or switches sessions, and when its daemon shuts down. Search by name, project, or harness on desktop or phone to reopen a saved conversation on this machine or a reachable pool machine that supports saved conversation search. The live agent list still shows current sessions. An older native session link can also work when Pulsar finds the matching ID in the provider’s local history.
 
+**Files** opens the current contents of a saved conversation’s workspace on its home machine. A child with its own worktree opens that folder. The viewer remains available after the conversation closes while the folder exists.
+
 A saved conversation shows **Session closed**. Another terminal in the same project can have a different conversation open. Pulsar links to open sessions in the same project. **Resume session** opens the saved ID in its original workspace. Managed ACP providers must report resume or load support. For a native session, Pulsar uses the harness that created it.
 
 | Native harness | How Pulsar reopens a saved session |
