@@ -7,6 +7,7 @@ import {
 import { message } from "../harnesses/antigravity-proto.ts";
 import type { InterruptOutcome } from "../harnesses/types.ts";
 import { processStart } from "../processes.ts";
+import type { Store } from "../store.ts";
 import type { Agent } from "../types.ts";
 
 type Turn = { index: number; timestamp: string };
@@ -53,22 +54,95 @@ export function nativeUserTurn(
 interface Pending {
 	pid: number;
 	birth: string;
+	rootSession: string;
 	session: string;
 	key: Turn;
 	expires: number;
 }
+const STORE_KEY = "antigravity:native-stop-requests";
+const MAX_PENDING = 128;
 const TIMEOUT = 30 * 60 * 1000;
+
+function pendingId(p: Pending): string {
+	const root = `antigravity:${p.rootSession}`;
+	return p.session === p.rootSession ? root : `${root}/sub:${p.session}`;
+}
+
+function validPending(row: unknown, now: number): row is Pending {
+	if (!row || typeof row !== "object") return false;
+	const p = row as Partial<Pending>;
+	return (
+		typeof p.pid === "number" &&
+		Number.isSafeInteger(p.pid) &&
+		p.pid > 1 &&
+		typeof p.birth === "string" &&
+		p.birth.length > 0 &&
+		p.birth.length <= 128 &&
+		typeof p.rootSession === "string" &&
+		ANTIGRAVITY_SESSION_ID.test(p.rootSession) &&
+		typeof p.session === "string" &&
+		ANTIGRAVITY_SESSION_ID.test(p.session) &&
+		typeof p.key?.index === "number" &&
+		Number.isSafeInteger(p.key.index) &&
+		p.key.index >= 0 &&
+		typeof p.key.timestamp === "string" &&
+		/^(?:[0-9a-f]{2}){1,24}$/.test(p.key.timestamp) &&
+		typeof p.expires === "number" &&
+		Number.isSafeInteger(p.expires) &&
+		now < p.expires &&
+		p.expires <= now + TIMEOUT
+	);
+}
+
 export class NativeHookStops {
+	private loaded = false;
 	private readonly pending = new Map<string, Pending>();
-	has(id: string) {
-		const hit = this.pending.get(id);
-		if (hit && hit.expires > Date.now()) return true;
-		this.pending.delete(id);
-		return false;
+	private readonly store: Pick<Store, "metaGet" | "metaSet" | "metaDelete">;
+
+	constructor(store: Pick<Store, "metaGet" | "metaSet" | "metaDelete">) {
+		this.store = store;
 	}
+
+	private restore() {
+		if (this.loaded) return;
+		// The daemon constructor runs before it acquires the serving lock.
+		this.loaded = true;
+		try {
+			const entries: unknown = JSON.parse(
+				this.store.metaGet(STORE_KEY) ?? "[]",
+			);
+			if (!Array.isArray(entries)) return;
+			const now = Date.now();
+			for (const row of entries.slice(0, MAX_PENDING)) {
+				if (validPending(row, now)) this.pending.set(pendingId(row), row);
+			}
+		} catch {
+			// Unreadable local state cannot identify a pending turn.
+		}
+	}
+
+	private write(id: string, value?: Pending) {
+		// Persist before changing this process's view or acknowledging a Stop.
+		const now = Date.now();
+		const next = [...this.pending.entries()]
+			.filter(([key, p]) => key !== id && p.expires > now)
+			.map(([, p]) => p);
+		if (value) next.push(value);
+		if (next.length) this.store.metaSet(STORE_KEY, JSON.stringify(next));
+		else this.store.metaDelete(STORE_KEY);
+		this.pending.clear();
+		for (const row of next) this.pending.set(pendingId(row), row);
+	}
+
+	has(id: string) {
+		this.restore();
+		return (this.pending.get(id)?.expires ?? 0) > Date.now();
+	}
+
 	async request(agent: Agent, root: Agent): Promise<InterruptOutcome> {
 		const via = "native-hook";
 		const pid = root.pid;
+		const rootSession = root.sessionId;
 		const session = agent.sessionId;
 		const key = session && nativeUserTurn(session);
 		const birth = pid && (await processStart(pid, "user"));
@@ -77,6 +151,8 @@ export class NativeHookStops {
 			!birth ||
 			!key ||
 			!session ||
+			!rootSession ||
+			!ANTIGRAVITY_SESSION_ID.test(rootSession) ||
 			(root.meta.processStart && root.meta.processStart !== birth)
 		)
 			return {
@@ -96,14 +172,31 @@ export class NativeHookStops {
 				via,
 				detail: "The selected turn already ended.",
 			};
-		for (const id of this.pending.keys()) this.has(id);
-		this.pending.set(agent.id, {
+		const pending = {
 			pid,
 			birth,
 			session,
+			rootSession,
 			key,
 			expires: Date.now() + TIMEOUT,
-		});
+		};
+		if (pendingId(pending) !== agent.id)
+			return {
+				result: "unsupported",
+				via,
+				detail: "Antigravity could not verify the selected conversation.",
+			};
+		if (
+			!this.has(agent.id) &&
+			[...this.pending.keys()].filter((id) => this.has(id)).length >=
+				MAX_PENDING
+		)
+			return {
+				result: "unsupported",
+				via,
+				detail: "Too many Antigravity Stop requests are pending.",
+			};
+		this.write(agent.id, pending);
 		return {
 			result: "pending",
 			via,
@@ -119,25 +212,20 @@ export class NativeHookStops {
 		initial: unknown,
 		invocation: unknown,
 	): boolean {
-		if (!this.has(agent.id)) return false;
+		if (!this.has(agent.id) || !birth) return false;
 		const p = this.pending.get(agent.id)!;
-		if (
-			p.pid !== pid ||
-			!birth ||
-			birth !== p.birth ||
-			agent.sessionId !== p.session
-		) {
-			this.pending.delete(agent.id);
+		if (p.pid !== pid || birth !== p.birth || agent.sessionId !== p.session) {
+			this.write(agent.id);
+			return false;
+		}
+		if (phase === "end") {
+			this.write(agent.id);
 			return false;
 		}
 		const now = nativeUserTurn(p.session);
-		if (
-			!now ||
-			now.index !== p.key.index ||
-			now.timestamp !== p.key.timestamp ||
-			phase === "end"
-		) {
-			this.pending.delete(agent.id);
+		if (!now) return false;
+		if (now.index !== p.key.index || now.timestamp !== p.key.timestamp) {
+			this.write(agent.id);
 			return false;
 		}
 		if (
@@ -150,7 +238,7 @@ export class NativeHookStops {
 			invocation < 0
 		)
 			return false;
-		this.pending.delete(agent.id);
+		this.write(agent.id);
 		return true;
 	}
 }

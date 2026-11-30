@@ -20,7 +20,7 @@ const EXTENSION_TIMEOUT_MS = 3000;
  * attempt is written to the audit log.
  */
 export class Interrupts {
-	readonly hooks = new NativeHookStops();
+	readonly hooks: NativeHookStops;
 	private readonly registry: Registry;
 	private readonly sessions: Sessions;
 	private readonly store: Store;
@@ -33,6 +33,7 @@ export class Interrupts {
 		this.registry = deps.registry;
 		this.sessions = deps.sessions;
 		this.store = deps.store;
+		this.hooks = new NativeHookStops(deps.store);
 	}
 
 	/** Cheap: whether Stop is offered for this agent. */
