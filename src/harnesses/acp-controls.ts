@@ -5,7 +5,11 @@ import type {
 	SessionModeState,
 	SessionUpdate,
 } from "@agentclientprotocol/sdk";
-import { boundedArgumentChoices, boundedCatalog } from "../command-choices.ts";
+import {
+	boundedArgumentChoices,
+	boundedCatalog,
+	boundedCommands,
+} from "../command-choices.ts";
 import type { CommandEntry, ModeOption } from "../http/wire.ts";
 
 const CALL_TIMEOUT_MS = 4000;
@@ -52,7 +56,7 @@ function commandEntry(command: AvailableCommand): CommandEntry[] {
 export function acpCommandEntries(
 	commands: AvailableCommand[],
 ): CommandEntry[] {
-	return commands.slice(0, 500).flatMap(commandEntry);
+	return boundedCommands(commands.flatMap(commandEntry));
 }
 
 export type AcpSelectorCommand = "model" | "effort";

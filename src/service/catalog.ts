@@ -10,7 +10,6 @@ import type { Agent } from "../types.ts";
 import {
 	entries,
 	frontmatter,
-	MAX_ENTRIES,
 	oneLine,
 	projectDirs,
 	readJson,
@@ -411,7 +410,7 @@ export class Catalogs {
 		if (!Array.isArray(r?.commands)) return null;
 		const list = r.commands as unknown[];
 		const out: CommandEntry[] = [];
-		for (const raw of list.slice(0, MAX_ENTRIES)) {
+		for (const raw of list) {
 			if (!raw || typeof raw !== "object") continue;
 			const c = raw as {
 				name?: unknown;

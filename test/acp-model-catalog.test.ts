@@ -119,3 +119,46 @@ for (const protocol of ["config", "legacy"] as const) {
 		);
 	});
 }
+
+test("ACP and native extension catalogs keep short entries past 500 within the socket budget", async () => {
+	const { answerControl } = await import("../src/extension-controls.ts");
+	const { Catalogs } = await import("../src/service/catalog.ts");
+	const { agentRecord } = await import("./subagent-fixtures.ts");
+	const commands = Array.from({ length: 6000 }, (_, i) => ({
+		name: `skill:fixture-${i}`,
+		description: i < 1000 ? "Short" : "🎵".repeat(145),
+		source: "skill",
+	}));
+	const controls = new AcpSessionControls();
+	controls.update({
+		sessionUpdate: "available_commands_update",
+		availableCommands: commands,
+	});
+	const advertised = controls.catalog();
+	expect(advertised.some((item) => item.name === "skill:fixture-999")).toBe(
+		true,
+	);
+	expect(Buffer.byteLength(JSON.stringify(advertised))).toBeLessThanOrEqual(
+		512 * 1024 + 1,
+	);
+	for (const harness of ["pi", "omp"]) {
+		const host = {
+			pi: { getCommands: () => commands },
+			ctx: undefined,
+			harness,
+		};
+		const response = await answerControl({ kind: "commands" }, host);
+		expect(
+			Buffer.byteLength(JSON.stringify(response.commands)),
+		).toBeLessThanOrEqual(512 * 1024 + 1);
+		const catalogs = new Catalogs({
+			version: async () => null,
+			extension: async () => response,
+			opencode: async () => ({ ok: true, body: [] }),
+		});
+		const catalog = await catalogs.list(agentRecord({ harness, cwd: null }));
+		expect(
+			catalog.commands.find((item) => item.name === "skill:fixture-999")?.skill,
+		).toBe(true);
+	}
+});

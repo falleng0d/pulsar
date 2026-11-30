@@ -1,5 +1,5 @@
 import type { DaemonClient } from "./client.ts";
-import { boundedArgumentChoices } from "./command-choices.ts";
+import { boundedArgumentChoices, boundedCommands } from "./command-choices.ts";
 
 interface SessionModel {
 	id: string;
@@ -118,12 +118,20 @@ export async function answerControl(
 			result: "ok",
 			commands: [
 				...settings,
-				...list.slice(0, 500).map((c) => ({
-					name: c.name,
-					description: c.description,
-					source: c.source,
-					path: c.sourceInfo?.path ?? c.path,
-				})),
+				...boundedCommands(
+					list
+						.filter(
+							(c) =>
+								typeof c.name === "string" &&
+								/^[A-Za-z0-9][A-Za-z0-9:_.-]{0,127}$/.test(c.name),
+						)
+						.map((c) => ({
+							name: c.name,
+							description: c.description?.slice(0, 300),
+							source: c.source,
+							path: c.sourceInfo?.path ?? c.path,
+						})),
+				),
 			],
 		};
 	}

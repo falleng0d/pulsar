@@ -11,17 +11,17 @@ export function boundedArgumentChoices(
 
 export function boundedCatalog<T>(
 	choices: Iterable<T>,
-	isCurrent: (item: T) => boolean,
+	isCurrent?: (item: T) => boolean,
+	budget = 128 * 1024,
 ): T[] {
 	const result: T[] = [];
-	const budget = 128 * 1024;
 	let bytes = 0;
 	for (const choice of choices) {
-		if (bytes >= budget && !isCurrent(choice)) continue;
+		if (bytes >= budget && !isCurrent?.(choice)) continue;
 		const size = Buffer.byteLength(JSON.stringify(choice)) + 1;
 		if (size > budget) continue;
 		if (bytes + size > budget) {
-			if (!isCurrent(choice)) continue;
+			if (!isCurrent?.(choice)) continue;
 			while (result.length && bytes + size > budget)
 				bytes -= Buffer.byteLength(JSON.stringify(result.pop())) + 1;
 		}
@@ -29,4 +29,9 @@ export function boundedCatalog<T>(
 		result.push(choice);
 	}
 	return result;
+}
+
+/** Commands share a socket frame with model and effort selectors. */
+export function boundedCommands<T>(entries: Iterable<T>): T[] {
+	return boundedCatalog(entries, undefined, 512 * 1024);
 }
