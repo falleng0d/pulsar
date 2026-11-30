@@ -69,7 +69,7 @@ export function blocksSuite(platform: "desktop" | "phone") {
 							role: "assistant",
 							kind: "thinking",
 							ts: Date.now(),
-							text: "",
+							text: "[image]",
 							images: [{ id: "thought-image", mediaType: "image/png", url }],
 						},
 					],
@@ -86,8 +86,10 @@ export function blocksSuite(platform: "desktop" | "phone") {
 			}),
 		);
 		await page.goto(`/#/a/${encodeURIComponent(id)}`);
-		const thought = page.locator(".ds-reason");
-		await thought.getByRole("button", { name: "Thought", exact: true }).click();
+		const header = page.getByRole("button", { name: "Thought", exact: true });
+		const thought = page.locator(".ds-reason").filter({ has: header });
+		await header.click();
+		await expect(thought).not.toContainText("[image]");
 		await thought.getByRole("button", { name: "Open image" }).click();
 		await expect(page.locator(".ds-lightbox img")).toBeVisible();
 		await page.keyboard.press("Escape");

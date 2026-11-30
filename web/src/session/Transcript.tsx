@@ -522,7 +522,7 @@ function PartView({ part, next }: { part: Item; next?: Item }) {
 			const end = tsOf(next);
 			return (
 				<ReasoningRow
-					text={part.ev.text}
+					text={textOf(part.ev)}
 					media={part.ev}
 					live={growing(part.ev)}
 					harness={agent?.harness}
