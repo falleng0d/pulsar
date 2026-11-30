@@ -18,7 +18,7 @@ import { API_HEADER } from "../api/types.ts";
 import "streamdown/styles.css";
 import { CodeBlock } from "./CodeBlock.tsx";
 import { dollarGuard } from "./dollars.ts";
-import { FileRef, filePath, isFileHref } from "./file-ref.tsx";
+import { FileRef, fileLine, filePath, isFileHref } from "./file-ref.tsx";
 
 /**
  * Streamdown settings for transcript text. Agents write this text, so:
@@ -77,7 +77,13 @@ function eachLink(fn: (a: HastEl, href: string) => void) {
 /** Before sanitize (which drops `file:`): a file: URL becomes its plain path. */
 function fileUrls() {
 	return eachLink((a, href) => {
-		if (/^file:/i.test(href)) a.properties!.href = filePath(href);
+		if (!/^file:/i.test(href)) return;
+		try {
+			const url = new URL(href);
+			a.properties!.href = url.pathname + url.hash;
+		} catch {
+			a.properties!.href = filePath(href);
+		}
 	});
 }
 
@@ -93,7 +99,7 @@ function fileLinks() {
 			a.properties = {};
 		} else if (isFileHref(href)) {
 			a.tagName = "file-ref";
-			a.properties = { path: filePath(href) };
+			a.properties = { path: filePath(href), line: fileLine(href) };
 		}
 	});
 }
@@ -590,10 +596,16 @@ export const components: StreamdownProps["components"] = {
 	...({
 		"file-ref": ({
 			path,
+			line,
 			children,
 		}: {
 			path?: string;
+			line?: number;
 			children?: ReactNode;
-		}) => <FileRef path={path ?? ""}>{children}</FileRef>,
+		}) => (
+			<FileRef path={path ?? ""} line={line}>
+				{children}
+			</FileRef>
+		),
 	} as StreamdownProps["components"]),
 };

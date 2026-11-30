@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { Streamdown } from "streamdown";
 import {
 	changedFile,
+	FileRefAgent,
 	filePath,
 	isFileHref,
 	resolvePath,
@@ -59,6 +60,20 @@ describe("file links", () => {
 				{md}
 			</Streamdown>,
 		);
+	test("a file URL preserves an encoded filename and its source line", () => {
+		const out = renderToStaticMarkup(
+			<FileRefAgent.Provider value={{ id: "child", cwd: "/work" }}>
+				<Streamdown
+					mode="static"
+					rehypePlugins={rehypePlugins}
+					components={components}
+				>
+					{"[source](file:///work/result%23v%2520.ts#L17-L19)"}
+				</Streamdown>
+			</FileRefAgent.Provider>,
+		);
+		expect(out).toContain('title="Open result#v%20.ts at line 17"');
+	});
 	test("paths and file: URLs render as buttons, never as links", () => {
 		for (const u of [
 			"/Users/me/x/compare.html",

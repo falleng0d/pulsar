@@ -45,6 +45,13 @@ export function filePath(href: string): string {
 	}
 }
 
+/** A source-line fragment. For a range, start at its first line. */
+export function fileLine(href: string): number | undefined {
+	const match = /#L([1-9]\d*)(?:-L?[1-9]\d*)?$/i.exec(href);
+	const line = match && Number(match[1]);
+	return line && Number.isSafeInteger(line) ? line : undefined;
+}
+
 /** An absolute path: relative ones resolve against the agent's folder. */
 export function resolvePath(path: string, cwd: string | null | undefined) {
 	if (path.startsWith("/") || path.startsWith("~") || !cwd) return path;
@@ -77,16 +84,19 @@ function summaryOf(agentId: string): ChangesSummary | undefined {
 
 export function FileRef({
 	path,
+	line,
 	children,
 }: {
 	path: string;
+	line?: number;
 	children?: ReactNode;
 }) {
 	const agent = useContext(FileRefAgent);
 	const abs = resolvePath(path, agent?.cwd);
 	const id = agent?.id;
-	const rel = id ? changedFile(abs, summaryOf(id)) : null;
-	const inside = id && !rel ? insideFolder(abs, agent?.cwd) : null;
+	const inside = id ? insideFolder(abs, agent?.cwd) : null;
+	const rel =
+		id && !(line && inside !== null) ? changedFile(abs, summaryOf(id)) : null;
 	return (
 		<button
 			type="button"
@@ -95,7 +105,7 @@ export function FileRef({
 				rel
 					? `Open ${rel} in Changes`
 					: inside !== null
-						? `Open ${inside || "the agent's folder"}`
+						? `Open ${inside || "the agent's folder"}${line ? ` at line ${line}` : ""}`
 						: `Copy ${abs}`
 			}
 			onClick={(e) => {
@@ -106,7 +116,7 @@ export function FileRef({
 					return;
 				}
 				if (id && inside !== null) {
-					navigate(fileRoute(id, inside));
+					navigate(fileRoute(id, inside, line));
 					return;
 				}
 				void navigator.clipboard

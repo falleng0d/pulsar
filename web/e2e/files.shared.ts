@@ -153,7 +153,7 @@ export async function expectChildFile(page: Page, shared = false) {
 							ts: Date.now(),
 							role: "assistant",
 							kind: "text",
-							text: `[Child README](${cwd}/${path})`,
+							text: `[Child README](${shared ? "./" : `file://${cwd}/`}${path}#L2)`,
 						},
 					],
 				},
@@ -168,7 +168,7 @@ export async function expectChildFile(page: Page, shared = false) {
 					path,
 					available: true,
 					kind: "text",
-					text: "Child worktree contents",
+					text: "Introduction\nChild worktree contents",
 				},
 			}),
 	);
@@ -193,7 +193,13 @@ export async function expectChildFile(page: Page, shared = false) {
 	await page.getByRole("button", { name: "Close file viewer" }).click();
 	await expect(page).toHaveURL((u) => u.hash === chat);
 	await page.getByRole("button", { name: "Child README", exact: true }).click();
-	await expect(page).toHaveURL(fileUrl(child.id, path));
+	await expect(page).toHaveURL(
+		(u) =>
+			u.hash === `#/file/${encodeURIComponent(child.id)}?path=README.md&line=2`,
+	);
+	await expect(page.locator(".fv-line-position:visible")).toHaveText(
+		"Line 2 of 2",
+	);
 	await expect(
 		page.getByText("Child worktree contents", { exact: true }).first(),
 	).toBeVisible();
