@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { spawn } from "node:child_process";
-import { builtCli, startDaemon } from "./helpers.ts";
+import { agentClient, builtCli, registration, startDaemon } from "./helpers.ts";
 import { FakePresence } from "./presence-fake.ts";
 import { SoftAuthenticator } from "./webauthn.ts";
 
@@ -228,4 +228,63 @@ describe("sensitive commands from an agent's shell (no terminal)", () => {
 			native.shown.map((r) => r.split(":")[1]?.trim().split(" ")[0]),
 		).toEqual(["allow", "deny", "forget"]);
 	}, 30_000);
+});
+
+test("shell send and direct ask report a terminal receipt", async () => {
+	const d = await daemon(null);
+	const peer = await agentClient(
+		registration({
+			sessionId: "receipt-reader",
+			project: "receipts",
+			name: "receipt-reader",
+		}),
+	);
+	try {
+		for (const [index, args] of [
+			[
+				"send",
+				peer.agent.id,
+				"check receipts",
+				"--await-reply",
+				"--timeout",
+				"8",
+			],
+			[
+				"ask",
+				"--direct",
+				"--selector",
+				`id=${peer.agent.id}`,
+				"who is working on receipts?",
+			],
+		].entries()) {
+			const run = cli(d.home, args, `waiting-shell-${index}`);
+			await until(() => peer.pushes.length > index, 6000);
+			const id = peer.pushes[index]!.message.id;
+			if (index === 0) {
+				const current = d.daemon.store.receipt(id, peer.agent.id)!;
+				const receipt = {
+					...current,
+					state: "nacked" as const,
+					detail: "Delivery unknown: confirmation lost",
+				};
+				d.daemon.store.setReceipt(receipt);
+				d.daemon.service.deliveries.settle(id, receipt);
+			} else {
+				await peer.client.call("msg.nack", {
+					messageId: id,
+					reason: "review complete",
+				});
+			}
+			const result = await run.done;
+			expect(result.code).toBe(0);
+			expect(result.out).toContain(
+				index === 0 ? `${id} has unconfirmed delivery:` : `${id} was declined:`,
+			);
+			expect(result.out).toContain(
+				index === 0 ? "confirmation lost" : "review complete",
+			);
+		}
+	} finally {
+		peer.client.close();
+	}
 });

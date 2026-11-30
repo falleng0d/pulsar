@@ -93,6 +93,32 @@ export type WaitAnswer = {
 	receipt?: Receipt;
 };
 
+/** Terminal reply waits have the same meaning in the shell and MCP tools. */
+export function terminalReplyText(
+	id: string,
+	answer: WaitAnswer,
+	initial: Receipt[],
+) {
+	const receipts = answer.receipt ? [answer.receipt] : initial;
+	let outcome: string;
+	switch (answer.event) {
+		case "dead":
+			outcome = "was given up on";
+			break;
+		case "withdrawn":
+			outcome = "was withdrawn by the operator";
+			break;
+		case "nacked":
+			outcome = receipts.some((r) => receiptLabel(r) === "unconfirmed")
+				? "has unconfirmed delivery"
+				: "was declined";
+			break;
+		default:
+			return null;
+	}
+	return `${id} ${outcome}: ${receiptsText(receipts)}`;
+}
+
 export function waitText(r: WaitAnswer, timeout: number): string {
 	if (r.event === "timeout") return `Nothing happened within ${timeout}s.`;
 	if (["dead", "nacked", "withdrawn"].includes(r.event) && r.receipt)

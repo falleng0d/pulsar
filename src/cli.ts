@@ -249,15 +249,12 @@ async function main(argv: string[]) {
 						expectReply: awaitReply || (values["expect-reply"] ?? false),
 					},
 				);
-				const { receiptsText } = await loadFormat();
+				const { receiptsText, terminalReplyText } = await loadFormat();
 				console.log(
 					`Sent ${r.message.id} to ${r.receipts.length} agent(s):\n${receiptsText(r.receipts)}`,
 				);
 				if (!awaitReply) return;
-				const got = await client.call<{
-					event: string;
-					message?: DeliveredMessage;
-				}>(
+				const got = await client.call<WaitAnswer>(
 					"wait",
 					{ for: `reply:${r.message.id}`, timeoutSeconds: timeout },
 					(timeout + 10) * 1000,
@@ -267,7 +264,8 @@ async function main(argv: string[]) {
 						? `Reply from ${got.message.from.name}:\n${got.message.body}`
 						: got.event === "timeout"
 							? `No reply within ${timeout}s; replies land in \`pulsar inbox\`.`
-							: `${r.message.id}: ${got.event}`,
+							: (terminalReplyText(r.message.id, got, r.receipts) ??
+								`${r.message.id}: ${got.event}`),
 				);
 			} finally {
 				client.close();
@@ -383,7 +381,7 @@ async function main(argv: string[]) {
 					question,
 					...(values.selector ? { selector: values.selector } : {}),
 				});
-				const { askText } = await loadFormat();
+				const { askText, terminalReplyText } = await loadFormat();
 				console.log(askText(r));
 				if (!values.direct || !r.matches.length) return;
 				const ids = r.matches.slice(0, 5).map((m) => m.agent.id);
@@ -399,10 +397,7 @@ async function main(argv: string[]) {
 				console.log(
 					`\nAsked ${ids.length} agent(s) (${sent.message.id}); waiting up to 120s…`,
 				);
-				const got = await client.call<{
-					event: string;
-					message?: DeliveredMessage;
-				}>(
+				const got = await client.call<WaitAnswer>(
 					"wait",
 					{ for: `reply:${sent.message.id}`, timeoutSeconds: 120 },
 					130_000,
@@ -410,7 +405,8 @@ async function main(argv: string[]) {
 				console.log(
 					got.event === "reply" && got.message
 						? `Reply from ${got.message.from.name}:\n${got.message.body}\n(others land in \`pulsar inbox\`)`
-						: "No reply yet; replies land in `pulsar inbox`.",
+						: (terminalReplyText(sent.message.id, got, sent.receipts) ??
+								"No reply yet; replies land in `pulsar inbox`."),
 				);
 			} finally {
 				client.close();
