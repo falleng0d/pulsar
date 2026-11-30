@@ -412,10 +412,23 @@ export class Attachments {
 				if (!value?.length) continue;
 				if (offset + pendingBytes + value.length > ATTACH_LIMITS.fileBytes)
 					throw new RpcError("too_large", "the file is over 25 MB");
-				// Here every piece goes to disk as it comes; a relay batches.
-				pending.push(value);
-				pendingBytes += value.length;
-				if (local || pendingBytes >= ATTACH_LIMITS.chunkBytes) await flush();
+				if (!remote) {
+					last = await send(offset, value);
+					offset = last.received;
+					continue;
+				}
+				// A ReadableStream may return an arbitrarily large piece. Batch at
+				// most one federation chunk, even when a piece crosses its boundary.
+				for (let start = 0; start < value.length && !last.file; ) {
+					const end = Math.min(
+						value.length,
+						start + ATTACH_LIMITS.chunkBytes - pendingBytes,
+					);
+					pending.push(value.subarray(start, end));
+					pendingBytes += end - start;
+					start = end;
+					if (pendingBytes === ATTACH_LIMITS.chunkBytes) await flush();
+				}
 			}
 			if (last.file) await reader?.cancel().catch(() => {});
 			else await flush();

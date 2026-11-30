@@ -213,7 +213,7 @@ describe("attachments for an agent on another machine", () => {
 			address(),
 			up.upload,
 			0,
-			streamOf(big),
+			streamOf(big, big.length),
 		);
 		const b = await relay.service.attachments.receive(
 			USER,
@@ -419,10 +419,25 @@ describe("attachments for an agent on another machine", () => {
 		}
 		symlinkSync(join(parentDir, "same.txt"), join(childDir, "escape.txt"));
 		const controller = new AbortController();
+		const wakes: {
+			requestId: string;
+			sessionId: string;
+			images?: { path: string; sha256: string }[];
+		}[] = [];
 		const caller: Caller = {
 			principal: { kind: "terminal" },
 			closed: controller.signal,
-			emit: () => {},
+			emit: (event, data) => {
+				if (event !== "wake") return;
+				const wake = data as (typeof wakes)[number];
+				wakes.push(wake);
+				queueMicrotask(() => {
+					void home.service.handle(caller, "wake_result", {
+						requestId: wake.requestId,
+						ok: true,
+					});
+				});
+			},
 		};
 		const managedInbox = home.service.subagents.managedInbox;
 		try {
@@ -432,8 +447,9 @@ describe("attachments for an agent on another machine", () => {
 				caller,
 				registration({
 					cwd: parentDir,
+					harness: "opencode",
 					sessionId: "child-file-root",
-					meta: { acp: "1" },
+					meta: { acp: "1", acpImage: "1" },
 				}),
 			);
 			const childKey = (sessionId: string) => sha(Buffer.from(sessionId));
@@ -441,6 +457,7 @@ describe("attachments for an agent on another machine", () => {
 				agent.id === parent.id && key === childKey("child-file");
 			const child = `${parent.id}/sub:${childKey("child-file")}`;
 			const inherited = `${parent.id}/sub:${childKey("child-inherited")}`;
+			const inlineChild = `${parent.id}/sub:${childKey("child-inline")}`;
 			const missing = `${parent.id}/sub:missing`;
 			const index = acpChildrenIndexPath(
 				acpTranscriptPath(parent.harness, parent.sessionId!),
@@ -453,13 +470,20 @@ describe("attachments for an agent on another machine", () => {
 						[
 							{ sessionId: "child-file", cwd: childDir },
 							{ sessionId: "child-inherited", cwd: null },
+							{ sessionId: "child-inline", cwd: childDir },
 						].map(({ sessionId, cwd }) => ({
 							key: childKey(sessionId),
 							sessionId,
 							cwd,
 							name: sessionId,
 							kind: "session",
-							state: sessionId === "child-file" ? "running" : "done",
+							state:
+								sessionId === "child-file"
+									? "running"
+									: sessionId === "child-inline"
+										? "idle"
+										: "done",
+							acpPrompt: sessionId === "child-inline",
 							startedAt: Date.now(),
 							updatedAt: Date.now(),
 						})),
@@ -655,6 +679,19 @@ describe("attachments for an agent on another machine", () => {
 					imageRefs: [file.imageRef],
 				}),
 			).rejects.toMatchObject({ code: "bad_request" });
+			const fallback = await relay.service.app.send(USER, {
+				ids: [remote(child)],
+				viaParent: true,
+				body: "a child upload stays with that child",
+				imageRefs: [file.imageRef],
+			});
+			if (fallback.dryRun) throw Error("expected message");
+			await until(
+				() =>
+					relay.store.receipt(fallback.message.id, remote(parent.id))?.state ===
+					"refused",
+			);
+			expect(home.store.getMessage(fallback.message.id)).toBeNull();
 
 			const local = (await home.service.acting.run(
 				{ ...USER, verified: true },
@@ -663,6 +700,73 @@ describe("attachments for an agent on another machine", () => {
 				manifest,
 			)) as AttachmentUpload;
 			expect((await put(home, child, local.upload)).status).toBe(200);
+			const largeImage = Buffer.concat([
+				png,
+				Buffer.alloc(ATTACH_LIMITS.chunkBytes * 2 + 23, 4),
+			]);
+			const inlineManifest = {
+				nonce: "direct-child-inline-0001",
+				files: [
+					{
+						name: "inline.png",
+						type: "image/png",
+						size: largeImage.length,
+						sha256: sha(largeImage),
+					},
+				],
+			};
+			for (const [node, id] of [
+				[home, inlineChild],
+				[relay, remote(inlineChild)],
+			] as const) {
+				const challenge =
+					node === relay
+						? await node.service.acting.options(
+								USER,
+								"attachments.upload",
+								{ agent: id },
+								inlineManifest,
+							)
+						: undefined;
+				const grant = (await node.service.acting.run(
+					challenge ? USER : { ...USER, verified: true },
+					"attachments.upload",
+					{ agent: id },
+					inlineManifest,
+					challenge &&
+						phone.assert(challenge as { challenge: string }, {
+							origin: originOf("relay"),
+						}),
+				)) as AttachmentUpload;
+				const image = await node.service.attachments.receive(
+					USER,
+					id,
+					grant.upload,
+					0,
+					streamOf(largeImage, ATTACH_LIMITS.chunkBytes - 7),
+				);
+				expect(image.file.imageDelivery).toBe("inline");
+				expect(readFileSync(image.file.path)).toEqual(largeImage);
+				const sent = await node.service.app.send(USER, {
+					ids: [id],
+					imageRefs: [image.file.imageRef!],
+				});
+				if (sent.dryRun) throw Error("expected message");
+				await until(
+					() =>
+						home.store.receipt(sent.message.id, inlineChild)?.state ===
+						"delivered",
+				);
+				expect(wakes.at(-1)).toMatchObject({
+					sessionId: "child-inline",
+					images: [{ path: image.file.path, sha256: sha(largeImage) }],
+				});
+				expect(
+					home.store.uploadedImages([image.file.imageRef!], OWNER, child),
+				).toBeNull();
+			}
+			expect(wakes).toHaveLength(2);
+
 			await expect(
 				relay.fed.act(
 					remote(parent.id),
