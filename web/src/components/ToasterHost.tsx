@@ -14,7 +14,9 @@ function ToasterHost({ mobile }: { mobile: boolean }) {
 	const page = route.value;
 	const showAbovePrompt =
 		mobile &&
-		(page.view === "approval" || page.view === "agent") &&
+		(page.view === "approval" ||
+			page.view === "agent" ||
+			page.view === "subagent") &&
 		promptOnScreen.value === page.id;
 	return (
 		<Toaster
