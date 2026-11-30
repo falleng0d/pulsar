@@ -21,11 +21,13 @@ import {
 	type OmpChildApi,
 	type OmpChildContext,
 	ompChildMessaging,
+	registerHostTools,
 	registerOmpTools,
 } from "./extension-omp.ts";
 import {
 	type PiChildEvents,
 	piChildMessaging,
+	piChildToolSession,
 } from "./extension-pi-children.ts";
 import { gitInfoAsync } from "./git.ts";
 import { ACP_IDENTITY_ENV } from "./harnesses/acp-identity.ts";
@@ -194,16 +196,32 @@ export default function pulsarExtension(
 		processOwners[ownership] !== instance;
 	const isSub = (context: OmpChildContext | undefined) =>
 		nestedPi() || isOmpChild(context);
+	let piChildManager: HostContext["sessionManager"];
+	let piToolNames: Set<string> | undefined;
+	if (nestedPi()) {
+		piToolNames = registerHostTools(pi, "pulsar_child_", (c) =>
+			boundChild && !stopped && c.sessionManager === piChildManager
+				? piChildToolSession(c.sessionManager)
+				: null,
+		);
+	}
 	if (harness === "pi") {
 		pi.on("session_start", () => {
 			processOwners[ownership] ??= instance;
 		});
-		pi.on("tool_call", (event) => {
+		pi.on("tool_call", (event, c) => {
 			if (managedRoot || (!boundChild && !nestedPi())) return;
 			const call = (event ?? {}) as {
 				toolName?: string;
 				input?: { server?: string; uri?: string; path?: string };
 			};
+			if (
+				call.toolName &&
+				piToolNames?.has(call.toolName) &&
+				c?.sessionManager === piChildManager &&
+				piChildToolSession(piChildManager)
+			)
+				return;
 			if (
 				/(?:^|_)pulsar_/.test(call.toolName ?? "") ||
 				call.input?.server === "pulsar" ||
@@ -575,6 +593,7 @@ export default function pulsarExtension(
 			if (boundParent) return;
 			boundChild = true;
 			// The task loop must start even if the daemon is unavailable.
+			piChildManager = c?.sessionManager;
 			void child?.start(c);
 			return;
 		}
@@ -667,6 +686,7 @@ export default function pulsarExtension(
 	// retired one and, once closed, reconnect and take pushes back.
 	pi.on("session_shutdown", (_e, c) => {
 		if (boundChild) {
+			piChildManager = undefined;
 			piChildren?.close();
 			child?.stop();
 			return;

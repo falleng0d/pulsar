@@ -94,12 +94,12 @@ Subagents stay under their parent in the app. General broadcasts skip them. To r
 | Claude Code | Run `pulsar setup --client claude` to install the child hooks. Pulsar queues the message for the child's next supported hook. Its receipt changes to delivered when Pulsar hands the message to that hook. |
 | Codex | A loaded thread can receive direct input when its app server permits it. Send now addresses the child’s active turn. A child with a verified Pulsar tool connection can also receive through its inbox. |
 | OpenCode | Pulsar sends to the child's own session. |
-| pi | With `@tintinweb/pi-subagents` (RPC v2), a running first-level child can receive a message or Stop through its exact provider ID. |
+| pi | With `@tintinweb/pi-subagents` (RPC v2), a running first-level child can receive a message or Stop through its exact provider ID. With pi-subagents 0.23.1, a child that loads the Pulsar extension can also send messages, reply, and read its private inbox. |
 | OMP | The child receives the message through its Pulsar extension. Resume older sessions in a new OMP process to load the extension. |
 
 A child with a verified Pulsar tool connection can list agents, send messages, check its inbox, and reply under its own ID. Inbox delivery can wait for the child's next read or an active wait.
 
-In managed ACP sessions, direct delivery requires an addressable child. OpenCode accepts text and images at the child’s session ID. For Antigravity, **Send via parent** asks the parent to forward your text to the child’s verified conversation ID. The receipt confirms delivery to the parent. **Attach via parent** sends the file path to the selected child through the same route. If the child asks to read it, approve the request in the child chat. Native pi-subagents reserves nested and workflow children for their owner. Its live events do not associate the full child ID with a tool caller, so native pi children cannot send Pulsar messages as themselves.
+In managed ACP sessions, direct delivery requires an addressable child. OpenCode accepts text and images at the child’s session ID. For Antigravity, **Send via parent** asks the parent to forward your text to the child’s verified conversation ID. The receipt confirms delivery to the parent. **Attach via parent** sends the file path to the selected child through the same route. If the child asks to read it, approve the request in the child chat. Native pi-subagents reserves nested and workflow children for their owner.
 
 Desktop and phone lists show running subagents by default. A parent with no running subagents has no count line. Each listed subagent has a color mark, its name, its state, and a role when that differs from its name. To also list idle and recently finished ones, turn on **Show idle and finished subagents** in Settings (saved per device). A subagent that finished more than a day ago is not listed or counted even then; its parent's transcript card still opens it.
 

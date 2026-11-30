@@ -1,5 +1,28 @@
 import type { DaemonClient } from "./client.ts";
 import { lazyCrypto } from "./lazy.ts";
+import type { PulsarToolSession } from "./mcp-tools.ts";
+import type { PublicAgent } from "./types.ts";
+
+type Manager = { getSessionId?(): string | undefined };
+type Relay = (manager: Manager) => PulsarToolSession | null;
+const relaySlot = Symbol.for("pulsar.pi.childTools");
+const pluginSlot = Symbol.for("pi-subagents:manager");
+const runtime = globalThis as typeof globalThis & {
+	[relaySlot]?: Relay;
+	[pluginSlot]?: {
+		getRecord(key: string):
+			| {
+					id: string;
+					status: string;
+					session?: { sessionManager?: Manager };
+			  }
+			| undefined;
+	};
+};
+
+export function piChildToolSession(manager?: Manager) {
+	return (manager && runtime[relaySlot]?.(manager)) || null;
+}
 
 interface Bus {
 	on(channel: string, callback: (data: unknown) => void): () => void;
@@ -139,8 +162,47 @@ export function piChildMessaging(
 			});
 		}
 	});
+	// Child contexts and AgentRecord.session expose the very same SDK manager.
+	// An equal UUID string in another object is insufficient to claim the record.
+	function find(manager: Manager) {
+		if (!bound || !manager.getSessionId?.()) return;
+		let match: string | undefined;
+		for (const key of live.keys()) {
+			const record = runtime[pluginSlot]?.getRecord?.(key);
+			if (
+				record?.id !== key ||
+				record.status !== "running" ||
+				record.session?.sessionManager !== manager
+			)
+				continue;
+			if (match) return;
+			match = key;
+		}
+		return match;
+	}
+	const sessionFor: Relay = (manager) => {
+		const key = find(manager);
+		if (!key) return null;
+		const session: PulsarToolSession = {
+			me: null,
+			async call<T>(method: string, params?: unknown, timeoutMs?: number) {
+				if (find(manager) !== key) throw new Error("Pi child session ended.");
+				if (method === "list")
+					session.me = (
+						await session.call<{ agent: PublicAgent }>("whoami")
+					).agent;
+				return client.call<T>(
+					"pi.child",
+					{ action: "tool", key, method, params },
+					timeoutMs,
+				);
+			},
+		};
+		return session;
+	};
 	return {
 		connected() {
+			runtime[relaySlot] = sessionFor;
 			bound = true;
 			for (const [key, info] of live) announce(key, info);
 		},
@@ -148,6 +210,7 @@ export function piChildMessaging(
 			bound = false;
 		},
 		close() {
+			if (runtime[relaySlot] === sessionFor) delete runtime[relaySlot];
 			bound = false;
 			live.clear();
 			for (const off of unsubscribe) off();

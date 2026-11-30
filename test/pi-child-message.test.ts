@@ -1,6 +1,9 @@
 import { expect, test } from "bun:test";
 import { EventEmitter } from "node:events";
-import { piChildMessaging } from "../src/extension-pi-children.ts";
+import {
+	piChildMessaging,
+	piChildToolSession,
+} from "../src/extension-pi-children.ts";
 import { agentClient, registration, startDaemon, until } from "./helpers.ts";
 
 test("a native pi host steers and stops only the addressed child", async () => {
@@ -55,6 +58,28 @@ test("a native pi host steers and stops only the addressed child", async () => {
 			description: "Inspect a fixture",
 		});
 		bus.emit("subagents:started", { id: "pi-other", type: "critic" });
+		const slot = Symbol.for("pi-subagents:manager");
+		const manager = { getSessionId: () => "pi-session" };
+		const sibling = { getSessionId: () => "pi-sibling" };
+		const records = new Map([
+			["pi-review", manager],
+			["pi-other", sibling],
+		]);
+		Object.defineProperty(globalThis, slot, {
+			configurable: true,
+			value: {
+				getRecord(key: string) {
+					const sessionManager = records.get(key);
+					return (
+						sessionManager && {
+							id: key,
+							status: "running",
+							session: { sessionManager },
+						}
+					);
+				},
+			},
+		});
 		const id = `${parent.agent.id}/sub:pi-review`;
 		await until(async () =>
 			(await daemon.service.subagents.list(parent.agent.id)).items.some(
@@ -89,6 +114,32 @@ test("a native pi host steers and stops only the addressed child", async () => {
 		await expect(
 			sender.client.call("pi.child", { action: "finished", key: "pi-review" }),
 		).rejects.toMatchObject({ code: "forbidden" });
+		const source = piChildToolSession(manager);
+		expect(source).toBeTruthy();
+		const otherId = `${parent.agent.id}/sub:pi-other`;
+		expect(piChildToolSession({ ...manager })).toBeNull();
+		records.set("pi-other", manager);
+		expect(piChildToolSession(manager)).toBeNull();
+		records.set("pi-other", sibling);
+		const privateSend = await source!.call<{
+			message: { fromId: string; id: string };
+		}>("send", { to: otherId, body: "private", priority: "urgent" });
+		expect(privateSend.message.fromId).toBe(id);
+		await until(
+			() =>
+				daemon.store.receipt(privateSend.message.id, otherId)?.state ===
+				"delivered",
+		);
+		const inbox = await piChildToolSession(sibling)!.call<{
+			messages: Array<{ id: string }>;
+		}>("history", {});
+		expect(
+			inbox.messages.some((row) => row.id === privateSend.message.id),
+		).toBe(true);
+		await expect(source!.call("pi.child", {})).rejects.toMatchObject({
+			code: "forbidden",
+		});
+		received.length = 0;
 		const receipt = await sender.client.call<{ message: { id: string } }>(
 			"send",
 			{ to: id, body: "test direct", priority: "urgent" },
@@ -102,6 +153,7 @@ test("a native pi host steers and stops only the addressed child", async () => {
 		);
 		expect(result.result).toBe("pending");
 		bus.emit("subagents:failed", { id: "pi-review", status: "stopped" });
+		await expect(source!.call("list", {})).rejects.toThrow("ended");
 		expect(received).toEqual([
 			["steer", "pi-review"],
 			["stop", "pi-review"],
@@ -139,6 +191,7 @@ test("a native pi host steers and stops only the addressed child", async () => {
 				),
 		);
 	} finally {
+		Reflect.deleteProperty(globalThis, Symbol.for("pi-subagents:manager"));
 		adapter.close();
 		parent.client.close();
 		sender.client.close();

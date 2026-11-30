@@ -26,7 +26,10 @@ import { VERSION } from "./version.ts";
 export interface OmpChildContext extends ControlContext {
 	agent?: { kind?: string };
 	cwd?: string;
-	sessionManager?: { getSessionFile?(): string | undefined };
+	sessionManager?: {
+		getSessionId?(): string | undefined;
+		getSessionFile?(): string | undefined;
+	};
 }
 
 export interface OmpChildTool {
@@ -141,6 +144,15 @@ export function registerOmpTools(
 	session: PulsarToolSession,
 	owns: (ctx: OmpChildContext) => boolean,
 ) {
+	if (!api.typebox?.Type) return;
+	registerHostTools(api, "pulsar_", (ctx) => (owns(ctx) ? session : null));
+}
+
+export function registerHostTools(
+	api: OmpChildApi,
+	prefix: string,
+	resolve: (context: OmpChildContext) => PulsarToolSession | null,
+) {
 	const error = (text: string): ToolResult & { details: null } => ({
 		content: [{ type: "text", text }],
 		isError: true,
@@ -148,7 +160,8 @@ export function registerOmpTools(
 	});
 
 	const t = api.typebox?.Type;
-	if (!t || !api.registerTool) return;
+	const names = new Set<string>();
+	if (!api.registerTool) return names;
 	registerPulsarTools(
 		(tool) => {
 			if (tool.hidden) return;
@@ -157,35 +170,39 @@ export function registerOmpTools(
 			const schema = respond
 				? { ...tool.inputSchema, required: ["message_id"] }
 				: tool.inputSchema;
+			const name = `${prefix}${tool.name}`;
+			names.add(name);
 			api.registerTool?.({
-				name: `pulsar_${tool.name}`,
+				name,
 				label: tool.title,
 				description: tool.description,
-				parameters: extensionSchema(t, schema),
+				parameters: t ? extensionSchema(t, schema) : schema,
 				loadMode: "essential",
 				approval: tool.annotations?.readOnlyHint ? "read" : "write",
 				promptGuidelines: respond
 					? [
 							PULSAR_TOOL_INSTRUCTIONS.replace(
 								"Tools: list_agents, send, respond, wait, inbox, set_identity.",
-								"Use the local pulsar_ tools to speak as this session.",
+								`Use the local ${prefix} tools to speak as this session.`,
 							),
 						]
 					: [],
 				async execute(_id, input, signal, _update, context) {
-					if (!owns(context))
-						return error("Pulsar requires the matching OMP session.");
+					const sender = resolve(context);
+					if (!sender)
+						return error("Pulsar requires the matching host session.");
 					if (signal?.aborted) return error("Pulsar tool cancelled.");
 					const args = respond ? { state: "reply", ...input } : input;
 					const problem = validateToolInput(tool.inputSchema, args);
 					if (problem) return error(problem);
-					const answer = await tool.handler(args as never, undefined);
+					const answer = await tool.handler(args as never, { sender });
 					return { ...answer, details: null };
 				},
 			});
 		},
-		async () => session,
+		async (meta) => meta?.sender as PulsarToolSession,
 	);
+	return names;
 }
 
 export function ompChildMessaging(

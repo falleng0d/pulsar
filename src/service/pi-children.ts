@@ -7,6 +7,7 @@ import { SUB_MARK } from "./pool.ts";
 
 interface Child {
 	row: FoundSubagent;
+	caller: Caller;
 	agent: Agent;
 	pending: Set<string>;
 	close(): void;
@@ -163,6 +164,7 @@ export class PiChildren {
 			registry.registerSubagent(agent);
 			sessions.bind(caller, ["steer", "stop"]);
 			children.set(key, {
+				caller,
 				row,
 				agent,
 				pending,
@@ -172,6 +174,17 @@ export class PiChildren {
 			return { ok: true };
 		}
 		if (!child) throw new RpcError("not_found", "Unknown pi child.");
+		if (p.action === "tool") {
+			if (child.caller.closed.aborted || child.row.state !== "running")
+				throw new RpcError("not_found", "Pi child session ended.");
+			if (typeof p.method !== "string" || !childMethods.has(p.method))
+				throw new RpcError("forbidden", "Unsupported pi child tool.");
+			return this.service.handle(
+				child.caller,
+				p.method,
+				(p.params ?? {}) as Record<string, unknown>,
+			);
+		}
 		if (p.action === "finished") {
 			child.row.state = "done";
 			child.row.waitStatus = "gone";
@@ -200,3 +213,18 @@ export class PiChildren {
 		return { ok: true };
 	}
 }
+
+const childMethods = new Set([
+	"whoami",
+	"send",
+	"reply",
+	"inbox",
+	"wait",
+	"history",
+	"lookup",
+	"list",
+	"msg.ack",
+	"msg.done",
+	"msg.nack",
+	"set_identity",
+]);
