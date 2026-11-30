@@ -62,7 +62,7 @@ export type Target =
 			commandAgent?: Pick<
 				AgentRow,
 				"id" | "name" | "harness" | "model" | "status"
-			>;
+			> & { controlsRevision?: string };
 	  };
 
 /**

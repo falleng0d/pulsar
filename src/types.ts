@@ -54,6 +54,8 @@ export interface SessionCapabilities {
 	transcript: boolean;
 	subagents: boolean;
 	resume?: boolean;
+	/** Changes when the provider changes the commands or modes for this session. */
+	controlsRevision?: string;
 	modes?: boolean;
 	commands?: boolean;
 	skills?: boolean;

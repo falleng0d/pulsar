@@ -83,6 +83,7 @@ export class AcpChildren {
 				acpCancel: false,
 				acpPrompt: false,
 				acpCommands: false,
+				controlsRevision: undefined,
 			});
 	}
 
@@ -151,7 +152,12 @@ export class AcpChildren {
 		if (child && update.sessionUpdate === "available_commands_update") {
 			child.commands = acpCommandEntries(update.availableCommands);
 			const available = !!child.row.acpPrompt && child.commands.length > 0;
-			if (available !== !!child.row.acpCommands) {
+			const revision = hash(JSON.stringify(child.commands)).slice(0, 16);
+			if (
+				available !== !!child.row.acpCommands ||
+				revision !== child.row.controlsRevision
+			) {
+				child.row.controlsRevision = revision;
 				child.row.acpCommands = available;
 				this.persist();
 			}

@@ -340,7 +340,13 @@ test("managed ACP sends prompts, renders transcript, binds MCP tools, denies per
 			cleanFedAgent({ id: agentId, name: "fixture", harness: "antigravity" })
 				?.capabilities,
 		).toBeUndefined();
+		const previousRevision = (await current())?.capabilities?.controlsRevision;
+		expect(previousRevision).toMatch(/^[a-f0-9]{16}$/);
 		await selectPlan();
+		await until(async () => {
+			const next = (await current())?.capabilities?.controlsRevision;
+			return !!next && next !== previousRevision;
+		});
 		const commands = await control().commands(agentId);
 		expect(
 			commands.commands.every((entry) => !Object.hasOwn(entry, "path")),

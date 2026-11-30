@@ -80,6 +80,7 @@ export interface FoundSubagent {
 	acpPrompt?: boolean;
 	/** The attached ACP child advertised commands on its own session ID. */
 	acpCommands?: boolean;
+	controlsRevision?: string;
 	/** This specific child exposes a verified addressed delivery path. */
 	direct?: boolean;
 }

@@ -173,6 +173,7 @@ export function SubagentView({
 									name: sub.name,
 									harness: sub.harness,
 									model: sub.model ?? null,
+									controlsRevision: sub.controlsRevision,
 									status:
 										sub.state === "running"
 											? "busy"

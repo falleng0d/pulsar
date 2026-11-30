@@ -86,11 +86,13 @@ function replaceText(
 type CommandAgent = Pick<
 	AgentRow,
 	"id" | "harness" | "model" | "capabilities" | "status"
->;
+> & { controlsRevision?: string };
 
 function useCatalog(agent: CommandAgent | null | undefined, want: boolean) {
 	const agentId = agent?.id;
-	const capabilities = `${agent?.capabilities?.commands}/${agent?.capabilities?.skills}/${agent?.status}/${agent?.model ?? ""}`;
+	const revision =
+		agent?.capabilities?.controlsRevision ?? agent?.controlsRevision;
+	const capabilities = `${revision}/${agent?.capabilities?.commands}/${agent?.capabilities?.skills}/${agent?.status}/${agent?.model ?? ""}`;
 	const [cat, setCat] = useState<CommandCatalog | null>(null);
 	const [error, setError] = useState<string | null>(null);
 	useEffect(() => {
@@ -453,6 +455,7 @@ function useModes(agent: AgentRow | null) {
 	const agentId = agent?.id;
 	const status = agent?.status;
 	const supported = agent?.capabilities?.modes;
+	const revision = agent?.capabilities?.controlsRevision;
 	const [m, setM] = useState<AgentModes | null>(null);
 	const [tick, setTick] = useState(0);
 	useEffect(() => {
@@ -465,7 +468,7 @@ function useModes(agent: AgentRow | null) {
 		return () => {
 			live = false;
 		};
-	}, [agentId, status, supported, tick]);
+	}, [agentId, status, supported, revision, tick]);
 	return {
 		m: m?.agentId === agentId ? m : null,
 		refresh: () => setTick((t) => t + 1),

@@ -109,6 +109,11 @@ export function cleanSubagentList(
 			hasTranscript: x.hasTranscript === true,
 			canStop: x.canStop === true,
 			...(x.canCommands === true && { canCommands: true }),
+			...(x.canCommands === true &&
+				typeof x.controlsRevision === "string" &&
+				/^[a-f0-9]{16}$/.test(x.controlsRevision) && {
+					controlsRevision: x.controlsRevision,
+				}),
 			...(typeof x.canSteer === "boolean" && { canSteer: x.canSteer }),
 			...(x.needsYou === true && state !== "done" ? { needsYou: true } : {}),
 			messaging: {

@@ -177,6 +177,21 @@ test("OpenCode binds only announced descendants, keeps private transcripts separ
 			)?.acpCommands,
 		).toBeTrue();
 
+		const revisions = async () =>
+			Object.fromEntries(
+				(await readAcpChildren("opencode", root)).map((r) => [
+					r.sessionId,
+					r.controlsRevision,
+				]),
+			);
+		const previousRevisions = await revisions();
+		expect(previousRevisions[child]).toMatch(/^[a-f0-9]{16}$/);
+		oc.directUpdate(child, catalog("replacement"));
+		await children.flush();
+		const changed = await revisions();
+		expect(changed[child]).not.toBe(previousRevisions[child]);
+		expect(changed[sibling]).toBe(previousRevisions[sibling]);
+
 		const reopened = new AcpChildren("opencode", root, () => {}, rows);
 		reopened.persist();
 		await reopened.flush();

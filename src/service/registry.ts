@@ -671,6 +671,11 @@ export class Registry {
 							: !!driver?.subagents),
 				...(acp
 					? {
+							...(active &&
+								extension &&
+								agent.meta.acpControlsRevision && {
+									controlsRevision: agent.meta.acpControlsRevision,
+								}),
 							resume: agent.meta.acpResume === "1",
 							modes: active && extension && agent.meta.acpModes === "1",
 							commands: active && extension && agent.meta.acpCommands === "1",

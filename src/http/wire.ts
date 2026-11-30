@@ -175,6 +175,7 @@ export interface SubagentRow {
 	canSteer?: boolean;
 	/** This child has its own advertised command catalog. */
 	canCommands?: boolean;
+	controlsRevision?: string;
 	messaging: SubagentMessaging;
 }
 

@@ -131,6 +131,13 @@ export function cleanFedAgent(raw: unknown): FedAgent | null {
 						: {}),
 					status: caps.status === true,
 					stop: caps.stop === true,
+					...(typeof caps.childWake === "boolean" && {
+						childWake: caps.childWake,
+					}),
+					...(typeof caps.controlsRevision === "string" &&
+						/^[a-f0-9]{16}$/.test(caps.controlsRevision) && {
+							controlsRevision: caps.controlsRevision,
+						}),
 					inbox: caps.inbox === true,
 					wake: caps.wake === true,
 					...(typeof caps.steer === "boolean" ? { steer: caps.steer } : {}),

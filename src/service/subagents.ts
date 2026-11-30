@@ -410,8 +410,11 @@ export class Subagents {
 				child.acpCommands === true &&
 				row.messaging.mode === "direct" &&
 				row.state !== "done"
-			)
+			) {
 				row.canCommands = true;
+				if (child.controlsRevision)
+					row.controlsRevision = child.controlsRevision;
+			}
 			const alias =
 				child.sessionId &&
 				this.registry.agentId(agent.harness, child.sessionId, null);
