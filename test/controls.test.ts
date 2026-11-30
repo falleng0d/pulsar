@@ -1,5 +1,12 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+	appendFileSync,
+	mkdirSync,
+	mkdtempSync,
+	renameSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { builtinsFor } from "../src/harnesses/builtins.ts";
@@ -10,10 +17,10 @@ import {
 	type ControlPorts,
 	Controls,
 	claudePath,
-	modeFromLog,
 	ownsPane,
 	parseCommand,
 } from "../src/service/controls.ts";
+import { readRecordedMode } from "../src/service/recorded-mode.ts";
 import type { Agent } from "../src/types.ts";
 
 /**
@@ -132,7 +139,7 @@ interface Rig {
 
 function rig(opts: {
 	pane?: FakePane | null;
-	log?: string;
+	loggedMode?: string;
 	codexReady?: boolean;
 	codexThreadModel?: string;
 	codexThreadEffort?: string;
@@ -231,7 +238,7 @@ function rig(opts: {
 				}
 			);
 		},
-		logTail: async () => opts.log ?? "",
+		recordedMode: async () => opts.loggedMode ?? null,
 	};
 	controls = new Controls({
 		lookup: (id) => agents.find((a) => a.id === id),
@@ -261,21 +268,79 @@ describe("parsing", () => {
 		expect(parseCommand(`/x ${"a".repeat(5000)}`)).toBeNull();
 	});
 
-	test("the last mode a log recorded", () => {
-		expect(
-			modeFromLog(
-				"claude",
-				'{"type":"permission-mode","permissionMode":"default"}\n{"permissionMode":"plan"}\n',
-			),
-		).toBe("plan");
-		expect(
-			modeFromLog(
-				"codex",
-				'{"type":"turn_context","payload":{"collaboration_mode":{"mode":"plan"}}}',
-			),
-		).toBe("plan");
-		expect(modeFromLog("claude", "")).toBeNull();
-		expect(modeFromLog("pi", '"permissionMode":"plan"')).toBeNull();
+	test("the most recent complete Codex mode survives long tool output and changes", async () => {
+		const file = join(dir, "codex-mode.jsonl");
+		const row = (mode: string) =>
+			JSON.stringify({
+				type: "turn_context",
+				payload: { collaboration_mode: { mode } },
+			});
+		const output = JSON.stringify({
+			type: "response_item",
+			payload: {
+				collaboration_mode: { mode: "default" },
+				output: "x".repeat(5 * 1024 * 1024),
+			},
+		});
+		const mode = () => readRecordedMode("codex", file, "codex-id");
+		const boundary = " ".repeat(256 * 1024 - 4);
+		const forgedTool = row("default").replace(
+			'"turn_context"',
+			'"response_item"',
+		);
+		const nested = JSON.stringify({
+			type: "turn_context",
+			payload: { output: row("default") },
+		});
+		writeFileSync(
+			file,
+			[row("plan"), output, boundary, forgedTool, nested, ""].join("\n"),
+		);
+		expect(await mode()).toBe("plan");
+		expect(await mode()).toBe("plan");
+		appendFileSync(file, row("default"));
+		expect(await mode()).toBe("plan");
+		appendFileSync(file, "\n");
+		expect(await mode()).toBe("default");
+		writeFileSync(file, `${row("plan")}\n`);
+		expect(await mode()).toBe("plan");
+		writeFileSync(file, `${row("none")}\n`); // Same size, rewritten in place.
+		expect(await mode()).toBeNull();
+		const replacement = `${file}.new`;
+		writeFileSync(replacement, `${row("plan")}\n`);
+		renameSync(replacement, file);
+		expect(await mode()).toBe("plan");
+	});
+
+	test("Claude reads the exact host row, never nested and sidechain content", async () => {
+		const file = join(dir, "claude-mode.jsonl");
+		const row = (
+			type: string,
+			sessionId: string,
+			permissionMode: string,
+			isSidechain?: boolean,
+		) => JSON.stringify({ type, sessionId, permissionMode, isSidechain });
+		writeFileSync(
+			file,
+			[
+				row("permission-mode", "own", "acceptEdits"),
+				row("permission-mode", "other", "default"),
+				row("user", "own", "plan", true),
+				row("tool_result", "own", "plan", false),
+				JSON.stringify({
+					type: "user",
+					sessionId: "own",
+					isSidechain: false,
+					payload: { permissionMode: "plan" },
+				}),
+				"",
+			].join("\n"),
+		);
+		expect(await readRecordedMode("claude", file, "own")).toBe("acceptEdits");
+		appendFileSync(file, `${row("user", "own", "plan", false)}\n`);
+		expect(await readRecordedMode("claude", file, "own")).toBe("plan");
+		expect(await readRecordedMode("claude", file, "other")).toBe("default");
+		expect(await readRecordedMode("pi", file, "own")).toBeNull();
 	});
 
 	test("Claude's cycle: the modes passed on the way", () => {
@@ -352,7 +417,7 @@ describe("Claude Code modes (tmux, Shift+Tab)", () => {
 	test("not in tmux: the last mode its log recorded, and why it can't switch", async () => {
 		const { controls } = rig({
 			pane: null,
-			log: '{"permissionMode":"acceptEdits"}',
+			loggedMode: "acceptEdits",
 		});
 		expect(await controls.modes("claude:s1")).toMatchObject({
 			current: "acceptEdits",

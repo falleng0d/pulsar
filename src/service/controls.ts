@@ -36,7 +36,6 @@ import {
 	type TmuxResult,
 } from "../tmux.ts";
 import { type Agent, isFolderGuess } from "../types.ts";
-import { tailAsync } from "../util.ts";
 import type { Acting, VerifiedUser } from "./acting.ts";
 import {
 	antigravityControlEntries,
@@ -47,6 +46,7 @@ import type { Principal } from "./caller.ts";
 import { type CatalogPorts, Catalogs } from "./catalog.ts";
 import { invokeNativeSkill, nativeSkillNames } from "./native-skills.ts";
 import { isLocalSubagentId, splitAddress } from "./pool.ts";
+import { readRecordedMode } from "./recorded-mode.ts";
 import type { Sessions } from "./sessions.ts";
 
 /**
@@ -89,8 +89,8 @@ export interface ControlPorts {
 		path: string,
 		body?: unknown,
 	): Promise<ApiResult>;
-	/** The tail of the agent's own log, for the mode it last recorded. */
-	logTail(agent: Agent): Promise<string>;
+	/** The last mode recorded in the agent’s own log. */
+	recordedMode(agent: Agent): Promise<string | null>;
 }
 
 export const realControlPorts: ControlPorts = {
@@ -124,9 +124,16 @@ export const realControlPorts: ControlPorts = {
 			lane: "user",
 		});
 	},
-	async logTail(agent) {
+	async recordedMode(agent) {
+		if (
+			!agent.sessionId ||
+			(agent.harness !== "claude" && agent.harness !== "codex")
+		)
+			return null;
 		const where = await driverFor(agent.harness)?.transcript?.locate(agent);
-		return where?.kind === "file" ? tailAsync(where.path, 512 * 1024) : "";
+		return where?.kind === "file"
+			? readRecordedMode(agent.harness, where.path, agent.sessionId)
+			: null;
 	},
 };
 
@@ -259,20 +266,6 @@ export function parseCommand(
 	const m = /^\/([A-Za-z0-9][A-Za-z0-9:_.-]{0,127})(?: +(.*))?$/.exec(line);
 	if (!m) return null;
 	return { name: m[1]!, args: (m[2] ?? "").trim() };
-}
-
-/** The last mode a Claude or Codex log recorded; null when none. */
-export function modeFromLog(harness: string, tail: string): string | null {
-	const re =
-		harness === "claude"
-			? /"permissionMode":"([A-Za-z]+)"/g
-			: harness === "codex"
-				? /"collaboration_mode":\{"mode":"([a-z]+)"/g
-				: null;
-	if (!re) return null;
-	let last: string | null = null;
-	for (const m of tail.matchAll(re)) last = m[1]!;
-	return last;
 }
 
 /**
@@ -578,11 +571,7 @@ export class Controls {
 				canSwitch: false,
 				reason: "This harness has no modes Pulsar can switch.",
 			};
-		const logged = async () =>
-			modeFromLog(
-				agent.harness,
-				await this.ports.logTail(agent).catch(() => ""),
-			);
+		const logged = () => this.ports.recordedMode(agent).catch(() => null);
 
 		if (agent.harness === "omp") {
 			if (!this.sessions.extensionFor(agent.id))
