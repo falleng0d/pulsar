@@ -39,6 +39,8 @@ export interface Scanned {
  * as data.
  */
 export interface FoundSubagent {
+	/** Canonical task address from the native Codex thread-spawn record. */
+	codexTaskAddress?: string;
 	/** Conversation subject from the provider, independent of the agent name. */
 	conversationTitle?: string;
 	/**

@@ -5,6 +5,7 @@ import { jsonLines } from "../transcripts/summary.ts";
 import type { Agent } from "../types.ts";
 import { headAsync, tailAsync } from "../util.ts";
 import { codexControlReady, codexRpc } from "./codex-rpc.ts";
+import { codexTaskAddress } from "./codex-spawn.ts";
 import { opencodeGet, opencodeServiceRunning } from "./opencode-api.ts";
 import { lastPiModel } from "./pi-session-metadata.ts";
 import { hostSessionId, locatePiStyle } from "./pi-sessions.ts";
@@ -243,6 +244,11 @@ export async function ompSubagentTranscript(
  * the app-server's `thread/list`, scoped to the root thread across workspaces. Without a running app-server none are listed.
  */
 interface CodexThread {
+	source?: {
+		subAgent?: {
+			thread_spawn?: { parent_thread_id?: string; agent_path?: string };
+		};
+	};
 	id?: string;
 	cwd?: string;
 	parentThreadId?: string | null;
@@ -319,9 +325,15 @@ export async function listCodexSubagents(
 					: status === "idle"
 						? "idle"
 						: "done";
+		const spawn = t.source?.subAgent?.thread_spawn;
 		const parent = t.parentThreadId ?? null;
+		const address =
+			spawn?.parent_thread_id === parent
+				? codexTaskAddress(spawn?.agent_path)
+				: undefined;
 		out.push({
 			key: t.id,
+			...(address && { codexTaskAddress: address }),
 			name:
 				text(t.agentNickname, 80) ??
 				text(t.name, 80) ??
@@ -351,6 +363,19 @@ export async function listCodexSubagents(
 				t.canAcceptDirectInput === true && { direct: true }),
 			file: typeof t.path === "string" && t.path ? t.path : null,
 		});
+	}
+	// A saved and a newer thread may share the same provider address. Remove
+	// aliases before the roster is filtered or sent over a bounded mesh page.
+	const addresses = new Set<string>();
+	const ambiguous = new Set<string>();
+	for (const { codexTaskAddress: address } of out) {
+		if (!address) continue;
+		if (addresses.has(address)) ambiguous.add(address);
+		addresses.add(address);
+	}
+	for (const row of out) {
+		if (row.codexTaskAddress && ambiguous.has(row.codexTaskAddress))
+			delete row.codexTaskAddress;
 	}
 	return out;
 }

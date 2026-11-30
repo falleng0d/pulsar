@@ -67,7 +67,7 @@ export interface RecordedEdit {
 }
 
 export interface ToolDetail {
-	/** Provider child identifier from a successful spawn receipt. */
+	/** Exact child identity reported for a successful spawn. */
 	spawnedChildKey?: string;
 	edits?: RecordedEdit[];
 	/** A shell command's exit code. */
@@ -211,6 +211,8 @@ export interface TranscriptEvent {
 	 * operator's name on a message they sent through Pulsar.
 	 */
 	from?: string;
+	/** Verified child of this conversation, announced or addressed by the provider. */
+	relatedChildKey?: string;
 	/**
 	 * Set on a message Pulsar pushed, read from its frame. `operator`: the
 	 * human operator proven with a passkey (role `user`, `text` is the body

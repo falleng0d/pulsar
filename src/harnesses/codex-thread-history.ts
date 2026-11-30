@@ -44,7 +44,12 @@ function records(item: Record<string, unknown>, timestamp: number) {
 		type: "response_item",
 		payload: { id, ...payload },
 	});
-	const tool = (name: string, args: unknown, output: unknown) => {
+	const tool = (
+		name: string,
+		args: unknown,
+		output: unknown,
+		spawnReceivers?: unknown,
+	) => {
 		const call = record({
 			type: "function_call",
 			call_id: id,
@@ -56,6 +61,7 @@ function records(item: Record<string, unknown>, timestamp: number) {
 			call,
 			record({
 				id: `${id}#output`,
+				...(spawnReceivers !== undefined && { spawnReceivers }),
 				type: "function_call_output",
 				call_id: id,
 				output:
@@ -161,6 +167,7 @@ function records(item: Record<string, unknown>, timestamp: number) {
 					message: item.prompt,
 				},
 				JSON.stringify(item.agentsStates ?? {}),
+				item.status === "completed" ? receivers : undefined,
 			);
 		}
 		case "commandExecution":

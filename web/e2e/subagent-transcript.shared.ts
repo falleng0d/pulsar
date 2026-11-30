@@ -68,6 +68,76 @@ export function subagentTranscriptTests() {
 			page.locator(`[data-subagent-page="${nested}"]:visible`),
 		).toContainText("--rerun-each");
 	});
+	test("a Codex spawn result opens the exact nested child with its original output", async ({
+		page,
+		request,
+	}) => {
+		const root = await agentId(request, "name=apparish-auth");
+		const owner = `${root}/sub:a2fix`,
+			child = `${root}/sub:a3nested`;
+		const key = "/root/review/worker",
+			output = JSON.stringify({ task_name: key });
+		await page.route(
+			`**/api/v1/agents/${encodeURIComponent(root)}/subagents*`,
+			async (route) => {
+				const response = await route.fetch(),
+					list = await response.json();
+				for (const row of list.items) {
+					row.name = "worker";
+					row.codexTaskAddress = key;
+				}
+				await route.fulfill({ response, json: list });
+			},
+		);
+		await page.route(
+			`**/api/v1/agents/${encodeURIComponent(owner)}/transcript*`,
+			(route) =>
+				route.fulfill({
+					json: {
+						available: true,
+						cursor: null,
+						events: [
+							{
+								id: "call",
+								ts: 1,
+								role: "tool",
+								kind: "tool_call",
+								text: "",
+								tool: {
+									name: "spawn_agent",
+									callId: "spawn",
+									input: { task_name: "worker", message: "Review outputs" },
+								},
+							},
+							{
+								id: "result",
+								ts: 2,
+								role: "tool",
+								kind: "tool_result",
+								text: output,
+								tool: {
+									name: "spawn_agent",
+									callId: "spawn",
+									detail: { spawnedChildKey: key },
+								},
+							},
+						],
+					},
+				}),
+		);
+		await page.goto(`/#/s/${encodeURIComponent(owner)}`);
+		const card = page.locator(
+			`[data-subagent-page="${owner}"]:visible [data-tool="spawn_agent"]`,
+		);
+		await card.locator(".ds-tool-head").click();
+		await expect(card).toContainText("worker");
+		const link = card.locator("[data-subagent-link]");
+		await expect(link).toHaveAttribute("data-subagent-link", child);
+		await link.click();
+		await expect(
+			page.locator(`[data-subagent-page="${child}"]:visible`),
+		).toContainText("--rerun-each");
+	});
 	test("copy a child reply preserves its original markdown", async ({
 		page,
 		request,

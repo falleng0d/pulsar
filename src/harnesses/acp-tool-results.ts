@@ -7,6 +7,7 @@ import { acpContentText } from "./acp-content.ts";
 import { completedEdits, snapshotChanges } from "./acp-edit-results.ts";
 import type { AcpMediaRef, AcpMediaWriter } from "./acp-media.ts";
 import { antigravityToolInput } from "./antigravity-steps.ts";
+import { codexSpawnRecipient } from "./codex-spawn.ts";
 
 type Update = Extract<
 	SessionUpdate,
@@ -167,9 +168,19 @@ export class AcpToolResults {
 			update.status === "completed" && (state.exitCode ?? 0) === 0
 				? completedEdits(state.changes, state.kind)
 				: undefined;
+		const spawnedChildKey =
+			harness === "codex" && update.status === "completed"
+				? codexSpawnRecipient(
+						name,
+						undefined,
+						(state.rawInput as { receiverThreadIds?: unknown } | null)
+							?.receiverThreadIds,
+					)
+				: undefined;
 		const detail =
-			edits !== undefined || state.exitCode !== undefined
+			spawnedChildKey || edits !== undefined || state.exitCode !== undefined
 				? {
+						...(spawnedChildKey && { spawnedChildKey }),
 						...(edits !== undefined && { edits }),
 						...(state.exitCode !== undefined && { exitCode: state.exitCode }),
 					}

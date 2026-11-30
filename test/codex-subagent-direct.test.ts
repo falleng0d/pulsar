@@ -386,6 +386,14 @@ test("a child without a rollout reads its own paged thread history, including pe
 						},
 						{
 							type: "collabAgentToolCall",
+							id: "spawn",
+							tool: "spawnAgent",
+							status: "completed",
+							receiverThreadIds: ["00000000-0000-4000-8000-000000000004"],
+							agentsStates: { selected: { status: "running" } },
+						},
+						{
+							type: "collabAgentToolCall",
 							id: "peer",
 							tool: "sendMessage",
 							receiverThreadIds: ["sibling"],
@@ -414,6 +422,13 @@ test("a child without a rollout reads its own paged thread history, including pe
 	});
 	expect(page.events[0]).toMatchObject({ text: "Public summary" });
 	expect(JSON.stringify(page.events)).not.toContain("private data");
+	expect(page.events.find((e) => e.id === "spawn#output")).toMatchObject({
+		text: JSON.stringify({ selected: { status: "running" } }),
+		tool: {
+			name: "spawn_agent",
+			detail: { spawnedChildKey: "00000000-0000-4000-8000-000000000004" },
+		},
+	});
 	expect(page.events.find((e) => e.id === "peer")?.tool).toMatchObject({
 		name: "send_message",
 		input: { target: "sibling", message: "Run checks" },

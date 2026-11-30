@@ -13,6 +13,7 @@ import {
 	toMs,
 } from "../transcripts/summary.ts";
 import type { ParseState, TranscriptEvent } from "../transcripts/types.ts";
+import { codexSpawnRecipient } from "./codex-spawn.ts";
 
 /** Instructions and environment Codex injects as user messages. */
 const INJECTED =
@@ -197,6 +198,13 @@ export function parseCodex(
 				const { text, isError } = codexOutput(payload.output);
 				const pending = state.calls.get(callId);
 				const outputName = str(payload.name);
+				const spawnedChildKey =
+					!isError &&
+					codexSpawnRecipient(
+						pending?.name ?? outputName,
+						parseArgs(payload.output),
+						payload.spawnReceivers,
+					);
 				const isCellWait = pending
 					? cellWait(pending.name, pending.input)
 					: outputName === "functions.wait";
@@ -211,6 +219,7 @@ export function parseCodex(
 					text,
 					isError,
 					outputName,
+					spawnedChildKey ? { spawnedChildKey } : undefined,
 				);
 				attachImages(state, events.at(-1), outputImages(payload.output));
 				out.push(...events);

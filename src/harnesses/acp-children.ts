@@ -33,7 +33,12 @@ const MAX_EVENT_MEDIA = 32;
 const MAX_PENDING_TOOLS = 8;
 const MAX_QUEUED_TRANSCRIPT_BYTES = 2 * 1024 * 1024;
 type ChildEvent = Omit<TranscriptEvent, "ts"> & { acpImages?: AcpMediaRef[] };
-type Message = { text: string; from?: string; attachments: AcpMediaRef[] };
+type Message = {
+	relatedChildKey?: string;
+	text: string;
+	from?: string;
+	attachments: AcpMediaRef[];
+};
 type Child = {
 	parent: string;
 	row: Metadata;
@@ -177,7 +182,21 @@ export class AcpChildren {
 			return true;
 		}
 		if (update.sessionUpdate === "subagent_update") {
-			this.announce(session, update);
+			const discovered = this.announce(session, update);
+			if (discovered && this.harness === "codex") {
+				// With ACP subagent sessions, Codex can omit the corresponding spawn
+				// tool call and its result. Record the declared parent-child edge.
+				const event: ChildEvent = {
+					id: `acp:child-session:${discovered}`,
+					role: "system",
+					kind: "system",
+					subtype: "task",
+					text: "Subagent conversation",
+					relatedChildKey: discovered,
+				};
+				if (child) this.recordChild(child, event);
+				else recordRoot(event);
+			}
 			return true;
 		}
 		if (
@@ -338,6 +357,13 @@ export class AcpChildren {
 				return;
 			for (const peer of [sender, recipient])
 				if (peer && peer !== this.root && !this.children.has(peer)) return;
+			if (recipient !== undefined || sender !== undefined) {
+				const target = recipient ? this.children.get(recipient) : undefined;
+				state.relatedChildKey =
+					sender === session && target?.parent === session
+						? target.row.key
+						: undefined;
+			}
 			if (sender !== undefined) {
 				state.from =
 					sender === this.root
@@ -393,6 +419,9 @@ export class AcpChildren {
 				kind: "peer",
 				text: state.text.slice(0, MAX_TEXT),
 				from: state.from,
+				...(state.relatedChildKey && {
+					relatedChildKey: state.relatedChildKey,
+				}),
 				...(state.attachments.length ? { acpImages: state.attachments } : {}),
 			});
 	}
@@ -401,6 +430,7 @@ export class AcpChildren {
 		const id = update.sessionId;
 		if (!validId(id) || id === this.root || id === parent) return;
 		let child = this.children.get(id);
+		const discovered = !child;
 		if (child && child.parent !== parent) return;
 		const now = Date.now();
 		const key = hash(id);
@@ -473,6 +503,7 @@ export class AcpChildren {
 		}
 		row.updatedAt = now;
 		this.persist();
+		return discovered ? key : undefined;
 	}
 
 	persist() {

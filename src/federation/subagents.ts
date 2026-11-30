@@ -1,5 +1,6 @@
 import { posix, win32 } from "node:path";
 import { conversationTitle } from "../harnesses/acp-session-info.ts";
+import { codexTaskAddress } from "../harnesses/codex-spawn.ts";
 import {
 	parentMessageRecipient,
 	parentMessageSupportsAttachments,
@@ -81,6 +82,8 @@ export function cleanSubagentList(
 		const id = text(x.id, 400);
 		if (!id?.startsWith(prefix) || id.slice(prefix.length).includes("/"))
 			continue;
+		const address =
+			x.harness === "codex" ? codexTaskAddress(x.codexTaskAddress) : undefined;
 		const parentSub = text(x.parentSubId, 400);
 		const model = text(x.model, 200);
 		const state = STATES.has(x.state as SubagentState)
@@ -122,6 +125,7 @@ export function cleanSubagentList(
 			startedAt: num(x.startedAt),
 			updatedAt: num(x.updatedAt),
 			finishedAt: x.finishedAt == null ? null : num(x.finishedAt),
+			...(address && { codexTaskAddress: address }),
 			callId: text(x.callId, 100),
 			parentSubId: parentSub?.startsWith(prefix)
 				? `${machineId}/${parentSub}`

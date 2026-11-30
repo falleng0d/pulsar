@@ -10,34 +10,44 @@ import { SubagentDot } from "./subagent-colors.tsx";
 
 /**
  * In a parent's transcript, a subagent card's way to the subagent's own
- * page: found by the Task call that started it (Claude's `toolUseId`).
+ * page: found by its provider identity or the Task call that started it.
  * Renders nothing until the parent's subagent list names that call.
  */
 export function SubagentLink({
 	agentId,
 	parentSubId,
 	callId,
+	childKey,
 }: {
 	agentId: string;
 	parentSubId?: string;
-	callId: string;
+	callId?: string;
+	childKey?: string;
 }) {
 	const list = useSubagents(agentId).data;
+	const canonicalPath = childKey?.startsWith("/root/");
 	const matches = (s: SubagentRow) =>
-		s.callId === callId && (!parentSubId || s.parentSubId === parentSubId);
+		s.parentId === agentId &&
+		s.parentSubId === (parentSubId ?? null) &&
+		(childKey
+			? s.id === `${agentId}/sub:${childKey}` ||
+				s.parentMessageRecipient === childKey ||
+				(canonicalPath && s.codexTaskAddress === childKey)
+			: !!callId && s.callId === callId);
 	const current = list?.items.filter(matches);
 	const history = useQuery(
 		{
 			queryKey: ["subagent-history", agentId],
 			queryFn: () => api.subagents(agentId, true),
-			enabled: current?.length === 0,
+			enabled: !!canonicalPath || current?.length === 0,
 			staleTime: 60_000,
 		},
 		queryClient,
 	);
-	const candidates = current?.length
-		? current
-		: history.data?.items.filter(matches);
+	const candidates =
+		!canonicalPath && current?.length
+			? current
+			: history.data?.items.filter(matches);
 	const sub = candidates?.length === 1 ? candidates[0] : undefined;
 	if (!sub) return null;
 	return (

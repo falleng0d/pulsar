@@ -5,11 +5,12 @@ import { gitInfoAsync } from "../git.ts";
 import { processTable } from "../processes.ts";
 import { autoTags, isAutoTag } from "../tags.ts";
 import type { Registration } from "../types.ts";
+import { CODEX_THREAD_ID } from "./codex-spawn.ts";
 import type { HarnessIdent } from "./types.ts";
 
 /** Codex process matching and thread discovery (see claude-ident.ts for why apart). */
 
-export const CODEX_THREAD_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+export { CODEX_THREAD_ID } from "./codex-spawn.ts";
 
 export function codexToolThreadId(meta: Record<string, unknown> | undefined) {
 	const value = meta?.threadId;

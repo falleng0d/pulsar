@@ -229,6 +229,7 @@ function childRow(
 ): SubagentRow {
 	const row: SubagentRow = {
 		id: agent.id + SUB_MARK + f.key,
+		...(f.codexTaskAddress && { codexTaskAddress: f.codexTaskAddress }),
 		...((agent.harness === "antigravity" ||
 			((agent.harness === "claude" || agent.harness === "codex") &&
 				agent.meta.acp === "1")) && {

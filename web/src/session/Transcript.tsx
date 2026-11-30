@@ -427,6 +427,9 @@ function MessageView({
 						<EventMedia ev={m.ev} />
 					</div>
 					{app && <BubbleState ev={m.ev} last={sentKey(m.ev) === lastSentId} />}
+					{m.ev.relatedChildKey && (
+						<ChildLink childKey={m.ev.relatedChildKey} />
+					)}
 					<Actions msg={{ id: m.id, kind: "peer", text }} />
 				</div>
 			);
@@ -484,10 +487,30 @@ function tsOf(p: Item | undefined): number | undefined {
 	return p.ev.ts;
 }
 
+function ChildLink({
+	callId,
+	childKey,
+}: {
+	callId?: string;
+	childKey?: string;
+}) {
+	const group = useContext(SubagentColors);
+	const { agent } = useContext(C);
+	const root = group.agentId ?? agent?.id;
+	return root && (callId || childKey) ? (
+		<Suspense fallback={null}>
+			<SubagentLink
+				agentId={root}
+				parentSubId={group.parentSubId}
+				callId={callId}
+				childKey={childKey}
+			/>
+		</Suspense>
+	) : null;
+}
+
 function PartView({ part, next }: { part: Item; next?: Item }) {
 	const { streaming, variant, agent, promptAt } = useContext(C);
-	const group = useContext(SubagentColors);
-	const rootId = group.agentId ?? agent?.id;
 	const growing = (ev: TranscriptEvent) => streaming.has(ev.id);
 	switch (part.t) {
 		case "msg": {
@@ -540,6 +563,18 @@ function PartView({ part, next }: { part: Item; next?: Item }) {
 			const card = (
 				<ToolCard
 					item={part}
+					childLink={
+						part.result &&
+						!part.result.tool?.isError &&
+						(part.result.tool?.detail?.spawnedChildKey ||
+							(part.result.tool?.name ?? part.call?.tool?.name) ===
+								"invoke_subagent") ? (
+							<ChildLink
+								childKey={part.result.tool?.detail?.spawnedChildKey}
+								callId={part.call?.tool?.callId ?? part.result.tool?.callId}
+							/>
+						) : undefined
+					}
 					harness={agent?.harness}
 					agentCwd={agent?.cwd}
 					layout={variant === "desktop" ? "split" : "unified"}
@@ -575,15 +610,10 @@ function PartView({ part, next }: { part: Item; next?: Item }) {
 					result={part.result?.text}
 					failed={!!(part.result?.tool?.isError ?? part.call.tool?.isError)}
 					link={
-						rootId && part.call.tool?.callId ? (
-							<Suspense fallback={null}>
-								<SubagentLink
-									agentId={rootId}
-									parentSubId={group.parentSubId}
-									callId={part.call.tool.callId}
-								/>
-							</Suspense>
-						) : undefined
+						<ChildLink
+							callId={part.call.tool?.callId}
+							childKey={part.result?.tool?.detail?.spawnedChildKey}
+						/>
 					}
 				>
 					{part.children.map((c, i) => (
@@ -905,6 +935,7 @@ export function SystemRow({ ev }: { ev: TranscriptEvent }) {
 				<div className="ev system ds-system ds-notice" role="status">
 					<BellIcon aria-hidden="true" />
 					<span>{ev.text}</span>
+					{ev.relatedChildKey && <ChildLink childKey={ev.relatedChildKey} />}
 				</div>
 			);
 		case "command":

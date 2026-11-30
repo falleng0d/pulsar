@@ -245,6 +245,7 @@ export function ToolCard({
 	item,
 	layout = "unified",
 	renderImages,
+	childLink,
 	defaultOpen,
 	harness,
 	agentCwd,
@@ -256,6 +257,7 @@ export function ToolCard({
 	harness?: string | null;
 	layout?: "split" | "unified";
 	renderImages?: (ev: TranscriptEvent) => ReactNode;
+	childLink?: ReactNode;
 	defaultOpen?: boolean;
 }) {
 	const call = item.call;
@@ -480,6 +482,7 @@ export function ToolCard({
 						/>
 					)}
 				</Suspense>
+				{childLink}
 				{res?.tool?.truncated && (
 					<p className="ds-tool-note">
 						Output was cut to the first 4 KB by the agent's machine.
