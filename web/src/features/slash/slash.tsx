@@ -414,7 +414,9 @@ function CommandSheet({
 	const { cat, error } = useCatalog(agent, true);
 	if (!Sheet) return null;
 	const recent = cat ? recentFor(cat.harness) : [];
-	const items = cat ? rankCommands(cat.commands, q, recent, 200) : [];
+	const items = cat
+		? rankCommands(cat.commands, q, recent, cat.commands.length)
+		: [];
 	return (
 		<Sheet.CommandSheetView
 			open={open}

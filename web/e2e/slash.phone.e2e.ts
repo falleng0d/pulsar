@@ -64,6 +64,31 @@ test("+ → Skills & Commands opens the command sheet: search, tap inserts, Run 
 	expect(await ran(request)).toContainEqual({ agent: id, line: "/recap" });
 });
 
+test("browse the full skill catalog on a phone", async ({ page, request }) => {
+	const composer = await openAgent(page, request, "name=apparish-auth");
+	await page.route("**/api/v1/agents/*/commands", async (route) => {
+		const response = await route.fetch();
+		const catalog = await response.json();
+		catalog.commands = [
+			catalog.commands.find((c: { name: string }) => c.name === "compact"),
+			...Array.from({ length: 220 }, (_, i) => ({
+				name: `skill-${String(i).padStart(3, "0")}`,
+				skill: true,
+				description: "Project skill",
+				source: "project",
+			})),
+		];
+		await route.fulfill({ response, json: catalog });
+	});
+	const sheet = await openSheet(page, composer);
+	const last = sheet.getByRole("button", { name: "/skill-219", exact: true });
+	await expect(last).toHaveCount(0);
+	await sheet.getByRole("button", { name: "Show 100 more" }).click();
+	await sheet.getByRole("button", { name: "Show 21 more" }).click();
+	await last.click();
+	await expect(composer.locator(".composer-input")).toHaveValue("/skill-219 ");
+});
+
 test("a command run from the sheet keeps the draft and shows the delivery receipt", async ({
 	page,
 	request,

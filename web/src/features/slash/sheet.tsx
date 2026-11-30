@@ -6,7 +6,7 @@
  * no arguments at once.
  */
 import { ListItem, Searchbar } from "konsta/react";
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import type { CommandCatalog, CommandEntry } from "../../api/types.ts";
 import { needsTerminal, runsInOneTap } from "../../lib/slash.ts";
 import { GroupedList } from "../../mobile/ui/GroupedList.tsx";
@@ -86,10 +86,13 @@ export function CommandSheetView(p: {
 }) {
 	const modal = useRef<HTMLIonModalElement>(null);
 	const runnable = p.cat?.runnable ?? false;
-	const rest = p.items.filter((c) => !p.recent.includes(c));
+	const batch = 100;
+	const [limit, setLimit] = useState(batch);
+	const visible = p.items.slice(0, limit);
+	const rest = visible.filter((c) => !p.recent.includes(c));
 	// No query: grouped. A query: one list, best match first.
 	const groups: Array<[string, CommandEntry[]]> = p.q
-		? [["Best matches", p.items]]
+		? [["Best matches", visible]]
 		: [
 				["Recent", p.recent],
 				["Commands", rest.filter((c) => !c.skill)],
@@ -123,10 +126,14 @@ export function CommandSheetView(p: {
 					<Searchbar
 						placeholder="Search commands and skills"
 						value={p.q}
-						onInput={(e: React.FormEvent<HTMLInputElement>) =>
-							p.onQuery(e.currentTarget.value.replace(/^\//, ""))
-						}
-						onClear={() => p.onQuery("")}
+						onInput={(e: React.FormEvent<HTMLInputElement>) => {
+							setLimit(batch);
+							p.onQuery(e.currentTarget.value.replace(/^\//, ""));
+						}}
+						onClear={() => {
+							setLimit(batch);
+							p.onQuery("");
+						}}
 						// Typing wants the whole height (the keyboard takes the bottom).
 						onFocus={() =>
 							void modal.current?.setCurrentBreakpoint(1).catch(() => {})
@@ -160,6 +167,15 @@ export function CommandSheetView(p: {
 								</GroupedList>
 							),
 					)
+				)}
+				{!p.error && p.items.length > limit && (
+					<button
+						type="button"
+						className="btn slash-more"
+						onClick={() => setLimit(limit + batch)}
+					>
+						Show {Math.min(batch, p.items.length - limit)} more
+					</button>
 				)}
 			</div>
 		</SheetShell>

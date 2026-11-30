@@ -246,6 +246,11 @@
 	padding: 8px 16px;
 	font-size: 15px;
 }
+.slash-more {
+	display: block;
+	margin: 8px auto;
+	min-height: 44px;
+}
 .slash-row {
 	position: relative;
 	-webkit-tap-highlight-color: transparent;
