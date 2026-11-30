@@ -16,6 +16,7 @@ export interface KapItem {
 	status?: string;
 	outcome?: string;
 	prompt_ids?: string[];
+	attachments?: unknown;
 	agent_refs?: Array<{ role: string; agent_id: string }>;
 }
 export interface KapTurn {

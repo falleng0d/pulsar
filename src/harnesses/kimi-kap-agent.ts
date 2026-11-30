@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { stat } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import {
 	AgentApp,
@@ -7,6 +8,8 @@ import {
 	PROTOCOL_VERSION,
 	type SessionUpdate,
 } from "@agentclientprotocol/sdk";
+import { hash, logFile } from "./acp-child-index.ts";
+import { kimiKapImages } from "./kimi-kap-attachments.ts";
 import type { KimiKapClient } from "./kimi-kap-client.ts";
 import { KimiKapControls } from "./kimi-kap-controls.ts";
 import { kimiKapQuestion } from "./kimi-kap-questions.ts";
@@ -162,7 +165,25 @@ export class KimiKapAgent {
 					throw new Error("Kimi returned invalid history pagination");
 				before = first;
 			}
-			if (replay && agent === "main") {
+			const parent = session.parent(agent);
+			const missingChild =
+				parent &&
+				(await stat(
+					logFile("kimi", session.id, hash(this.address(agent))),
+				).then(
+					(info) => info.isFile() && info.size === 0,
+					(error: NodeJS.ErrnoException) => error.code === "ENOENT",
+				));
+			if (parent) {
+				// Register the complete ancestry before replaying a missing child log.
+				await this.notify(parent, {
+					sessionUpdate: "subagent_update",
+					sessionId: this.address(agent),
+					title: session.title(agent) ?? agent,
+					cwd: this.cwd,
+				});
+			}
+			if ((replay && agent === "main") || missingChild) {
 				const state: State = { idle: true, previous: new Map() };
 				for (const cursor of cursors.reverse()) {
 					const page = await session.turns(agent, cursor, this.abort.signal);
@@ -583,6 +604,14 @@ export class KimiKapAgent {
 					messageId: id,
 					content: { type: "text", text: text.slice(length) },
 				});
+			if (!baseline && prev === undefined && item.type === "user_message")
+				for (const content of kimiKapImages(item.attachments)) {
+					await this.notify(agent, {
+						sessionUpdate: "user_message_chunk",
+						messageId: id,
+						content,
+					});
+				}
 			state.previous.set(id, String(text.length));
 		} else if (item.type === "tool_call") {
 			if (!baseline && prev === undefined)
