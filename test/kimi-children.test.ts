@@ -52,7 +52,26 @@ test("Kimi shows the selected native child's own prompt, calls and reply", async
 			make("context.append_loop_event", { event });
 		const png =
 			"iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAADUlEQVR4nGMwSpkGRAAHcwJZDZti7gAAAABJRU5ErkJggg==";
+		const path = join(dir, "attachments", "f_fixture-notes.txt");
+		const instruction = `Attached file "notes.txt" (text/plain, 3 bytes): ${path} — open it with the Read tool`;
 		const lines = [
+			make("turn.prompt", {
+				promptId: "file",
+				input: [
+					{ type: "text", text: "Read these notes" },
+					{ type: "text", text: instruction },
+				],
+				origin: {
+					kind: "user",
+					attachments: [
+						{ name: "notes.txt", mediaType: "text/plain", size: 3, path },
+					],
+				},
+			}),
+			make("turn.prompt", {
+				promptId: "quoted",
+				input: [{ type: "text", text: instruction }],
+			}),
 			make("turn.prompt", {
 				promptId: "picture",
 				input: [
@@ -123,6 +142,8 @@ test("Kimi shows the selected native child's own prompt, calls and reply", async
 		);
 		expect(visible.map((e) => e.kind)).toContain("tool_result");
 		expect(visible.filter((e) => e.text).map((e) => e.text)).toEqual([
+			"Read these notes\nAttached file: notes.txt (3 bytes)",
+			instruction,
 			"Do task",
 			"Review",
 			"file contents",

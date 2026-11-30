@@ -40,13 +40,47 @@ async function sessionDir(agent: Agent) {
 	return found;
 }
 
+/** Kimi appends a Read instruction for each upload to the model input. Its
+ * origin receipt identifies the generated text without changing user prose. */
+function promptText(input: unknown, origin: unknown): string {
+	const receipts = obj(origin)?.attachments;
+	if (!Array.isArray(input) || !Array.isArray(receipts))
+		return contentText(input);
+	const labels = new Map<string, string>();
+	for (const item of receipts) {
+		const receipt = obj(item);
+		if (!receipt) continue;
+		const { name, mediaType, size, path } = receipt;
+		if (
+			typeof name !== "string" ||
+			typeof mediaType !== "string" ||
+			typeof size !== "number" ||
+			!Number.isSafeInteger(size) ||
+			size < 0 ||
+			typeof path !== "string"
+		)
+			continue;
+		labels.set(
+			`Attached file "${name}" (${mediaType}, ${size} bytes): ${path} — open it with the Read tool`,
+			`Attached file: ${name} (${size} bytes)`,
+		);
+	}
+	return contentText(
+		input.map((part) => {
+			const text = obj(part)?.text;
+			const label = typeof text === "string" && labels.get(text);
+			return label ? { type: "text", text: label } : part;
+		}),
+	);
+}
+
 function parseChild(key: string, chunk: string, state: ParseState) {
 	const out: TranscriptEvent[] = [];
 	for (const row of jsonLines(chunk)) {
 		if (row.agentId !== key) continue;
 		const ts = toMs(row.time);
 		if (row.type === "turn.prompt") {
-			const text = contentText(row.input);
+			const text = promptText(row.input, row.origin);
 			const id = str(row.promptId);
 			const images = contentImages(row.input, ["input"]);
 			if (id && (text || images.length)) {
