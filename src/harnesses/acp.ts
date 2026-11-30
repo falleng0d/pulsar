@@ -129,7 +129,9 @@ function supportsHostOwnedSteering(initialized: InitializeResponse): boolean {
 			? [2, 12, 0]
 			: info?.name === "@agentclientprotocol/claude-agent-acp"
 				? [0, 110, 0]
-				: undefined;
+				: info?.name === "OpenCode"
+					? [2, 3, 0]
+					: undefined;
 	return !!minimum && versionAtLeast(info?.version, minimum);
 }
 

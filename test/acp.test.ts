@@ -1741,3 +1741,47 @@ test("managed Antigravity overlaps urgent prompts and waits before delivering th
 		env.cleanup();
 	}
 }, 15_000);
+
+test("managed OpenCode opens steering only on a compatible advertised release", async () => {
+	const env = await startDaemon();
+	const cli = new URL("../src/cli.ts", import.meta.url).pathname;
+	const fixture = new URL("./fixtures/acp-agent.ts", import.meta.url).pathname;
+	const binary = join(env.home, "opencode");
+	writeFileSync(
+		binary,
+		`#!/bin/sh\nexec "${process.execPath}" "${fixture}" "$@"\n`,
+		{ mode: 0o700 },
+	);
+	try {
+		for (const [version, supported] of [
+			["2.2.5", false],
+			["2.3.0", true],
+		] as const) {
+			const child = spawn(process.execPath, [cli, "acp", "opencode"], {
+				cwd: env.home,
+				env: {
+					...process.env,
+					HOME: env.home,
+					PATH: `${env.home}:${process.env.PATH}`,
+					ACP_FIXTURE_MODE: `opencode-steering-${version}`,
+				},
+				stdio: ["pipe", "ignore", "ignore"],
+			});
+			const exit = new Promise((resolve) => child.once("close", resolve));
+			try {
+				const id = `opencode:fixture%2Fopencode-${version}`;
+				const current = () => env.daemon.service.registry.get(id);
+				await until(() => current()?.status === "idle");
+				expect(
+					env.daemon.service.registry.view(current()!).capabilities?.steer,
+				).toBe(supported);
+			} finally {
+				child.kill("SIGTERM");
+				await exit;
+			}
+		}
+	} finally {
+		await env.daemon.stop();
+		env.cleanup();
+	}
+}, 15_000);

@@ -23,6 +23,7 @@ const pdfLink = {
 } as const;
 
 const mode = process.env.ACP_FIXTURE_MODE;
+const openCodeSteeringVersion = mode?.match(/^opencode-steering-(.+)$/)?.[1];
 const providerArchive = mode?.startsWith("provider-archive");
 const loadOnly = [
 	"load",
@@ -30,15 +31,17 @@ const loadOnly = [
 	"process-local-load",
 	"vibe-detached",
 ].includes(mode ?? "");
-const sessionId = providerArchive
-	? mode === "provider-archive-cap"
-		? "fixture/provider-archive-cap"
-		: "fixture/provider-archive"
-	: mode?.startsWith("launch-settings")
-		? mode === "launch-settings-drift"
-			? "fixture/drift"
-			: "fixture/configured"
-		: "fixture/acp";
+const sessionId = openCodeSteeringVersion
+	? `fixture/opencode-${openCodeSteeringVersion}`
+	: providerArchive
+		? mode === "provider-archive-cap"
+			? "fixture/provider-archive-cap"
+			: "fixture/provider-archive"
+		: mode?.startsWith("launch-settings")
+			? mode === "launch-settings-drift"
+				? "fixture/drift"
+				: "fixture/configured"
+			: "fixture/acp";
 const childSessionId = "fixture/child";
 const grandchildSessionId = "fixture/grandchild";
 const reply = (id: number, result: unknown) =>
@@ -174,6 +177,12 @@ for await (const line of lines) {
 					: {}),
 				...(mode === "antigravity-overlap"
 					? { agentInfo: { name: "Antigravity ACP Server", version: "1.5.20" } }
+					: {}),
+				...(openCodeSteeringVersion
+					? {
+							agentInfo: { name: "OpenCode", version: openCodeSteeringVersion },
+							_meta: { steering: { supported: true } },
+						}
 					: {}),
 				...(mode === "steer"
 					? {
