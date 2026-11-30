@@ -1,6 +1,8 @@
 import { createHmac, randomUUID } from "node:crypto";
 import { createServer, type Server, type Socket } from "node:net";
+import { parsePush } from "../push-frame.ts";
 import { readFrames, writeFrame } from "../rpc.ts";
+import { hash } from "./acp-child-index.ts";
 import type { AcpChildren } from "./acp-children.ts";
 import { kiloLineage } from "./kilo-tool-scope.ts";
 
@@ -21,6 +23,9 @@ export class KiloEvents {
 	private peer?: Socket;
 	private sockets = new Set<Socket>();
 	private root?: string;
+	private replay?: import("./kilo-replay.ts").KiloReplay;
+	private restoring = false;
+	private readonly ended = new AbortController();
 	private children?: AcpChildren;
 	onStatus?: StatusListener;
 	deliveryEcho?: (id: string, text: string) => boolean;
@@ -60,10 +65,18 @@ export class KiloEvents {
 					this.peer = socket;
 					socket.setTimeout(0);
 					if (this.root)
-						writeFrame(socket, { event: "owned", data: this.root });
+						writeFrame(socket, {
+							event: "owned",
+							data: { root: this.root, restore: this.restoring },
+						});
 					return;
 				}
 				if (frame.event === "child") this.apply(frame.data);
+				if (frame.event === "restored" && this.restoring) {
+					this.restoring = false;
+					this.replay?.close();
+					this.replay = undefined;
+				}
 			});
 		});
 		this.server = server;
@@ -75,12 +88,34 @@ export class KiloEvents {
 			});
 		});
 	}
-	bind(root: string, children: AcpChildren) {
-		this.root = root;
+
+	async bind(root: string, children: AcpChildren, restore = false) {
 		this.children = children;
-		if (this.peer) writeFrame(this.peer, { event: "owned", data: root });
+		if (restore) {
+			const { KiloReplay } = await import("./kilo-replay.ts");
+			const index = new KiloReplay(this.path + ".history");
+			try {
+				await index.index(root, this.ended.signal);
+			} catch (error) {
+				index.close();
+				throw error;
+			}
+			if (this.ended.signal.aborted) {
+				index.close();
+				return;
+			}
+			this.replay = index;
+		}
+		this.restoring = restore;
+		this.root = root;
+		if (this.peer)
+			writeFrame(this.peer, { event: "owned", data: { root, restore } });
 	}
+
 	close() {
+		this.ended.abort();
+		this.replay?.close();
+		this.replay = undefined;
 		for (const s of this.sockets) s.destroy();
 		this.server?.close();
 	}
@@ -127,6 +162,12 @@ export class KiloEvents {
 		if (status) this.onStatus?.(parent, id, status as Status, title);
 		if (!part || typeof part !== "object") return;
 		const item = part as Record<string, unknown>;
+		const at =
+			typeof item.at === "number" &&
+			Number.isSafeInteger(item.at) &&
+			item.at > 0
+				? item.at
+				: undefined;
 		if (
 			typeof item.id !== "string" ||
 			!/^prt_[A-Za-z0-9]{6,100}$/.test(item.id)
@@ -138,8 +179,12 @@ export class KiloEvents {
 			typeof item.text === "string" &&
 			item.text.length <= 128 * 1024
 		) {
+			if (this.replay?.has(id, "acp:native:" + hash(item.id))) return;
+			const delivery =
+				item.role === "user" ? parsePush(item.text)?.messageId : undefined;
+			if (delivery && this.replay?.has(id, "acp:delivery:" + delivery)) return;
 			if (item.role === "user" && this.deliveryEcho?.(id, item.text)) return;
-			this.children.recordNativeText(id, item.id, item.role, item.text);
+			this.children.recordNativeText(id, item.id, item.role, item.text, at);
 		} else if (
 			item.type === "tool" &&
 			typeof item.name === "string" &&
@@ -149,6 +194,7 @@ export class KiloEvents {
 			typeof item.output === "string" &&
 			item.output.length <= 128 * 1024
 		) {
+			if (this.replay?.has(id, `acp:tool:${item.callId}:result`)) return;
 			this.children.update(
 				id,
 				{
@@ -160,6 +206,7 @@ export class KiloEvents {
 					status: "in_progress",
 				},
 				() => {},
+				{ at, include: (e) => !this.replay?.has(id, e) },
 			);
 			this.children.update(
 				id,
@@ -172,6 +219,7 @@ export class KiloEvents {
 					],
 				},
 				() => {},
+				{ at, include: (e) => !this.replay?.has(id, e) },
 			);
 		}
 	}

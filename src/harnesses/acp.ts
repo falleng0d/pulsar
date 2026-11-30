@@ -945,7 +945,7 @@ class Bridge {
 		});
 		await rename(pendingPath, this.identityPath);
 		this.ready = true;
-		this.kiloEvents?.bind(this.sessionId, this.children);
+		await this.kiloEvents?.bind(this.sessionId, this.children, !!requestedId);
 		this.children.persist();
 		this.applySetupUpdates(this.sessionId);
 		this.finishStartup();

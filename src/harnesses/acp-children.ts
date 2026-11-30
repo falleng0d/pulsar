@@ -112,14 +112,16 @@ export class AcpChildren {
 		part: string,
 		role: "user" | "assistant",
 		text: string,
+		at?: number,
 	) {
 		const child = this.children.get(session);
 		if (!child || !text) return;
-		const base = { id: `acp:native:${hash(part)}`, ts: Date.now() };
+		const base = { id: `acp:native:${hash(part)}`, ts: at ?? Date.now() };
 		const pushed = role === "user" ? parsePush(text) : null;
 		this.recordChild(
 			child,
 			pushed ? pushEvent(base, pushed) : { ...base, role, kind: "text", text },
+			at,
 		);
 	}
 
@@ -180,6 +182,7 @@ export class AcpChildren {
 		session: string,
 		update: SessionUpdate,
 		recordRoot: (event: ChildEvent) => void,
+		native?: { at?: number; include?: (id: string) => boolean },
 	): boolean {
 		const child = this.children.get(session);
 		if (session !== this.root && !child) return false;
@@ -229,7 +232,10 @@ export class AcpChildren {
 			return true;
 		}
 		if (!child) return false;
-		const record = (event: ChildEvent) => this.recordChild(child, event);
+		const record = (event: ChildEvent) => {
+			if (native?.include?.(event.id) !== false)
+				this.recordChild(child, event, native?.at);
+		};
 		if (isPlanUpdate(update)) {
 			const event = this.plans.apply(session, update);
 			if (event) {
@@ -320,9 +326,9 @@ export class AcpChildren {
 		return true;
 	}
 
-	private recordChild(child: Child, event: ChildEvent) {
+	private recordChild(child: Child, event: ChildEvent, at = Date.now()) {
 		const path = logFile(this.harness, this.root, child.row.key);
-		const line = `${JSON.stringify({ ...event, ts: Date.now() })}\n`;
+		const line = `${JSON.stringify({ ...event, ts: at })}\n`;
 		const bytes = Buffer.byteLength(line);
 		if (this.queuedBytes + bytes > MAX_QUEUED_TRANSCRIPT_BYTES) {
 			if (!this.overflowReported)

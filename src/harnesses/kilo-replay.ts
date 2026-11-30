@@ -1,0 +1,67 @@
+import { createReadStream } from "node:fs";
+import { createInterface } from "node:readline";
+import { DatabaseSync } from "node:sqlite";
+import { hash, logFile, readAcpChildren } from "./acp-child-index.ts";
+
+/** A throwaway, disk-backed ID index for one restored Kilo root. Even large
+ * child transcripts can be matched without loading their bodies into memory. */
+export class KiloReplay {
+	private db: DatabaseSync;
+	private unreadable = new Set<string>();
+	private lookup;
+	constructor(file: string) {
+		this.db = new DatabaseSync(file);
+		this.db.exec(
+			"CREATE TABLE seen (actor TEXT, event TEXT, PRIMARY KEY(actor,event)) WITHOUT ROWID",
+		);
+		this.lookup = this.db.prepare(
+			"SELECT 1 FROM seen WHERE actor=? AND event=?",
+		);
+	}
+	async index(root: string, signal: AbortSignal) {
+		const insert = this.db.prepare(
+			"INSERT OR IGNORE INTO seen(actor,event) VALUES(?,?)",
+		);
+		for (const child of await readAcpChildren("kilo", root)) {
+			if (signal.aborted) return;
+			if (!child.sessionId) continue;
+			const source = createReadStream(
+				logFile("kilo", root, hash(child.sessionId)),
+				{ encoding: "utf8", signal },
+			);
+			// A missing private transcript can be recovered in full from the host.
+			const lines = createInterface({ input: source, crlfDelay: Infinity });
+			try {
+				this.db.exec("BEGIN");
+				for await (const line of lines) {
+					let value: { id?: unknown } | null;
+					try {
+						value = JSON.parse(line);
+					} catch {
+						continue;
+					}
+					if (typeof value?.id === "string" && value.id.length <= 512)
+						insert.run(child.sessionId, value.id);
+				}
+			} catch (e) {
+				if (!signal.aborted && (e as NodeJS.ErrnoException).code !== "ENOENT") {
+					this.unreadable.add(child.sessionId);
+					console.error(
+						"Unable to check the existing Kilo child transcript",
+						child.sessionId,
+					);
+				}
+			} finally {
+				lines.close();
+				source.destroy();
+				this.db.exec("COMMIT");
+			}
+		}
+	}
+	has(actor: string, event: string) {
+		return this.unreadable.has(actor) || !!this.lookup.get(actor, event);
+	}
+	close() {
+		this.db.close();
+	}
+}
