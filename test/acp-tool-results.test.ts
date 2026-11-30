@@ -105,3 +105,28 @@ test("ACP limits retained arguments and keeps another provider's argument spelli
 	expect(small[0]?.tool?.input).toEqual({ Content: "a" });
 	expect(tools.has("a")).toBe(false);
 });
+
+test("ACP tool screenshots follow content replacement and survive a status-only completion", () => {
+	const tools = new AcpToolResults(100);
+	const ref = {
+		digest: "1".repeat(64),
+		mediaType: "image/png",
+		bytes: 20,
+	} as const;
+	const update = {
+		sessionUpdate: "tool_call_update",
+		toolCallId: "screen",
+	} as const;
+	const content = [
+		{ type: "content", content: { type: "text", text: "[image]" } },
+	] as const;
+	const completed = { ...update, status: "completed" } as const;
+	for (const replace of [false, true]) {
+		tools.apply({ ...update, content: [...content] }, "omp", false, undefined, [
+			ref,
+		]);
+		if (replace) tools.apply({ ...update, content: [] }, "omp");
+		const [result] = tools.apply(completed, "omp");
+		expect(result?.acpImages).toEqual(replace ? undefined : [ref]);
+	}
+});

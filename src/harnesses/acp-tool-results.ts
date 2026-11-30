@@ -4,12 +4,29 @@ import { toolPath } from "../transcripts/describe.ts";
 import { MAX_PENDING_CALLS } from "../transcripts/summary.ts";
 import type { TranscriptEvent } from "../transcripts/types.ts";
 import { acpContentText } from "./acp-content.ts";
+import type { AcpImageRef, AcpMediaWriter } from "./acp-media.ts";
 import { antigravityToolInput } from "./antigravity-steps.ts";
 
 type Update = Extract<
 	SessionUpdate,
 	{ sessionUpdate: "tool_call" | "tool_call_update" }
 >;
+
+/** Keep a screenshot with its call even if the provider sends completion later. */
+export function acpToolImages(
+	update: Update,
+	writer?: AcpMediaWriter,
+): AcpImageRef[] | undefined {
+	if (!writer || !update.content) return undefined;
+	const images: AcpImageRef[] = [];
+	for (const item of update.content) {
+		if (item.type !== "content" || item.content.type !== "image") continue;
+		const ref = writer.save(item.content);
+		if (ref) images.push(ref);
+		if (images.length === 32) break;
+	}
+	return images;
+}
 
 function readableContent(items: ToolCallContent[], limit: number): string {
 	let text = "";
@@ -37,13 +54,14 @@ interface ToolState {
 	path?: string;
 	inputTruncated: boolean;
 	content: string;
+	images?: AcpImageRef[];
 	raw: string;
 	kind?: Update["kind"];
 	exitCode?: number;
 	permissionScope?: symbol;
 }
 
-type ToolEvent = Omit<TranscriptEvent, "ts">;
+type ToolEvent = Omit<TranscriptEvent, "ts"> & { acpImages?: AcpImageRef[] };
 
 /** ACP updates replace individual fields. A completion can carry only its status. */
 export class AcpToolResults {
@@ -74,6 +92,7 @@ export class AcpToolResults {
 		harness: string,
 		child = false,
 		permissionScope?: symbol,
+		images?: AcpImageRef[],
 	): ToolEvent[] {
 		const id = update.toolCallId.slice(0, 500);
 		const prior = this.pending.get(id);
@@ -104,8 +123,10 @@ export class AcpToolResults {
 			state.rawInput = state.inputTruncated ? undefined : update.rawInput;
 		}
 		if (update.locations) state.path = update.locations[0]?.path.slice(0, 4096);
-		if (update.content)
+		if (update.content) {
 			state.content = readableContent(update.content, this.limit);
+			state.images = images;
+		}
 		if (update.rawOutput !== undefined) {
 			const raw = update.rawOutput;
 			const shell = state.kind === "execute" || name === "run_command";
@@ -173,6 +194,7 @@ export class AcpToolResults {
 			role: "tool",
 			kind: "tool_result",
 			text: text.slice(0, this.limit),
+			...(state.images?.length ? { acpImages: state.images } : {}),
 			tool: {
 				name,
 				callId: id,
