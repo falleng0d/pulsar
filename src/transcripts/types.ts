@@ -152,7 +152,7 @@ export type ImageResult =
 export interface ImageSource {
 	mediaType: MediaType;
 	at: Array<string | number>;
-	encoding: "base64" | "data-url" | "blob" | "acp-image";
+	encoding: "base64" | "data-url" | "blob" | "acp-media";
 }
 
 export interface TranscriptTodo {

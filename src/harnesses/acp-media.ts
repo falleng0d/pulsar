@@ -11,13 +11,21 @@ import {
 import { join } from "node:path";
 import type { ContentBlock } from "@agentclientprotocol/sdk";
 import {
-	type AcpImageRef,
+	type AcpMediaRef,
 	acpImageDirectory,
+	acpPdfName,
+	isAcpPdf,
 } from "../transcripts/acp-images.ts";
 import { sniffImage } from "../transcripts/image-type.ts";
-import { IMAGE_MAX_BYTES, type ImageType } from "../transcripts/types.ts";
+import {
+	DOCUMENT_MAX_BYTES,
+	IMAGE_MAX_BYTES,
+	type MediaType,
+} from "../transcripts/types.ts";
 
-export type { AcpImageRef } from "../transcripts/acp-images.ts";
+import { acpMediaPayload } from "./acp-content.ts";
+
+export type { AcpMediaRef } from "../transcripts/acp-images.ts";
 
 const MAX_FILES = 256;
 const MAX_MEDIA_BYTES = 32 * 1024 * 1024;
@@ -62,32 +70,60 @@ export class AcpMediaWriter {
 		this.initialized = true;
 	}
 
-	save(block: ContentBlock): AcpImageRef | null {
-		if (
-			block.type !== "image" ||
-			typeof block.data !== "string" ||
-			block.data.length > Math.ceil(IMAGE_MAX_BYTES / 3) * 4
-		)
+	save(block: ContentBlock): AcpMediaRef | null {
+		const encoded = acpMediaPayload(block);
+		if (!encoded || (block.type !== "image" && block.type !== "resource"))
 			return null;
-		const mediaType = sniffImage(
-			Buffer.from(block.data.slice(0, 24), "base64"),
+		const pdf = block.type === "resource" ? block.resource : undefined;
+		const max = Math.min(
+			this.limit,
+			pdf ? DOCUMENT_MAX_BYTES : IMAGE_MAX_BYTES,
 		);
 		if (
-			!mediaType ||
-			!(
-				mediaType === block.mimeType ||
-				(mediaType === "image/jpeg" && block.mimeType === "image/jpg")
-			) ||
-			block.data.length % 4 === 1 ||
-			!/^[A-Za-z0-9+/]+={0,2}$/.test(block.data)
+			encoded.length > Math.ceil(max / 3) * 4 ||
+			encoded.length % 4 === 1 ||
+			(encoded.endsWith("=") && encoded.length % 4 !== 0)
 		)
 			return null;
-		return this.saveBytes(Buffer.from(block.data, "base64"), mediaType);
+		const head = Buffer.from(encoded.slice(0, 24), "base64");
+		const mediaType =
+			head.subarray(0, 5).toString("latin1") === "%PDF-"
+				? "application/pdf"
+				: sniffImage(head);
+		const declared =
+			block.type === "image" ? block.mimeType : "application/pdf";
+		if (
+			!mediaType ||
+			(mediaType === "application/pdf" && !pdf) ||
+			mediaType !== (declared === "image/jpg" ? "image/jpeg" : declared)
+		)
+			return null;
+		if (!/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) return null;
+		const ref = this.saveBytes(Buffer.from(encoded, "base64"), mediaType);
+		if (ref && pdf && typeof pdf.uri === "string" && pdf.uri.length <= 4096) {
+			try {
+				const url = new URL(pdf.uri);
+				if (!["data:", "javascript:", "blob:", "urn:"].includes(url.protocol)) {
+					const name = acpPdfName(
+						decodeURIComponent(url.pathname.split("/").at(-1) ?? ""),
+					);
+					if (name) ref.name = name;
+				}
+			} catch {
+				/* The document is usable without a display filename. */
+			}
+		}
+		return ref;
 	}
 
-	saveBytes(data: Buffer, mediaType: ImageType): AcpImageRef | null {
-		if (sniffImage(data) !== mediaType) return null;
-		if (!data.length || data.length > IMAGE_MAX_BYTES) return null;
+	saveBytes(data: Buffer, mediaType: MediaType): AcpMediaRef | null {
+		const pdf = mediaType === "application/pdf";
+		if (
+			!data.length ||
+			data.length > (pdf ? DOCUMENT_MAX_BYTES : IMAGE_MAX_BYTES) ||
+			(pdf ? !isAcpPdf(data) : sniffImage(data) !== mediaType)
+		)
+			return null;
 		const digest = createHash("sha256").update(data).digest("hex");
 		try {
 			if (!this.initialized) this.initialize();

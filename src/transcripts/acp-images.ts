@@ -2,29 +2,66 @@ import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, open } from "node:fs/promises";
 import { join } from "node:path";
-import { IMAGE_MAX_BYTES, IMAGE_TYPES, type ImageType } from "./types.ts";
+import {
+	DOCUMENT_MAX_BYTES,
+	IMAGE_MAX_BYTES,
+	IMAGE_TYPES,
+	type MediaType,
+} from "./types.ts";
 
-export interface AcpImageRef {
+export interface AcpMediaRef {
 	digest: string;
-	mediaType: ImageType;
+	mediaType: MediaType;
+	name?: string;
 	bytes: number;
 	/** A load attempt owns its staging directory until it publishes the transcript. */
 	scope?: string;
 }
 
-export function validAcpImageRef(value: unknown): value is AcpImageRef {
+/** Only a display filename can reach the public event. */
+export function acpPdfName(value: unknown): string | undefined {
+	if (
+		typeof value !== "string" ||
+		!value ||
+		value.length > 200 ||
+		value.startsWith(".") ||
+		value !== value.trim() ||
+		/[/\\<>:"|?*\p{C}]/u.test(value) ||
+		!/\.pdf$/i.test(value)
+	)
+		return undefined;
+	return value;
+}
+
+/** Match a versioned PDF header and a terminating EOF marker. */
+export function isAcpPdf(data: Buffer): boolean {
+	return (
+		/^%PDF-(?:1\.[0-7]|2\.0)[\t \r\n]/.test(
+			data.subarray(0, 16).toString("latin1"),
+		) && data.subarray(-1024).toString("latin1").trimEnd().endsWith("%%EOF")
+	);
+}
+
+export function validAcpMediaRef(value: unknown): value is AcpMediaRef {
 	if (!value || typeof value !== "object") return false;
-	const ref = value as Partial<AcpImageRef>;
+	const ref = value as Partial<AcpMediaRef>;
 	return (
 		typeof ref.digest === "string" &&
 		/^[a-f0-9]{64}$/.test(ref.digest) &&
 		(ref.scope === undefined ||
 			(typeof ref.scope === "string" && /^[a-f0-9]{32}$/.test(ref.scope))) &&
-		IMAGE_TYPES.some((type) => type === ref.mediaType) &&
+		(ref.mediaType === "application/pdf" ||
+			IMAGE_TYPES.some((type) => type === ref.mediaType)) &&
+		(ref.name === undefined ||
+			(ref.mediaType === "application/pdf" &&
+				acpPdfName(ref.name) !== undefined)) &&
 		typeof ref.bytes === "number" &&
 		Number.isSafeInteger(ref.bytes) &&
 		ref.bytes > 0 &&
-		ref.bytes <= IMAGE_MAX_BYTES
+		ref.bytes <=
+			(ref.mediaType === "application/pdf"
+				? DOCUMENT_MAX_BYTES
+				: IMAGE_MAX_BYTES)
 	);
 }
 
@@ -33,11 +70,11 @@ export function acpImageDirectory(transcript: string, scope?: string): string {
 }
 
 /** Read only the private content-addressed file named by this transcript row. */
-export async function readAcpImage(
+export async function readAcpMedia(
 	transcript: string,
 	value: unknown,
 ): Promise<Buffer | null> {
-	if (!validAcpImageRef(value)) return null;
+	if (!validAcpMediaRef(value)) return null;
 	const directory = acpImageDirectory(transcript, value.scope);
 	try {
 		if (!(await lstat(directory)).isDirectory()) return null;

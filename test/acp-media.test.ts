@@ -9,11 +9,14 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AcpMediaWriter } from "../src/harnesses/acp-media.ts";
+import { acpTranscript } from "../src/harnesses/acp-transcript.ts";
 import {
 	acpImageDirectory,
-	readAcpImage,
+	readAcpMedia,
 } from "../src/transcripts/acp-images.ts";
+import { newParseState } from "../src/transcripts/types.ts";
 import { JPEG_BASE64, PNG_BASE64 } from "./fixtures/acp-image-samples.ts";
+import { SAMPLE_PDF } from "./fixtures/sample-pdf.ts";
 
 test("ACP image storage checks type, scope, byte limits and integrity after reopen", async () => {
 	const dir = mkdtempSync(join(tmpdir(), "pulsar-acp-image-"));
@@ -52,7 +55,7 @@ test("ACP image storage checks type, scope, byte limits and integrity after reop
 		expect(reopened.save(jpg)).toBeNull();
 		const files = acpImageDirectory(transcript);
 		expect(readdirSync(files)).toEqual([ref.digest]);
-		expect(await readAcpImage(transcript, ref)).toEqual(
+		expect(await readAcpMedia(transcript, ref)).toEqual(
 			Buffer.from(PNG_BASE64, "base64"),
 		);
 		for (const invalid of [
@@ -60,17 +63,91 @@ test("ACP image storage checks type, scope, byte limits and integrity after reop
 			{ ...ref, digest: "../../other" },
 			{ ...ref, bytes: length + 1 },
 		])
-			expect(await readAcpImage(transcript, invalid)).toBeNull();
-		expect(await readAcpImage(join(dir, "other.jsonl"), ref)).toBeNull();
+			expect(await readAcpMedia(transcript, invalid)).toBeNull();
+		expect(await readAcpMedia(join(dir, "other.jsonl"), ref)).toBeNull();
 		const path = join(files, ref.digest);
 		const other = join(dir, "other-file");
 		writeFileSync(other, Buffer.from(PNG_BASE64, "base64"));
 		rmSync(path);
 		symlinkSync(other, path);
-		expect(await readAcpImage(transcript, ref)).toBeNull();
+		expect(await readAcpMedia(transcript, ref)).toBeNull();
 		rmSync(path);
 		writeFileSync(path, Buffer.alloc(length));
-		expect(await readAcpImage(transcript, ref)).toBeNull();
+		expect(await readAcpMedia(transcript, ref)).toBeNull();
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("embedded PDFs are digest-bound, share the archive budget and expose only safe filenames", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "pulsar-acp-pdf-"));
+	try {
+		const transcript = join(dir, "root.jsonl");
+		const bytes = Buffer.from(SAMPLE_PDF);
+		const uri = "file:///private/drafts/Review%20notes.pdf?token=secret#local";
+		const block = (uri: string, blob = bytes.toString("base64")) => ({
+			type: "resource" as const,
+			resource: { mimeType: "application/pdf", uri, blob },
+		});
+		const writer = new AcpMediaWriter(transcript, undefined, bytes.length);
+		const ref = writer.save(block(uri))!;
+		expect(ref).toMatchObject({
+			mediaType: "application/pdf",
+			name: "Review notes.pdf",
+			bytes: bytes.length,
+		});
+		expect(await readAcpMedia(transcript, ref)).toEqual(bytes);
+		expect(await readAcpMedia(join(dir, "child.jsonl"), ref)).toBeNull();
+		expect(
+			await readAcpMedia(transcript, { ...ref, name: "../review.pdf" }),
+		).toBeNull();
+		expect(
+			writer.save({ type: "image", data: PNG_BASE64, mimeType: "image/png" }),
+		).toBeNull();
+		expect(writer.save(block(uri, PNG_BASE64))).toBeNull();
+		expect(
+			writer.save(block(uri, bytes.subarray(0, -12).toString("base64"))),
+		).toBeNull();
+		expect(
+			writer.save({
+				type: "resource_link",
+				uri,
+				name: "Review notes.pdf",
+				mimeType: "application/pdf",
+			}),
+		).toBeNull();
+		for (const name of [
+			"..%2Fprivate.pdf",
+			"abc%0Adef.pdf",
+			"abc%E2%80%AEdef.pdf",
+			"random.png",
+		]) {
+			const safe = writer.save(block(`https://example.invalid/${name}`));
+			expect(safe?.digest).toBe(ref.digest);
+			expect(safe?.name).toBeUndefined();
+		}
+		const state = newParseState();
+		const [event] = acpTranscript.parse(
+			JSON.stringify({ id: "report", text: "Review", acpImages: [ref] }),
+			state,
+		);
+		expect(event?.documents?.[0]).toMatchObject({
+			id: `report#doc0-${ref.digest}`,
+			name: ref.name,
+			bytes: ref.bytes,
+		});
+		expect(event?.images).toBeUndefined();
+		expect(state.images.get(event!.documents![0]!.id)?.at).toEqual([
+			"acpImages",
+			0,
+		]);
+		for (const privateText of [
+			uri,
+			"secret",
+			bytes.toString("base64"),
+			"acpImages",
+		])
+			expect(JSON.stringify(event)).not.toContain(privateText);
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}

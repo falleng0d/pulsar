@@ -565,6 +565,7 @@ function pdfPages(base64: string): number | undefined {
 }
 
 export interface FoundDocument extends FoundImage {
+	name?: string;
 	pages?: number;
 }
 
@@ -616,13 +617,14 @@ export function attachDocuments(
 ): void {
 	if (!event || found.length === 0) return;
 	event.documents = found.map((f, n) => {
-		const id = `${event.id}#doc${n}`;
+		const id = `${event.id}#doc${n}${f.digest ? `-${f.digest}` : ""}`;
+		const label = f.name ?? name;
 		state.images.set(id, f.source);
 		return {
 			id,
 			mediaType: "application/pdf",
 			url: "",
-			...(name ? { name: name.slice(0, 200) } : {}),
+			...(label ? { name: label.slice(0, 200) } : {}),
 			...(f.bytes !== undefined ? { bytes: f.bytes } : {}),
 			...(f.pages ? { pages: f.pages } : {}),
 		};

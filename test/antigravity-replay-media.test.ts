@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AcpMediaWriter } from "../src/harnesses/acp-media.ts";
 import { restoreAntigravityReplayMedia } from "../src/harnesses/antigravity-replay-media.ts";
-import { readAcpImage } from "../src/transcripts/acp-images.ts";
+import { readAcpMedia } from "../src/transcripts/acp-images.ts";
 import { PNG_BASE64 } from "./fixtures/acp-image-samples.ts";
 
 const session = "22b28a6e-12da-4763-8fe2-9c2e289ef21e";
@@ -86,7 +86,7 @@ test("managed Antigravity import restores only a unique, matching, image-free us
 		expect(rows[0].text).toBe(frame(good));
 		expect(rows[0].acpImages).toHaveLength(1);
 		expect(
-			await readAcpImage(join(dir, "root.jsonl"), rows[0].acpImages[0]),
+			await readAcpMedia(join(dir, "root.jsonl"), rows[0].acpImages[0]),
 		).toEqual(data);
 		const overLimit = Array.from({ length: 257 }, (_, i) =>
 			JSON.stringify(user(frame(`m_${String(i).padStart(8, "0")}`))),

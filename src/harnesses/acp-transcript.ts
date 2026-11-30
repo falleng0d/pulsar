@@ -2,8 +2,13 @@ import { createHash } from "node:crypto";
 import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import { stateDir } from "../paths.ts";
-import { validAcpImageRef } from "../transcripts/acp-images.ts";
-import { attachImages, type FoundImage } from "../transcripts/summary.ts";
+import { validAcpMediaRef } from "../transcripts/acp-images.ts";
+import {
+	attachDocuments,
+	attachImages,
+	type FoundDocument,
+	type FoundImage,
+} from "../transcripts/summary.ts";
 import type {
 	TranscriptEvent,
 	TranscriptSupport,
@@ -21,22 +26,27 @@ export const acpUsagePath = (path: string) =>
 	path.replace(/\.jsonl$/, ".usage.json");
 export const acpChildrenIndexPath = (path: string) => `${path}.children.json`;
 
-function foundImages(refs: unknown): FoundImage[] {
+function foundMedia(refs: unknown) {
+	const documents: FoundDocument[] = [];
 	const images: FoundImage[] = [];
-	if (!Array.isArray(refs)) return images;
+	if (!Array.isArray(refs)) return { images, documents };
 	for (const [index, ref] of refs.slice(0, 32).entries()) {
-		if (validAcpImageRef(ref))
-			images.push({
+		if (validAcpMediaRef(ref)) {
+			const part: FoundImage = {
 				digest: ref.digest,
 				bytes: ref.bytes,
 				source: {
 					mediaType: ref.mediaType,
-					encoding: "acp-image",
+					encoding: "acp-media",
 					at: ["acpImages", index],
 				},
-			});
+			};
+			if (ref.mediaType === "application/pdf")
+				documents.push({ ...part, name: ref.name });
+			else images.push(part);
+		}
 	}
-	return images;
+	return { images, documents };
 }
 
 export const acpTranscript: TranscriptSupport<SessionRef> = {
@@ -60,7 +70,10 @@ export const acpTranscript: TranscriptSupport<SessionRef> = {
 					typeof event.text === "string"
 				) {
 					delete event.images;
-					attachImages(state, event, foundImages(acpImages));
+					delete event.documents;
+					const { images, documents } = foundMedia(acpImages);
+					attachImages(state, event, images);
+					attachDocuments(state, event, documents);
 					events.push(event);
 				}
 			} catch {

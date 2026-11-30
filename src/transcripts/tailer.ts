@@ -1,7 +1,7 @@
 import { type FSWatcher, type Stats, watch } from "node:fs";
 import { open, stat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
-import { readAcpImage } from "./acp-images.ts";
+import { isAcpPdf, readAcpMedia } from "./acp-images.ts";
 import { sniffImage } from "./image-type.ts";
 
 export { sniffImage } from "./image-type.ts";
@@ -349,10 +349,13 @@ async function decodeImage(
 	source: ImageSource,
 	transcript: string,
 ): Promise<ImageResult> {
-	if (source.encoding === "acp-image") {
-		const data = await readAcpImage(transcript, value);
+	if (source.encoding === "acp-media") {
+		const data = await readAcpMedia(transcript, value);
 		if (!data) return { ok: false, reason: "not_found" };
-		const mediaType = sniffImage(data);
+		const mediaType =
+			source.mediaType === "application/pdf" && isAcpPdf(data)
+				? "application/pdf"
+				: sniffImage(data);
 		return mediaType && mediaType === source.mediaType
 			? { ok: true, mediaType, data }
 			: { ok: false, reason: "unsupported" };
