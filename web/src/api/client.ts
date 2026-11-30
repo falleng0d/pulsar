@@ -394,8 +394,10 @@ export const api = {
 	recent: () => request<{ items: AgentRow[] }>("/recent"),
 	agent: (id: string) => request<AgentRow>(`/agents/${enc(id)}`),
 	/** An agent's subagents (never in `/agents`). */
-	subagents: (agentId: string) =>
-		request<SubagentList>(`/agents/${enc(agentId)}/subagents`),
+	subagents: (agentId: string, includeOlder = false) =>
+		request<SubagentList>(
+			`/agents/${enc(agentId)}/subagents${includeOlder ? "?includeOlder=1" : ""}`,
+		),
 	subagent: (id: string) => request<SubagentRow>(`/subagents/${enc(id)}`),
 	agents: (
 		p: {

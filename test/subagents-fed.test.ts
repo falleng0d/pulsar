@@ -236,6 +236,11 @@ describe("subagents across the pool", () => {
 			`/agents/${enc(address)}/subagents`,
 		);
 		expect(list.body.items.some((row) => row.id === id)).toBe(false);
+		const history = await api<SubagentList>(
+			"viewer",
+			`/agents/${enc(address)}/subagents?includeOlder=1`,
+		);
+		expect(history.body.items.some((row) => row.id === id)).toBe(true);
 		const detail = await api<SubagentRow>("viewer", `/subagents/${enc(id)}`);
 		expect(detail.status).toBe(200);
 		expect(detail.body).toMatchObject({

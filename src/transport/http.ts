@@ -1038,7 +1038,11 @@ export class HttpTransport {
 		api.get("/agents/:id/subagents", async (c) => {
 			this.service.authorize(who(c), "agents");
 			return c.json(
-				await this.service.subagents.list(c.req.param("id"), who(c)),
+				await this.service.subagents.list(
+					c.req.param("id"),
+					who(c),
+					c.req.query("includeOlder") === "1",
+				),
 			);
 		});
 		api.get("/subagents/:id", async (c) => {

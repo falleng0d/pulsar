@@ -487,6 +487,7 @@ function tsOf(p: Item | undefined): number | undefined {
 function PartView({ part, next }: { part: Item; next?: Item }) {
 	const { streaming, variant, agent, promptAt } = useContext(C);
 	const group = useContext(SubagentColors);
+	const rootId = group.agentId ?? agent?.id;
 	const growing = (ev: TranscriptEvent) => streaming.has(ev.id);
 	switch (part.t) {
 		case "msg": {
@@ -574,10 +575,10 @@ function PartView({ part, next }: { part: Item; next?: Item }) {
 					result={part.result?.text}
 					failed={!!(part.result?.tool?.isError ?? part.call.tool?.isError)}
 					link={
-						group.agentId && part.call.tool?.callId ? (
+						rootId && part.call.tool?.callId ? (
 							<Suspense fallback={null}>
 								<SubagentLink
-									agentId={group.agentId}
+									agentId={rootId}
 									parentSubId={group.parentSubId}
 									callId={part.call.tool.callId}
 								/>

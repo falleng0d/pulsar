@@ -707,12 +707,16 @@ export class Subagents {
 	 * `GET /agents/:id/subagents`: a local agent's (listed now unless fresh),
 	 * or a remote one's from its home node.
 	 */
-	async list(agentId: string, as?: Principal): Promise<SubagentList> {
+	async list(
+		agentId: string,
+		as?: Principal,
+		includeOlder = false,
+	): Promise<SubagentList> {
 		const local = this.registry.get(agentId);
 		if (!local) {
 			const remote = this.registry.find(agentId);
 			if (remote && isRemote(remote) && this.pool?.subagents)
-				return this.pool.subagents(agentId, as);
+				return this.pool.subagents(agentId, as, { includeOlder });
 			throw new RpcError("not_found", `no agent ${agentId}`);
 		}
 		const e = this.parent(agentId) ? this.entry(agentId) : null;
@@ -720,7 +724,7 @@ export class Subagents {
 			e.watchedAt = this.now();
 			if (this.now() - e.listedAt >= FRESH_MS) await this.refresh(agentId);
 		}
-		const items = e?.listed ?? [];
+		const items = (includeOlder ? e?.rows : e?.listed) ?? [];
 		return {
 			agentId,
 			items,
@@ -738,7 +742,7 @@ export class Subagents {
 		if (parts && !isLocalSubagentId(id)) {
 			const list =
 				this.pool?.subagents && /^[a-zA-Z0-9_.:-]{1,200}$/.test(parts.key)
-					? await this.pool.subagents(parts.parentId, as, parts.key)
+					? await this.pool.subagents(parts.parentId, as, { key: parts.key })
 					: await this.list(parts.parentId, as);
 			const hit = list.items.find((r) => r.id === id);
 			if (hit) return hit;

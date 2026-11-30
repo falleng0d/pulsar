@@ -19,6 +19,13 @@ export function subagentTranscriptTests() {
 					if (row.id === nested || row.id === `${root}/sub:a1explore`)
 						row.callId = callId;
 				}
+				if (
+					new URL(route.request().url()).searchParams.get("includeOlder") !==
+					"1"
+				)
+					list.items = list.items.filter(
+						(row: { id: string }) => row.id !== nested,
+					);
 				await route.fulfill({ response, json: list });
 			},
 		);

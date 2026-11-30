@@ -495,13 +495,18 @@ export class Federation implements PoolView {
 	async subagents(
 		address: string,
 		as?: Principal,
-		key?: string,
+		lookup?: { key?: string; includeOlder?: boolean },
 	): Promise<SubagentList> {
 		const slash = address.indexOf("/");
 		const localId = address.slice(slash + 1);
 		const r = await this.act(
 			address,
-			{ op: "subagents.list", agent: localId, ...(key && { key }) },
+			{
+				op: "subagents.list",
+				agent: localId,
+				...(lookup?.key && { key: lookup.key }),
+				...(lookup?.includeOlder && { includeOlder: true }),
+			},
 			as,
 		);
 		return cleanSubagentList(r.list, address.slice(0, slash), localId);
@@ -2661,7 +2666,14 @@ export class Federation implements PoolView {
 						},
 					};
 				}
-				return { ok: true, list: await this.service.subagents.list(agent) };
+				return {
+					ok: true,
+					list: await this.service.subagents.list(
+						agent,
+						undefined,
+						action.includeOlder === true,
+					),
+				};
 			}
 			case "transcript.image": {
 				authorize(user, "transcript.read", action.agent);
