@@ -287,6 +287,7 @@ export default defineConfig({
 											/\/web\/src\/(main\.tsx|components\/(App\.tsx|treeRows\.ts)|lib\/(format|hash|lazy|router|signals|store)\.ts|api\/client\.ts)$/.test(
 												id,
 											) ||
+											/\/src\/receipt-label\.ts$/.test(id) ||
 											/node_modules\/(react|react-dom|scheduler)\//.test(id) ||
 											/vite\/preload-helper/.test(id) ||
 											// The page's entry script too: the lazy data layer imports
