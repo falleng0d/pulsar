@@ -36,6 +36,7 @@ import {
 	type UsageRecord,
 } from "./parse.ts";
 import { priceFor, priceTable } from "./prices.ts";
+import { qwenUsageDir, qwenUsageLine } from "./qwen.ts";
 import { usageSources } from "./sources.ts";
 
 /**
@@ -47,6 +48,8 @@ export type UsageRoots = Record<UsageHarness, string | null> & {
 	antigravity?: string | null;
 	/** Goose's per-response native ledger. */
 	gooseDb?: string | null;
+	/** Qwen Code's monthly response ledger. */
+	qwenUsage?: string | null;
 	/** Claude Code's `.claude.json` (its cached `/usage` answer). */
 	claudeState: string | null;
 	/** OpenCode's database (OpenCode Go hard stops). */
@@ -63,6 +66,7 @@ export function defaultRoots(): UsageRoots {
 		) as Record<UsageHarness, string>),
 		antigravity: antigravityConversations(),
 		gooseDb: gooseUsagePath(),
+		qwenUsage: qwenUsageDir(),
 		claudeState: claudeStatePath(),
 		opencodeDb: opencodeDbPath(),
 		opencodeUsage: askOpencodeUsage,
@@ -96,13 +100,16 @@ const OPENCODE_ASK_MS = 5 * 60_000;
 /** …and after failures, twice as long each time up to this. */
 const OPENCODE_ASK_MAX_MS = 60 * 60_000;
 
+type FileHarness = UsageHarness | "qwen";
+
 interface Found {
 	path: string;
-	harness: UsageHarness;
+	harness: FileHarness;
 	/** The session the file belongs to (a subagent's file: its parent's). */
 	session: string;
 	size: number;
 	mtime: number;
+	fileId?: string;
 }
 
 interface FileRow {
@@ -209,6 +216,26 @@ export class UsageScanner {
 			}
 			found.push(...files);
 		}
+		if (roots.qwenUsage) {
+			for (const file of await dir(roots.qwenUsage)) {
+				if (
+					!file.isFile() ||
+					!/^token-usage-\d{4}-(?:0[1-9]|1[0-2])\.jsonl$/.test(file.name)
+				)
+					continue;
+				const path = join(roots.qwenUsage, file.name);
+				const info = await stat(path).catch(() => null);
+				if (info?.isFile() && info.mtimeMs >= since)
+					found.push({
+						path,
+						harness: "qwen",
+						session: "",
+						size: info.size,
+						mtime: info.mtimeMs,
+						fileId: `${info.dev}:${info.ino}:${info.birthtimeMs}`,
+					});
+			}
+		}
 		this.retagLocal();
 		// Newest first: today's numbers show before the backlog is read.
 		found.sort((a, b) => b.mtime - a.mtime);
@@ -220,6 +247,7 @@ export class UsageScanner {
 				k &&
 				k.size === f.size &&
 				k.mtime === f.mtime &&
+				(!f.fileId || k.state.qwenFileId === f.fileId) &&
 				(f.harness !== "claude" || k.state.claudeIterations)
 			)
 				continue;
@@ -305,6 +333,7 @@ ON CONFLICT (hour, harness, model, project, session) DO UPDATE SET
 		if (this.store.metaGet(BACKFILL_KEY)) return;
 		const batch = new Batch();
 		for (const f of found) {
+			if (f.harness === "qwen") continue;
 			const k = known.get(f.path);
 			const end = Math.min(k?.offset ?? 0, f.size);
 			if (end <= 0 || f.mtime < now - BACKFILL_MS) continue;
@@ -518,7 +547,7 @@ ON CONFLICT (hour, harness, model, project, session) DO UPDATE SET
 		let state: FileState = known?.state ?? {};
 		// Shorter than what was read: the file was replaced. Start over;
 		// message ids already counted stay counted.
-		if (offset > f.size) {
+		if (offset > f.size || (f.fileId && state.qwenFileId !== f.fileId)) {
 			offset = 0;
 			state = {};
 		}
@@ -531,6 +560,7 @@ ON CONFLICT (hour, harness, model, project, session) DO UPDATE SET
 			};
 			offset = 0;
 		}
+		if (f.fileId) state.qwenFileId = f.fileId;
 		const fh = await open(f.path, "r").catch(() => null);
 		if (!fh) return;
 		try {
@@ -560,16 +590,18 @@ ON CONFLICT (hour, harness, model, project, session) DO UPDATE SET
 					offset = chunkAt + start;
 					const replay = offset <= (state.claudeReplayUntil ?? 0);
 					if (!replay) delete state.claudeReplayUntil;
-					const rec = line
-						? parseLine(
-								f.harness,
-								line,
-								state,
-								replay ? undefined : batch.onLimit,
-							)
-						: null;
+					const rec = !line
+						? null
+						: f.harness === "qwen"
+							? qwenUsageLine(line)
+							: parseLine(
+									f.harness,
+									line,
+									state,
+									replay ? undefined : batch.onLimit,
+								);
 					if (rec && rec.t >= since) {
-						this.tag(rec, f.harness);
+						if (f.harness !== "qwen") this.tag(rec, f.harness);
 						batch.add(rec, state, f.harness, replay);
 					}
 				}
@@ -656,10 +688,11 @@ ON CONFLICT (hour, harness, model, project, session) DO UPDATE SET
 			const historical = db.prepare(`SELECT 1 FROM usage_hourly
 				WHERE hour=? AND harness='claude' AND model=? AND project=? AND session=?`);
 			const upsert = db.prepare(`
-INSERT INTO usage_hourly (hour, harness, model, project, session, input, cache_read, cache_write_5m, cache_write_1h, output, records)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO usage_hourly (hour, harness, model, project, session, input, input_unspecified, cache_read, cache_write_5m, cache_write_1h, output, records)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (hour, harness, model, project, session) DO UPDATE SET
 	input = input + excluded.input,
+	input_unspecified = input_unspecified + excluded.input_unspecified,
 	cache_read = cache_read + excluded.cache_read,
 	cache_write_5m = cache_write_5m + excluded.cache_write_5m,
 	cache_write_1h = cache_write_1h + excluded.cache_write_1h,
@@ -671,13 +704,15 @@ ON CONFLICT (hour, harness, model, project, session) DO UPDATE SET
 			>();
 			const add = (rec: UsageRecord, project: string, n: number) => {
 				const hour = Math.floor(rec.t / HOUR) * HOUR;
-				const key = `${hour}\0${rec.model}\0${project}`;
+				const key = `${hour}\0${rec.sessionId ?? f.session}\0${rec.model}\0${project}`;
 				const s = sums.get(key);
 				if (!s) {
 					sums.set(key, { ...rec, hour, n, project });
 					return;
 				}
 				s.input += rec.input;
+				s.inputUnspecified =
+					(s.inputUnspecified ?? 0) + (rec.inputUnspecified ?? 0);
 				s.cacheRead += rec.cacheRead;
 				s.cacheWrite5m += rec.cacheWrite5m;
 				s.cacheWrite1h += rec.cacheWrite1h;
@@ -716,8 +751,9 @@ ON CONFLICT (hour, harness, model, project, session) DO UPDATE SET
 					f.harness,
 					s.model,
 					s.project,
-					f.session,
+					s.sessionId ?? f.session,
 					s.input,
+					s.inputUnspecified ?? 0,
 					s.cacheRead,
 					s.cacheWrite5m,
 					s.cacheWrite1h,
@@ -778,11 +814,11 @@ class Batch {
 	add(
 		rec: UsageRecord,
 		state: FileState,
-		harness: UsageHarness,
+		harness: FileHarness,
 		replay: boolean,
 	) {
 		this.items.push({ rec, project: state.cwd ?? "", replay });
-		this.answer(rec, harness);
+		if (harness !== "qwen") this.answer(rec, harness);
 		if (this.lastAt === null || rec.t > this.lastAt) this.lastAt = rec.t;
 	}
 	/** A model answered at `rec.t` (clears an earlier hard stop). */
@@ -806,7 +842,7 @@ function fileRow(r: Row): FileRow {
 }
 
 /** A 52-bit integer key for a message id (compact; collisions are negligible). */
-function dedupeKey(harness: UsageHarness, id: string): number {
+function dedupeKey(harness: FileHarness, id: string): number {
 	const h = lazyCrypto().createHash("sha1").update(`${harness}:${id}`).digest();
 	return h.readUIntBE(0, 6) * 16 + (h[6]! >> 4);
 }

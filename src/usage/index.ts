@@ -55,6 +55,7 @@ const USAGE_HARNESSES = new Set([
 	...Object.keys(usageSources),
 	"antigravity",
 	"goose",
+	"qwen",
 ]);
 
 /** One machine's usage, unpriced: what a peer sends (`act: usage.rows`). */

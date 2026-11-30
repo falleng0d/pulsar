@@ -11,10 +11,14 @@ import type { LimitState } from "../http/wire.ts";
 import { LIMIT_MARKERS, limitsOf } from "./limits.ts";
 
 export interface UsageRecord {
+	/** The owning session for records in a shared ledger. */
+	sessionId?: string;
 	/** When the tokens were used (ms). */
 	t: number;
 	model: string;
 	input: number;
+	/** Input with a missing uncached/cache-write split. */
+	inputUnspecified?: number;
 	cacheRead: number;
 	cacheWrite5m: number;
 	cacheWrite1h: number;
@@ -54,6 +58,7 @@ export interface FileState {
 	context?: { used: number; window: number | null };
 	claudeIterations?: true;
 	claudeReplayUntil?: number;
+	qwenFileId?: string;
 }
 
 export type UsageHarness =
