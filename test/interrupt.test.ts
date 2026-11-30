@@ -182,12 +182,11 @@ describe("claude interrupt (Esc into its tmux pane)", () => {
 	const record = (pid: number, rec: object) =>
 		writeFileSync(
 			join(config, "sessions", `${pid}.json`),
-			JSON.stringify({ pid, ...rec }),
+			JSON.stringify({ pid, sessionId: "thread-1", ...rec }),
 		);
 
-	// Never the user's tmux: a private server folder, and a fake `tmux` first
-	// on PATH that answers like tmux does for a pane that doesn't exist
-	// (nothing, exit 0).
+	// The private tmux fixture owns one pane. A queued fixture record supplies
+	// the native status transition after Escape.
 	const fakeBin = join(dir, "fake-bin");
 	const saved = {
 		PATH: process.env.PATH,
@@ -198,9 +197,18 @@ describe("claude interrupt (Esc into its tmux pane)", () => {
 		mkdirSync(join(config, "sessions"), { recursive: true });
 		process.env.CLAUDE_CONFIG_DIR = config;
 		mkdirSync(fakeBin, { recursive: true });
-		writeFileSync(join(fakeBin, "tmux"), "#!/bin/sh\nexit 0\n", {
-			mode: 0o755,
-		});
+		writeFileSync(
+			join(fakeBin, "tmux"),
+			`#!/bin/sh
+case "$1" in
+	display-message) case "$*" in *%17*) echo 910002 ;; esac ;;
+	if-shell) if [ -f "$CLAUDE_CONFIG_DIR/next.json" ]; then mv "$CLAUDE_CONFIG_DIR/next.json" "$CLAUDE_CONFIG_DIR/sessions/910002.json"; fi ;;
+esac
+`,
+			{
+				mode: 0o755,
+			},
+		);
 		process.env.PATH = `${fakeBin}:${saved.PATH ?? "/usr/bin:/bin"}`;
 		process.env.TMUX_TMPDIR = join(dir, "tmux");
 		delete process.env.TMUX;
@@ -224,7 +232,7 @@ describe("claude interrupt (Esc into its tmux pane)", () => {
 	test("in tmux but idle: not-running, no key sent", async () => {
 		record(910002, { status: "idle", tmux: "work:@3.%17" });
 		const a = agent({ harness: "claude", pid: 910002 });
-		// The record is read in the background (the scan normally keeps it).
+		// Session and pane ownership are checked in the background.
 		await until(() => claude.canInterrupt!(a));
 		expect((await claude.interrupt!(a)).result).toBe("not-running");
 	});
@@ -235,7 +243,47 @@ describe("claude interrupt (Esc into its tmux pane)", () => {
 		const a = agent({ harness: "claude", pid: 910003 });
 		expect(await claude.interrupt!(a)).toMatchObject({
 			result: "unsupported",
-			detail: "no tmux pane %999999",
+			detail: "The Claude session does not own a dedicated tmux pane.",
+		});
+	});
+	test("Escape needs an idle receipt from the same session", async () => {
+		const a = agent({ harness: "claude", pid: 910002 });
+		for (const next of ["thread-1", "different"]) {
+			record(910002, { status: "busy", tmux: "work:@3.%17" });
+			writeFileSync(
+				join(config, "next.json"),
+				JSON.stringify({
+					pid: 910002,
+					sessionId: next,
+					status: "idle",
+					tmux: "work:@3.%17",
+				}),
+			);
+			expect((await claude.interrupt!(a)).result).toBe(
+				next === "thread-1" ? "interrupted" : "unsupported",
+			);
+		}
+	});
+
+	test("a different conversation reusing a PID or pane cannot receive Escape", async () => {
+		record(910002, {
+			sessionId: "second",
+			status: "busy",
+			tmux: "work:@3.%17",
+		});
+		const stale = agent({ harness: "claude", pid: 910002 });
+		expect(await claude.interrupt!(stale)).toMatchObject({
+			result: "unsupported",
+		});
+		const child = agent({
+			harness: "claude",
+			pid: 910002,
+			sessionId: "second",
+			meta: { subagentOf: "claude:parent" },
+		});
+		expect(claude.canInterrupt!(child)).toBe(false);
+		expect(await claude.interrupt!(child)).toMatchObject({
+			result: "unsupported",
 		});
 	});
 });

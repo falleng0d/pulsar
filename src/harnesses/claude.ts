@@ -1,9 +1,9 @@
-import { readdir, readFile } from "node:fs/promises";
+import { readdir, readFile, watch } from "node:fs/promises";
 import { connect } from "node:net";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { debugLog } from "../log.ts";
-import { pidAlive, processSnapshot } from "../processes.ts";
+import { pidAlive } from "../processes.ts";
 import {
 	type Action,
 	addHook,
@@ -25,7 +25,7 @@ import {
 } from "../setup/files.ts";
 import { isPane, panePid as panePidOf, sendKeys } from "../tmux.ts";
 import { claudeTurnFailed } from "../transcripts/turn-outcome.ts";
-import type { AgentStatus } from "../types.ts";
+import type { Agent, AgentStatus } from "../types.ts";
 import { headAsync, lastModel, statAsync, tailAsync } from "../util.ts";
 import { claudeLocalAnswer } from "./claude-approvals.ts";
 import {
@@ -67,32 +67,7 @@ async function readClaudeSessionAsync(
 				`claude session ${pid}.json unreadable: ${(e as Error).message}`,
 			);
 	}
-	rememberRecord(pid, rec);
 	return rec;
-}
-
-/**
- * Session records for `canInterrupt`, which runs for every row shown: the
- * scan keeps them current (it reads every live session's record). A record
- * not seen yet, or stale, is read in the background; the row shows the
- * interrupt once it arrives.
- */
-const recordCache = new Map<
-	number,
-	{ at: number; rec: ClaudeSessionRecord | null }
->();
-function rememberRecord(pid: number, rec: ClaudeSessionRecord | null) {
-	if (recordCache.size > 1000) recordCache.clear();
-	recordCache.set(pid, { at: Date.now(), rec });
-}
-function cachedClaudeSession(pid: number): ClaudeSessionRecord | null {
-	const hit = recordCache.get(pid);
-	if (!hit || Date.now() - hit.at > 5000) {
-		// Marked fresh now, so a burst of rows starts one read, not many.
-		rememberRecord(pid, hit?.rec ?? null);
-		void readClaudeSessionAsync(pid);
-	}
-	return hit?.rec ?? null;
 }
 
 /** The tmux pane id (`%9`) in a session record's `tmux` field. */
@@ -101,44 +76,113 @@ function tmuxPane(rec: ClaudeSessionRecord | null): string | null {
 	return m && isPane(m[1]) ? m[1] : null;
 }
 
-/**
- * Claude Code has no outside interrupt: its socket only takes messages and a
- * SIGINT ends the process. Inside tmux, the Esc key stops the turn the way a
- * person would. Only when the record says `busy`, and only into the pane whose
- * process is this session (or its shell).
- */
-async function interruptClaude(pid: number): Promise<InterruptOutcome> {
-	const via = "tmux-escape";
+/** An Escape key can stop only the exact conversation running as the pane's
+ * root process. A parent shell can change its foreground job between checks. */
+async function ownedClaudePane(pid: number, session: string) {
 	const rec = await readClaudeSessionAsync(pid);
 	const pane = tmuxPane(rec);
-	if (!rec || !pane)
-		return { result: "unsupported", via, detail: "the session is not in tmux" };
-	if (rec.status !== "busy") return { result: "not-running", via };
-	const panePid = await panePidOf(pane);
-	if (panePid === null)
-		return { result: "unsupported", via, detail: `no tmux pane ${pane}` };
-	const table = await processSnapshot(0, "user");
-	let p: number | undefined = pid;
-	let owns = false;
-	for (let hops = 0; p && hops < 4; hops++) {
-		if (p === panePid) {
-			owns = true;
-			break;
+	if (!pane || rec?.pid !== pid || rec.sessionId !== session) return null;
+	return (await panePidOf(pane)) === pid ? pane : null;
+}
+
+const stopPanes = new Map<
+	number,
+	{ session: string; at: number; owned: boolean }
+>();
+function canInterruptClaude(agent: Agent) {
+	const { pid, sessionId } = agent;
+	if (agent.harness !== "claude" || !pid || !sessionId || agent.meta.subagentOf)
+		return false;
+	const hit = stopPanes.get(pid);
+	if (hit?.session === sessionId && Date.now() - hit.at < 5000)
+		return hit.owned;
+	if (stopPanes.size > 1000) stopPanes.clear();
+	// Refresh a known pane without briefly hiding the control. Dispatch verifies
+	// both the session file and tmux again before it sends a key.
+	const entry = {
+		session: sessionId,
+		at: Date.now(),
+		owned: hit?.session === sessionId && hit.owned,
+	};
+	stopPanes.set(pid, entry);
+	void ownedClaudePane(pid, sessionId).then(
+		(pane) => {
+			entry.owned = pane !== null;
+		},
+		() => {
+			entry.owned = false;
+		},
+	);
+	return entry.owned;
+}
+
+/** Observe Claude's own acknowledgement. Watch the directory because the CLI
+ * can replace the record instead of updating it in place. */
+async function claudeReturnedIdle(pid: number, sessionId: string) {
+	const idle = async () => {
+		const rec = await readClaudeSessionAsync(pid);
+		return (
+			rec?.pid === pid && rec.sessionId === sessionId && rec.status === "idle"
+		);
+	};
+	const controller = new AbortController();
+	const timer = setTimeout(() => controller.abort(), 1800);
+	try {
+		const updates = watch(claudeSessionsDir(), { signal: controller.signal });
+		if (await idle()) return true;
+		for await (const event of updates) {
+			if (
+				(!event.filename || event.filename.endsWith(`${pid}.json`)) &&
+				(await idle())
+			)
+				return true;
 		}
-		p = table.get(p)?.ppid;
+	} catch {
+		// Some filesystems coalesce notifications; check the final record below.
+	} finally {
+		controller.abort();
+		clearTimeout(timer);
 	}
-	if (!owns)
+	return idle();
+}
+
+async function interruptClaude(agent: Agent): Promise<InterruptOutcome> {
+	const via = "tmux-escape";
+	const { pid, sessionId } = agent;
+	if (agent.harness !== "claude" || !pid || !sessionId || agent.meta.subagentOf)
 		return {
 			result: "unsupported",
 			via,
-			detail: `tmux pane ${pane} is not this session`,
+			detail: "No native Claude session owns this terminal.",
 		};
-	// Read the status again right before the key: Esc on an idle prompt or a
-	// dialog would do something else.
-	if ((await readClaudeSessionAsync(pid))?.status !== "busy")
-		return { result: "not-running", via };
-	const sent = await sendKeys(pane, { keys: ["Escape"] });
+	const pane = await ownedClaudePane(pid, sessionId);
+	if (!pane)
+		return {
+			result: "unsupported",
+			via,
+			detail: "The Claude session does not own a dedicated tmux pane.",
+		};
+	const current = await readClaudeSessionAsync(pid);
+	if (
+		current?.pid !== pid ||
+		current.sessionId !== sessionId ||
+		tmuxPane(current) !== pane
+	)
+		return {
+			result: "unsupported",
+			via,
+			detail: "The native terminal's session changed.",
+		};
+	if (current.status !== "busy") return { result: "not-running", via };
+	const sent = await sendKeys(pane, { keys: ["Escape"] }, { rootPid: pid });
 	if (!sent.ok) return { result: "unsupported", via, detail: sent.error };
+	if (!(await claudeReturnedIdle(pid, sessionId)))
+		return {
+			result: "unsupported",
+			via,
+			detail:
+				"Escape was sent, but Claude did not confirm that the turn stopped.",
+		};
 	return { result: "interrupted", via };
 }
 
@@ -517,22 +561,8 @@ export const claude: HarnessDriver = {
 		return tmuxPane(await readClaudeSessionAsync(agent.pid));
 	},
 
-	canInterrupt(agent) {
-		return (
-			agent.harness === claude.id &&
-			agent.pid !== null &&
-			tmuxPane(cachedClaudeSession(agent.pid)) !== null
-		);
-	},
-	interrupt(agent) {
-		if (agent.pid === null)
-			return Promise.resolve({
-				result: "unsupported",
-				via: "tmux-escape",
-				detail: "no process",
-			});
-		return interruptClaude(agent.pid);
-	},
+	canInterrupt: canInterruptClaude,
+	interrupt: interruptClaude,
 
 	push: {
 		canPush(agent) {
