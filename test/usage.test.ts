@@ -797,7 +797,12 @@ test("old peers retain native estimates, local inference and partial cost", () =
 		tokens,
 		models: [
 			{ ...tokens, model: "claude-sonnet-5-5" },
-			{ ...tokens, model: tagLocal("llama") },
+			{
+				...tokens,
+				inputUnspecified: 80,
+				cacheWriteUnspecified: 20,
+				model: tagLocal("llama"),
+			},
 			{ ...tokens, model: "unknown" },
 		],
 		reportedCost: { amount: -1, source: "reported" },
@@ -805,6 +810,9 @@ test("old peers retain native estimates, local inference and partial cost", () =
 	expect(usage.priceAgent("peer/claude:old", u)).toMatchObject({
 		cost: null,
 		pricedSubtotal: 0.00023,
+		byModel: expect.arrayContaining([
+			expect.objectContaining({ model: tagLocal("llama"), cost: 0 }),
+		]),
 		tokenSources: ["reported", "local"],
 		costSources: ["estimated", "local", "unavailable"],
 	});

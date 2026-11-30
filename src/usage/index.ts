@@ -494,6 +494,7 @@ ORDER BY (path LIKE '%' || ? || '.jsonl') DESC, last_at DESC LIMIT 1`,
 		const table = priceTable(this.custom());
 		const cache = new Map<string, Price | null>();
 		return (model: string, t: UsageTokens, harness: string): number | null => {
+			if (isLocalModel(model)) return 0;
 			if (t.cacheWriteUnspecified || t.inputUnspecified) return null;
 			const key = `${harness}\0${model}`;
 			let p = cache.get(key);
