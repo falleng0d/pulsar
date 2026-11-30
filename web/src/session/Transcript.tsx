@@ -291,7 +291,7 @@ function BubbleState({ ev, last }: { ev: TranscriptEvent; last: boolean }) {
 	if (!last || !mid || !sentHere(mid)) return null;
 	return (
 		<Suspense fallback={<SentPlaceholder />}>
-			<DeliveryNote messageId={mid} />
+			<DeliveryNote key={mid} messageId={mid} />
 		</Suspense>
 	);
 }

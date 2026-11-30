@@ -196,6 +196,13 @@ test.describe("realtime", () => {
 		const note = page.locator(".ds-delivery").last();
 		await expect(note).toBeVisible();
 		await settle(page);
+		await change(request, {
+			action: "receipt",
+			state: "nacked",
+			detail: "Delivery unknown: provider disconnected.",
+		});
+		await expect(note).toHaveText("Delivery unconfirmed", { timeout: LIVE_MS });
+		await expect(note.getByRole("button", { name: "Retry" })).toHaveCount(0);
 		const reply = `rt-reply-${Date.now().toString(36)}`;
 		await change(request, { action: "receipt", state: "replied", reply });
 		// The sent bubble says so, live.

@@ -5,10 +5,12 @@
  * data layer, which the renderer itself must not import).
  */
 import { useEffect, useState } from "react";
+import { receiptLabel } from "../../../src/receipt-label.ts";
 import { api } from "../api/client.ts";
 import type { ReceiptsPage } from "../api/types.ts";
 import { sendConfirmed } from "../components/Composer.tsx";
-import { sentHere } from "../lib/sent.ts";
+import { RECEIPT_WORDS } from "../lib/format.ts";
+import { noteSent, sentHere } from "../lib/sent.ts";
 import { onReceipts, watchReceipts } from "../lib/store.ts";
 
 const WORD: Record<string, string> = {
@@ -38,6 +40,8 @@ export function DeliveryNote({ messageId }: { messageId: string }) {
 		setSeen(x);
 	};
 	const [retrying, setRetrying] = useState(false);
+	const [retried, setRetried] = useState(false);
+	const [retryError, setRetryError] = useState("");
 	const mine = sentHere(messageId);
 	useEffect(() => {
 		if (!mine) return;
@@ -67,6 +71,7 @@ export function DeliveryNote({ messageId }: { messageId: string }) {
 	if (r.total !== 1) return null;
 	const one = r.items[0];
 	if (!one) return null;
+	const label = receiptLabel(one);
 	const bad = one.state === "failed" || one.state === "refused";
 	return (
 		<p
@@ -74,22 +79,39 @@ export function DeliveryNote({ messageId }: { messageId: string }) {
 			aria-live="polite"
 			data-state={one.state}
 		>
-			{WORD[one.state] ?? one.state}
+			{label === "unconfirmed"
+				? "Delivery unconfirmed"
+				: (WORD[one.state] ?? RECEIPT_WORDS[one.state])}
+			{retryError && <span role="alert"> {retryError}</span>}
 			{one.state === "failed" && (
 				<button
 					type="button"
-					disabled={retrying}
+					disabled={retrying || retried}
 					onClick={() => {
 						setRetrying(true);
+						setRetryError("");
 						void sendConfirmed({
 							ids: [one.agentId],
 							body: r.message.body,
+							imageRefs: r.message.imageRefs,
 							priority: r.message.priority,
 							expectReply: r.message.expectReply,
-						}).finally(() => setRetrying(false));
+						})
+							.then((result) => {
+								if (!result.messageId)
+									throw new Error("Pulsar could not confirm the retry.");
+								noteSent(result.messageId);
+								setRetried(true);
+							})
+							.catch((error: unknown) =>
+								setRetryError(
+									error instanceof Error ? error.message : "Retry failed.",
+								),
+							)
+							.finally(() => setRetrying(false));
 					}}
 				>
-					{retrying ? "Retrying…" : "Retry"}
+					{retried ? "Retried" : retrying ? "Retrying…" : "Retry"}
 				</button>
 			)}
 		</p>

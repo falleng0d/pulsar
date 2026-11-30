@@ -925,6 +925,7 @@ const REPLIES = [
 ];
 
 interface SendInput {
+	imageRefs?: string[];
 	to?: string;
 	ids?: string[];
 	body?: string;
@@ -980,6 +981,7 @@ function parseSend(raw: unknown): SendInput {
 	return {
 		to: str("to"),
 		ids: o.ids as string[] | undefined,
+		imageRefs: o.imageRefs,
 		body: str("body"),
 		priority,
 		expectReply: bool("expectReply"),
@@ -1124,6 +1126,7 @@ function doSendOnce(input: SendInput): DryRun | SendDone {
 				: `ids:${ids.length}`
 			: to,
 		body: input.body ?? "",
+		...(input.imageRefs?.length ? { imageRefs: input.imageRefs } : {}),
 		priority,
 		replyTo: null,
 		expectReply: input.expectReply,
@@ -1782,6 +1785,7 @@ type RealtimeChange =
 	| {
 			action: "receipt";
 			state: ReceiptState;
+			detail?: string;
 			reply?: string;
 			messageId?: string;
 	  }
@@ -1984,6 +1988,7 @@ function realtime(raw: unknown) {
 			for (const [agentId, r] of s.receipts) {
 				s.plan.set(agentId, []);
 				r.state = c.state;
+				r.detail = c.detail ?? null;
 				r.updatedAt = now;
 				if (c.reply) r.reply = c.reply;
 			}

@@ -379,6 +379,50 @@ export function composerSuite(platform: "desktop" | "phone") {
 		await expect(shown.getByTestId("attachment")).toHaveCount(0);
 	});
 
+	test(`retrying an image from its delivery note preserves the upload (${platform})`, async ({
+		page,
+		request,
+	}) => {
+		const composer = await openAgent(page, request, "name=apparish-auth");
+		await composer
+			.getByTestId("attach-files")
+			.setInputFiles({ name: "retry.png", mimeType: "image/png", buffer: PNG });
+		await expect(composer.getByTestId("attachment")).toHaveAttribute(
+			"data-state",
+			"done",
+		);
+		await composer
+			.getByRole("textbox", { name: "Message" })
+			.fill("Review this image");
+		const nextSend = () =>
+			page.waitForResponse(
+				(r) =>
+					r.request().method() === "POST" &&
+					new URL(r.url()).pathname === "/api/v1/send",
+			);
+		const sending = nextSend();
+		await composer.getByRole("button", { name: "Send", exact: true }).click();
+		const original = await sending;
+		const { messageId } = await original.json();
+		const note = page.locator(".ds-delivery").last();
+		await expect(note).toBeVisible();
+		expect(
+			(
+				await request.post("/api/v1/__mock/realtime", {
+					headers: { "X-Pulsar": "1" },
+					data: { action: "receipt", messageId, state: "failed" },
+				})
+			).ok(),
+		).toBe(true);
+		const retrying = nextSend();
+		await note.getByRole("button", { name: "Retry", exact: true }).click();
+		const retry = await retrying;
+		expect(retry.ok()).toBe(true);
+		const refs = original.request().postDataJSON().imageRefs;
+		expect(refs).toHaveLength(1);
+		expect(retry.request().postDataJSON().imageRefs).toEqual(refs);
+	});
+
 	test(`Stop replaces Send while the agent works and the draft is empty (${platform})`, async ({
 		page,
 		request,
