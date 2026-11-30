@@ -29,6 +29,7 @@ import {
 	type Price,
 	priceFor,
 	priceTable,
+	processed,
 } from "./prices.ts";
 import { type ScanTuning, type UsageRoots, UsageScanner } from "./scan.ts";
 import { usageSources } from "./sources.ts";
@@ -582,7 +583,12 @@ ORDER BY (path LIKE '%' || ? || '.jsonl') DESC, last_at DESC LIMIT 1`,
 		const costSources = new Set<UsageCostSource>();
 		for (const m of u.models) {
 			const c = price(m.model, m, harness);
-			byModel.push({ model: m.model, cost: c, records: m.records });
+			byModel.push({
+				model: m.model,
+				cost: c,
+				records: m.records,
+				totalTokens: processed(m),
+			});
 			const local = isLocalModel(m.model);
 			tokenSources.add(local ? "local" : "reported");
 			costSources.add(
@@ -603,7 +609,7 @@ ORDER BY (path LIKE '%' || ? || '.jsonl') DESC, last_at DESC LIMIT 1`,
 		return {
 			agent: address,
 			...(u.period ? { period: u.period } : {}),
-			...((!reported || reported.source === "estimated") && byModel.length
+			...(byModel.length
 				? {
 						byModel: (reported
 							? byModel.map((row) => ({ ...row, cost: null }))

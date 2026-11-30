@@ -1640,7 +1640,12 @@ export interface AgentUsage {
 	/** Retained usage buckets of this conversation, including its indexed subagents. */
 	period?: { firstHour: number; lastHour: number };
 	/** The model breakdown, with costs when they can be attributed. */
-	byModel?: { model: string; cost: number | null; records: number }[];
+	byModel?: {
+		model: string;
+		cost: number | null;
+		records: number;
+		totalTokens?: number;
+	}[];
 	agent: string;
 	tokens: UsageTokens;
 	cost: number | null;

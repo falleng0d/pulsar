@@ -3,13 +3,20 @@
  * per-harness shares, chart series and the Model/Day breakdowns. Pure, so
  * the page and its tests share it.
  */
-import { isLocalModel, priceFor } from "../../../src/usage/prices.ts";
+import {
+	cacheWrites,
+	isLocalModel,
+	priceFor,
+	processed,
+} from "../../../src/usage/prices.ts";
 
 export {
 	ACP_UNATTRIBUTED_MODEL,
+	cacheWrites,
 	isLocalModel,
 	modelName,
 	normalizeModel,
+	processed,
 } from "../../../src/usage/prices.ts";
 
 /** A local model's cost in the breakdown: why it is $0. */
@@ -90,13 +97,6 @@ export const ZERO: UsageTokens = {
 	output: 0,
 	records: 0,
 };
-
-export const cacheWrites = (t: UsageTokens) =>
-	t.cacheWrite5m + t.cacheWrite1h + (t.cacheWriteUnspecified ?? 0);
-
-/** Every token the models read or wrote. */
-export const processed = (t: UsageTokens) =>
-	t.input + (t.inputUnspecified ?? 0) + t.cacheRead + cacheWrites(t) + t.output;
 
 export function addTokens(a: UsageTokens, b: UsageTokens): UsageTokens {
 	const writes =

@@ -33,6 +33,10 @@ export default function AgentUsage({ agentId }: { agentId: string }) {
 	const sourceLabel = u.providerEstimate
 		? "Provider estimate"
 		: costSourcesLabel(costSources);
+	const hasModelTokens = u.byModel?.some(
+		(row) => row.totalTokens !== undefined,
+	);
+	const providerTotal = u.providerEstimate || costSources.includes("reported");
 	const label =
 		u.cost === null && u.tokens.records > 0
 			? `${compact(total)} ${tokenSourcesLabel(tokenSources)} · ${sourceLabel}`
@@ -102,6 +106,7 @@ export default function AgentUsage({ agentId }: { agentId: string }) {
 									<tr>
 										<th>Model</th>
 										<th>Responses</th>
+										{hasModelTokens && <th>Tokens</th>}
 										<th>Estimate</th>
 									</tr>
 								</thead>
@@ -110,6 +115,9 @@ export default function AgentUsage({ agentId }: { agentId: string }) {
 										<tr key={row.model}>
 											<td>{modelName(row.model)}</td>
 											<td>{row.records.toLocaleString()}</td>
+											{hasModelTokens && (
+												<td>{row.totalTokens?.toLocaleString() ?? "—"}</td>
+											)}
 											<td>
 												{row.cost === null
 													? "Unpriced"
@@ -127,7 +135,13 @@ export default function AgentUsage({ agentId }: { agentId: string }) {
 							{u.pricedSubtotal !== undefined && (
 								<p>The subtotal includes only models with a price.</p>
 							)}
-							<p>Includes recorded subagent usage. Estimates use API rates.</p>
+							{providerTotal ? (
+								<p>The provider supplies one cost for the session.</p>
+							) : (
+								<p>
+									Includes recorded subagent usage. Estimates use API rates.
+								</p>
+							)}
 						</Popover.Content>
 					</Popover.Portal>
 				</Popover.Root>

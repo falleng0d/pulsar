@@ -653,10 +653,26 @@ describe("prices", () => {
 		);
 		expect(cost).toBe(12);
 		expect(byModel).toEqual([
-			{ model: "claude-fable-5-2", cost: 8, records: 1 },
-			{ model: "claude-opus-5-5", cost: 4, records: 1 },
+			{
+				model: "claude-fable-5-2",
+				cost: 8,
+				records: 1,
+				totalTokens: 1_000_000,
+			},
+			{ model: "claude-opus-5-5", cost: 4, records: 1, totalTokens: 1_000_000 },
 		]);
 		expect(period!.lastHour - period!.firstHour).toBe(DAY);
+		const provider = usage.priceAgent("claude:switched", {
+			...raw,
+			reportedCost: { source: "reported", amount: 11 },
+		});
+		expect(provider.cost).toBe(11);
+		expect(provider.byModel).toHaveLength(2);
+		expect(
+			provider.byModel?.every(
+				(row) => row.totalTokens === 1_000_000 && row.cost === null,
+			),
+		).toBe(true);
 	});
 
 	test("unpriced models have no cost (not zero)", async () => {

@@ -248,8 +248,18 @@ test.describe("usage page", () => {
 						lastHour: Date.UTC(2026, 10, 23, 18),
 					},
 					byModel: [
-						{ model: "claude-fable-5-2", cost: 8, records: 1 },
-						{ model: "claude-opus-5-5", cost: 4, records: 1 },
+						{
+							model: "claude-fable-5-2",
+							cost: 8,
+							records: 1,
+							totalTokens: 1_000_000,
+						},
+						{
+							model: "claude-opus-5-5",
+							cost: 4,
+							records: 1,
+							totalTokens: 1_000_000,
+						},
 					],
 				},
 			});
@@ -265,6 +275,9 @@ test.describe("usage page", () => {
 		await expect(
 			detail.getByRole("row", { name: /claude-opus-5-5/ }),
 		).toContainText("$4.00");
+		await expect(detail.getByRole("cell", { name: "1,000,000" })).toHaveCount(
+			2,
+		);
 		await expect(detail).toContainText("subagent");
 		await page.keyboard.press("Escape");
 		await expect(detail).toHaveCount(0);

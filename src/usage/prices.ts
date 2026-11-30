@@ -294,12 +294,21 @@ export function priceTable(
 }
 
 export interface TokenCounts {
+	inputUnspecified?: number;
+	cacheWriteUnspecified?: number;
 	input: number;
 	cacheRead: number;
 	cacheWrite5m: number;
 	cacheWrite1h: number;
 	output: number;
 }
+
+export const cacheWrites = (t: TokenCounts) =>
+	t.cacheWrite5m + t.cacheWrite1h + (t.cacheWriteUnspecified ?? 0);
+
+/** Every token the models read or wrote. */
+export const processed = (t: TokenCounts) =>
+	t.input + (t.inputUnspecified ?? 0) + t.cacheRead + cacheWrites(t) + t.output;
 
 /** Dollars for some tokens at a price. */
 export function costOf(t: TokenCounts, p: Price): number {
