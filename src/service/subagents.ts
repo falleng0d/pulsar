@@ -1,6 +1,9 @@
 import { realpath } from "node:fs/promises";
 import { cachedGitInfo, gitInfoAsync } from "../git.ts";
-import { managedAcpSubagentDriver } from "../harnesses/acp-child-index.ts";
+import {
+	listAcpAndNativeChildren,
+	managedAcpSubagentDriver,
+} from "../harnesses/acp-child-index.ts";
 import { acpTranscriptPath } from "../harnesses/acp-transcript.ts";
 import { nativeChildEdits } from "../harnesses/antigravity-child-edits.ts";
 import { attachedDriver, driverFor, pushFor } from "../harnesses/index.ts";
@@ -85,23 +88,10 @@ const antigravityManagedChildren: ChildDriver = {
 			]);
 			return values.join(":");
 		},
-		async list(agent) {
-			const [managed, native] = await Promise.all([
-				managedAcpSubagentDriver.subagents!.list(agent),
-				driverFor("antigravity")!.subagents!.list(agent),
-			]);
-			const sessions = new Map(managed.map((row) => [row.sessionId, row.key]));
-			return [
-				...managed,
-				...native
-					.filter((row) => !sessions.has(row.sessionId))
-					.map((row) =>
-						row.parentKey && sessions.has(row.parentKey)
-							? { ...row, parentKey: sessions.get(row.parentKey)! }
-							: row,
-					),
-			];
-		},
+		list: (agent) =>
+			listAcpAndNativeChildren(agent, (parent) =>
+				driverFor("antigravity")!.subagents!.list(parent),
+			),
 		async transcript(parent, child) {
 			const source =
 				child.key === child.sessionId

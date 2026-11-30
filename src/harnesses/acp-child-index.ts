@@ -93,3 +93,24 @@ export const managedAcpSubagentDriver: Pick<
 		},
 	},
 };
+
+/** Add children omitted from ACP announcements, keeping the advertised identity and controls. */
+export async function listAcpAndNativeChildren(
+	agent: Agent,
+	listNative: (agent: Agent) => Promise<FoundSubagent[]>,
+) {
+	const [announced, native] = await Promise.all([
+		managedAcpSubagentDriver.subagents!.list(agent),
+		listNative(agent).catch(() => []),
+	]);
+	const keys = new Map(announced.map((child) => [child.sessionId, child.key]));
+	return [
+		...announced,
+		...native
+			.filter((child) => !keys.has(child.sessionId ?? child.key))
+			.map((child) => {
+				const parentKey = child.parentKey && keys.get(child.parentKey);
+				return parentKey ? { ...child, parentKey } : child;
+			}),
+	];
+}

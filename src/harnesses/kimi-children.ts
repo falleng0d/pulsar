@@ -13,7 +13,11 @@ import type { ParseState, TranscriptEvent } from "../transcripts/types.ts";
 import type { Agent } from "../types.ts";
 import { kimiUsageDir } from "../usage/kimi.ts";
 import { tailAsync } from "../util.ts";
-import { MAX_CHILDREN, managedAcpSubagentDriver } from "./acp-child-index.ts";
+import {
+	listAcpAndNativeChildren,
+	MAX_CHILDREN,
+	managedAcpSubagentDriver,
+} from "./acp-child-index.ts";
 import { KIMI_CHILD, KIMI_SESSION, readKimiAgents } from "./kimi-state.ts";
 import type { FoundSubagent } from "./types.ts";
 
@@ -161,26 +165,7 @@ async function nativeChildren(agent: Agent, onlyKey?: string) {
 export const kimiManagedChildren: typeof managedAcpSubagentDriver = {
 	label: "Kimi Code",
 	subagents: {
-		async list(agent) {
-			const [protocol, native] = await Promise.all([
-				managedAcpSubagentDriver.subagents!.list(agent),
-				nativeChildren(agent),
-			]);
-			const announced = new Map(
-				protocol.map((row) => [row.sessionId, row.key]),
-			);
-			return [
-				...protocol,
-				...native
-					.filter((row) => !announced.has(row.key))
-					.map((row) => ({
-						...row,
-						parentKey: row.parentKey
-							? (announced.get(row.parentKey) ?? row.parentKey)
-							: null,
-					})),
-			];
-		},
+		list: (agent) => listAcpAndNativeChildren(agent, nativeChildren),
 		async transcript(agent, child) {
 			if (!KIMI_CHILD.test(child.key))
 				return managedAcpSubagentDriver.subagents!.transcript!(agent, child);
