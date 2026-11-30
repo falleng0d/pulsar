@@ -3,6 +3,31 @@ import type { Readable } from "node:stream";
 
 const MAX_RESPONSE = 8 * 1024 * 1024;
 
+// The official server deliberately outlives a closed stdin. Keep its direct
+// process handle in a small supervisor so even a killed bridge closes its
+// own server. The helper takes the executable as argv, never as source.
+const SUPERVISOR = String.raw`
+const { spawn } = require("node:child_process");
+const server = spawn(process.argv[1], ["web", "--host", "127.0.0.1", "--port", "0", "--json"], {
+	stdio: ["ignore", "inherit", "ignore"]
+});
+let deadline;
+function stop() {
+	if (deadline || server.exitCode !== null || server.signalCode !== null) return;
+	server.kill("SIGTERM");
+	deadline = setTimeout(() => server.kill("SIGKILL"), 1500);
+}
+process.stdin.on("end", stop).on("error", stop).resume();
+for (const signal of ["SIGTERM","SIGINT","SIGHUP"]) process.once(signal,stop);
+server.once("spawn", () => process.stderr.write(String(server.pid) + "\n"));
+server.once("error", () => { process.exitCode = 1; });
+server.once("close", (code) => {
+	clearTimeout(deadline);
+	process.stdin.destroy();
+	process.exitCode = code ?? 1;
+});
+`;
+
 async function readyLine(
 	stream: Readable,
 	signal: AbortSignal,
@@ -51,10 +76,11 @@ export class KimiKapClient {
 		closed: Promise<void>,
 		origin: string,
 		token: string,
+		pid: number,
 	) {
 		this.#child = child;
 		this.closed = closed;
-		this.pid = child.pid!;
+		this.pid = pid;
 		this.#origin = origin;
 		this.#token = token;
 	}
@@ -65,15 +91,11 @@ export class KimiKapClient {
 		env: NodeJS.ProcessEnv,
 		signal?: AbortSignal,
 	) {
-		const child = spawn(
-			binary,
-			["web", "--host", "127.0.0.1", "--port", "0", "--json"],
-			{
-				cwd,
-				env,
-				stdio: ["ignore", "pipe", "ignore"],
-			},
-		);
+		const child = spawn(process.execPath, ["-e", SUPERVISOR, "--", binary], {
+			cwd,
+			env,
+			stdio: ["pipe", "pipe", "pipe"],
+		});
 		const closed = new Promise<void>((done) =>
 			child.once("close", () => done()),
 		);
@@ -82,13 +104,17 @@ export class KimiKapClient {
 		);
 		const deadline = AbortSignal.timeout(30_000);
 		try {
-			const line = await Promise.race([
-				readyLine(
-					child.stdout,
-					signal ? AbortSignal.any([deadline, signal]) : deadline,
-				),
+			const startup = signal ? AbortSignal.any([deadline, signal]) : deadline;
+			const [line, providerPid] = await Promise.race([
+				Promise.all([
+					readyLine(child.stdout, startup),
+					readyLine(child.stderr, startup),
+				]),
 				error,
 			]);
+			const pid = Number(providerPid);
+			if (!Number.isSafeInteger(pid) || pid <= 1)
+				throw new Error("Missing Kimi owner process");
 			const ready = JSON.parse(line);
 			if (
 				ready.kimi_agent_protocol_version !== "1.0.0" ||
@@ -103,9 +129,10 @@ export class KimiKapClient {
 				throw new Error("Invalid Kimi server handshake");
 			}
 			child.stdout.resume();
-			return new KimiKapClient(child, closed, ready.origin, ready.token);
+			return new KimiKapClient(child, closed, ready.origin, ready.token, pid);
 		} catch {
-			child.kill("SIGKILL");
+			child.stdin.end();
+			child.kill("SIGTERM");
 			await closed;
 			throw new Error("Could not start a private local Kimi server");
 		}
@@ -184,7 +211,7 @@ export class KimiKapClient {
 	private async shutdown() {
 		if (this.#child.exitCode !== null || this.#child.signalCode !== null)
 			return;
-		const kill = setTimeout(() => this.#child.kill("SIGKILL"), 3000);
+		const kill = setTimeout(() => this.#child.kill("SIGTERM"), 2000);
 		kill.unref();
 		try {
 			await Promise.race([

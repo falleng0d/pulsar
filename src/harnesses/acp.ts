@@ -1841,6 +1841,19 @@ class Bridge {
 		}
 	}
 
+	async confirmKimiSend(
+		request: import("./kimi-kap-sender.ts").KimiSendConfirmation,
+	) {
+		if (
+			!this.ready ||
+			this.stopping ||
+			!this.kap ||
+			request.rootId !== this.sessionId
+		)
+			throw new Error("Kimi owner unavailable");
+		return this.daemon.call("kimi.send.confirm", request);
+	}
+
 	private finishPermissions(turn: Turn) {
 		for (const cancel of turn.permissions.values()) cancel();
 	}
@@ -3069,8 +3082,12 @@ export async function runAcpBridge(options: AcpBridgeOptions): Promise<void> {
 				await import("./kimi-kap-owner.ts").then((module) =>
 					module.markKimiKapOwner(sessionId),
 				);
-			console.error(`Kimi KAP session ${sessionId}`);
+			const { KimiKapSender } = await import("./kimi-kap-sender.ts");
 			const owner = bridge;
+			kap.sender = new KimiKapSender((request) =>
+				owner.confirmKimiSend(request),
+			);
+			console.error(`Kimi KAP session ${sessionId}`);
 			if (options.initialPrompt) owner.enqueue({ text: options.initialPrompt });
 			stopInput = readPromptLines((text) => owner.enqueue({ text }));
 			if (!controller.signal.aborted)
@@ -3088,6 +3105,7 @@ export async function runAcpBridge(options: AcpBridgeOptions): Promise<void> {
 		} finally {
 			stopInput?.();
 			kap?.close();
+			await kap?.sender?.close();
 			await bridge?.close();
 			await client?.close();
 			for (const event of ["SIGTERM", "SIGINT", "SIGHUP"] as const)

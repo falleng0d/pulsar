@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import {
 	AgentApp,
@@ -8,12 +9,28 @@ import {
 } from "@agentclientprotocol/sdk";
 import type { KimiKapClient } from "./kimi-kap-client.ts";
 import { KimiKapControls } from "./kimi-kap-controls.ts";
+import type { KimiKapSender } from "./kimi-kap-sender.ts";
 import {
 	type KapInteraction,
 	type KapItem,
 	type KapTurn,
 	KimiKapSession,
 } from "./kimi-kap-session.ts";
+import {
+	kimiKapVisibleCommand,
+	kimiKapVisibleText,
+} from "./kimi-kap-visible.ts";
+
+function visibleInput(input: unknown) {
+	if (
+		!input ||
+		typeof input !== "object" ||
+		!("command" in input) ||
+		typeof input.command !== "string"
+	)
+		return input;
+	return { ...input, command: kimiKapVisibleCommand(input.command) };
+}
 
 type Receipt = {
 	done(turn: KapTurn, prior?: KapTurn, terminal?: KapTurn): void;
@@ -28,6 +45,7 @@ const MAX_CHILDREN = 200;
 /** Translate the private owner's public protocol into the shared managed session lifecycle. */
 export class KimiKapAgent {
 	readonly app: AgentApp;
+	sender?: KimiKapSender;
 	private readonly controls: KimiKapControls;
 	private peer?: AgentContext;
 	private session?: KimiKapSession;
@@ -281,7 +299,13 @@ export class KimiKapAgent {
 	) {
 		if (this.stopped || this.receipts.size >= 64)
 			throw new Error("Kimi delivery unavailable");
-		const id = await this.session!.submit(agent, content, {
+		const session = this.session!;
+		const promptId = randomUUID();
+		const prepared =
+			(await this.sender?.prepare(session.id, agent, promptId, content)) ??
+			content;
+		const id = await session.submit(agent, prepared, {
+			promptId,
 			steer: !!expectedTurn,
 			skills,
 		});
@@ -438,6 +462,15 @@ export class KimiKapAgent {
 				}
 			}
 			for (const [i, turn] of turns.entries()) {
+				if (!baseline)
+					await this.sender
+						?.observe(session.id, agent, turn)
+						.catch((error) =>
+							console.error(
+								"Kimi send confirmation failed",
+								error instanceof Error ? error.message : "unavailable",
+							),
+						);
 				for (const item of turn.items) {
 					for (const id of item.prompt_ids ?? []) {
 						const receipt = this.receipts.get(id);
@@ -486,7 +519,10 @@ export class KimiKapAgent {
 			item.type === "reasoning" ||
 			item.type === "user_message"
 		) {
-			const text = item.text ?? "";
+			const text =
+				item.type === "user_message"
+					? kimiKapVisibleText(item.text ?? "")
+					: (item.text ?? "");
 			const length = Number(prev ?? 0);
 			if (!baseline && text.length > length)
 				await this.notify(agent, {
@@ -506,7 +542,8 @@ export class KimiKapAgent {
 					sessionUpdate: "tool_call",
 					toolCallId: id,
 					title: item.name ?? "Kimi tool",
-					rawInput: item.input,
+					rawInput:
+						item.name === "Bash" ? visibleInput(item.input) : item.input,
 					status: "in_progress",
 				});
 			if (!baseline && item.status === "ended" && prev !== "ended")
