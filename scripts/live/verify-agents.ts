@@ -456,13 +456,22 @@ async function main() {
 		problems.push(`${kind.padEnd(19)} ${text}`);
 	const label = (a: AgentRow) =>
 		`${a.name} (${a.id}, pid ${a.pid ?? "-"}, ${a.state})`;
-	const alive = new Set(procs.map((p) => p.pid));
+	// Native identity reads and the HTTP list span two process snapshots.
+	// A session that exits between them is evidence of turnover, not a missing agent.
+	const after = new Set(processes().map((p) => p.pid));
+	const before = new Set(procs.map((p) => p.pid));
 	const childrenOf = (pid: number) =>
 		procs.filter(
 			(p) => p.ppid === pid && !/cli\.js (mcp|hook)|pulsar.*mcp/.test(p.args),
 		);
 
 	for (const r of rows) {
+		if (before.has(r.pid) && !after.has(r.pid)) {
+			r.note = [r.note, "process ended during audit"]
+				.filter(Boolean)
+				.join("; ");
+			continue;
+		}
 		const mine = live.filter(
 			(a) =>
 				(r.harness === "codex" || r.harness === "codex-app-server"
@@ -579,13 +588,13 @@ async function main() {
 			problem("stale-busy", `${label(a)}: rollout quiet ${ago(t)}`);
 	}
 	if (
-		(byHarness.get("codex")?.length ?? 0) > 0 &&
+		byHarness.get("codex")?.some((p) => after.has(p.pid)) &&
 		!live.some((a) => a.harness === "codex")
 	)
 		problem("missing", "codex TUI runs but no codex agent is listed");
 
 	for (const a of live)
-		if (a.pid && !alive.has(a.pid))
+		if (a.pid && !before.has(a.pid) && !after.has(a.pid))
 			problem("ghost", `${label(a)}: process ${a.pid} is gone`);
 
 	if (asJson) {
