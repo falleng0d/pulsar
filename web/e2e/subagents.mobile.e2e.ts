@@ -56,6 +56,9 @@ test.describe("subagents (phone)", () => {
 		await expect(queue).toContainText("Waiting for the next model call");
 		await queue.getByRole("button", { name: /Cancel/ }).click();
 		await expect(queue).toHaveCount(0);
+		await expect(
+			page.getByText("Message withdrawn").locator("xpath=ancestor::ol"),
+		).toHaveAttribute("data-y-position", "top");
 		await view.getByRole("radio", { name: "Send now" }).click();
 		await view
 			.getByRole("textbox", { name: "Message" })

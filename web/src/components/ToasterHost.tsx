@@ -2,7 +2,6 @@ import "sonner/dist/styles.css";
 import "../styles/toasts.css";
 import { useEffect } from "react";
 import { Toaster, toast } from "sonner";
-import { promptOnScreen } from "../approval/focus.ts";
 import { route } from "../lib/router.ts";
 import { observer } from "../lib/signals.ts";
 import { toasterReady } from "../lib/toast.ts";
@@ -12,18 +11,16 @@ function ToasterHost({ mobile }: { mobile: boolean }) {
 	// Runs after the Toaster's own effect has subscribed, so no toast is lost.
 	useEffect(() => toasterReady(toast), []);
 	const page = route.value;
-	const showAbovePrompt =
-		mobile &&
-		(page.view === "approval" ||
-			page.view === "agent" ||
-			page.view === "subagent") &&
-		promptOnScreen.value === page.id;
+	const conversation =
+		page.view === "approval" ||
+		page.view === "agent" ||
+		page.view === "subagent";
 	return (
 		<Toaster
 			className="p-toaster"
 			position={
 				mobile
-					? showAbovePrompt
+					? conversation
 						? "top-center"
 						: "bottom-center"
 					: "bottom-right"

@@ -190,8 +190,8 @@ ion-content.p-tab-bare::part(scroll) {
 
 /* ------------------------------------------------------------ toasts
    The one toaster (sonner, styles/toasts.css) on the phone: above the tab
-   bar on a tab's root, above the composer on pushed pages, and up with the
-   keyboard. Sonner sets its offset inline (CSSOM), hence !important. */
+   bar on a tab's root and below the header in conversations. Bottom
+   notifications follow the keyboard. Sonner sets its offset inline (CSSOM), hence !important. */
 html[data-platform="phone"] {
 	--p-toast-bottom: 88px;
 }

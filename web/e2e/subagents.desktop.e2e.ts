@@ -349,13 +349,15 @@ test.describe("subagents (desktop)", () => {
 		await page.route(
 			`**/api/v1/agents/${encodeURIComponent(remoteParent)}`,
 			async (route) => {
+				const response = await route.fetch({
+					url: new URL(
+						`/api/v1/agents/${encodeURIComponent(localParent)}`,
+						route.request().url(),
+					).href,
+				});
 				await route.fulfill({
-					response: await route.fetch({
-						url: new URL(
-							`/api/v1/agents/${encodeURIComponent(localParent)}`,
-							route.request().url(),
-						).href,
-					}),
+					response,
+					json: { ...(await response.json()), id: remoteParent },
 				});
 			},
 		);
