@@ -451,6 +451,46 @@ export function composerSuite(platform: "desktop" | "phone") {
 			await expect(
 				page.getByRole("alertdialog").getByText("Stop codex@apparish?"),
 			).toBeVisible();
+		if (phone) await page.clock.install();
+		const held = Promise.withResolvers<void>();
+		const waiting = Promise.withResolvers<void>();
+		const detail = "The session is finishing its current tool call.";
+		await page.route("**/api/v1/agents/*/stop", async (route) => {
+			waiting.resolve();
+			await held.promise;
+			await route.fulfill({
+				json: {
+					result: "pending",
+					agentId: "codex:test",
+					via: "extension",
+					detail,
+				},
+			});
+		});
+		try {
+			await page
+				.getByRole("button", {
+					name: phone ? "Stop Turn" : "Stop this turn",
+					exact: true,
+				})
+				.click();
+			await waiting.promise;
+			if (phone) {
+				await expect(
+					page.getByText("Stopping codex@apparish's turn…", { exact: true }),
+				).toBeVisible();
+				await page.clock.fastForward(5000);
+				await expect(
+					page.getByText("Stopping codex@apparish's turn…", { exact: true }),
+				).toBeVisible();
+			}
+		} finally {
+			held.resolve();
+		}
+		await expect(
+			page.getByText(`codex@apparish: ${detail}`, { exact: true }),
+		).toBeVisible();
+		await expect(stop).toBeVisible();
 	});
 	if (phone)
 		test("the row is +, the field and the mic; + holds the rest (phone)", async ({

@@ -67,7 +67,7 @@ function useToasts() {
 				if (!t) return;
 				void showToast(t.text, {
 					...(t.tone === "warn" ? { tone: "warning" as const } : {}),
-					duration: 3000,
+					duration: t.duration,
 					id: "status",
 				});
 			}),

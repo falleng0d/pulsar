@@ -66,12 +66,16 @@ function save(key: string, value: unknown) {
 
 export const hello = signal<Hello | null>(null);
 /** A short status line at the bottom of the screen; clears itself. */
-export const toast = signal<{ text: string; tone: "ok" | "warn" } | null>(null);
+export const toast = signal<{
+	text: string;
+	tone: "ok" | "warn";
+	duration: number;
+} | null>(null);
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
 /** `ms: 0` keeps it until the next toast (a pending "Stopping…"). */
 export function showToast(text: string, tone: "ok" | "warn" = "ok", ms = 4000) {
 	clearTimeout(toastTimer);
-	toast.value = { text, tone };
+	toast.value = { text, tone, duration: ms || Infinity };
 	if (ms)
 		toastTimer = setTimeout(() => {
 			toast.value = null;
