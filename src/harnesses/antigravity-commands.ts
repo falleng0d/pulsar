@@ -1,6 +1,13 @@
 import { stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import {
+	basename,
+	dirname,
+	isAbsolute,
+	join,
+	relative,
+	resolve,
+} from "node:path";
 import { exec } from "../exec.ts";
 import type { CommandEntry } from "../http/wire.ts";
 import {
@@ -10,20 +17,17 @@ import {
 	skillFilesIn,
 } from "../service/catalog-files.ts";
 
-type Skill = CommandEntry & { path: string };
+type Skill = CommandEntry & { path: string; manifestPath?: string };
 type Scope = "user" | "project";
 type Rule = { path?: string; include_only?: string[]; exclude?: string[] };
 
 function allowed(skill: Skill, rule: Rule) {
 	const folder = basename(dirname(skill.path));
+	const matches = (value: string) =>
+		value === folder || value === skill.name || value === skill.manifestPath;
 	return (
-		(!Array.isArray(rule.include_only) ||
-			rule.include_only.includes(folder) ||
-			rule.include_only.includes(skill.name)) &&
-		!(
-			Array.isArray(rule.exclude) &&
-			(rule.exclude.includes(folder) || rule.exclude.includes(skill.name))
-		)
+		(!Array.isArray(rule.include_only) || rule.include_only.some(matches)) &&
+		(!Array.isArray(rule.exclude) || !rule.exclude.some(matches))
 	);
 }
 
@@ -76,7 +80,32 @@ async function manifestSkills(
 					basename(target) === "SKILL.md" ? target : join(target, "SKILL.md");
 				const found = await skillFile(file, source);
 				const skills = found ? [found] : await skillFilesIn(target, source);
-				out.push(...skills.filter((s) => allowed(s, rule)));
+				// The provider scans one level by default. An explicit manifest
+				// selection can also name a skill several folders below this root.
+				if (!found && Array.isArray(rule.include_only)) {
+					for (const path of new Set(rule.include_only.slice(0, 1024))) {
+						if (
+							typeof path !== "string" ||
+							!path.includes("/") ||
+							path
+								.split("/")
+								.some((part) => !part || part === "." || part === "..")
+						)
+							continue;
+						const skill = await skillFile(
+							join(target, path, "SKILL.md"),
+							source,
+						);
+						if (skill) skills.push(skill);
+					}
+				}
+				for (const skill of skills) {
+					const entry = {
+						...skill,
+						manifestPath: relative(target, dirname(skill.path)),
+					};
+					if (allowed(entry, rule)) out.push(entry);
+				}
 			}
 		}
 	}
@@ -189,7 +218,10 @@ export async function antigravityCommands(
 	for (const entry of [
 		...direct,
 		...scoped.filter(
-			(s) => !exclude.has(s.name) && !exclude.has(basename(dirname(s.path))),
+			(s) =>
+				!exclude.has(s.name) &&
+				!exclude.has(basename(dirname(s.path))) &&
+				(!s.manifestPath || !exclude.has(s.manifestPath)),
 		),
 	]) {
 		if (
@@ -198,7 +230,7 @@ export async function antigravityCommands(
 		)
 			commands.set(entry.name, entry);
 	}
-	return [...commands.values()];
+	return [...commands.values()].map(({ manifestPath: _, ...skill }) => skill);
 }
 
 export function antigravitySkillPrompt(path: string, args: string): string {

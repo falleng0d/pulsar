@@ -29,6 +29,35 @@ async function skill(parent: string, folder: string, name = folder) {
 	return join(dir, "SKILL.md");
 }
 
+test("manifest paths select nested skills and preserve inherited exclusions", async () => {
+	const root = join(home, "bluepeak", ".agents");
+	const folder = join(root, "skills");
+	const file = await skill(folder, "database/migrate", "run-migration");
+	await skill(folder, "database/hidden");
+	await skill(folder, "database/unlisted");
+	await skill(root, "outside");
+	await writeFile(
+		join(root, "team.json"),
+		JSON.stringify({
+			entries: [
+				{
+					path: ".agents/skills",
+					include_only: ["database/migrate", "database/hidden", "../outside"],
+				},
+			],
+		}),
+	);
+	await writeFile(
+		join(root, "skills.json"),
+		JSON.stringify({
+			inherits: [{ path: ".agents/team.json", exclude: ["database/hidden"] }],
+		}),
+	);
+	const entries = await antigravityCommands(cwd, home);
+	expect(entries.map((entry) => entry.name)).toEqual(["run-migration"]);
+	expect(entries[0]?.path).toBe(file);
+});
+
 test("Antigravity resolves CLI, project, configured, and built-in skills with native precedence", async () => {
 	const config = join(home, ".gemini", "config");
 	const shared = join(home, "external");
