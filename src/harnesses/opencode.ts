@@ -65,6 +65,10 @@ const NOT_TUI = new Set([
 	"agent",
 	"session",
 	"completion",
+	"--version",
+	"-v",
+	"--help",
+	"-h",
 ]);
 
 /**
@@ -73,15 +77,13 @@ const NOT_TUI = new Set([
  * (that runs its own private server, out of reach).
  */
 export function opencodeTuis(table: Map<number, ProcessInfo>): ProcessInfo[] {
-	const out: ProcessInfo[] = [];
-	for (const p of table.values()) {
-		if (!opencodeIdent.matchProcess(p.args)) continue;
-		const argv = p.args.split(/\s+/);
-		const sub = argv[1] ?? "";
-		if (NOT_TUI.has(sub) || argv.includes("--standalone")) continue;
-		out.push(p);
-	}
-	return out;
+	return [...table.values()].filter((p) => isOpenCodeTui(p.args));
+}
+
+export function isOpenCodeTui(args: string): boolean {
+	if (!opencodeIdent.matchProcess(args)) return false;
+	const argv = args.split(/\s+/);
+	return !NOT_TUI.has(argv[1] ?? "") && !argv.includes("--standalone");
 }
 
 /** Working folders of processes, by pid (a process keeps its folder: cached). */

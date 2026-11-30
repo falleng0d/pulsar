@@ -34,6 +34,7 @@ import {
 	antigravityProcess,
 	nativeAntigravityProcess,
 } from "../../src/harnesses/antigravity-ident.ts";
+import { isOpenCodeTui } from "../../src/harnesses/opencode.ts";
 import { locatePiStyle } from "../../src/harnesses/pi-sessions.ts";
 import { ompWorkerKind } from "../../src/harnesses/simple-ident.ts";
 
@@ -135,9 +136,7 @@ function classify(p: Proc): Harness | null {
 	}
 	if (exe === "opencode" || exe.startsWith("opencode-")) {
 		if (sub === "serve") return "opencode-serve";
-		if (["api", "mcp", "run", "auth", "models", "upgrade"].includes(sub))
-			return null;
-		return "opencode";
+		return isOpenCodeTui(p.args) ? "opencode" : null;
 	}
 	if (
 		/(^|\/)omp$/.test(argv[0] ?? "") ||
