@@ -337,10 +337,7 @@ export async function runMcp() {
 				me: agent,
 				call(method, params, timeoutMs) {
 					if (!client.connected)
-						throw new RpcError(
-							"closed",
-							"The scoped tool connection closed.",
-						);
+						throw new RpcError("closed", "The scoped tool connection closed.");
 					return client.call(method, params, timeoutMs);
 				},
 				closeTool: () => client.close(),
