@@ -104,7 +104,7 @@ function antigravityEvents(
 					...(images.length ? { images } : {}),
 				});
 		}
-		const steps = antigravityStepEvents(row.step_type, root, base);
+		const steps = antigravityStepEvents(row.step_type, root, base, sessionId);
 		if (row.step_type === 132 && includeImages) {
 			const result = steps.find((e) => e.kind === "tool_result");
 			if (result)

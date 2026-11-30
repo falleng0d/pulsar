@@ -105,6 +105,7 @@ export function antigravityStepEvents(
 	type: number,
 	root: WireFields,
 	base: Base,
+	sessionId: string,
 ): TranscriptEvent[] {
 	if (type === 15) {
 		const events: TranscriptEvent[] = [];
@@ -157,7 +158,23 @@ export function antigravityStepEvents(
 	}
 	if (type === 101) {
 		const notice = message(root.get(114));
-		if (utf8(notice.get(3)) !== "task_notification") return [];
+		const kind = utf8(notice.get(3));
+		if (kind === "agent_message") {
+			const delivery = message(notice.get(4));
+			const sender = utf8(delivery.get(3));
+			const text = utf8(delivery.get(4));
+			if (
+				!text ||
+				utf8(delivery.get(2)) !== sessionId ||
+				!ANTIGRAVITY_SESSION_ID.test(sender)
+			)
+				return [];
+			const title = utf8(message(delivery.get(10)).get(1));
+			const from =
+				/^Message from ([^\p{C}]{1,200})$/u.exec(title)?.[1] ?? sender;
+			return [{ ...base, role: "peer", kind: "peer", from, text }];
+		}
+		if (kind !== "task_notification") return [];
 		const task = message(notice.get(4));
 		const text = utf8(task.get(4)) || utf8(message(task.get(10)).get(1));
 		if (!text) return [];
