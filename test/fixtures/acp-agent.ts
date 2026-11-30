@@ -194,7 +194,11 @@ for await (const line of lines) {
 						type: "resource",
 						resource: { uri: "file:///notes", text: "Attached notes" },
 					},
-					{ type: "image", data: "cHJpdmF0ZQ==", mimeType: "image/png" },
+					{
+						type: "image",
+						data: "QUJD".repeat(300_000),
+						mimeType: "image/png",
+					},
 					{
 						type: "resource_link",
 						name: "report",

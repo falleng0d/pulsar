@@ -44,7 +44,7 @@ import { AcpUsageWriter, loadAcpUsage } from "../usage/acp.ts";
 import { VERSION } from "../version.ts";
 import { AcpChildren, readAcpChildren } from "./acp-children.ts";
 import { AcpCommandCatalog } from "./acp-commands.ts";
-import { acpMessageChunk } from "./acp-content.ts";
+import { acpMessageChunk, acpTranscriptUpdate } from "./acp-content.ts";
 import { type AcpSelectorCommand, AcpSessionControls } from "./acp-controls.ts";
 import { ACP_IDENTITY_ENV } from "./acp-identity.ts";
 import { permissionArguments } from "./acp-permission.ts";
@@ -235,7 +235,7 @@ class Bridge {
 						this.controls.update(update);
 						return;
 					}
-					this.bufferSetupUpdate(sessionId, update);
+					this.bufferSetupUpdate(sessionId, acpTranscriptUpdate(update));
 					return;
 				}
 				if (this.childUpdate(sessionId, update)) return;

@@ -1265,6 +1265,7 @@ test("managed ACP sends prompts, renders transcript, binds MCP tools, denies per
 			}),
 		);
 		expect(savedHistory).not.toContain("cHJpdmF0ZQ==");
+		expect(savedHistory).not.toContain("QUJDQUJD");
 		expect(savedHistory).not.toContain("Oversized history chunk");
 		expect(savedHistory).not.toContain("Wrong archive data");
 		expect(events).toEqual(
