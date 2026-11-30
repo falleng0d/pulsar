@@ -464,6 +464,8 @@ export class Subagents {
 				row.state !== "done"
 			)
 				row.canForwardAttachments = true;
+			if (row.parentMessageRecipient && row.messaging.mode === "parent")
+				row.messaging.note = `Send via parent asks ${agent.name} to forward to this exact child. The delivery receipt is for the parent.`;
 			row.canStop = false;
 			if (row.piResumeSessionId)
 				row.messaging = {
