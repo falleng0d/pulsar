@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { Daemon } from "../src/daemon.ts";
 import { claudeSessionHook } from "../src/hook.ts";
-import { restoreEnv, startDaemon } from "./helpers.ts";
+import { restoreEnv, startDaemon, until } from "./helpers.ts";
 import { agentRecord } from "./subagent-fixtures.ts";
 
 test("Claude Stop binds the pending request to its parent session, native process, and prompt", async () => {
@@ -75,5 +76,89 @@ test("Claude Stop binds the pending request to its parent session, native proces
 		restoreEnv("CLAUDE_CONFIG_DIR", previous);
 		await daemon.stop();
 		cleanup();
+	}
+});
+
+test("daemon restart restores only the same process and turn, including a pending Stop", async () => {
+	const started = await startDaemon();
+	const home = started.home;
+	let daemon = started.daemon;
+	const pid = process.pid;
+	const sessionId = crypto.randomUUID();
+	const id = `claude:${sessionId}`;
+	const prompt = crypto.randomUUID();
+	const previous = process.env.CLAUDE_CONFIG_DIR;
+	process.env.CLAUDE_CONFIG_DIR = home;
+	const register = () =>
+		daemon.service.registry.upsert(
+			agentRecord({ id, sessionId, pid, harness: "claude", status: "busy" }),
+		);
+	const hook = async (event: string, key: string) => {
+		let stopped = false;
+		await claudeSessionHook(
+			JSON.stringify({
+				hook_event_name: event,
+				session_id: sessionId,
+				prompt_id: key,
+			}),
+			async (reply) => {
+				stopped = JSON.parse(reply).continue === false;
+			},
+			join(home, "bus.sock"),
+			pid,
+			"turn",
+		);
+		return stopped;
+	};
+	const restart = async () => {
+		await daemon.stop();
+		daemon = new Daemon({
+			socket: join(home, "bus.sock"),
+			db: join(home, "pulsar.db"),
+			scan: false,
+			remote: { mode: "off" },
+		});
+		expect(await daemon.start()).toBe(true);
+		return register();
+	};
+	try {
+		await mkdir(join(home, "sessions"), { recursive: true });
+		await writeFile(
+			join(home, "sessions", `${pid}.json`),
+			JSON.stringify({ pid, sessionId }),
+		);
+		register();
+		await hook("UserPromptSubmit", prompt);
+		const a = await restart();
+		await until(() => daemon.service.registry.canStop(a));
+		expect(
+			await daemon.service.stopAgent({ kind: "terminal" }, id),
+		).toMatchObject({ result: "pending" });
+		await restart();
+		expect(await hook("PreToolUse", crypto.randomUUID())).toBe(false);
+		expect(await hook("PreToolUse", prompt)).toBe(true);
+		await restart();
+		expect(await hook("PostToolUse", prompt)).toBe(true);
+		const next = crypto.randomUUID();
+		await hook("UserPromptSubmit", next);
+		expect(await hook("PreToolUse", prompt)).toBe(false);
+		expect(await hook("PreToolUse", next)).toBe(false);
+		await hook("Stop", next);
+		expect(daemon.store.metaGet(`claude-turn:${id}`)).toBeNull();
+		await hook("UserPromptSubmit", next);
+		const storageKey = `claude-turn:${id}`;
+		const saved = JSON.parse(daemon.store.metaGet(storageKey)!);
+		daemon.store.metaSet(
+			storageKey,
+			JSON.stringify({ ...saved, state: "pending", birth: "previous process" }),
+		);
+		const replaced = await restart();
+		await until(() => daemon.store.metaGet(storageKey) === null);
+		expect(daemon.service.registry.canStop(replaced)).toBe(false);
+		expect(await hook("PreToolUse", next)).toBe(false);
+	} finally {
+		await daemon.stop();
+		restoreEnv("CLAUDE_CONFIG_DIR", previous);
+		started.cleanup();
 	}
 });

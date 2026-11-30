@@ -98,7 +98,7 @@ export interface UpsertInput {
  * sweep keep it current.
  */
 export class Registry {
-	readonly claudeTurnStops = new ClaudeTurnStops();
+	readonly claudeTurnStops: ClaudeTurnStops;
 	private agents = new Map<string, Agent>();
 	/** Each folder's repo web page, as the last `refreshPrs` read it (null: none). */
 	private repoUrls = new Map<string, string | null>();
@@ -148,6 +148,7 @@ export class Registry {
 	}) {
 		this.machine = deps.machine;
 		this.store = deps.store;
+		this.claudeTurnStops = new ClaudeTurnStops(this.store, () => this.closed);
 		this.sessions = deps.sessions;
 		this.events = deps.events;
 		this.waiters = deps.waiters;
@@ -995,6 +996,20 @@ export class Registry {
 			} else this.cancelIdle(id);
 		}
 		this.agents.set(id, agent);
+		if (agent.harness === "claude")
+			void this.claudeTurnStops.recover(agent).then((recovered) => {
+				const current = this.get(id);
+				if (
+					recovered &&
+					!this.closed &&
+					current &&
+					this.claudeTurnStops.can(current)
+				)
+					this.events.emit("agent", {
+						action: "update",
+						agent: toPublic(current),
+					});
+			});
 		this.noteStatus(agent, previousStatus);
 		if (previousStatus !== "idle" && agent.status === "idle")
 			this.waiters.resolveIdle(agent);
@@ -1267,6 +1282,7 @@ export class Registry {
 		current.reach = this.reachOf(current);
 		this.delete(old.id);
 		const was = old.status;
+		this.claudeTurnStops.forget(old.id);
 		old.status = "gone";
 		old.lastSeen = Date.now();
 		this.onSessionClosed?.(old);
@@ -1283,7 +1299,10 @@ export class Registry {
 	}
 
 	markGone(agent: Agent) {
-		if (!this.closed) this.store.releaseName(agent.id);
+		if (!this.closed) {
+			this.store.releaseName(agent.id);
+			this.claudeTurnStops.forget(agent.id);
+		}
 		this.clearNeedsYou(agent.id);
 		this.cancelIdle(agent.id);
 		const was = agent.status;

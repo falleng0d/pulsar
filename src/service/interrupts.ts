@@ -112,7 +112,7 @@ export class Interrupts {
 			this.registry.claudeTurnStops.can(agent) &&
 			!driver?.canInterrupt?.(agent)
 		)
-			return Promise.resolve(this.registry.claudeTurnStops.request(agent));
+			return this.registry.claudeTurnStops.request(agent);
 		if (!driver?.interrupt)
 			return Promise.resolve({
 				result: "unsupported",
