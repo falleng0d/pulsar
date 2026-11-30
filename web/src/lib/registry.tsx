@@ -60,6 +60,7 @@ export interface ComposerSlotProps {
 	/** Run a selected command and keep the current draft. */
 	runCommand(line: string): void;
 	target: Target;
+	viaParent?: boolean;
 	/** The phone's one-row composer. */
 	compact: boolean;
 	/** A send is being checked or sent. */

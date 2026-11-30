@@ -3109,7 +3109,8 @@ async function route(
 	// acting check (Prove Human here, the home node's for an address).
 	if (seg[0] === "agents" && seg[2] === "queue") {
 		const raw = seg[1]!;
-		agentOr404(raw.includes("/") ? raw.slice(raw.indexOf("/") + 1) : raw);
+		if (!subagentById(raw))
+			agentOr404(raw.includes("/") ? raw.slice(raw.indexOf("/") + 1) : raw);
 		try {
 			if (GET && seg.length === 3) return json(queueList(raw));
 			if (POST && seg.length === 5) {
@@ -3149,7 +3150,7 @@ async function route(
 		let agentId: string | undefined;
 		if (b.agent) {
 			const named = agents.filter((x) => x.name === b.agent);
-			const a = named.find((x) => x.fixed) ?? named[0];
+			const a = subagentById(b.agent) ?? named.find((x) => x.fixed) ?? named[0];
 			if (!a) throw notFound(`no agent ${b.agent}`);
 			agentId = a.id;
 			for (const item of b.items ?? []) enqueue(a.id, item);

@@ -4,6 +4,7 @@ import type { Store } from "../store.ts";
 import { type ActingOp, authorize, isActingOp } from "./authorize.ts";
 import { type Principal, principalLabel } from "./caller.ts";
 import type { Passkeys, RelyingParty } from "./passkeys.ts";
+import { splitAddress, splitSubagentId } from "./pool.ts";
 import type { Registry } from "./registry.ts";
 
 /**
@@ -293,6 +294,16 @@ export class Acting {
 		}
 	}
 
+	/** A child queue belongs to the parent's machine. The queue action verifies the exact receipt. */
+	private routesChildQueue(op: ActingOp, id: string) {
+		const child = splitSubagentId(id);
+		return (
+			(op === "queue.withdraw" || op === "queue.promote") &&
+			!!child &&
+			!!this.o.registry.find(child.parentId)
+		);
+	}
+
 	/** The home node's own checks of a relayed act, before any passkey work. */
 	private homeCheck(user: Principal, act: RelayedAct): string {
 		if (user.kind !== "human")
@@ -311,7 +322,11 @@ export class Acting {
 		if (scope === "machine" ? act.agent !== null : !act.agent)
 			throw new RpcError("bad_request", `${act.op}: wrong target`);
 		// Only this node's own agents: never relayed on to a third node.
-		if (act.agent !== null && !this.o.registry.get(act.agent))
+		if (
+			act.agent !== null &&
+			!this.o.registry.get(act.agent) &&
+			(splitAddress(act.agent) || !this.routesChildQueue(act.op, act.agent))
+		)
 			throw new RpcError("not_found", `no agent ${act.agent}`);
 		return user.login;
 	}
@@ -332,17 +347,25 @@ export class Acting {
 			if (!id) throw new RpcError("not_found", `no machine ${m}`);
 			return { remote: true, machineId: id, agent: null };
 		}
-		const id = target.agent ?? "";
+		const address = splitAddress(target.agent ?? "");
+		const localAddress = address?.machineId === this.o.machineId();
+		const id = (localAddress ? address.localId : target.agent) ?? "";
 		if (!id) throw new RpcError("bad_request", `${op}: agent required`);
 		const local = this.o.registry.get(id);
 		if (local) return { remote: false, agent: local.id };
-		const remote = id.includes("/") ? this.o.registry.find(id) : undefined;
-		if (remote?.id.includes("/") && this.o.relay()) {
-			const slash = remote.id.indexOf("/");
+		const childQueue = this.routesChildQueue(op, id);
+		if ((!address || localAddress) && childQueue)
+			return { remote: false, agent: id };
+		if (
+			address &&
+			!localAddress &&
+			this.o.relay() &&
+			(childQueue || this.o.registry.find(id))
+		) {
 			return {
 				remote: true,
-				machineId: remote.id.slice(0, slash),
-				agent: remote.id.slice(slash + 1),
+				machineId: address.machineId,
+				agent: address.localId,
 			};
 		}
 		throw new RpcError("not_found", `no agent ${id}`);

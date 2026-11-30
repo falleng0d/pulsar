@@ -1981,12 +1981,13 @@ export interface DiagnosticsReport {
 
 /**
  * Why a queued message has not reached the agent's conversation yet:
- * `idle` the harness has it and lands it when the turn ends, `next-turn` it
+ * `steering` waits for the next model call, `idle` waits for the turn to end, `next-turn`
  * waits in the inbox, `held` the agent holds its messages, `retrying` a
  * push failed or a redelivery waits, `offline` the agent's machine can't be
  * reached, `sending` it is on its way to that machine.
  */
 export type QueueState =
+	| "steering"
 	| "idle"
 	| "next-turn"
 	| "held"

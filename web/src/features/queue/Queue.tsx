@@ -30,6 +30,7 @@ import "./queue.css";
 
 export const STATE_LABEL: Record<QueueState, string> = {
 	idle: "Waiting for idle",
+	steering: "Waiting for the next model call",
 	"next-turn": "Next turn",
 	held: "Held",
 	retrying: "Retrying",
@@ -75,8 +76,13 @@ function errorText(e: unknown): string {
 
 /** The strip; nothing at all for a composer that writes to many agents or an empty queue. */
 export function QueueStrip(p: ComposerSlotProps) {
-	if (p.target.kind !== "agent") return null;
-	return <Strip agentId={p.target.agent.id} compact={p.compact} />;
+	const id =
+		p.target.kind === "agent"
+			? p.target.agent.id
+			: p.target.kind === "ids" && p.target.ids.length === 1 && !p.viaParent
+				? p.target.ids[0]
+				: undefined;
+	return id ? <Strip agentId={id} compact={p.compact} /> : null;
 }
 
 function Strip({ agentId, compact }: { agentId: string; compact: boolean }) {
@@ -143,6 +149,11 @@ function Row({ item }: { item: QueueItem }) {
 				setDraft(null);
 				toast("Message updated");
 			} else if (
+				r.receipt?.state === "queued" &&
+				r.receipt.via === "pulsar-native-steer"
+			)
+				toast("Queued for the next model call");
+			else if (
 				r.receipt &&
 				["queued", "refused", "failed", "nacked"].includes(r.receipt.state)
 			)

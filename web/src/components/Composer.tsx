@@ -502,6 +502,7 @@ function ComposerImpl({
 
 	// What the toolbar slots (lib/registry.tsx) get.
 	const slot: ComposerSlotProps = {
+		viaParent,
 		runCommand: (line) => void runSlash(line, false),
 		target,
 		compact,

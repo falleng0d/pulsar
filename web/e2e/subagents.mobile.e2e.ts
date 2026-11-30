@@ -28,8 +28,28 @@ test.describe("subagents (phone)", () => {
 		const parent = items.find((agent) => agent.subagents?.total);
 		expect(parent).toBeDefined();
 		const id = `${parent!.id}/sub:ses_mockkid`;
+		const seeded = await request.post("/api/v1/__mock/queue", {
+			headers: { "X-Pulsar": "1" },
+			data: {
+				agent: id,
+				items: [
+					{
+						body: "Private child input",
+						state: "steering",
+						priority: "urgent",
+					},
+				],
+			},
+		});
+		expect(seeded.ok()).toBe(true);
 		await page.goto(`/#/s/${encodeURIComponent(id)}`);
 		const view = page.locator(`[data-subagent-page="${id}"]`);
+		const queue = view.getByTestId("queue-strip");
+		await queue.getByRole("button", { name: /Queued/ }).click();
+		await expect(queue).toContainText("Private child input");
+		await expect(queue).toContainText("Waiting for the next model call");
+		await queue.getByRole("button", { name: /Cancel/ }).click();
+		await expect(queue).toHaveCount(0);
 		await view.getByRole("radio", { name: "Send now" }).click();
 		await view
 			.getByRole("textbox", { name: "Message" })

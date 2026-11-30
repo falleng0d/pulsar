@@ -486,6 +486,8 @@ export class PulsarService {
 			pool: () => this.registry.pool,
 		});
 		this.queue = new Queue({
+			resolveChild: async (id, as) =>
+				this.subagents.deliveryTarget(await this.subagents.get(id, as)),
 			store: this.store,
 			registry: this.registry,
 			router: this.router,

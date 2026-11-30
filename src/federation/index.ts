@@ -28,6 +28,7 @@ import {
 	type PoolView,
 	type RemoteApprovals,
 	type RemoteQueue,
+	splitAddress,
 } from "../service/pool.ts";
 import { delivered, writeReceipt } from "../service/util.ts";
 import type { Agent, Message, Receipt, ReceiptState } from "../types.ts";
@@ -3012,7 +3013,7 @@ function queueItemsFrom(
 			messageId: i.messageId.slice(0, 100),
 			agentId: address,
 			from: {
-				id: fromId.includes("/") ? fromId : `${machineId}/${fromId}`,
+				id: splitAddress(fromId) ? fromId : `${machineId}/${fromId}`,
 				name: clean(String(i.from?.name ?? "unknown"), 100),
 			},
 			mine: i.mine === true,
@@ -3047,6 +3048,7 @@ function queueItemsFrom(
 }
 
 const QUEUE_STATES: ReadonlySet<QueueState> = new Set([
+	"steering",
 	"idle",
 	"next-turn",
 	"held",

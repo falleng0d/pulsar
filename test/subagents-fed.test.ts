@@ -29,7 +29,12 @@ import { acpTranscriptPath } from "../src/harnesses/acp-transcript.ts";
 import { claudeSessionDir } from "../src/harnesses/claude-subagents.ts";
 import { driverFor } from "../src/harnesses/index.ts";
 import type { FoundSubagent, HarnessDriver } from "../src/harnesses/types.ts";
-import type { AgentRow, SubagentList, SubagentRow } from "../src/http/wire.ts";
+import type {
+	AgentRow,
+	QueueList,
+	SubagentList,
+	SubagentRow,
+} from "../src/http/wire.ts";
 import type { Caller } from "../src/service/caller.ts";
 import { PulsarService } from "../src/service/index.ts";
 import { Store } from "../src/store.ts";
@@ -541,6 +546,44 @@ describe("subagents across the pool", () => {
 			const row = await api<SubagentRow>("viewer", `/subagents/${enc(id)}`);
 			expect(row.body.messaging.mode).toBe("direct");
 			expect(row.body.canSteer).toBe(true);
+			const quiet = await tailnet.request("phone", "viewer", "/api/v1/send", {
+				method: "POST",
+				headers: { "X-Pulsar": "1", "content-type": "application/json" },
+				body: JSON.stringify({
+					ids: [id],
+					body: "private child queue",
+					priority: "fyi",
+				}),
+			});
+			expect(quiet.status).toBe(200);
+			const quietId = ((await quiet.json()) as { message: { id: string } })
+				.message.id;
+			const queuePath = `/agents/${enc(id)}/queue`;
+			await until(async () =>
+				(await api<QueueList>("viewer", queuePath)).body.items.some(
+					(item) => item.messageId === quietId,
+				),
+			);
+			for (const action of ["edit", "withdraw"]) {
+				const res = await tailnet.request(
+					"phone",
+					"viewer",
+					`/api/v1${queuePath}/${quietId}/${action}`,
+					{
+						method: "POST",
+						headers: { "X-Pulsar": "1", "content-type": "application/json" },
+						body: JSON.stringify(
+							action === "edit" ? { body: "revised child queue" } : {},
+						),
+					},
+				);
+				expect(res.status).toBe(200);
+			}
+			expect(
+				(await api<QueueList>("viewer", queuePath)).body.items.some(
+					(item) => item.messageId === quietId,
+				),
+			).toBe(false);
 			const res = await tailnet.request("phone", "viewer", "/api/v1/send", {
 				method: "POST",
 				headers: { "X-Pulsar": "1", "content-type": "application/json" },
@@ -704,6 +747,36 @@ describe("subagents across the pool", () => {
 				auth.register(registrationOptions),
 			);
 			const operator = { kind: "human" as const, login: OWNER, node: "phone" };
+			const quiet = await home.service.mailbox.send(parent, {
+				to: child.id,
+				body: "waiting for the child",
+				priority: "fyi",
+				replyTo: null,
+				expectReply: false,
+			});
+			const messageId = quiet.message.id;
+			await expect(
+				viewer.service.queue.act(operator, remoteChild, messageId, "withdraw"),
+			).rejects.toThrow();
+			const challenge = (await viewer.service.acting.options(
+				operator,
+				"queue.withdraw",
+				{ agent: remoteChild },
+				{ messageId },
+			)) as { challenge: string };
+			const cancelled = await viewer.service.queue.act(
+				operator,
+				remoteChild,
+				messageId,
+				"withdraw",
+				{
+					assertion: auth.assert(challenge, {
+						origin: "https://viewer.tail-fake.ts.net:7337",
+					}),
+				},
+			);
+			expect(cancelled.receipt?.state).toBe("withdrawn");
+			expect(home.store.receipt(messageId, child.id)?.state).toBe("withdrawn");
 			const sign = async () => {
 				const options = (await viewer.service.stopOptions(
 					operator,

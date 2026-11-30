@@ -171,6 +171,11 @@ if (operation === "get-conversation-metadata") {
 				{ verified: true },
 			);
 			expect(
+				daemon.service.queue
+					.local({ kind: "human", login: "test", node: "test" }, hookOnly)
+					.find((item) => item.messageId === promoted.message.id),
+			).toMatchObject({ priority: "urgent", state: "steering" });
+			expect(
 				(await hook("PreInvocation", unbound, sessionId, 4)).injectSteps,
 			).toEqual([
 				{ userMessage: expect.stringContaining("promoted FYI for hook") },

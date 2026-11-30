@@ -13,7 +13,13 @@ import { type Principal, principalLabel } from "./caller.ts";
 import type { Deliveries } from "./delivery.ts";
 import type { EventBus } from "./events.ts";
 import { LIMITS } from "./limits.ts";
-import { isRemote, type RemoteQueueAct, splitAddress } from "./pool.ts";
+import {
+	isLocalSubagentId,
+	isRemote,
+	type RemoteQueueAct,
+	splitAddress,
+	splitSubagentId,
+} from "./pool.ts";
 import type { Registry } from "./registry.ts";
 import {
 	NATIVE_STEER,
@@ -61,6 +67,10 @@ export class Queue {
 	private readonly router: Router;
 	private readonly deliveries: Deliveries;
 	private readonly acting: Acting;
+	private readonly resolveChild: (
+		id: string,
+		as: Principal,
+	) => Promise<Agent | undefined>;
 	/** When each local agent's current busy stretch began (from `agent:status`). */
 	private busySince = new Map<string, number>();
 	private readonly events: EventBus;
@@ -75,12 +85,14 @@ export class Queue {
 		deliveries: Deliveries;
 		events: EventBus;
 		acting: Acting;
+		resolveChild: Queue["resolveChild"];
 	}) {
 		this.store = deps.store;
 		this.registry = deps.registry;
 		this.router = deps.router;
 		this.deliveries = deps.deliveries;
 		this.acting = deps.acting;
+		this.resolveChild = deps.resolveChild;
 		this.events = deps.events;
 		for (const action of ["withdraw", "promote"] as const)
 			this.acting.register(`queue.${action}`, async ({ user, agent, params }) =>
@@ -110,10 +122,17 @@ export class Queue {
 		this.busySince.clear();
 	}
 
+	private target(id: string, user: Principal) {
+		return (
+			this.registry.find(id) ??
+			(splitSubagentId(id) ? this.resolveChild(id, user) : undefined)
+		);
+	}
+
 	/** `GET /agents/:id/queue`: what waits for an agent, here and on its home node. */
 	async list(p: Principal, agentId: string): Promise<QueueList> {
 		authorize(p, "transcript.read", agentId);
-		const agent = this.registry.find(agentId);
+		const agent = await this.target(agentId, p);
 		if (!agent) throw new RpcError("not_found", `no agent ${agentId}`);
 		if (!isRemote(agent))
 			return { agentId: agent.id, items: this.local(p, agent) };
@@ -145,7 +164,7 @@ export class Queue {
 		action: QueueAction,
 		opts: { body?: string; assertion?: unknown } = {},
 	): Promise<QueueActResult> {
-		const agent = this.registry.find(agentId);
+		const agent = await this.target(agentId, p);
 		if (!agent) throw new RpcError("not_found", `no agent ${agentId}`);
 		if (action === "edit") checkBody(opts.body);
 		// This node's outbox: the message has not left for the agent's machine.
@@ -227,7 +246,10 @@ export class Queue {
 		agentId: string,
 		req: RemoteQueueAct,
 	): Promise<Receipt | null> {
-		if (!this.registry.get(agentId))
+		if (
+			splitAddress(agentId) ||
+			(!isLocalSubagentId(agentId) && !this.registry.get(agentId))
+		)
 			throw new RpcError("not_found", `no agent ${agentId}`);
 		const message = this.message(req.messageId);
 		if (!isMine(user, message))
@@ -267,6 +289,7 @@ export class Queue {
 			}
 			if (receipt.state === "held") state = "held";
 			else if (receipt.via === NEXT_TURN) state = "idle";
+			else if (receipt.via === NATIVE_STEER) state = "steering";
 			else if (isRetry(receipt, dueAt)) state = "retrying";
 			else state = "next-turn";
 			const editable = mine && this.editable(message);
@@ -333,8 +356,11 @@ export class Queue {
 		action: QueueAction,
 		opts: { body?: string; verified: boolean },
 	): Promise<Receipt | null> {
-		const agent = this.registry.get(agentId);
-		if (!agent) throw new RpcError("not_found", `no agent ${agentId}`);
+		const agent = isLocalSubagentId(agentId)
+			? await this.target(agentId, user)
+			: this.registry.get(agentId);
+		if (!agent || isRemote(agent))
+			throw new RpcError("not_found", `no agent ${agentId}`);
 		const message = this.message(messageId);
 		const current = this.store.receipt(messageId, agent.id);
 		if (this.router.activeHandoff(agentId, messageId))
