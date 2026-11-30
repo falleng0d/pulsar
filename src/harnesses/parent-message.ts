@@ -4,6 +4,7 @@ import {
 	codexChildRecipient,
 	codexParentMessage,
 } from "./codex-child-message.ts";
+import { KIMI_CHILD, KIMI_SESSION } from "./kimi-state.ts";
 
 function harnessOf(parentId: string) {
 	return parentId.slice(parentId.lastIndexOf("/") + 1).split(":", 1)[0];
@@ -20,6 +21,17 @@ export function parentMessageRecipient(
 			return antigravityChildRecipient(parentId, key, recipient);
 		case "codex":
 			return codexChildRecipient(parentId, key, recipient);
+		case "kimi":
+			if (
+				KIMI_SESSION.test(
+					parentId.slice(parentId.lastIndexOf("/") + 1).slice(5),
+				) &&
+				typeof recipient === "string" &&
+				KIMI_CHILD.test(recipient) &&
+				key === recipient
+			)
+				return recipient;
+			return undefined;
 		case "claude":
 			// Managed Claude's ACP ID is the provider's agent ID; the public
 			// child key is its hash. Native teammate keys use a different route.

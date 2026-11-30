@@ -63,7 +63,9 @@ export function useChildMessageRoute(sub: SubagentRow | undefined) {
 	const unavailable =
 		!sub?.messaging ||
 		!!sub.archived ||
-		(required && liveParent !== true) ||
+		(required &&
+			(liveParent !== true ||
+				(sub.harness === "kimi" && !sub.parentMessageRecipient))) ||
 		(optional && preferred && liveParent === undefined);
 	return {
 		parent,

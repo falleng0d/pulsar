@@ -204,6 +204,17 @@ export function forParentBody(
 		};
 		return `Use your native Agent tool to resume the completed pi child. Its full Agent ID is ${key} and its pi session ID is ${piSession}. Pass these tool arguments unchanged.${forwardAttachments ? " Leave file reads to the child." : ""} If the child cannot be resumed, report that to the sender. Do not start another agent.\n\n${JSON.stringify(args)}`;
 	}
+	const kimiRecipient =
+		sub.harness === "kimi" &&
+		parentMessageRecipient(sub.parentId, key, sub.parentMessageRecipient);
+	if (kimiRecipient) {
+		const args = {
+			resume: kimiRecipient,
+			description: "Continue the existing task",
+			prompt: body,
+		};
+		return `Use the native Agent tool with these exact arguments. Keep the existing child and its model. If resuming fails, report the failure.\n\n${JSON.stringify(args)}`;
+	}
 	const instruction = parentMessageInstruction(
 		sub.parentId,
 		key,
@@ -237,6 +248,16 @@ function childRow(
 					f.sessionId,
 				),
 			}),
+
+		...(!archived &&
+			agent.harness === "kimi" &&
+			agent.meta.acp === "1" &&
+			f.state === "done" &&
+			!f.parentKey &&
+			f.file &&
+			!f.sessionId && {
+				parentMessageRecipient: parentMessageRecipient(agent.id, f.key, f.key),
+			}),
 		...(!archived &&
 			agent.harness === "pi" &&
 			agent.meta.acp !== "1" &&
@@ -266,7 +287,14 @@ function childRow(
 		canStop: false,
 	};
 	if (row.parentMessageRecipient && row.messaging.mode === "parent")
-		row.messaging.note = `Send via parent asks ${agent.name} to forward to this exact child. The delivery receipt is for the parent.`;
+		row.messaging.note = `Send via parent asks ${agent.name} to ${agent.harness === "kimi" ? "resume" : "forward to"} this exact child. The delivery receipt is for the parent.`;
+	if (
+		agent.harness === "kimi" &&
+		row.messaging.mode === "parent" &&
+		!row.parentMessageRecipient &&
+		!archived
+	)
+		row.messaging.note = "This Kimi child has no verified message route.";
 	if (row.piResumeSessionId) {
 		row.canForwardAttachments = true;
 		row.messaging = {

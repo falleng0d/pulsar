@@ -591,7 +591,11 @@ export class AppApi {
 			}
 			if (!viaParent && row.messaging.mode === "direct" && row.state === "done")
 				throw new RpcError("gone", `subagent ${row.name} has finished`);
-			if (!viaParent || ids.length !== 1)
+			if (
+				!viaParent ||
+				ids.length !== 1 ||
+				(row.harness === "kimi" && !row.parentMessageRecipient)
+			)
 				throw new RpcError("subagent_unreachable", row.messaging.note, {
 					parentId: row.parentId,
 					note: row.messaging.note,

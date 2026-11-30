@@ -105,6 +105,8 @@ export function cleanSubagentList(
 			!archived && (x.messaging as Record<string, unknown> | undefined)?.mode;
 		const recipient =
 			!archived &&
+			(!localParent.startsWith("kimi:") ||
+				(x.harness === "kimi" && x.state === "done" && !x.parentSubId)) &&
 			parentMessageRecipient(
 				localParent,
 				id.slice(prefix.length),
