@@ -58,7 +58,7 @@ import {
 	diracWhisperReceipt,
 	diracWhisperText,
 } from "./acp-dirac-steering.ts";
-import { ACP_IDENTITY_ENV } from "./acp-identity.ts";
+import { ACP_IDENTITY_ENV, ACP_UNSCOPED_SHELL } from "./acp-identity.ts";
 import { type AcpMediaRef, AcpMediaWriter } from "./acp-media.ts";
 import { permissionArguments } from "./acp-permission.ts";
 import { PI_ACP_STEERING, PiAcpSteering } from "./acp-pi-steering.ts";
@@ -2745,7 +2745,9 @@ export async function runAcpBridge(options: AcpBridgeOptions): Promise<void> {
 	const env: NodeJS.ProcessEnv = {
 		...process.env,
 		...options.env,
-		[ACP_IDENTITY_ENV]: identityPath,
+		// Dirac root and tasklet shells share the same environment.
+		[ACP_IDENTITY_ENV]:
+			options.harness === "dirac" ? ACP_UNSCOPED_SHELL : identityPath,
 	};
 	let mcpServers = [mcp];
 	if (options.harness === "codewhale") {

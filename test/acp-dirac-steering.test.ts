@@ -70,3 +70,39 @@ test("a sent Dirac id must identify the exact user message for this session and 
 		await rm(cwd, { recursive: true, force: true });
 	}
 });
+
+test("a managed Dirac provider shell cannot inherit a parent session or fall back to the operator", async () => {
+	const { startDaemon } = await import("./helpers.ts");
+	const { home, daemon, cleanup } = await startDaemon();
+	const cli = new URL("../src/cli.ts", import.meta.url).pathname;
+	const result = join(home, "shell-result");
+	await writeFile(
+		join(home, "dirac"),
+		`#!/bin/sh
+"${process.execPath}" "${cli}" list --json > "${result}" 2>&1
+exit 1
+`,
+		{ mode: 0o700 },
+	);
+	try {
+		const bridge = Bun.spawn([process.execPath, cli, "acp", "dirac"], {
+			cwd: home,
+			env: {
+				...process.env,
+				PATH: `${home}:${process.env.PATH}`,
+				// Starting Dirac from another managed tool must also isolate it.
+				PULSAR_ACP_IDENTITY: join(home, "unrelated-session.json"),
+			},
+			stdin: "pipe",
+			stdout: "ignore",
+			stderr: "ignore",
+		});
+		await bridge.exited;
+		expect(await Bun.file(result).text()).toContain(
+			"The provider did not identify the conversation",
+		);
+	} finally {
+		await daemon.stop();
+		cleanup();
+	}
+});

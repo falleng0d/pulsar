@@ -1,8 +1,12 @@
 import { readFile } from "node:fs/promises";
+import { devNull } from "node:os";
 import { pidAlive } from "../processes.ts";
 import type { Registration } from "../types.ts";
 
 export const ACP_IDENTITY_ENV = "PULSAR_ACP_IDENTITY";
+// A provider shell can run for several private conversations in one process.
+// This marker carries no identity and prevents fallback to an operator login.
+export const ACP_UNSCOPED_SHELL = devNull;
 
 /** The bridge publishes this only after it owns the real session in the daemon. */
 export async function acpRegistration(
@@ -10,6 +14,10 @@ export async function acpRegistration(
 ): Promise<Registration | null> {
 	const path = process.env[ACP_IDENTITY_ENV];
 	if (!path) return null;
+	if (path === ACP_UNSCOPED_SHELL)
+		throw new Error(
+			"The provider did not identify the conversation for this shell command.",
+		);
 	const registration = JSON.parse(await readFile(path, "utf8")) as Registration;
 	if (
 		registration.meta?.acp !== "1" ||
