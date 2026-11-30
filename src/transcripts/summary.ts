@@ -547,9 +547,10 @@ export function partImage(
 		};
 	}
 	if (p.type === "input_image" || p.type === "image_url") {
-		const raw = p.image_url;
+		const field = p.image_url === undefined ? "imageUrl" : "image_url";
+		const raw = p[field];
 		const url = typeof raw === "string" ? raw : str(obj(raw)?.url);
-		const key = typeof raw === "string" ? ["image_url"] : ["image_url", "url"];
+		const key = typeof raw === "string" ? [field] : [field, "url"];
 		const parsed = url ? dataUrl(url) : null;
 		if (!url || !parsed) return null;
 		return {

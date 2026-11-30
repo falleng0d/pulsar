@@ -10,6 +10,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { kimiManagedChildren } from "../src/harnesses/kimi-children.ts";
+import { TranscriptTailer } from "../src/transcripts/tailer.ts";
 import { newParseState } from "../src/transcripts/types.ts";
 import { restoreEnv } from "./helpers.ts";
 import { agentRecord } from "./subagent-fixtures.ts";
@@ -49,7 +50,18 @@ test("Kimi shows the selected native child's own prompt, calls and reply", async
 			});
 		const loop = (event: object) =>
 			make("context.append_loop_event", { event });
+		const png =
+			"iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAADUlEQVR4nGMwSpkGRAAHcwJZDZti7gAAAABJRU5ErkJggg==";
 		const lines = [
+			make("turn.prompt", {
+				promptId: "picture",
+				input: [
+					{
+						type: "image_url",
+						imageUrl: { url: `data:image/png;base64,${png}` },
+					},
+				],
+			}),
 			make("turn.prompt", {
 				promptId: "first",
 				input: [{ type: "text", text: "Do task" }],
@@ -91,6 +103,20 @@ test("Kimi shows the selected native child's own prompt, calls and reply", async
 		expect(rows[0]?.state).toBe("done");
 		const transcript = await driver.transcript!(parent, rows[0]!);
 		expect(transcript?.source.kind).toBe("file");
+		const tailer = new TranscriptTailer({ resolve: () => transcript });
+		try {
+			const page = await tailer.read("kimi:root/sub:agent-0");
+			const id = page?.events.find((row) => row.id === "picture")?.images?.[0]
+				?.id;
+			expect(id).toBeDefined();
+			expect(await tailer.image("kimi:root/sub:agent-0", id!)).toEqual({
+				ok: true,
+				mediaType: "image/png",
+				data: Buffer.from(png, "base64"),
+			});
+		} finally {
+			tailer.close();
+		}
 		const visible = transcript!.parse(
 			await readFile(rows[0]!.file!, "utf8"),
 			newParseState(),

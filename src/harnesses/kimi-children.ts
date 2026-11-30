@@ -1,7 +1,9 @@
 import { lstat, readdir, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import {
+	attachImages,
 	callEvent,
+	contentImages,
 	contentText,
 	jsonLines,
 	obj,
@@ -46,7 +48,18 @@ function parseChild(key: string, chunk: string, state: ParseState) {
 		if (row.type === "turn.prompt") {
 			const text = contentText(row.input);
 			const id = str(row.promptId);
-			if (text && id) out.push({ id, ts, role: "user", kind: "text", text });
+			const images = contentImages(row.input, ["input"]);
+			if (id && (text || images.length)) {
+				const event: TranscriptEvent = {
+					id,
+					ts,
+					role: "user",
+					kind: "text",
+					text,
+				};
+				attachImages(state, event, images);
+				out.push(event);
+			}
 			continue;
 		}
 		const e = row.type === "context.append_loop_event" && obj(row.event);
