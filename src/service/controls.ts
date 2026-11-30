@@ -1111,6 +1111,12 @@ export class Controls {
 					return done(extensionOutcome(r, "command"));
 				}
 			}
+			if (agent.meta.subagentOf)
+				return done({
+					result: "unsupported",
+					via: "extension",
+					detail: "The child session does not offer this command.",
+				});
 			return pane
 				? done(await this.type(agent, pane, line))
 				: done({ result: "unsupported", via: "tmux", detail: NOT_IN_TMUX });

@@ -25,6 +25,7 @@ import {
 	registerOmpTools,
 } from "./extension-omp.ts";
 import {
+	bindPiChildControls,
 	type PiChildEvents,
 	piChildMessaging,
 	piChildToolSession,
@@ -653,7 +654,11 @@ export default function pulsarExtension(
 			await connect().catch(() => reconnectLater());
 	});
 	pi.on("agent_start", (_e, c) => {
-		if (boundChild && isSub(c)) void child?.start(c);
+		if (boundChild && isSub(c)) {
+			void child?.start(c);
+			if (nestedPi() && c?.sessionManager === piChildManager)
+				bindPiChildControls(pi, c);
+		}
 		if (boundChild || isSub(c)) return;
 		traceStatus(`${harness} agent_start`);
 		stopWatchingJobs();
@@ -686,6 +691,8 @@ export default function pulsarExtension(
 	// retired one and, once closed, reconnect and take pushes back.
 	pi.on("session_shutdown", (_e, c) => {
 		if (boundChild) {
+			if (nestedPi())
+				bindPiChildControls(pi, { sessionManager: piChildManager }, false);
 			piChildManager = undefined;
 			piChildren?.close();
 			child?.stop();

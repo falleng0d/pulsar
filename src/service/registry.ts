@@ -582,7 +582,7 @@ export class Registry {
 	/** A native OMP child's own extension has a session-bound control handler. */
 	hasNativeChildCommands(agent: Agent | undefined): boolean {
 		if (
-			agent?.harness !== "omp" ||
+			(agent?.harness !== "omp" && agent?.harness !== "pi") ||
 			!agent.meta.subagentOf ||
 			agent.status === "gone"
 		)
@@ -708,7 +708,11 @@ export class Registry {
 						}
 					: {}),
 			};
-			if (child && !acp && agent.harness === "omp") {
+			if (
+				child &&
+				!acp &&
+				(agent.harness === "omp" || agent.harness === "pi")
+			) {
 				pub.capabilities.commands = this.hasNativeChildCommands(agent);
 				pub.capabilities.skills = !!(
 					pub.capabilities.commands &&

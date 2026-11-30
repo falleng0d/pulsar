@@ -94,7 +94,7 @@ Subagents stay under their parent in the app. General broadcasts skip them. To r
 | Claude Code | Run `pulsar setup --client claude` to install the child hooks. Pulsar queues the message for the child's next supported hook. Its receipt changes to delivered when Pulsar hands the message to that hook. |
 | Codex | A loaded thread can receive direct input when its app server permits it. Send now addresses the child’s active turn. A child with a verified Pulsar tool connection can also receive through its inbox. |
 | OpenCode | Pulsar sends to the child's own session. |
-| pi | With `@tintinweb/pi-subagents` (RPC v2), a running first-level child can receive a message or Stop through its exact provider ID. With pi-subagents 0.23.1, a child that loads the Pulsar extension can also send messages, reply, and read its private inbox. |
+| pi | With `@tintinweb/pi-subagents` (RPC v2), a running first-level child can receive a message or Stop through its exact provider ID. With pi-subagents 0.23.1, a child that loads the Pulsar extension can also send messages, reply, and read its private inbox. While it runs, select its model and reasoning effort or run one of its commands or skills. Once it finishes, use the parent’s native Agent tool to resume it. |
 | OMP | The child receives the message through its Pulsar extension. Resume older sessions in a new OMP process to load the extension. |
 
 A child with a verified Pulsar tool connection can list agents, send messages, check its inbox, and reply under its own ID. Inbox delivery can wait for the child's next read or an active wait.

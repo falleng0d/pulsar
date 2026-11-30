@@ -141,6 +141,7 @@ export async function answerControl(
 		pi: ControlApi;
 		ctx: ControlContext | undefined;
 		harness: string;
+		settingsDuringTurn?: boolean;
 	},
 ): Promise<Record<string, unknown>> {
 	const { pi, ctx, harness } = host;
@@ -250,7 +251,7 @@ export async function answerControl(
 	}
 
 	if (req.kind === "setting" && typeof req.line === "string") {
-		if (!ctx?.isIdle?.())
+		if (!ctx || (!host.settingsDuringTurn && !ctx.isIdle?.()))
 			return {
 				result: "busy",
 				detail: "Change settings when the session is idle",

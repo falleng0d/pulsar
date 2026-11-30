@@ -1,27 +1,94 @@
 import type { DaemonClient } from "./client.ts";
+import {
+	answerControl,
+	type ControlApi,
+	type ControlContext,
+} from "./extension-controls.ts";
 import { lazyCrypto } from "./lazy.ts";
 import type { PulsarToolSession } from "./mcp-tools.ts";
 import type { PublicAgent } from "./types.ts";
 
 type Manager = { getSessionId?(): string | undefined };
+type NativeSession = {
+	sessionManager?: Manager;
+	isStreaming?: boolean;
+	model?: { provider: string; id: string };
+	prompt?(line: string): Promise<void>;
+	steer?(line: string): Promise<void>;
+};
 type Relay = (manager: Manager) => PulsarToolSession | null;
+const controlSlot = Symbol.for("pulsar.pi.childControls");
+type Context = ControlContext & { sessionManager?: Manager };
+type ChildControls = { api: ControlApi; ctx: Context };
 const relaySlot = Symbol.for("pulsar.pi.childTools");
 const pluginSlot = Symbol.for("pi-subagents:manager");
 const runtime = globalThis as typeof globalThis & {
 	[relaySlot]?: Relay;
+	[controlSlot]?: {
+		bindings: WeakMap<Manager, ChildControls>;
+		announce?: (manager: Manager) => void;
+	};
 	[pluginSlot]?: {
 		getRecord(key: string):
 			| {
 					id: string;
 					status: string;
-					session?: { sessionManager?: Manager };
+					session?: NativeSession;
 			  }
 			| undefined;
 	};
 };
 
+export function bindPiChildControls(
+	api: ControlApi,
+	ctx: Context | undefined,
+	active = true,
+) {
+	if (!ctx?.sessionManager || !api.getCommands) return;
+	runtime[controlSlot] ??= { bindings: new WeakMap() };
+	const controls = runtime[controlSlot];
+	if (active) controls.bindings.set(ctx.sessionManager, { api, ctx });
+	else if (controls.bindings.get(ctx.sessionManager)?.api === api)
+		controls.bindings.delete(ctx.sessionManager);
+	else return;
+	controls.announce?.(ctx.sessionManager);
+}
+
 export function piChildToolSession(manager?: Manager) {
 	return (manager && runtime[relaySlot]?.(manager)) || null;
+}
+
+async function answerChildControl(
+	session: NativeSession,
+	host: ChildControls,
+	request: { kind?: string; line?: string },
+) {
+	if (request.kind === "commands" || request.kind === "setting")
+		return answerControl(request, {
+			pi: host.api,
+			ctx: host.ctx,
+			harness: "pi",
+			settingsDuringTurn: true,
+		});
+	const line = request.line;
+	if (request.kind === "command" && line && session.isStreaming) {
+		const name = line.slice(1).split(" ")[0];
+		const entry = host.api.getCommands?.().find((c) => c.name === name);
+		if (entry?.source === "extension" && session.prompt) {
+			// AgentSession dispatches registered extension commands before checking streaming.
+			await session.prompt(line);
+			return { result: "ok" };
+		}
+		if (entry?.source === "skill" && session.steer) {
+			// The SDK expands the child's own skill and queues it in its current run.
+			await session.steer(line);
+			return { result: "ok" };
+		}
+	}
+	return {
+		result: "unsupported",
+		detail: "This command is unavailable in the active pi child.",
+	};
 }
 
 interface Bus {
@@ -33,6 +100,7 @@ type Info = {
 	description: string;
 	model?: string;
 	stopped?: boolean;
+	controls?: boolean;
 };
 const object = (data: unknown) => (data ?? {}) as Record<string, unknown>;
 
@@ -42,6 +110,7 @@ export function piChildMessaging(
 	client: Pick<DaemonClient, "call" | "on">,
 ) {
 	const live = new Map<string, Info>();
+
 	const unsubscribe: Array<() => void> = [];
 	let bound = false;
 	let protocol: Promise<boolean> | undefined;
@@ -73,8 +142,14 @@ export function piChildMessaging(
 			(reply) => reply.success === true && object(reply.data).version === 2,
 		);
 		void protocol.then((supported) => {
-			if (supported && bound && live.get(key) === info)
-				void report(key, "started", info);
+			if (!supported || !bound || live.get(key) !== info) return;
+			const manager =
+				runtime[pluginSlot]?.getRecord?.(key)?.session?.sessionManager;
+			info.controls =
+				!!manager &&
+				!!runtime[controlSlot]?.bindings.has(manager) &&
+				find(manager) === key;
+			void report(key, "started", info);
 		});
 	}
 	unsubscribe.push(
@@ -105,7 +180,11 @@ export function piChildMessaging(
 			)
 				return;
 			const child = live.get(id);
-			const value = model.trim().slice(0, 200);
+			// The plugin usage row can retain its spawn model after a child selector change.
+			const selected = runtime[pluginSlot]?.getRecord?.(id)?.session?.model;
+			const value = (selected ? `${selected.provider}/${selected.id}` : model)
+				.trim()
+				.slice(0, 200);
 			if (!child || !value || child.model === value) return;
 			child.model = value;
 			if (bound) announce(id, child);
@@ -129,6 +208,35 @@ export function piChildMessaging(
 		const child = live.get(key);
 		if (!child) return;
 		const payload = object(data);
+		if (event === "control" && typeof payload.requestId === "string") {
+			let reply: Record<string, unknown> = {
+				result: "unsupported",
+				detail: "Pi child controls are unavailable.",
+			};
+			try {
+				const session = runtime[pluginSlot]?.getRecord?.(key)?.session;
+				const manager = session?.sessionManager;
+				const binding = manager && runtime[controlSlot]?.bindings.get(manager);
+				if (binding && manager && find(manager) === key && session) {
+					reply = await answerChildControl(session, binding, payload);
+					if (
+						payload.kind === "setting" &&
+						reply.result === "ok" &&
+						session.model
+					) {
+						child.model = `${session.model.provider}/${session.model.id}`;
+						announce(key, child);
+					}
+				}
+			} catch (error) {
+				reply = { result: "failed", detail: (error as Error).message };
+			}
+			await report(key, "control_result", {
+				...reply,
+				requestId: payload.requestId,
+			});
+			return;
+		}
 		if (event === "interrupt" && typeof payload.requestId === "string") {
 			const result = await rpc("stop", { agentId: key });
 			await report(key, "interrupt_result", {
@@ -200,8 +308,18 @@ export function piChildMessaging(
 		};
 		return session;
 	};
+	const attachControls = (manager: Manager) => {
+		const key = find(manager);
+		const row = key && live.get(key);
+		if (!key || !row) return;
+		if (!!row.controls !== !!runtime[controlSlot]?.bindings.has(manager))
+			announce(key, row);
+	};
 	return {
 		connected() {
+			runtime[controlSlot] ??= { bindings: new WeakMap() };
+			const controls = runtime[controlSlot];
+			controls.announce = attachControls;
 			runtime[relaySlot] = sessionFor;
 			bound = true;
 			for (const [key, info] of live) announce(key, info);
@@ -211,6 +329,8 @@ export function piChildMessaging(
 		},
 		close() {
 			if (runtime[relaySlot] === sessionFor) delete runtime[relaySlot];
+			const controls = runtime[controlSlot];
+			if (controls?.announce === attachControls) delete controls.announce;
 			bound = false;
 			live.clear();
 			for (const off of unsubscribe) off();

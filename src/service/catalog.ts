@@ -212,7 +212,10 @@ export class Catalogs {
 			return {
 				commands: unique(
 					(commands ?? []).filter(
-						(c) => (c.skill && !c.terminalOnly) || c.argumentChoices?.length,
+						(c) =>
+							agent.harness === "pi" ||
+							(c.skill && !c.terminalOnly) ||
+							c.argumentChoices?.length,
 					),
 				),
 				stale: false,

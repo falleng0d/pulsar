@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { EventEmitter } from "node:events";
 import {
+	bindPiChildControls,
 	piChildMessaging,
 	piChildToolSession,
 } from "../src/extension-pi-children.ts";
@@ -61,6 +62,7 @@ test("a native pi host steers and stops only the addressed child", async () => {
 		const slot = Symbol.for("pi-subagents:manager");
 		const manager = { getSessionId: () => "pi-session" };
 		const sibling = { getSessionId: () => "pi-sibling" };
+		const commands: string[] = [];
 		const records = new Map([
 			["pi-review", manager],
 			["pi-other", sibling],
@@ -74,7 +76,13 @@ test("a native pi host steers and stops only the addressed child", async () => {
 						sessionManager && {
 							id: key,
 							status: "running",
-							session: { sessionManager },
+							session: {
+								sessionManager,
+								isStreaming: true,
+								steer: async (line: string) => {
+									commands.push(line);
+								},
+							},
 						}
 					);
 				},
@@ -114,6 +122,31 @@ test("a native pi host steers and stops only the addressed child", async () => {
 		await expect(
 			sender.client.call("pi.child", { action: "finished", key: "pi-review" }),
 		).rejects.toMatchObject({ code: "forbidden" });
+		const controls = daemon.service.controls;
+		bindPiChildControls(
+			{ getCommands: () => [{ name: "skill:review", source: "skill" }] },
+			{ sessionManager: manager },
+		);
+		await until(async () =>
+			(await daemon.service.subagents.list(parent.agent.id)).items.some(
+				(row) => row.id === id && row.canCommands === true,
+			),
+		);
+		expect((await controls.commands(id)).commands.map((c) => c.name)).toEqual([
+			"skill:review",
+		]);
+		await expect(
+			controls.commands(`${parent.agent.id}/sub:pi-other`),
+		).rejects.toMatchObject({ code: "not_found" });
+		expect(
+			(
+				await controls.run(
+					daemon.service.registry.connectedSubagent(id)!,
+					"/skill:review exact",
+				)
+			).result,
+		).toBe("ok");
+		expect(commands).toEqual(["/skill:review exact"]);
 		const source = piChildToolSession(manager);
 		expect(source).toBeTruthy();
 		const otherId = `${parent.agent.id}/sub:pi-other`;

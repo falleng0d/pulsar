@@ -87,7 +87,20 @@ export class PiChildren {
 			if (p.action === "started") void subagents.refresh(parent.id);
 		}
 		if (p.action === "started") {
-			if (child?.row.state === "running") return { ok: true };
+			const caps =
+				p.controls === true
+					? ["steer", "stop", "commands", "skills"]
+					: ["steer", "stop"];
+			if (child?.row.state === "running") {
+				if (
+					typeof p.controls === "boolean" &&
+					p.controls !== sessions.supports(child.caller, "commands")
+				) {
+					sessions.bind(child.caller, caps);
+					void subagents.refresh(parent.id);
+				}
+				return { ok: true };
+			}
 			if (children.size >= 200 && !child) {
 				const done = [...children].find(([, c]) => c.row.state === "done");
 				if (!done)
@@ -162,7 +175,7 @@ export class PiChildren {
 				model,
 			};
 			registry.registerSubagent(agent);
-			sessions.bind(caller, ["steer", "stop"]);
+			sessions.bind(caller, caps);
 			children.set(key, {
 				caller,
 				row,
@@ -193,6 +206,8 @@ export class PiChildren {
 			void subagents.refresh(parent.id);
 			return { ok: true };
 		}
+		if (p.action === "control_result" && !child.caller.closed.aborted)
+			return this.service.controls.answer(child.agent.id, p);
 		if (p.action === "interrupt_result")
 			return this.service.interrupts.answer(parent.id + SUB_MARK + key, p);
 		if (
