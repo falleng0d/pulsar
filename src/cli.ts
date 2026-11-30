@@ -294,6 +294,17 @@ async function main(argv: string[]) {
 			return;
 		}
 		case "reply": {
+			if (rest[0] === "--actor-ticket") {
+				if (rest.length !== 4)
+					fail(
+						"usage: pulsar reply --actor-ticket <ticket> <message-id> <message>",
+					);
+				const { stageKapReply } = await import(
+					"./harnesses/kimi-kap-send-cli.ts"
+				);
+				console.log(await stageKapReply(rest[1]!, rest[2]!, rest[3]!));
+				return;
+			}
 			const [messageId, ...words] = rest;
 			if (!messageId || words.length === 0)
 				fail("usage: pulsar reply <message-id> <message...>");

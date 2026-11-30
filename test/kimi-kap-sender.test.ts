@@ -6,6 +6,7 @@ import { AcpChildren } from "../src/harnesses/acp-children.ts";
 import { acpTranscriptPath } from "../src/harnesses/acp-transcript.ts";
 import {
 	stageKapRead,
+	stageKapReply,
 	stageKapSend,
 } from "../src/harnesses/kimi-kap-send-cli.ts";
 import {
@@ -178,6 +179,52 @@ test("read results require the exact actor, prompt, and Bash receipt, and never 
 	}
 });
 
+test("Kimi reply receipt seals the exact incoming ID and body", async () => {
+	const rootId = `session_${randomUUID()}`,
+		prompt = randomUUID();
+	const calls: KimiSendConfirmation[] = [];
+	const sender = new KimiKapSender(async (request) => calls.push(request));
+	try {
+		const [hint] = await sender.prepare(rootId, "agent-0", prompt, [], true);
+		if (hint?.type !== "text") throw Error("missing hint");
+		const ticket = hint.text.match(
+			/--actor-ticket ([a-zA-Z0-9]{6}\.[a-f0-9]{32}) /,
+		)![1]!;
+		const body = "tracked reply";
+		const messageId = "m_right";
+		const output = await stageKapReply(ticket, messageId, body);
+		expect(output).toMatch(/^Pulsar Reply pending: [a-f0-9]{32}$/);
+		const command = `pulsar reply --actor-ticket ${ticket} '${messageId}' '${body}'`;
+		expect(kimiKapVisibleCommand(command)).toBe(
+			"pulsar reply --actor-ticket [ticket] 'm_right' 'tracked reply'",
+		);
+		const observe = (literal: string) =>
+			sender.observe(rootId, "agent-0", {
+				items: [
+					{ type: "user_message", prompt_ids: [prompt] },
+					{
+						type: "tool_call",
+						name: "Bash",
+						status: "ended",
+						outcome: "completed",
+						input: { command: literal },
+						output,
+					},
+				],
+			});
+		await observe(command.replace("m_right", "m_wrong"));
+		await observe(command.replace(body, "changed"));
+		expect(calls).toEqual([]);
+		await observe(command);
+		await observe(command);
+		expect(calls).toEqual([
+			{ rootId, agent: "agent-0", ticket, kind: "reply", messageId, body },
+		]);
+	} finally {
+		await sender.close();
+	}
+});
+
 test("expired Kimi sends leave no live claim or delivery", async () => {
 	const rootId = `session_${randomUUID()}`,
 		prompt = randomUUID(),
@@ -301,6 +348,36 @@ test("Kimi's owning connection commits once under the exact child sender and tar
 		expect(roster.text).toContain(other.agent.id);
 		expect(roster.text).not.toContain("SECRET");
 
+		const original = daemon.service.store.unread(child.id)[0]!;
+		const messageId = "m_child-reply-original";
+		daemon.service.store.addMessage({ ...original, id: messageId });
+		daemon.service.store.setReceipt({
+			...daemon.service.store.receipt(original.id, child.id)!,
+			messageId,
+		});
+		const reply = { ...read, kind: "reply", messageId, body: "Scoped reply" };
+		const confirmReply = (agent: string) =>
+			owner.client.call<{ message: Message }>("kimi.send.confirm", {
+				...reply,
+				agent,
+			});
+		await expect(confirmReply("main")).rejects.toThrow("not addressed");
+		await expect(confirmReply("agent-1")).rejects.toThrow("not addressed");
+		const [answer, repeated] = await Promise.all([
+			confirmReply("agent-0"),
+			confirmReply("agent-0"),
+		]);
+		expect(answer.message).toMatchObject({
+			replyTo: messageId,
+			threadId: original.threadId,
+			fromId: child.id,
+			to: other.agent.id,
+		});
+		expect(repeated.message.id).toBe(answer.message.id);
+		expect(daemon.service.store.receipt(messageId, child.id)?.state).toBe(
+			"replied",
+		);
+
 		const request = {
 			rootId,
 			agent: "agent-0",
@@ -325,7 +402,10 @@ test("Kimi's owning connection commits once under the exact child sender and tar
 			other.pushes.filter((p) => p.message.id === one.message.id),
 		).toHaveLength(1);
 		expect(one.message.id).toBe(`m_ks${"a".repeat(32)}`);
-		expect(parsePush(other.pushes[0]!.text)?.messageId).toBe(one.message.id);
+		expect(
+			parsePush(other.pushes.find((p) => p.message.id === one.message.id)!.text)
+				?.messageId,
+		).toBe(one.message.id);
 		const history = await other.client.call("history", {
 			query: one.message.id,
 		});

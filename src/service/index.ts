@@ -2043,7 +2043,10 @@ export class PulsarService {
 					typeof p.ticket !== "string" ||
 					!/^[a-zA-Z0-9]{6}\.[a-f0-9]{32}$/.test(p.ticket) ||
 					typeof p.agent !== "string" ||
-					(p.kind !== "list" && p.kind !== "inbox" && p.kind !== undefined)
+					(p.kind !== "list" &&
+						p.kind !== "inbox" &&
+						p.kind !== "reply" &&
+						p.kind !== undefined)
 				)
 					throw new RpcError(
 						"forbidden",
@@ -2066,7 +2069,11 @@ export class PulsarService {
 				)
 					throw new RpcError("forbidden", "The owning Kimi session closed.");
 				if (p.kind === "list" || p.kind === "inbox") {
-					if (p.to !== undefined || p.body !== undefined)
+					if (
+						p.to !== undefined ||
+						p.body !== undefined ||
+						p.messageId !== undefined
+					)
 						throw new RpcError(
 							"bad_request",
 							"Unexpected Kimi read arguments.",
@@ -2109,6 +2116,24 @@ export class PulsarService {
 							messages.length > unread.length,
 						),
 					};
+				}
+				if (p.kind === "reply") {
+					if (
+						p.to !== undefined ||
+						typeof p.messageId !== "string" ||
+						!/^m_[a-zA-Z0-9_-]{1,120}$/.test(p.messageId) ||
+						typeof p.body !== "string"
+					)
+						throw new RpcError(
+							"bad_request",
+							"A message ID and reply body are required.",
+						);
+					if (!this.store.receipt(p.messageId, sender.id))
+						throw new RpcError(
+							"forbidden",
+							"That message was not addressed to this Kimi actor.",
+						);
+					return await mailbox.reply(sender, p.messageId, p.body, "normal");
 				}
 				if (typeof p.to !== "string" || typeof p.body !== "string")
 					throw new RpcError(

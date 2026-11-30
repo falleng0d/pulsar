@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { readFrames, writeFrame } from "../rpc.ts";
 
 export const KAP_TICKET = /^([a-zA-Z0-9]{6})\.([a-f0-9]{32})$/;
-export const KAP_STAGED = /^Pulsar (?:Send|Read) pending: ([a-f0-9]{32})$/;
+export const KAP_STAGED =
+	/^Pulsar (?:Send|Read|Reply) pending: ([a-f0-9]{32})$/;
 
 export function kapSendSocket(instance: string) {
 	return process.platform === "win32"
@@ -19,6 +20,10 @@ export function stageKapSend(
 	body: string,
 ): Promise<string> {
 	return stageKapCommand(ticket, { to, body });
+}
+
+export function stageKapReply(ticket: string, messageId: string, body: string) {
+	return stageKapCommand(ticket, { kind: "reply", messageId, body });
 }
 
 export function stageKapRead(ticket: string, kind: "list" | "inbox") {

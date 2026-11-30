@@ -22,7 +22,9 @@ interface KimiSendTurn {
 }
 type ActorCommand =
 	| { kind?: undefined; to: string; body: string }
-	| { kind: "list" | "inbox" };
+	| { kind: "list" }
+	| { kind: "inbox" }
+	| { kind: "reply"; messageId: string; body: string };
 export type KimiSendConfirmation = ActorCommand & {
 	rootId: string;
 	agent: string;
@@ -44,21 +46,36 @@ interface Ticket {
 const nonce = () => randomBytes(16).toString("hex");
 const quote = (arg: string) => `'${arg.replaceAll("'", "'\\''")}'`;
 const safeWord = /^[a-zA-Z0-9._+@:/-]+$/;
-/** The command must consist solely of the helper and its three literal arguments. */
+function validBody(body: unknown): body is string {
+	return (
+		typeof body === "string" &&
+		body.length <= 8192 &&
+		!body.includes("\0") &&
+		body.trim().length > 0
+	);
+}
+function actionLabel(command: ActorCommand) {
+	if (command.kind === "reply") return "Reply";
+	return command.kind ? "Read" : "Send";
+}
+
+/** The command must consist solely of the helper and its literal arguments. */
 function commandMatches(
 	command: unknown,
 	ticket: string,
 	attempt: ActorCommand,
 ) {
 	if (typeof command !== "string") return false;
-	if (attempt.kind) return command === `pulsar agent-${attempt.kind} ${ticket}`;
-	const { to, body } = attempt;
+	if (attempt.kind === "list" || attempt.kind === "inbox")
+		return command === `pulsar agent-${attempt.kind} ${ticket}`;
+	const recipient = attempt.kind === "reply" ? attempt.messageId : attempt.to;
+	const { body } = attempt;
+	const prefix =
+		attempt.kind === "reply" ? "reply --actor-ticket" : "agent-send";
 	const words = (value: string) =>
 		safeWord.test(value) ? [value, quote(value)] : [quote(value)];
-	return words(to).some((a) =>
-		words(body).some(
-			(b) => command === `pulsar agent-send ${ticket} ${a} ${b}`,
-		),
+	return words(recipient).some((a) =>
+		words(body).some((b) => command === `pulsar ${prefix} ${ticket} ${a} ${b}`),
 	);
 }
 
@@ -153,25 +170,35 @@ export class KimiKapSender {
 	}
 	private stage(input: unknown) {
 		if (!input || typeof input !== "object" || this.closed) return;
-		const { ticket, to, body, kind } = input as Record<string, unknown>;
+		const { ticket, to, body, kind, messageId } = input as Record<
+			string,
+			unknown
+		>;
 		if (typeof ticket !== "string") return;
 		let attempt: ActorCommand;
 		if (
 			(kind === "list" || kind === "inbox") &&
 			to === undefined &&
-			body === undefined
+			body === undefined &&
+			messageId === undefined
 		)
 			attempt = { kind };
 		else if (
+			kind === "reply" &&
+			to === undefined &&
+			typeof messageId === "string" &&
+			/^m_[a-zA-Z0-9_-]{1,120}$/.test(messageId) &&
+			validBody(body)
+		)
+			attempt = { kind, messageId, body };
+		else if (
 			kind === undefined &&
+			messageId === undefined &&
 			typeof to === "string" &&
-			typeof body === "string" &&
 			safeWord.test(to) &&
 			to.includes(":") &&
 			to.length <= 512 &&
-			body.trim() &&
-			body.length <= 8192 &&
-			!body.includes("\0")
+			validBody(body)
 		)
 			attempt = { to, body };
 		else return;
@@ -180,12 +207,12 @@ export class KimiKapSender {
 			!t ||
 			t.expires <= Date.now() ||
 			t.attempts.size >= 8 ||
-			(t.sendOnly && attempt.kind)
+			(t.sendOnly && (attempt.kind === "list" || attempt.kind === "inbox"))
 		)
 			return;
 		const receipt = nonce();
 		t.attempts.set(receipt, attempt);
-		return `Pulsar ${attempt.kind ? "Read" : "Send"} pending: ${receipt}`;
+		return `Pulsar ${actionLabel(attempt)} pending: ${receipt}`;
 	}
 	async observe(
 		rootId: string,
@@ -222,7 +249,7 @@ export class KimiKapSender {
 					!receipt ||
 					!attempt ||
 					item.output.trimEnd() !==
-						`Pulsar ${attempt.kind ? "Read" : "Send"} pending: ${receipt}` ||
+						`Pulsar ${actionLabel(attempt)} pending: ${receipt}` ||
 					!commandMatches(
 						(item.input as { command?: unknown } | null)?.command,
 						key,
@@ -239,7 +266,7 @@ export class KimiKapSender {
 					...attempt,
 				});
 				if (
-					attempt.kind &&
+					(attempt.kind === "list" || attempt.kind === "inbox") &&
 					result &&
 					typeof result === "object" &&
 					"text" in result &&

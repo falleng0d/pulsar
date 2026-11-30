@@ -14,9 +14,13 @@ const INBOX_START =
 const READ_END =
 	". Bash returns a pending receipt. Pulsar returns read data to this actor separately.";
 
-export function kimiKapSendHint(ticket: string, sendOnly = false): string {
+function legacyHint(ticket: string, sendOnly: boolean): string {
 	if (sendOnly) return `${START}${ticket}${LEGACY_END}`;
 	return `${START}${ticket}${SEND_END}${READ_START}${ticket}${INBOX_START}${ticket}${READ_END}`;
+}
+
+export function kimiKapSendHint(ticket: string, sendOnly = false): string {
+	return `${legacyHint(ticket, sendOnly)} To reply to an incoming Pulsar message, use Bash with pulsar reply --actor-ticket ${ticket} 'message-id' 'reply'. Use the exact ID from the incoming message or inbox.`;
 }
 
 /** The display copy of a user input. Keep the provider turn intact for verification. */
@@ -27,7 +31,9 @@ export function kimiKapVisibleText(text: string): string {
 	if (
 		!TICKET.test(ticket) ||
 		(text.slice(index) !== kimiKapSendHint(ticket) &&
-			text.slice(index) !== kimiKapSendHint(ticket, true))
+			text.slice(index) !== kimiKapSendHint(ticket, true) &&
+			text.slice(index) !== legacyHint(ticket, false) &&
+			text.slice(index) !== legacyHint(ticket, true))
 	)
 		return text;
 	return text.slice(0, index).replace(/\n+$/, "");
@@ -36,7 +42,9 @@ export function kimiKapVisibleText(text: string): string {
 /** The generated ticket in a native Pulsar command is private. */
 export function kimiKapVisibleCommand(command: string): string {
 	return command.replace(
-		new RegExp(`^(pulsar agent-(?:send|list|inbox) )${TICKET.source}(?= |$)`),
+		new RegExp(
+			`^(pulsar agent-(?:send|list|inbox) |pulsar reply --actor-ticket )${TICKET.source}(?= |$)`,
+		),
 		"$1[ticket]",
 	);
 }
