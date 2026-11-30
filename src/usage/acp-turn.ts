@@ -2,12 +2,14 @@ import { createHash } from "node:crypto";
 import type { Store } from "../store.ts";
 import { ACP_UNATTRIBUTED_MODEL } from "./prices.ts";
 
-// These providers report totals for the completed prompt without model attribution.
+// Only verified prompt totals reach this common validator. Vibe normalizes its
+// cumulative counters in the bridge first.
 // Other adapters use the same draft field for session totals. Native-backed
 // harnesses remain exclusively on their own usage sources.
 const PROMPT_USAGE_PROVIDERS = new Map([
 	["opencode", "OpenCode"],
 	["kilo", "Kilo"],
+	["mistral-vibe", "@mistralai/mistral-vibe"],
 ]);
 
 export function supportsAcpTurnUsage(harness: string, providerName?: string) {

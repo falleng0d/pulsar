@@ -27,7 +27,6 @@ test("only verified prompt usage contributes reconciled counts", () => {
 		"qwen",
 		"goose",
 		"kimi",
-		"mistral-vibe",
 	])
 		expect(acpTurnUsage(harness, reading)).toBeNull();
 	for (const value of [
@@ -41,7 +40,7 @@ test("only verified prompt usage contributes reconciled counts", () => {
 		expect(acpTurnUsage("opencode", value)).toBeNull();
 });
 
-test.each(["opencode", "kilo"])(
+test.each(["opencode", "kilo", "mistral-vibe"])(
 	"%s prompt totals are exact and unpriced",
 	checkUsage,
 );

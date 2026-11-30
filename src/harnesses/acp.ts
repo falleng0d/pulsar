@@ -52,6 +52,7 @@ import {
 import type { UploadedImage } from "../upload-images.ts";
 import { AcpUsageWriter, loadAcpUsage } from "../usage/acp.ts";
 import { acpTurnUsage, supportsAcpTurnUsage } from "../usage/acp-turn.ts";
+import { VibeAcpUsage } from "../usage/acp-vibe.ts";
 import { VERSION } from "../version.ts";
 import { readAcpChildren } from "./acp-child-index.ts";
 import { AcpChildren } from "./acp-children.ts";
@@ -293,6 +294,7 @@ class Bridge {
 	private switchingConfig = false;
 	private usageObserved = false;
 	private providerTurnUsage = false;
+	private vibeUsage?: VibeAcpUsage;
 	private readonly usageTurns: Array<{
 		id: string;
 		at: number;
@@ -790,6 +792,11 @@ class Bridge {
 			this.options.harness,
 			initialized.agentInfo?.name ?? "",
 		);
+		if (this.options.harness === "mistral-vibe") {
+			this.providerTurnUsage &&=
+				initialized.agentInfo?.version === "3.1.5" && !this.steeringProtocol;
+			if (this.providerTurnUsage) this.vibeUsage = new VibeAcpUsage();
+		}
 		const usageSession = {
 			harness: this.options.harness,
 			sessionId: this.sessionId,
@@ -1695,6 +1702,7 @@ class Bridge {
 			try {
 				const content = await this.preparePrompt(prompt);
 				if (!prompt.messageId) this.recordTurnPrompt(turn);
+				this.vibeUsage?.begin();
 				turn.providerPromptInFlight = true;
 				const response = connection.agent.request("session/prompt", {
 					sessionId,
@@ -1707,7 +1715,12 @@ class Bridge {
 				)
 					this.drainQueue();
 				const result = await response;
-				this.recordTurnUsage((result as { usage?: unknown }).usage);
+				const usage = (result as { usage?: unknown }).usage;
+				this.recordTurnUsage(
+					this.vibeUsage
+						? this.vibeUsage.finish(usage, result.stopReason)
+						: usage,
+				);
 				turn.stop?.ended(result.stopReason);
 				this.confirmDelivery(turn);
 				if (prompt.messageId && !turn.confirmLaunch)
@@ -1722,6 +1735,7 @@ class Bridge {
 					});
 				}
 			} catch (error) {
+				if (turn.providerPromptInFlight) this.vibeUsage?.finish(null);
 				this.writeBlock(turn);
 				const detail = String(error).slice(0, MAX_TEXT);
 				console.error(detail);
@@ -2192,6 +2206,8 @@ class Bridge {
 	}
 
 	private sessionUpdate(update: SessionUpdate) {
+		if (update.sessionUpdate === "user_message_chunk")
+			this.vibeUsage?.userMessage(update.messageId);
 		if (update.sessionUpdate === "session_info_update") {
 			if (this.steeringProtocol === "goose" && this.turn?.prompt) {
 				const meta = update._meta?.goose as
@@ -2229,6 +2245,7 @@ class Bridge {
 			this.refreshCapabilities();
 		} else if (update.sessionUpdate === "usage_update") {
 			this.usageWriter?.add(update);
+			this.vibeUsage?.observe(update._meta);
 			if (this.turn && !this.turn.prompt) {
 				if (this.detachedActivity === "usage-settled")
 					this.settleDetached(this.turn);
@@ -2310,6 +2327,7 @@ class Bridge {
 	}
 
 	private detachedTurn(): Turn {
+		this.vibeUsage?.invalidate();
 		const turn: Turn = {
 			cancelled: false,
 			delivered: true,
