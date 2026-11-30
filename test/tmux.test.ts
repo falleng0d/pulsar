@@ -3,7 +3,14 @@ import { execFile, execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { capture, isPane, paneOf, panePid, sendKeys } from "../src/tmux.ts";
+import {
+	capture,
+	isPane,
+	paneOf,
+	panePid,
+	pasteText,
+	sendKeys,
+} from "../src/tmux.ts";
 import type { Agent } from "../src/types.ts";
 
 /**
@@ -107,6 +114,52 @@ describe.skipIf(!HAS_TMUX)("tmux helpers (private server)", () => {
 		expect(await capture("-t", opts)).toBeNull();
 	});
 
+	test("targeted input refuses synchronized panes and a replaced root process", async () => {
+		const other = tmux(
+			"split-window",
+			"-d",
+			"-P",
+			"-F",
+			"#{pane_id}",
+			"cat",
+		).trim();
+		const pid = (await panePid(pane, opts))!;
+		try {
+			tmux("set-window-option", "synchronize-panes", "on");
+			const before = [await capture(pane, opts), await capture(other, opts)];
+			expect(
+				await sendKeys(pane, { text: "NO_SYNCHRONIZED_TEXT" }, opts),
+			).toMatchObject({ ok: false });
+			expect(
+				await sendKeys(pane, { keys: ["Enter"] }, { ...opts, rootPid: pid }),
+			).toMatchObject({ ok: false });
+			expect(await pasteText(pane, pid, "NO_SYNCHRONIZED_PASTE", opts)).toBe(
+				false,
+			);
+			expect([await capture(pane, opts), await capture(other, opts)]).toEqual(
+				before,
+			);
+			tmux("set-window-option", "synchronize-panes", "off");
+			expect(
+				await sendKeys(other, { keys: ["Enter"] }, { ...opts, rootPid: pid }),
+			).toMatchObject({ ok: false });
+			expect(
+				await sendKeys(
+					pane,
+					{ text: "correct target" },
+					{ ...opts, rootPid: pid },
+				),
+			).toMatchObject({ ok: true });
+			expect(
+				await sendKeys(pane, { keys: ["Enter"] }, { ...opts, rootPid: pid }),
+			).toMatchObject({ ok: true });
+			await took();
+			expect(got().at(-1)).toBe("correct target");
+		} finally {
+			tmux("set-window-option", "synchronize-panes", "off");
+			tmux("kill-pane", "-t", other);
+		}
+	});
 	test("panePid is the pane's process; a gone pane has none", async () => {
 		const pid = await panePid(pane, opts);
 		expect(pid).toBe(

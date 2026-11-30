@@ -82,7 +82,66 @@ export async function paneRoots(opts: TmuxOptions = {}) {
 	return byPid;
 }
 
-/** Paste only when the receiving program enabled bracketed paste. */
+type InputOptions = TmuxOptions & { rootPid?: number };
+
+/** Only validated pane IDs, key names and generated buffer names enter command. */
+async function targetedInput(
+	pane: string,
+	command: string,
+	opts: InputOptions,
+	bracketed = false,
+): Promise<TmuxResult> {
+	if (!isPane(pane)) return { ok: false, error: `not a tmux pane: ${pane}` };
+	let condition = "#{==:#{synchronize-panes},0}";
+	if (opts.rootPid !== undefined) {
+		if (!Number.isSafeInteger(opts.rootPid) || opts.rootPid < 1)
+			return { ok: false, error: "invalid tmux pane process" };
+		condition = `#{&&:${condition},#{==:#{pane_pid},${opts.rootPid}}}`;
+	}
+	if (bracketed) condition = `#{&&:${condition},#{bracket_paste_flag}}`;
+	const result = await tmux(
+		[
+			"if-shell",
+			"-F",
+			"-t",
+			pane,
+			condition,
+			command,
+			"display-message -p refused",
+		],
+		opts,
+	);
+	if (!result.ok) return { ok: false, error: result.error ?? "tmux failed" };
+	return result.stdout.trim() === "refused"
+		? {
+				ok: false,
+				error: "The pane is synchronized or its input target changed.",
+			}
+		: { ok: true };
+}
+
+async function paste(
+	pane: string,
+	text: string,
+	opts: InputOptions,
+	bracketed: boolean,
+): Promise<TmuxResult> {
+	const buffer = `pulsar-${lazyCrypto().randomUUID()}`;
+	const loaded = await tmux(["load-buffer", "-b", buffer, "-"], opts, text);
+	if (!loaded.ok) return { ok: false, error: loaded.error ?? "tmux failed" };
+	try {
+		return await targetedInput(
+			pane,
+			`paste-buffer -r ${bracketed ? "-p " : ""}-d -b ${buffer} -t ${pane}`,
+			opts,
+			bracketed,
+		);
+	} finally {
+		await tmux(["delete-buffer", "-b", buffer], opts);
+	}
+}
+
+/** Paste only when the receiving program owns the pane and enables bracketed paste. */
 export async function pasteText(
 	pane: string,
 	pid: number,
@@ -90,28 +149,7 @@ export async function pasteText(
 	opts: TmuxOptions = {},
 ) {
 	if (!isPane(pane) || !Number.isSafeInteger(pid) || pid < 1) return false;
-	const buffer = `pulsar-${lazyCrypto().randomUUID()}`;
-	const loaded = await tmux(["load-buffer", "-b", buffer, "-"], opts, text);
-	if (!loaded.ok) return false;
-	try {
-		// tmux checks the pane PID and terminal mode at the moment of paste.
-		// Only generated identifiers enter the tmux command string.
-		const result = await tmux(
-			[
-				"if-shell",
-				"-F",
-				"-t",
-				pane,
-				`#{&&:#{==:#{pane_pid},${pid}},#{bracket_paste_flag}}`,
-				`paste-buffer -r -p -d -b ${buffer} -t ${pane}`,
-				"display-message -p refused",
-			],
-			opts,
-		);
-		return result.ok && !result.stdout.includes("refused");
-	} finally {
-		await tmux(["delete-buffer", "-b", buffer], opts);
-	}
+	return (await paste(pane, text, { ...opts, rootPid: pid }, true)).ok;
 }
 
 /**
@@ -158,30 +196,21 @@ export async function panePid(
 export async function sendKeys(
 	pane: string,
 	input: { text: string } | { keys: string[] },
-	opts: TmuxOptions = {},
+	opts: InputOptions = {},
 ): Promise<TmuxResult> {
 	if (!isPane(pane)) return { ok: false, error: `not a tmux pane: ${pane}` };
-	let args: string[];
 	if ("text" in input) {
 		if (!input.text) return { ok: true };
-		// tmux reads an argument's trailing `;` as a command separator (and
-		// drops it): those go as their key code instead.
-		const body = input.text.replace(/;+$/, "");
-		const semis = input.text.length - body.length;
-		if (body) {
-			const r = await tmux(["send-keys", "-t", pane, "-l", "--", body], opts);
-			if (!r.ok) return { ok: false, error: r.error ?? "tmux failed" };
-			if (!semis) return { ok: true };
-		}
-		args = ["send-keys", "-t", pane, "-H", ...Array(semis).fill("3b")];
-	} else {
-		const bad = input.keys.find((k) => !KEY.test(k));
-		if (bad !== undefined || input.keys.length === 0)
-			return { ok: false, error: `not a tmux key name: ${bad ?? "(none)"}` };
-		args = ["send-keys", "-t", pane, "--", ...input.keys];
+		return paste(pane, input.text, opts, false);
 	}
-	const r = await tmux(args, opts);
-	return r.ok ? { ok: true } : { ok: false, error: r.error ?? "tmux failed" };
+	const bad = input.keys.find((k) => !KEY.test(k));
+	if (bad !== undefined || input.keys.length === 0)
+		return { ok: false, error: `not a tmux key name: ${bad ?? "(none)"}` };
+	return targetedInput(
+		pane,
+		`send-keys -t ${pane} -- ${input.keys.join(" ")}`,
+		opts,
+	);
 }
 
 /**

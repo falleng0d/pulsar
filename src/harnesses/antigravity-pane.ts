@@ -69,14 +69,22 @@ export function interruptAntigravity(
 		const via = "tmux";
 		const pane = await antigravityPane(agent, opts);
 		const state = pane ? await screen(pane, opts) : null;
-		if (!pane || !state?.recognized || state.input !== "empty")
+		if (!pane || !agent.pid || !state?.recognized || state.input !== "empty")
 			return {
 				result: "unsupported",
 				via,
 				detail: "The native turn has no confirmed empty terminal prompt.",
 			};
 		if (!state.busy) return { result: "not-running", via };
-		if (!(await sendKeys(pane, { keys: ["Escape"] }, opts)).ok)
+		if (
+			!(
+				await sendKeys(
+					pane,
+					{ keys: ["Escape"] },
+					{ ...opts, rootPid: agent.pid },
+				)
+			).ok
+		)
 			return { result: "unsupported", via, detail: "Could not send Escape." };
 		for (let i = 0; i < 12; i++) {
 			await settle();
@@ -153,7 +161,11 @@ export function wakeAntigravityPane(
 				!matchesAntigravityDraft((await screen(pane, opts)).draft, text)
 			)
 				break;
-			const enter = await sendKeys(pane, { keys: ["Enter"] }, opts);
+			const enter = await sendKeys(
+				pane,
+				{ keys: ["Enter"] },
+				{ ...opts, rootPid: agent.pid },
+			);
 			if (!enter.ok)
 				return {
 					ok: false,
