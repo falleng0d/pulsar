@@ -80,7 +80,16 @@ function relative(path: string, cwd: string | null | undefined): string {
 function editCalls(parts: Item[], out: Extract<Item, { t: "tool" }>[] = []) {
 	for (const p of parts) {
 		if (p.t === "tool") {
-			if (p.call && isFileEdit(p.call.tool?.name)) out.push(p);
+			if (
+				p.call &&
+				(p.result?.tool?.detail?.edits ||
+					p.call.tool?.detail?.edits ||
+					isFileEdit(
+						p.call.tool?.name,
+						p.result?.tool?.protocolKind ?? p.call.tool?.protocolKind,
+					))
+			)
+				out.push(p);
 			else if (!p.call && p.result?.tool?.detail?.edits?.length)
 				out.push({ ...p, call: p.result });
 		} else if (p.t === "task" || p.t === "side") editCalls(p.children, out);

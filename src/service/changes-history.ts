@@ -3,6 +3,7 @@ import { isAbsolute, relative, resolve, sep } from "node:path";
 import {
 	patchFiles,
 	patchText,
+	permitsFileEdit,
 	toolKind,
 	toolPath,
 } from "../transcripts/describe.ts";
@@ -19,9 +20,11 @@ function editedWorktree(
 	root: string,
 	canonicalCwd: string,
 ): boolean {
+	if (event.sidechain) return false;
 	const tool = event.tool;
 	if (
 		!tool ||
+		!permitsFileEdit(tool.protocolKind) ||
 		!(
 			(event.kind === "tool_call" && tool.done) ||
 			(event.kind === "tool_result" && tool.detail?.edits?.length)
@@ -35,6 +38,7 @@ function editedWorktree(
 		return false;
 	const kind = toolKind(tool.name);
 	if (
+		!tool.detail?.edits &&
 		kind !== "edit" &&
 		kind !== "write" &&
 		kind !== "patch" &&
@@ -43,7 +47,7 @@ function editedWorktree(
 		return false;
 	// Some versions of the editor tool handle read-only "view" too.
 	if (obj(tool.input)?.command === "view") return false;
-	const paths = tool.detail?.edits?.length
+	const paths = tool.detail?.edits
 		? tool.detail.edits.flatMap((e) => [e.path, e.oldPath ?? ""])
 		: kind === "patch"
 			? patchFiles(patchText(tool.input)).flatMap((file) => [

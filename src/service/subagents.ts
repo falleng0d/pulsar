@@ -1,6 +1,8 @@
 import { realpath } from "node:fs/promises";
 import { cachedGitInfo, gitInfoAsync } from "../git.ts";
 import { managedAcpSubagentDriver } from "../harnesses/acp-child-index.ts";
+import { acpTranscriptPath } from "../harnesses/acp-transcript.ts";
+import { nativeChildEdits } from "../harnesses/antigravity-child-edits.ts";
 import { antigravityChildRecipient } from "../harnesses/antigravity-child-message.ts";
 import { attachedDriver, driverFor, pushFor } from "../harnesses/index.ts";
 import type { FoundSubagent, HarnessDriver } from "../harnesses/types.ts";
@@ -97,7 +99,24 @@ const antigravityManagedChildren: ChildDriver = {
 				child.key === child.sessionId
 					? driverFor("antigravity")
 					: managedAcpSubagentDriver;
-			return (await source?.subagents?.transcript?.(parent, child)) ?? null;
+			const transcript = await source?.subagents?.transcript?.(parent, child);
+			if (!transcript) return null;
+			if (
+				child.key === child.sessionId &&
+				parent.sessionId &&
+				transcript.source.kind === "poll"
+			) {
+				return {
+					...transcript,
+					source: nativeChildEdits(
+						transcript.source,
+						acpTranscriptPath("antigravity", parent.sessionId),
+						parent.sessionId,
+						child.key,
+					),
+				};
+			}
+			return transcript;
 		},
 	},
 };

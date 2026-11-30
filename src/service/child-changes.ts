@@ -171,7 +171,7 @@ export async function childChanges(
 			tool.callId,
 			!toolSucceeded(tool)
 				? "failed"
-				: tool.detail?.edits?.length
+				: tool.detail?.edits
 					? "recorded"
 					: /updated|overwr/i.test(event.text)
 						? "updated"
@@ -207,7 +207,7 @@ export async function childChanges(
 			results.delete(tool.callId);
 			if (result === "recorded") continue;
 		} else continue;
-		if (!isFileEdit(tool.name)) continue;
+		if (!explicit && !isFileEdit(tool.name, tool.protocolKind)) continue;
 		if (
 			(event.kind === "tool_call" && !result && !tool.done) ||
 			result === "failed" ||

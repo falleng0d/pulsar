@@ -1,5 +1,11 @@
 import { diffLines } from "diff";
-import { patchFiles, patchText, toolKind, toolPath } from "./describe.ts";
+import {
+	patchFiles,
+	patchText,
+	permitsFileEdit,
+	toolKind,
+	toolPath,
+} from "./describe.ts";
 import type { RecordedEdit, TranscriptEvent, TranscriptTool } from "./types.ts";
 
 /** `written`: a whole-file write with no word on whether the file was new. */
@@ -67,7 +73,7 @@ export function pieces(
 	result?: string,
 	recorded?: RecordedEdit[],
 ): Piece[] {
-	if (recorded?.length)
+	if (recorded)
 		return recorded.map((file) => {
 			const hunks: Piece["hunks"] = [];
 			for (const line of file.patch?.split("\n") ?? []) {
@@ -194,8 +200,11 @@ export function pieces(
 }
 
 /** Calls that can change files. */
-export function isFileEdit(name: string | undefined): boolean {
-	if (!name) return false;
+export function isFileEdit(
+	name: string | undefined,
+	protocolKind?: string,
+): boolean {
+	if (!name || !permitsFileEdit(protocolKind)) return false;
 	const k = toolKind(name);
 	return k === "edit" || k === "patch" || k === "write" || k === "notebook";
 }

@@ -46,7 +46,7 @@ export interface ToolLine {
 	facts: string[];
 }
 
-const KINDS: Record<string, ToolKind> = {};
+const KINDS: Record<string, ToolKind> = Object.create(null);
 const add = (kind: ToolKind, ...names: string[]) => {
 	for (const n of names) KINDS[n] = kind;
 };
@@ -115,9 +115,33 @@ function mcpName(name: string): { server: string; tool: string } | null {
 const mcpLabel = (m: { server: string; tool: string }) =>
 	m.server ? `${m.server}.${m.tool}` : m.tool;
 
-export function toolKind(name: string): ToolKind {
+const protocolKinds: Record<string, ToolKind> = {
+	read: "read",
+	edit: "edit",
+	delete: "edit",
+	move: "edit",
+	search: "search",
+	execute: "shell",
+	fetch: "fetch",
+};
+export function permitsFileEdit(kind: string | null | undefined) {
+	return (
+		!kind ||
+		kind === "edit" ||
+		kind === "delete" ||
+		kind === "move" ||
+		kind === "other"
+	);
+}
+export function toolKind(name: string, protocolKind?: string): ToolKind {
 	if (mcpName(name)) return "mcp";
-	return KINDS[name.toLowerCase()] ?? "other";
+	return (
+		KINDS[name.toLowerCase()] ??
+		(protocolKind && Object.hasOwn(protocolKinds, protocolKind)
+			? protocolKinds[protocolKind]
+			: undefined) ??
+		"other"
+	);
 }
 
 const str = (v: unknown): string => (typeof v === "string" ? v : "");
@@ -406,13 +430,13 @@ const LANG: Record<string, string> = {
 export function describeCall(
 	name: string,
 	input: unknown,
-	opts: { cwd?: string | null; done?: boolean } = {},
+	opts: { cwd?: string | null; done?: boolean; protocolKind?: string } = {},
 ): ToolLine {
 	const done = opts.done ?? true;
 	const cwd = opts.cwd ?? null;
 	const v = (past: string, now: string) => (done ? past : now);
 	const lower = name.toLowerCase();
-	const kind = toolKind(name);
+	const kind = toolKind(name, opts.protocolKind);
 	const a = rec(input);
 	const rawPath = toolPath(input);
 	const path = rawPath ? shortPath(rawPath, cwd) : "";

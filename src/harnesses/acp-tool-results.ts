@@ -4,6 +4,7 @@ import { toolPath } from "../transcripts/describe.ts";
 import { MAX_PENDING_CALLS } from "../transcripts/summary.ts";
 import type { TranscriptEvent } from "../transcripts/types.ts";
 import { acpContentText } from "./acp-content.ts";
+import { completedEdits, snapshotChanges } from "./acp-edit-results.ts";
 import type { AcpMediaRef, AcpMediaWriter } from "./acp-media.ts";
 import { antigravityToolInput } from "./antigravity-steps.ts";
 
@@ -33,9 +34,13 @@ function readableContent(items: ToolCallContent[], limit: number): string {
 	for (const item of items) {
 		let part = "";
 		if (item.type === "diff") {
-			part = [item.path, "---", item.oldText ?? "", "+++", item.newText].join(
-				"\n",
-			);
+			part = [
+				item.path.slice(0, limit),
+				"---",
+				item.oldText?.slice(0, limit) ?? "",
+				"+++",
+				item.newText?.slice(0, limit) ?? "",
+			].join("\n");
 		} else if (item.type === "content") {
 			part = acpContentText(item.content);
 		}
@@ -54,6 +59,7 @@ interface ToolState {
 	path?: string;
 	inputTruncated: boolean;
 	content: string;
+	changes?: ReturnType<typeof snapshotChanges>;
 	attachments?: AcpMediaRef[];
 	raw: string;
 	kind?: Update["kind"];
@@ -62,6 +68,13 @@ interface ToolState {
 }
 
 type ToolEvent = Omit<TranscriptEvent, "ts"> & { acpImages?: AcpMediaRef[] };
+
+// Reserve the prefix too, so a short provider ID cannot impersonate a hashed ID.
+function scopedCallId(raw: string) {
+	return raw.length <= 500 && !raw.startsWith("acp-hash:")
+		? raw
+		: `acp-hash:${createHash("sha256").update(raw).digest("hex")}`;
+}
 
 /** ACP updates replace individual fields. A completion can carry only its status. */
 export class AcpToolResults {
@@ -76,12 +89,12 @@ export class AcpToolResults {
 	}
 
 	has(id: string): boolean {
-		return this.pending.has(id.slice(0, 500));
+		return this.pending.has(scopedCallId(id));
 	}
 
 	permissionInput(id: string, scope: symbol | undefined) {
 		if (!scope || id.length > 500) return undefined;
-		const state = this.pending.get(id);
+		const state = this.pending.get(scopedCallId(id));
 		if (state?.permissionScope !== scope || state.rawInput == null)
 			return undefined;
 		return { input: state.rawInput, title: state.title || state.name };
@@ -94,7 +107,7 @@ export class AcpToolResults {
 		permissionScope?: symbol,
 		attachments?: AcpMediaRef[],
 	): ToolEvent[] {
-		const id = update.toolCallId.slice(0, 500);
+		const id = scopedCallId(update.toolCallId);
 		const prior = this.pending.get(id);
 		const fresh =
 			update.sessionUpdate === "tool_call" &&
@@ -126,6 +139,7 @@ export class AcpToolResults {
 		if (update.content) {
 			state.content = readableContent(update.content, this.limit);
 			state.attachments = attachments;
+			state.changes = snapshotChanges(update.content, this.limit);
 		}
 		if (update.rawOutput !== undefined) {
 			const raw = update.rawOutput;
@@ -149,11 +163,27 @@ export class AcpToolResults {
 			).slice(0, this.limit + 1);
 		}
 		const done = update.status === "completed" || update.status === "failed";
+		const edits =
+			update.status === "completed" && (state.exitCode ?? 0) === 0
+				? completedEdits(state.changes, state.kind)
+				: undefined;
+		const detail =
+			edits !== undefined || state.exitCode !== undefined
+				? {
+						...(edits !== undefined && { edits }),
+						...(state.exitCode !== undefined && { exitCode: state.exitCode }),
+					}
+				: undefined;
+		const provider = {
+			...(state.kind && { protocolKind: state.kind }),
+			...(state.title && { title: state.title }),
+		};
 		const events: ToolEvent[] = [];
 		if (
 			update.sessionUpdate === "tool_call" ||
 			update.name ||
 			update.title ||
+			update.kind ||
 			update.rawInput !== undefined ||
 			update.locations
 		) {
@@ -174,7 +204,10 @@ export class AcpToolResults {
 				text: state.title || name,
 				tool: {
 					name,
+					...provider,
 					callId: id,
+					...(done && { isError: update.status === "failed" }),
+					...(done && detail && { detail }),
 					input,
 					done,
 					...(state.inputTruncated ? { truncated: true } : {}),
@@ -197,12 +230,11 @@ export class AcpToolResults {
 			...(state.attachments?.length ? { acpImages: state.attachments } : {}),
 			tool: {
 				name,
+				...provider,
 				callId: id,
 				isError: update.status === "failed",
 				truncated: text.length > this.limit,
-				...(state.exitCode === undefined
-					? {}
-					: { detail: { exitCode: state.exitCode } }),
+				...(detail && { detail }),
 			},
 		});
 		return events;

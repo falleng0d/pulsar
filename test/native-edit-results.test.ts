@@ -177,3 +177,75 @@ test("pi's authoritative unified patch supplies its recorded filename and coordi
 	);
 	expect(recordedEdits({ diff: "+1|no path" })).toBeUndefined();
 });
+
+test("a successful structured ACP edit with no recognizable name reaches recorded child and historical changes", async () => {
+	const { AcpToolResults } = await import(
+		"../src/harnesses/acp-tool-results.ts"
+	);
+	const { acpTranscript } = await import("../src/harnesses/acp-transcript.ts");
+	const dir = await realpath(
+		await mkdtemp(join(tmpdir(), "pulsar-acp-edit-proof-")),
+	);
+	try {
+		execFileSync("git", ["init", "-q", dir]);
+		const result = new AcpToolResults(4096).apply(
+			{
+				sessionUpdate: "tool_call",
+				toolCallId: "call",
+				title: "Vendor action",
+				kind: "edit",
+				status: "completed",
+				content: [
+					{
+						type: "diff",
+						path: join(dir, "selected.ts"),
+						oldText: "old\n",
+						newText: "new\n",
+					},
+				],
+			},
+			"fixture",
+			true,
+		);
+		const log = join(dir, "acp.jsonl");
+		const data = `${result.map((e) => JSON.stringify({ ...e, ts: 1 })).join("\n")}\n`;
+		await writeFile(log, data);
+		const hit = await hasHistoricalEdits(
+			{ source: { kind: "file", path: log }, parse: acpTranscript.parse },
+			dir,
+			dir,
+		);
+		expect(hit).toBe(true);
+		await writeFile(
+			log,
+			`${result
+				.map((e) => JSON.stringify({ ...e, ts: 1, sidechain: "child" }))
+				.join("\n")}\n`,
+		);
+		expect(
+			await hasHistoricalEdits(
+				{ source: { kind: "file", path: log }, parse: acpTranscript.parse },
+				dir,
+				dir,
+			),
+		).toBe(false);
+		const events = acpTranscript.parse(data, newParseState());
+		const child = await childChanges(
+			agentRecord({ id: "fixture:r/sub:a", cwd: dir }),
+			"worktree",
+			"user",
+			async () => ({ events, available: true, cursor: null }),
+			new ChildHistoryWindows(),
+			"rev",
+			undefined,
+			"selected.ts",
+		);
+		expect(child.summary).toMatchObject({ added: 1, removed: 1, total: 1 });
+		expect(child.diff).toMatchObject({
+			patch: "@@ -1,1 +1,1 @@\n-old\n+new\n",
+			recordedFileLines: true,
+		});
+	} finally {
+		await rm(dir, { recursive: true, force: true });
+	}
+});

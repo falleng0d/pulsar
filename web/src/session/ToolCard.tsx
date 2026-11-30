@@ -261,6 +261,7 @@ export function ToolCard({
 	const call = item.call;
 	const res = item.result;
 	const name = call?.tool?.name ?? res?.tool?.name ?? "tool";
+	const protocolKind = res?.tool?.protocolKind ?? call?.tool?.protocolKind;
 	const rawInput = call?.tool?.input;
 	const input = useMemo(() => readableToolInput(rawInput), [rawInput]);
 	const detail = res?.tool?.detail ?? call?.tool?.detail;
@@ -275,26 +276,37 @@ export function ToolCard({
 		() =>
 			edits?.length
 				? {
-						...describeCall(name, { path: edits[0]!.path }),
+						...describeCall("edit", { path: edits[0]!.path }, { done: true }),
+						...(edits.length === 1 && {
+							verb: {
+								added: "Created",
+								modified: "Edited",
+								deleted: "Deleted",
+								moved: "Moved",
+							}[edits[0]!.status],
+						}),
 						...(edits.length > 1 && {
 							target: { as: "text" as const, text: `${edits.length} files` },
 						}),
 					}
 				: call
 					? describeCall(name, input, {
+							protocolKind,
 							// A refused or stopped call didn't run, and a failed edit changed
 							// nothing; a command that exited non-zero still ran.
 							done:
 								done &&
 								!(
 									isError &&
-									/^(edit|patch|write|notebook)$/.test(toolKind(name))
+									/^(edit|patch|write|notebook)$/.test(
+										toolKind(name, protocolKind),
+									)
 								) &&
 								!detail?.denied &&
 								!detail?.interrupted,
 						})
 					: ({
-							kind: toolKind(name),
+							kind: toolKind(name, protocolKind),
 							verb: name === "tool" ? "Tool result" : toolLabel(name),
 							facts: [],
 						} as ToolLine),
@@ -306,12 +318,13 @@ export function ToolCard({
 			isError,
 			detail?.denied,
 			detail?.interrupted,
+			protocolKind,
 			edits,
 		],
 	);
 	// A harness's own card, else a card shared by every harness (Pulsar's tools).
 	const custom = harnessUi(harness).toolCards?.[name] ?? pulsarCard(name);
-	const kind = custom?.kind ?? line.kind;
+	const kind = edits?.length ? "edit" : (custom?.kind ?? line.kind);
 	const out = readableToolText(textOf(res));
 	const summary = readableToolText(
 		res?.tool?.summary ?? call?.tool?.summary ?? "",
@@ -400,6 +413,7 @@ export function ToolCard({
 		>
 			<Collapsible.Trigger
 				className="ds-tool-head"
+				title={call?.tool?.title ?? res?.tool?.title}
 				onPointerEnter={loadBody}
 				onFocus={loadBody}
 			>

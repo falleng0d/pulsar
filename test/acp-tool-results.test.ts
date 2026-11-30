@@ -191,3 +191,128 @@ test("setup retains only eligible tool media within its budget", () => {
 	expect(JSON.stringify(block)).not.toContain("pdf-bytes");
 	expect(JSON.stringify(block)).not.toContain("/private/");
 });
+
+test("typed ACP diffs survive status-only completion and obey field replacement", () => {
+	const snapshot = {
+		type: "diff" as const,
+		path: "file.ts",
+		oldText: "a\nb\n",
+		newText: "a\nc\n",
+	};
+	for (const child of [false, true]) {
+		const t = new AcpToolResults(1000);
+		const base = {
+			toolCallId: "same-id",
+			sessionUpdate: "tool_call_update" as const,
+		};
+		const [first] = t.apply(
+			{
+				sessionUpdate: "tool_call",
+				toolCallId: base.toolCallId,
+				title: "Repair file",
+				kind: "edit",
+				status: "in_progress",
+				content: [snapshot],
+			},
+			"fixture",
+			child,
+		);
+		expect(first?.tool).toMatchObject({
+			name: "Repair file",
+			title: "Repair file",
+			protocolKind: "edit",
+		});
+		expect(first?.tool?.detail?.edits).toBeUndefined();
+		const complete = t
+			.apply({ ...base, status: "completed" }, "fixture", child)
+			.at(-1)!;
+		expect(complete.tool?.detail?.edits).toEqual([
+			{
+				path: "file.ts",
+				status: "modified",
+				patch: "@@ -1,2 +1,2 @@\n a\n-b\n+c\n",
+			},
+		]);
+		const changed = (
+			kind: "edit" | "delete" | "read",
+			oldText?: string | null,
+			newText: string | null = "",
+		) => {
+			const result = t.apply(
+				{
+					sessionUpdate: "tool_call",
+					toolCallId: "sample",
+					kind,
+					title: "Provider label",
+					content: [
+						{ type: "diff", path: "file", oldText, newText: newText as string },
+					],
+					status: "completed",
+				},
+				"fixture",
+				child,
+			);
+			return result.at(-1)?.tool?.detail?.edits;
+		};
+		expect(changed("edit", undefined, "new\n")).toEqual([
+			{ path: "file", status: "added", patch: "@@ -0,0 +1,1 @@\n+new\n" },
+		]);
+		expect(changed("edit", null, "")).toEqual([
+			{ path: "file", status: "added" },
+		]);
+		expect(changed("edit", "old\n", "")?.[0]?.status).toBe("modified");
+		expect(changed("delete", "old\n", null)).toEqual([
+			{ path: "file", status: "deleted", patch: "@@ -1,1 +0,0 @@\n-old\n" },
+		]);
+		expect(changed("delete", "old\n", "")?.[0]?.status).toBe("deleted");
+		expect(changed("edit", "same", "same")).toEqual([]);
+		expect(changed("read", "before", "after")).toBeUndefined();
+		for (const status of ["completed", "failed"] as const) {
+			t.apply({ ...base, kind: "edit", content: [snapshot] }, "fixture", child);
+			if (status === "completed")
+				t.apply({ ...base, content: [] }, "fixture", child);
+			expect(
+				t.apply({ ...base, status }, "fixture", child).at(-1)?.tool?.detail
+					?.edits,
+			).toBeUndefined();
+		}
+	}
+});
+
+test("distinct long provider IDs cannot pair an edit with a neighboring completion", () => {
+	const t = new AcpToolResults(4096),
+		first = `${"q".repeat(500)}A`,
+		second = `${"q".repeat(500)}B`;
+	for (const [id, path] of [
+		[first, "one"],
+		[second, "two"],
+	] as const) {
+		t.apply(
+			{
+				sessionUpdate: "tool_call",
+				toolCallId: id,
+				title: "Vendor tool",
+				kind: "edit",
+				content: [{ type: "diff", path, oldText: "before", newText: "after" }],
+			},
+			"fixture",
+		);
+	}
+	for (const [id, path] of [
+		[second, "two"],
+		[first, "one"],
+	] as const) {
+		expect(
+			t
+				.apply(
+					{
+						sessionUpdate: "tool_call_update",
+						toolCallId: id,
+						status: "completed",
+					},
+					"fixture",
+				)
+				.at(-1)?.tool?.detail?.edits?.[0]?.path,
+		).toBe(path);
+	}
+});

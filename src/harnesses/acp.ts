@@ -1,6 +1,14 @@
 import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { closeSync, openSync, writeSync } from "node:fs";
+import {
+	closeSync,
+	fstatSync,
+	mkdirSync,
+	openSync,
+	renameSync,
+	writeFileSync,
+	writeSync,
+} from "node:fs";
 import { link, lstat, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -79,6 +87,10 @@ import {
 	acpTranscriptPath,
 	acpUsagePath,
 } from "./acp-transcript.ts";
+import {
+	childEditDirectory,
+	namespacedChild,
+} from "./antigravity-child-edits.ts";
 import { antigravitySkillPrompt } from "./antigravity-commands.ts";
 import {
 	confirmedToolMedia,
@@ -196,7 +208,31 @@ function gooseRunRejected(error: unknown, run: string) {
 	);
 }
 
+type ChildEditLocation = {
+	child: string;
+	call: string;
+	offset: number;
+	length: number;
+};
+function indexChildEdit(archive: string, location: ChildEditLocation) {
+	// The parent archive is authoritative. An unavailable optional index must
+	// not prevent replay publication or registration of a healthy session.
+	try {
+		const dir = childEditDirectory(archive, location.child);
+		mkdirSync(dir, { recursive: true, mode: 0o700 });
+		const temp = join(dir, `${randomUUID()}.tmp`);
+		writeFileSync(temp, `${location.offset}:${location.length}`, {
+			mode: 0o600,
+			flag: "wx",
+		});
+		renameSync(temp, join(dir, location.call));
+	} catch (error) {
+		console.error("ACP child edit index unavailable", error);
+	}
+}
+
 type RootReplay = {
+	childEditLocations?: ChildEditLocation[];
 	media: AcpMediaWriter;
 	published?: boolean;
 	path: string;
@@ -847,6 +883,8 @@ class Bridge {
 			try {
 				await link(replay.path, path);
 				replay.published = true;
+				for (const location of replay.childEditLocations ?? [])
+					indexChildEdit(path, location);
 			} catch (error) {
 				if (
 					(error as NodeJS.ErrnoException).code !== "EEXIST" ||
@@ -2696,7 +2734,13 @@ class Bridge {
 		if (file === undefined) return;
 		try {
 			const { text, ...rest } = event;
+			const session = this.sessionId ?? this.options.sessionId;
+			const scope =
+				this.options.harness === "antigravity"
+					? namespacedChild(session, rest.tool?.callId)
+					: undefined;
 			const row = {
+				...(scope && { sidechain: scope.child }),
 				id: randomUUID(),
 				ts: Date.now(),
 				...rest,
@@ -2723,7 +2767,24 @@ class Bridge {
 				replay.full = true;
 				return;
 			}
+			const indexed =
+				scope &&
+				row.kind === "tool_result" &&
+				row.tool?.isError === false &&
+				row.tool?.detail?.edits !== undefined;
+			const offset = indexed ? (replay?.bytes ?? fstatSync(file).size) : 0;
 			const bytes = writeSync(file, `${line}\n`);
+			if (indexed && scope && session && bytes === length) {
+				const location = { ...scope, offset, length };
+				if (replay) {
+					replay.childEditLocations ??= [];
+					replay.childEditLocations.push(location);
+				} else
+					indexChildEdit(
+						acpTranscriptPath(this.options.harness, session),
+						location,
+					);
+			}
 			if (replay) {
 				if (bytes !== length)
 					throw new Error("Incomplete ACP transcript write");

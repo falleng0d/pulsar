@@ -15,6 +15,9 @@ export type TranscriptKind =
 	| "system";
 
 export interface TranscriptTool {
+	/** Original provider title and protocol category, when the harness supplies them. */
+	title?: string;
+	protocolKind?: string;
 	/** The harness's tool name, e.g. `Bash`, `exec_command`, `edit`. */
 	name: string;
 	/** Pairs a call with its result. */
