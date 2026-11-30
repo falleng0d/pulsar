@@ -18,6 +18,7 @@ import { opencodeIdent } from "./opencode-ident.ts";
 import { opencodePending, opencodeReply } from "./opencode-interactions.ts";
 import {
 	nativeOpencodeId,
+	opencodeActivity,
 	opencodeTranscript,
 	readOpencodeSession,
 } from "./opencode-transcript.ts";
@@ -305,6 +306,11 @@ export const opencode: HarnessDriver = {
 		args: (id) => ["opencode", "--session", id],
 	},
 	transcript: opencodeTranscript,
+	async activity(agent) {
+		return agent.sessionId && hasOpenCodeTarget(agent)
+			? opencodeActivity(agent.sessionId)
+			: null;
+	},
 
 	scan: { intervalMs: 20_000, sessions: scanOpencode },
 

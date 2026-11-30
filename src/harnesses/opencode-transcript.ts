@@ -2,6 +2,7 @@ import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { parsePush } from "../push-frame.ts";
+import { toolAction } from "../transcripts/activity.ts";
 import {
 	callEvent,
 	contentText,
@@ -135,6 +136,50 @@ function events(row: Row, state: ParseState): TranscriptEvent[] {
 			text: error,
 		});
 	return out;
+}
+
+/** Read recent actions without decoding large tool outputs or returning message text. */
+export function opencodeActivity(sessionId: string): string | null {
+	if (!nativeOpencodeId(sessionId)) return null;
+	try {
+		const db = open(opencodeDbPath());
+		try {
+			const rows = db
+				.prepare(`
+				SELECT type, CASE WHEN type = 'assistant' AND octet_length(data) <= 65536
+					THEN data END AS data
+				FROM session_message WHERE session_id = ? ORDER BY seq DESC LIMIT 8
+			`)
+				.iterate(sessionId);
+			for (const row of rows) {
+				if (row.type === "user") return "Received a prompt";
+				if (row.type !== "assistant") continue;
+				if (typeof row.data !== "string") return null;
+				const message = obj(JSON.parse(row.data));
+				if (!Array.isArray(message?.content)) continue;
+				for (let i = message.content.length - 1; i >= 0; i--) {
+					const block = obj(message.content[i]);
+					if (
+						block?.type === "text" &&
+						typeof block.text === "string" &&
+						block.text.trim()
+					)
+						return "Sent a reply";
+					if (block?.type !== "tool" || typeof block.name !== "string")
+						continue;
+					const status = obj(block.state)?.status;
+					if (status === "error" || status === "failed")
+						return "Tool returned an error";
+					return toolAction(block.name, status === "completed");
+				}
+			}
+		} finally {
+			db.close();
+		}
+	} catch {
+		// Unsupported schemas or a database that is not readable yet.
+	}
+	return null;
 }
 
 const PAGE = 40;

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
+	opencodeActivity,
 	opencodeDbPath,
 	opencodeTranscript,
 } from "../src/harnesses/opencode-transcript.ts";
@@ -16,7 +17,7 @@ test("OpenCode history reads only the selected session, pages before a sequence,
 	const db = new DatabaseSync(opencodeDbPath());
 	try {
 		db.exec(
-			"CREATE TABLE session_v2(id TEXT PRIMARY KEY); CREATE TABLE session_message(id TEXT,session_id TEXT,seq INTEGER,time_created INTEGER,time_updated INTEGER,type TEXT,data TEXT); INSERT INTO session_v2 VALUES ('child'),('parent')",
+			"CREATE TABLE session_v2(id TEXT PRIMARY KEY); CREATE TABLE session_message(id TEXT,session_id TEXT,seq INTEGER,time_created INTEGER,time_updated INTEGER,type TEXT,data TEXT); INSERT INTO session_v2 VALUES ('ses_child'),('ses_parent')",
 		);
 		const add = db.prepare(
 			"INSERT INTO session_message VALUES (?,?,?,?,?,?,?)",
@@ -24,14 +25,22 @@ test("OpenCode history reads only the selected session, pages before a sequence,
 		for (let i = 0; i < 42; i++)
 			add.run(
 				`u${i}`,
-				"child",
+				"ses_child",
 				i,
 				i,
 				i,
 				"user",
 				JSON.stringify({ text: `Message ${i}` }),
 			);
-		add.run("parent", "parent", 0, 0, 0, "user", '{"text":"Parent private"}');
+		add.run(
+			"ses_parent",
+			"ses_parent",
+			0,
+			0,
+			0,
+			"user",
+			'{"text":"Parent private"}',
+		);
 		const tool = (done: boolean) =>
 			JSON.stringify({
 				model: { id: "local" },
@@ -50,7 +59,10 @@ test("OpenCode history reads only the selected session, pages before a sequence,
 					},
 				],
 			});
-		add.run("a", "child", 42, 50, 50, "assistant", tool(false));
+		add.run("a", "ses_child", 42, 50, 50, "assistant", tool(false));
+		expect(opencodeActivity("ses_child")).toBe("Requested a command");
+		expect(opencodeActivity("ses_parent")).toBe("Received a prompt");
+		expect(opencodeActivity("ses_missing")).toBeNull();
 		const locate = (sessionId: string) =>
 			opencodeTranscript.locate({
 				harness: "opencode",
@@ -58,7 +70,7 @@ test("OpenCode history reads only the selected session, pages before a sequence,
 				cwd: "/work",
 			});
 		expect(await locate("missing")).toBeNull();
-		const source = await locate("child");
+		const source = await locate("ses_child");
 		if (source?.kind !== "poll" || !source.poll)
 			throw new Error("Expected live transcript");
 		const page = await source.fetch(null);
@@ -76,6 +88,7 @@ test("OpenCode history reads only the selected session, pages before a sequence,
 		db.prepare(
 			"UPDATE session_message SET data=?,time_updated=51 WHERE id='a'",
 		).run(tool(true));
+		expect(opencodeActivity("ses_child")).toBe("Ran a command");
 		const updated = await source.poll();
 		expect(updated?.events.at(-2)).toMatchObject({
 			id: page.events.at(-1)!.id,
@@ -85,6 +98,23 @@ test("OpenCode history reads only the selected session, pages before a sequence,
 			kind: "tool_result",
 			text: "/work",
 		});
+		const latest = db.prepare(
+			"UPDATE session_message SET data = ? WHERE id = 'a'",
+		);
+		latest.run(tool(true).replace('"completed"', '"error"'));
+		expect(opencodeActivity("ses_child")).toBe("Tool returned an error");
+		latest.run(
+			JSON.stringify({ content: [{ type: "text", text: "private reply" }] }),
+		);
+		expect(opencodeActivity("ses_child")).toBe("Sent a reply");
+		latest.run(
+			JSON.stringify({ content: [{ type: "text", text: "x".repeat(70_000) }] }),
+		);
+		expect(opencodeActivity("ses_child")).toBeNull();
+		for (let seq = 43; seq <= 50; seq++) {
+			add.run(`meta${seq}`, "ses_parent", seq, seq, seq, "metadata", "{}");
+		}
+		expect(opencodeActivity("ses_parent")).toBeNull();
 	} finally {
 		db.close();
 		if (previous === undefined) delete process.env.XDG_DATA_HOME;
