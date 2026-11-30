@@ -28,6 +28,7 @@ import type { Agent, Message } from "../src/types.ts";
 import { FakeTailnet } from "./fake-tailnet.ts";
 import { registration, restoreEnv, until } from "./helpers.ts";
 import { writeClaudeSub } from "./subagent-fixtures.ts";
+import { SoftAuthenticator } from "./webauthn.ts";
 
 /**
  * Subagents across the pool, on an in-process fake tailnet: counts ride on
@@ -307,15 +308,34 @@ describe("subagents across the pool", () => {
 		}
 	});
 
-	test("OMP child addresses work in both directions between peer agents", async () => {
+	test("OMP child addresses support peer messages and signed remote Stop on the child extension", async () => {
 		const oldHome = process.env.HOME;
 		process.env.HOME = root;
 		const closing = new AbortController();
 		const push: Message[] = [];
+		let childBusy = true;
+		let childStops = 0;
+		let parentStops = 0;
+		const parentCaller: Caller = {
+			principal: { kind: "terminal" },
+			closed: closing.signal,
+			emit(event) {
+				if (event === "interrupt") parentStops++;
+			},
+		};
 		const childCaller: Caller = {
 			principal: { kind: "terminal" },
 			closed: closing.signal,
 			emit(event, data) {
+				if (event === "interrupt") {
+					childStops++;
+					queueMicrotask(() => {
+						void home.service.handle(childCaller, "interrupt_result", {
+							requestId: (data as { requestId: string }).requestId,
+							result: childBusy ? "interrupted" : "not-running",
+						});
+					});
+				}
 				if (event === "push") push.push((data as { message: Message }).message);
 			},
 		};
@@ -332,7 +352,10 @@ describe("subagents across the pool", () => {
 			const childDir = parentLog.slice(0, -".jsonl".length);
 			const childLog = join(childDir, "Review.jsonl");
 			mkdirSync(childDir, { recursive: true });
-			writeFileSync(parentLog, "{}\n");
+			writeFileSync(
+				parentLog,
+				`{}\n${JSON.stringify({ type: "session", id: SESSION, cwd })}\n`,
+			);
 			writeFileSync(
 				childLog,
 				`${JSON.stringify({ type: "session", id: "child-uuid", parentSession: parentLog })}\n`,
@@ -344,13 +367,12 @@ describe("subagents across the pool", () => {
 				cwd,
 				project: "omp-peer",
 				resumeKey: `omp:${SESSION}`,
+				sessionFile: parentLog,
+				capabilities: ["stop"],
 			});
-			home.service.registry.upsert({
-				...reg,
-				meta: { resumeKey: reg.resumeKey! },
-				registered: true,
-				status: "busy",
-			});
+			home.service.attach(parentCaller);
+			home.service.setRole(parentCaller, "extension");
+			const parent = home.service.registerAgent(parentCaller, reg);
 			home.service.attach(childCaller);
 			home.service.setRole(childCaller, "extension");
 			const child = await home.service.registerOmpChild(childCaller, {
@@ -411,6 +433,49 @@ describe("subagents across the pool", () => {
 				fromId: remoteChild,
 				replyTo: sent.message.id,
 			});
+			const origin = "https://home.tail-fake.ts.net:7337";
+			const rp = { rpId: home.fed.rpId(), origins: [origin] };
+			const auth = new SoftAuthenticator({ origin, rpId: rp.rpId });
+			const keys = home.service.approvals.passkeys;
+			const registrationOptions = await keys.registrationOptions(OWNER, rp, {
+				label: "test phone",
+			});
+			await keys.verifyRegistration(
+				OWNER,
+				rp,
+				auth.register(registrationOptions),
+			);
+			const operator = { kind: "human" as const, login: OWNER, node: "phone" };
+			const sign = async () => {
+				const options = (await viewer.service.stopOptions(
+					operator,
+					remoteChild,
+				)) as { challenge: string };
+				return auth.assert(options, {
+					origin: "https://viewer.tail-fake.ts.net:7337",
+				});
+			};
+			const row = await viewer.service.subagents.get(remoteChild, operator);
+			expect(row.canStop).toBe(true);
+			expect(
+				await viewer.service.stopAgent(operator, remoteChild, await sign()),
+			).toMatchObject({
+				agentId: child.id,
+				result: "interrupted",
+				via: "extension",
+			});
+			const pending = await sign();
+			childBusy = false;
+			await home.service.handle(childCaller, "set_status", { status: "idle" });
+			await home.service.subagents.refresh(parent.id);
+			expect(
+				await viewer.service.subagents.get(remoteChild, operator),
+			).toMatchObject({ state: "idle", canStop: false });
+			expect(
+				await viewer.service.stopAgent(operator, remoteChild, pending),
+			).toMatchObject({ agentId: child.id, result: "not-running" });
+			expect(childStops).toBe(2);
+			expect(parentStops).toBe(0);
 		} finally {
 			closing.abort();
 			restoreEnv("HOME", oldHome);

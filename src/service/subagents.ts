@@ -335,12 +335,21 @@ export class Subagents {
 		// Stop and the UI must use the same verified child connection or session.
 		for (const [index, row] of e.rows.entries()) {
 			row.canStop = false;
+			const connected = this.registry.connectedSubagent(row.id);
+			if (
+				row.state !== "done" &&
+				connected &&
+				this.registry.childReportsStatus.has(connected)
+			) {
+				if (connected.status === "busy") row.state = "running";
+				else if (connected.status === "idle" || connected.status === "unknown")
+					row.state = connected.status;
+			}
 			if (row.state !== "running") continue;
 			const target =
 				agent.meta.acp === "1"
 					? this.record(row.id, agent, found[index]!)
-					: (this.registry.connectedSubagent(row.id) ??
-						this.localTarget(row.id));
+					: (connected ?? this.localTarget(row.id));
 			row.canStop = !!target && this.registry.canStop(target);
 		}
 		const cutoff = this.now() - DONE_KEEP_MS;
