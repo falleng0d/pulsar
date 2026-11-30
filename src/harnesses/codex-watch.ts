@@ -162,6 +162,8 @@ export class CodexWatch {
 	private calls = new Map<Id, (msg: Record<string, unknown>) => void>();
 	/** Threads rejoined on this connection. */
 	private subscribed = new Set<string>();
+	// Failed attempts go behind threads still waiting for their first attempt.
+	private resumeQueue = new Set<string>();
 	private requests = new Map<string, Request>();
 	/** Replies waiting for `serverRequest/resolved`, by request key. */
 	private resolved = new Map<string, () => void>();
@@ -219,10 +221,14 @@ export class CodexWatch {
 						() => {},
 					);
 			}
+		for (const t of this.resumeQueue)
+			if (!want.has(t) || !loaded.has(t)) this.resumeQueue.delete(t);
+		for (const t of want)
+			if (!this.subscribed.has(t) && loaded.has(t)) this.resumeQueue.add(t);
 		let resumes = 0;
-		for (const t of want) {
-			if (this.subscribed.has(t) || !loaded.has(t)) continue;
+		for (const t of this.resumeQueue) {
 			if (resumes++ >= RESUMES_PER_SYNC) break;
+			this.resumeQueue.delete(t);
 			// Subscribed before the answer: the replayed requests arrive with it.
 			this.subscribed.add(t);
 			try {

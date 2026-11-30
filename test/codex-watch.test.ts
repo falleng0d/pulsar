@@ -230,6 +230,31 @@ describe("Codex prompts answered from the app (app-server client)", () => {
 		expect(f.answers).toEqual([{ id, result: { decision: "accept" } }]);
 	});
 
+	test("unresumable threads do not starve a later thread's approval", async () => {
+		const f = await fake();
+		const waiting = Array.from({ length: 8 }, (_, i) => `unready-${i}`);
+		for (const thread of waiting) {
+			f.loaded.add(thread);
+			f.unresumable.add(thread);
+		}
+		f.loaded.add(T1);
+		const id = f.request(
+			"item/commandExecution/requestApproval",
+			exec(T1, "late"),
+		);
+		const w = watchOn(f);
+		const threads = [...waiting, T1];
+		await w.sync(threads);
+		expect(w.covers(T1)).toBe(false);
+		await w.sync(threads);
+		expect(w.covers(T1)).toBe(true);
+		await until(() => w.prompts(T1).length === 1);
+		expect(await w.reply({ ...w.prompts(T1)[0]!, sessionId: T1 }, ALLOW)).toBe(
+			true,
+		);
+		expect(f.answers).toEqual([{ id, result: { decision: "accept" } }]);
+	});
+
 	test("a thread that ends is left; one not resumable yet is tried again", async () => {
 		const f = await fake();
 		f.loaded.add(T1);
