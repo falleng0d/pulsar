@@ -22,12 +22,14 @@ export interface ControlContext {
 	 */
 	sessionModes?: {
 		getState?(): Record<string, unknown> | null | undefined;
-		set?(req: {
-			mode: string;
-			action: "enter" | "exit";
-		}):
-			| Promise<{ ok?: boolean; error?: unknown; message?: unknown }>
-			| { ok?: boolean; error?: unknown; message?: unknown };
+		set?(req: { mode: "plan" | "vibe"; action: "enter" | "exit" }):
+			| Promise<{
+					ok?: boolean;
+					code?: unknown;
+					error?: unknown;
+					message?: unknown;
+			  }>
+			| { ok?: boolean; code?: unknown; error?: unknown; message?: unknown };
 	};
 }
 
@@ -73,7 +75,7 @@ function effortChoices(model: SessionModel, harness: string): string[] {
 
 /**
  * The extension's answer to a `control` request from the daemon
- * (src/service/controls.ts): its commands, omp's plan mode, or a command
+ * (src/service/controls.ts): its commands, omp's session modes, or a command
  * line to run while idle. OMP exposes installed skills by file path.
  */
 export async function answerControl(
@@ -135,50 +137,108 @@ export async function answerControl(
 			],
 		};
 	}
-	if (req.kind === "mode.get" || req.kind === "mode.set") {
+	if (
+		req.kind === "mode.get" ||
+		req.kind === "mode.set" ||
+		req.kind === "mode.vibe.set"
+	) {
 		const modes = ctx?.sessionModes;
 		if (!modes?.getState || !modes.set)
 			return {
 				result: "unsupported",
 				detail: `${harness} has no mode control here`,
 			};
-		const planOn = () => {
-			const plan = modes.getState?.()?.plan as unknown;
-			const status =
-				typeof plan === "object" && plan
-					? (plan as { status?: unknown }).status
-					: plan;
-			return (
-				status === true ||
-				status === "active" ||
-				status === "on" ||
-				status === "enabled"
-			);
+		const status = (state: Record<string, unknown>, mode: string) => {
+			const value = state[mode];
+			return typeof value === "object" && value
+				? (value as { status?: unknown }).status
+				: value;
 		};
-		if (req.kind === "mode.get")
-			return { result: "ok", mode: planOn() ? "plan" : "default" };
-		const want = req.mode === "plan";
-		if (planOn() !== want) {
-			const r = await modes.set({
-				mode: "plan",
-				action: want ? "enter" : "exit",
-			});
-			if (!r?.ok) {
-				const code = String(r?.error ?? "failed");
-				return {
-					result:
-						code === "busy"
-							? "busy"
-							: code === "disabled"
-								? "unsupported"
-								: "failed",
-					detail: typeof r?.message === "string" ? r.message : code,
-					mode: planOn() ? "plan" : "default",
-				};
+		const current = (state: Record<string, unknown>) => {
+			for (const mode of ["goal", "loop", "plan", "vibe"] as const) {
+				const value = status(state, mode);
+				if (
+					value === true ||
+					value === "active" ||
+					value === "on" ||
+					value === "enabled" ||
+					value === "paused"
+				)
+					return mode;
 			}
+			return "default";
+		};
+		const state = modes.getState();
+		if (!state || status(state, "plan") == null)
+			return { result: "unsupported", detail: "OMP did not report a mode" };
+		const mode = current(state);
+		const supported = status(state, "vibe") != null;
+		const locked = mode === "goal" || mode === "loop";
+		const detail = locked
+			? `Manage ${mode} mode in the OMP terminal.`
+			: undefined;
+		if (req.kind === "mode.get")
+			return {
+				result: "ok",
+				mode,
+				...(supported && { vibe: true }),
+				...((locked || ctx?.isIdle?.() === false) && {
+					canSwitch: false,
+					detail: detail ?? "Switch modes when the session is idle.",
+				}),
+			};
+		const target = req.kind === "mode.vibe.set" ? "vibe" : req.mode;
+		if (
+			locked ||
+			(target !== "default" &&
+				target !== "plan" &&
+				!(supported && target === "vibe"))
+		)
+			return {
+				result: "unsupported",
+				mode,
+				detail: detail ?? "Choose an available OMP mode.",
+			};
+		if (target === mode && status(state, mode) !== "paused")
+			return { result: "ok", mode };
+		if (target !== "default" && mode !== "default" && target !== mode)
+			return {
+				result: "failed",
+				mode,
+				detail: "Select Default before switching between Plan and Vibe.",
+			};
+		const r =
+			target === "default" && mode !== "default"
+				? await modes.set({ mode, action: "exit" })
+				: target === "plan" || target === "vibe"
+					? await modes.set({ mode: target, action: "enter" })
+					: undefined;
+		const after = modes.getState();
+		const confirmed =
+			after && status(after, "plan") != null ? current(after) : null;
+		if (
+			!r?.ok ||
+			confirmed !== target ||
+			status(after ?? {}, target) === "paused"
+		) {
+			const code = String(r?.code ?? r?.error ?? "failed");
+			return {
+				result:
+					code === "busy"
+						? "busy"
+						: code === "disabled"
+							? "unsupported"
+							: "failed",
+				detail:
+					typeof r?.message === "string"
+						? r.message
+						: "OMP did not confirm the mode change.",
+				mode: confirmed,
+			};
 		}
-		return { result: "ok", mode: planOn() ? "plan" : "default" };
+		return { result: "ok", mode: confirmed };
 	}
+
 	if (req.kind === "setting" && typeof req.line === "string") {
 		if (!ctx?.isIdle?.())
 			return {

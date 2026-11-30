@@ -930,6 +930,50 @@ describe("pi and omp through the extension", () => {
 		expect(plan).toBe(true);
 	});
 
+	test("OMP Vibe uses a request that older extensions safely reject", async () => {
+		const a = agent({ id: "omp:1", harness: "omp" });
+		let upgraded = false;
+		let mode = "default";
+		const requests: string[] = [];
+		const { controls } = rig({
+			agents: [a],
+			extension: (req) => {
+				requests.push(String(req.kind));
+				if (req.kind === "mode.get")
+					return {
+						result: "ok",
+						mode,
+						...(upgraded && { vibe: true }),
+						...(mode === "goal" && { canSwitch: false }),
+					};
+				if (req.kind === "mode.vibe.set" && upgraded) {
+					mode = "vibe";
+					return { result: "ok", mode };
+				}
+				return { result: "unsupported" };
+			},
+		});
+		const options = async () =>
+			(await controls.modes(a.id)).modes.map(({ id }) => id);
+		expect(await options()).toEqual(["default", "plan"]);
+		expect(await controls.setMode(a, "vibe")).toMatchObject({
+			result: "unsupported",
+		});
+		expect(requests).toEqual(["mode.get", "mode.vibe.set"]);
+		upgraded = true;
+		expect(await options()).toEqual(["default", "plan", "vibe"]);
+		expect(await controls.setMode(a, "vibe")).toMatchObject({
+			result: "ok",
+			mode: "vibe",
+		});
+		mode = "goal";
+		expect(await controls.modes(a.id)).toMatchObject({
+			current: "goal",
+			live: true,
+			canSwitch: false,
+		});
+	});
+
 	test("pi: a command goes to the extension; its commands fill the menu", async () => {
 		const a = agent({ id: "pi:1", harness: "pi", cwd: "/w" });
 		const lines: string[] = [];

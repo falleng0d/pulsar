@@ -230,6 +230,71 @@ describe("extension control requests", () => {
 		});
 	});
 
+	test("OMP offers Vibe from host state and preserves autonomous modes", async () => {
+		const state = {
+			plan: { status: "inactive" },
+			vibe: { status: "inactive" },
+			goal: { status: "inactive" },
+			loop: { status: "inactive" },
+		};
+		let unchanged = false;
+		let code: string | undefined;
+		const calls: Array<{ mode: "plan" | "vibe"; action: "enter" | "exit" }> =
+			[];
+		const host = {
+			harness: "omp",
+			pi: {},
+			ctx: {
+				sessionModes: {
+					getState: () => state,
+					set: async (req: (typeof calls)[number]) => {
+						calls.push(req);
+						if (code) return { ok: false, code };
+						if (!unchanged)
+							state[req.mode].status =
+								req.action === "enter" ? "active" : "inactive";
+						return { ok: true };
+					},
+				},
+			},
+		};
+		const read = () => answerControl({ kind: "mode.get" }, host);
+		const set = (mode: string) =>
+			answerControl(
+				{ kind: mode === "vibe" ? "mode.vibe.set" : "mode.set", mode },
+				host,
+			);
+		expect(await read()).toEqual({ result: "ok", mode: "default", vibe: true });
+		expect(await set("vibe")).toEqual({ result: "ok", mode: "vibe" });
+		expect(await set("plan")).toMatchObject({ result: "failed", mode: "vibe" });
+		expect(calls).toHaveLength(1);
+		expect(await set("default")).toEqual({ result: "ok", mode: "default" });
+		code = "busy";
+		expect(await set("vibe")).toMatchObject({
+			result: "busy",
+			mode: "default",
+		});
+		code = "disabled";
+		expect(await set("vibe")).toMatchObject({ result: "unsupported" });
+		code = undefined;
+		unchanged = true;
+		expect(await set("vibe")).toMatchObject({
+			result: "failed",
+			mode: "default",
+		});
+		for (const mode of ["goal", "loop"] as const) {
+			state[mode].status = "paused";
+			expect(await read()).toMatchObject({ mode, canSwitch: false });
+			expect(await set("default")).toMatchObject({
+				result: "unsupported",
+				mode,
+			});
+			state[mode].status = "inactive";
+		}
+		expect(await set("fictitious")).toMatchObject({ result: "unsupported" });
+		expect(calls).toHaveLength(5);
+	});
+
 	test("a host without mode control", async () => {
 		expect(
 			await answerControl(

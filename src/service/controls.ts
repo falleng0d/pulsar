@@ -590,8 +590,25 @@ export class Controls {
 				};
 			const r = await this.askExtension(agent, { kind: "mode.get" });
 			const mode = typeof r?.mode === "string" ? r.mode : null;
-			return r?.result === "ok"
-				? { ...base, current: mode, live: true, canSwitch: true }
+			const choices =
+				r?.vibe === true
+					? [
+							...modes,
+							{
+								id: "vibe",
+								label: "Vibe",
+								hint: "Delegate work to worker sessions",
+							},
+						]
+					: modes;
+			return r?.result === "ok" && r.canSwitch !== false
+				? {
+						...base,
+						modes: choices,
+						current: mode,
+						live: true,
+						canSwitch: true,
+					}
 				: {
 						...base,
 						current: mode,
@@ -696,7 +713,10 @@ export class Controls {
 			if (pane && (await this.screen(pane, agent.harness))?.mode === "auto")
 				return done({ result: "ok", via: "tmux", mode: "auto" });
 		}
-		if (!modes.some((m) => m.id === target))
+		if (
+			!(agent.harness === "omp" && target === "vibe") &&
+			!modes.some((m) => m.id === target)
+		)
 			return done({
 				result: "unsupported",
 				via: agent.harness,
@@ -713,7 +733,7 @@ export class Controls {
 					detail: NO_EXTENSION,
 				});
 			const r = await this.askExtension(agent, {
-				kind: "mode.set",
+				kind: target === "vibe" ? "mode.vibe.set" : "mode.set",
 				mode: target,
 			});
 			return done(extensionOutcome(r, "mode"));

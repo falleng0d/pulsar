@@ -133,9 +133,11 @@ The app can switch an agent's mode and run slash commands and skills in its sess
 | Codex | Default, Plan | Shift+Tab in its tmux pane (the TUI applies its own effort per mode); else `thread/settings/update` on Codex's app-server daemon with the same per-mode effort (the TUI follows) | Built-ins use the tmux pane. The exact loaded app-server thread can also run enabled skills. |
 | OpenCode | Build, Plan | Shift+Tab in its pane (only an agent Pulsar started in tmux: OpenCode reports no pid); else the service's `/agent` API (the terminal may not follow) | Server commands and skills through the service; the TUI's own commands typed into its pane |
 | pi | None | — | The extension runs custom commands, templates, skills, and the model and effort selectors. Other built-ins use the idle terminal pane. |
-| omp | Default, Plan | The Pulsar extension (`sessionModes`) | Commands and skills use the idle terminal pane. The extension can select the model and effort or invoke installed skills in a headless session. |
+| omp | Default, Plan, Vibe (when reported by the extension) | The Pulsar extension (`sessionModes`) | Commands and skills use the idle terminal pane. The extension can select the model and effort or invoke installed skills in a headless session. |
 | Antigravity | Default, Accept edits, Plan | Shift+Tab in the exact native session’s idle, empty tmux pane. Elsewhere Pulsar can show the last mode recorded by the active process. Auto appears when the terminal shows it. | Built-ins use the owned terminal. Help, changelog, and installed skills also work through Pulsar. |
 | Other native sessions | Not supported | — | — |
+
+On OMP 19.1.1, switching between Default, Plan, and Vibe in an idle session did not submit a prompt. Select Default first to switch between Plan and Vibe. Exiting Vibe uses OMP's normal worker shutdown. Goal and Loop remain terminal controls because they govern ongoing work or repeat future turns.
 
 Outside tmux, a native Claude Code session can receive a verified operator request to invoke a skill with its own `Skill` tool. Skills marked for manual invocation still require the terminal. Claude enforces the session's permissions when it acts on the request. Native Codex checks its loaded thread and enabled skill list, then submits the provider's skill name and path to that thread's queue. The queue also starts the next turn when Codex is idle.
 
