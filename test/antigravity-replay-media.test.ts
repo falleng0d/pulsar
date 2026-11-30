@@ -114,7 +114,7 @@ test("managed Antigravity restores only exact completed binary tool results in o
 		const data = Buffer.from(PNG_BASE64, "base64");
 		const text = "Showing binary file of type image/png";
 		const ids = Array.from(
-			{ length: 8 },
+			{ length: 9 },
 			(_, n) => `abcdef01-0000-4000-8000-${String(n).padStart(12, "0")}`,
 		);
 		const result = (i: number) => ({
@@ -141,6 +141,7 @@ test("managed Antigravity restores only exact completed binary tool results in o
 			{ ...result(5), tool: { ...result(5).tool, isError: true } },
 			{ ...result(6), acpImages: [{ digest: "provider" }] },
 			result(7),
+			{ ...result(8), text: "" },
 		];
 		const path = join(dir, "root.jsonl");
 		const stage = join(dir, "stage");
@@ -162,7 +163,7 @@ test("managed Antigravity restores only exact completed binary tool results in o
 				expect(db).toBe(
 					join(dir, ".gemini", "antigravity-cli", "conversations"),
 				);
-				expect([...requested]).toEqual([ids[0]!, ids[1]!, ids[7]!]);
+				expect([...requested]).toEqual([ids[0]!, ids[1]!, ids[7]!, ids[8]!]);
 				return new Map(
 					[...requested].map((id) => [
 						id,
@@ -182,7 +183,9 @@ test("managed Antigravity restores only exact completed binary tool results in o
 			.trimEnd()
 			.split("\n")
 			.map((line) => JSON.parse(line));
-		expect(recovered.slice(1)).toEqual(rows.slice(1));
+		expect(recovered.slice(1, -1)).toEqual(rows.slice(1, -1));
+		expect(recovered.at(-1).text).toBe("");
+		expect(recovered.at(-1).acpImages).toEqual(recovered[0].acpImages);
 		const { acpImages, ...event } = recovered[0];
 		expect(event).toEqual(rows[0]);
 		expect(await readAcpMedia(path, acpImages[0])).toEqual(data);
