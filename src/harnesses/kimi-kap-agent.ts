@@ -306,6 +306,7 @@ export class KimiKapAgent {
 		confirmed?: () => void,
 		skills?: Array<{ name: string; args?: string }>,
 		resultId?: string,
+		nextRead?: KimiActorReadResult["next"],
 	) {
 		if (this.stopped || this.receipts.size >= 64)
 			throw new Error("Kimi delivery unavailable");
@@ -318,6 +319,7 @@ export class KimiKapAgent {
 				promptId,
 				content,
 				!!resultId,
+				nextRead,
 			)) ?? content;
 		const id = await session.submit(agent, prepared, {
 			promptId,
@@ -388,6 +390,7 @@ export class KimiKapAgent {
 			undefined,
 			undefined,
 			result.resultId,
+			result.next,
 		);
 	}
 

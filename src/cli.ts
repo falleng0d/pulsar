@@ -122,12 +122,14 @@ async function main(argv: string[]) {
 		}
 		case "agent-list":
 		case "agent-inbox": {
-			if (rest.length !== 1) fail(`usage: pulsar ${command} <ticket>`);
+			if (rest.length !== 1 && (rest.length !== 3 || rest[1] !== "--after"))
+				fail(`usage: pulsar ${command} <ticket> [--after <cursor>]`);
 			const { stageKapRead } = await import("./harnesses/kimi-kap-send-cli.ts");
 			console.log(
 				await stageKapRead(
 					rest[0]!,
 					command === "agent-list" ? "list" : "inbox",
+					rest[2],
 				),
 			);
 			return;

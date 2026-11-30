@@ -169,6 +169,42 @@ test("read results require the exact actor, prompt, and Bash receipt, and never 
 		]);
 		expect(calls).toEqual([{ rootId, agent, ticket, kind: "list" }]);
 		await expect(stageKapRead(ticket, "list")).rejects.toThrow();
+		const next = { kind: "list", after: "pi:next" } as const;
+		const [pageHint] = await sender.prepare(
+			rootId,
+			agent,
+			prompt,
+			[],
+			true,
+			next,
+		);
+		if (pageHint?.type !== "text") throw Error("missing page hint");
+		expect(kimiKapVisibleText(pageHint.text)).toBe("");
+		const pageTicket = pageHint.text.match(
+			/agent-send ([a-zA-Z0-9]{6}\.[a-f0-9]{32}) /,
+		)![1]!;
+		await expect(
+			stageKapRead(pageTicket, "inbox", next.after),
+		).rejects.toThrow();
+		await expect(
+			stageKapRead(pageTicket, "list", "pi:sibling"),
+		).rejects.toThrow();
+		const nextOutput = await stageKapRead(pageTicket, "list", next.after);
+		expect(
+			await sender.observe(rootId, agent, {
+				items: [
+					user,
+					{
+						...tool,
+						output: nextOutput,
+						input: {
+							command: `pulsar agent-list ${pageTicket} --after ${next.after}`,
+						},
+					},
+				],
+			}),
+		).toHaveLength(1);
+
 		const sendOnly = await ticketFor(true);
 		await expect(stageKapRead(sendOnly, "inbox")).rejects.toThrow();
 		expect(await stageKapSend(sendOnly, "pi:real", "Hello")).toMatch(
@@ -405,7 +441,113 @@ test("Kimi's owning connection commits once under the exact child sender and tar
 		expect(roster.text).toContain(other.agent.id);
 		expect(roster.text).not.toContain("SECRET");
 
-		const original = daemon.service.store.unread(child.id)[0]!;
+		const participants = await Promise.all(
+			Array.from({ length: 42 }, (_, i) =>
+				agentClient(
+					registration({ sessionId: `wide-${String(i).padStart(2, "0")}` }),
+				),
+			),
+		);
+		try {
+			type Roster = { agents: { id: string }[]; next?: string };
+			type Inbox = {
+				messages: { id: string; body: string; offset: number }[];
+				next?: string;
+			};
+			const page = async <T>(kind: "list" | "inbox", after?: string) => {
+				const result = await owner.client.call<{ text: string; next?: string }>(
+					"kimi.send.confirm",
+					{
+						...read,
+						kind,
+						after,
+					},
+				);
+				expect(Buffer.byteLength(result.text)).toBeLessThanOrEqual(6000);
+				return JSON.parse(
+					result.text.slice(result.text.indexOf("\n") + 1),
+				) as T;
+			};
+			let rosterPage = await page<Roster>("list");
+			expect(rosterPage.next).toBeTruthy();
+			const ids = new Set<string>();
+			for (let i = 0; ; i++) {
+				expect(i).toBeLessThan(10);
+				for (const entry of rosterPage.agents) {
+					expect(ids.has(entry.id)).toBe(false);
+					ids.add(entry.id);
+				}
+				if (!rosterPage.next) break;
+				rosterPage = await page<Roster>("list", rosterPage.next);
+			}
+			expect(ids.has(child.id)).toBe(false);
+			for (const entry of participants)
+				expect(ids.has(entry.agent.id)).toBe(true);
+			const base = daemon.service.store.unread(child.id)[0]!;
+			const long = `${"a".repeat(799)}🟢${"\0".repeat(1750)}complete end`;
+			const fixture = (
+				id: string,
+				body: string,
+				target: typeof child,
+				createdAt = base.createdAt,
+			) => {
+				daemon.service.store.addMessage({
+					...base,
+					id,
+					to: target.id,
+					body,
+					createdAt,
+				});
+				daemon.service.store.setReceipt({
+					messageId: id,
+					agentId: target.id,
+					agentName: target.name,
+					state: "queued",
+					via: null,
+					detail: null,
+					updatedAt: Date.now(),
+				});
+			};
+			fixture("m_long", long, child);
+			fixture("m_sibling_cursor", "SIBLING SECRET", otherChild);
+			for (let n = 0; n < 13; n++)
+				fixture(
+					`m_queued-${String(n).padStart(2, "0")}`,
+					`Entry ${n}`,
+					child,
+					base.createdAt + 1,
+				);
+			await expect(
+				page<Inbox>("inbox", "m_sibling_cursor~2"),
+			).rejects.toThrow();
+			const pieces: string[] = [];
+			const found = new Set<string>();
+			let cursor: string | undefined;
+			let size = 0;
+			for (let i = 0; ; i++) {
+				expect(i).toBeLessThan(15);
+				const output: Inbox = await page("inbox", cursor);
+				for (const entry of output.messages) {
+					found.add(entry.id);
+					if (entry.id !== "m_long") continue;
+					expect(entry.offset).toBe(size);
+					size += entry.body.length;
+					pieces.push(entry.body);
+				}
+				cursor = output.next;
+				if (!cursor) break;
+			}
+			expect(pieces.join("")).toBe(long);
+			expect(found.size).toBe(15);
+			expect(found.has("m_sibling_cursor")).toBe(false);
+			expect(daemon.service.store.unreadCount(child.id)).toBe(15);
+		} finally {
+			for (const entry of participants) entry.client.close();
+		}
+
+		const original = daemon.service.store
+			.unread(child.id)
+			.find((m) => m.body === "ONLY FOR CHILD ZERO")!;
 		const messageId = "m_child-reply-original";
 		daemon.service.store.addMessage({ ...original, id: messageId });
 		daemon.service.store.setReceipt({

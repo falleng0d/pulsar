@@ -6,7 +6,11 @@ import { basename, join } from "node:path";
 import type { ContentBlock } from "@agentclientprotocol/sdk";
 import { readFrames, writeFrame } from "../rpc.ts";
 import type { Priority } from "../types.ts";
-import { KAP_STAGED, kapSendSocket } from "./kimi-kap-send-cli.ts";
+import {
+	KAP_READ_CURSOR,
+	KAP_STAGED,
+	kapSendSocket,
+} from "./kimi-kap-send-cli.ts";
 import { kimiKapSendHint } from "./kimi-kap-visible.ts";
 import { KIMI_CHILD, KIMI_SESSION } from "./kimi-state.ts";
 
@@ -29,18 +33,24 @@ type ActorCommand =
 			priority?: Priority;
 			expectReply?: boolean;
 	  }
-	| { kind: "list" }
-	| { kind: "inbox" }
+	| { kind: "list"; after?: string }
+	| { kind: "inbox"; after?: string }
 	| { kind: "reply"; messageId: string; body: string };
 export type KimiSendConfirmation = ActorCommand & {
 	rootId: string;
 	agent: string;
 	ticket: string;
 };
+type ReadKind = "list" | "inbox";
+export interface KimiReadPage {
+	kind: ReadKind;
+	after: string;
+}
 export interface KimiActorReadResult {
 	agent: string;
 	text: string;
 	resultId: string;
+	next?: KimiReadPage;
 }
 interface Ticket {
 	rootId: string;
@@ -48,6 +58,7 @@ interface Ticket {
 	prompt: string;
 	expires: number;
 	sendOnly: boolean;
+	next?: KimiReadPage;
 	attempts: Map<string, ActorCommand>;
 }
 const nonce = () => randomBytes(16).toString("hex");
@@ -74,7 +85,10 @@ function commandMatches(
 ) {
 	if (typeof command !== "string") return false;
 	if (attempt.kind === "list" || attempt.kind === "inbox")
-		return command === `pulsar agent-${attempt.kind} ${ticket}`;
+		return (
+			command ===
+			`pulsar agent-${attempt.kind} ${ticket}${attempt.after ? ` --after ${attempt.after}` : ""}`
+		);
 	const recipient = attempt.kind === "reply" ? attempt.messageId : attempt.to;
 	const { body } = attempt;
 	let prefixes: string[];
@@ -167,6 +181,7 @@ export class KimiKapSender {
 		promptId: string,
 		content: ContentBlock[],
 		sendOnly = false,
+		next?: KimiReadPage,
 	): Promise<ContentBlock[]> {
 		if (
 			this.closed ||
@@ -187,21 +202,29 @@ export class KimiKapSender {
 			prompt: promptId,
 			expires: Date.now() + 5 * 60_000,
 			sendOnly,
+			next,
 			attempts: new Map(),
 		});
 		return [
 			...content,
 			{
 				type: "text",
-				text: kimiKapSendHint(id, sendOnly),
+				text: kimiKapSendHint(id, sendOnly, next),
 			},
 		];
 	}
 	private stage(input: unknown) {
 		if (!input || typeof input !== "object" || this.closed) return;
-		const { ticket, to, body, kind, messageId, priority, expectReply } =
+		const { ticket, to, body, kind, messageId, priority, expectReply, after } =
 			input as Record<string, unknown>;
 		if (typeof ticket !== "string") return;
+		if (
+			after !== undefined &&
+			((kind !== "list" && kind !== "inbox") ||
+				typeof after !== "string" ||
+				!KAP_READ_CURSOR.test(after))
+		)
+			return;
 		if (
 			kind !== undefined &&
 			(priority !== undefined || expectReply !== undefined)
@@ -222,7 +245,7 @@ export class KimiKapSender {
 			body === undefined &&
 			messageId === undefined
 		)
-			attempt = { kind };
+			attempt = { kind, ...(typeof after === "string" && { after }) };
 		else if (
 			kind === "reply" &&
 			to === undefined &&
@@ -252,7 +275,9 @@ export class KimiKapSender {
 			!t ||
 			t.expires <= Date.now() ||
 			t.attempts.size >= 8 ||
-			(t.sendOnly && (attempt.kind === "list" || attempt.kind === "inbox"))
+			(t.sendOnly &&
+				(attempt.kind === "list" || attempt.kind === "inbox") &&
+				(attempt.kind !== t.next?.kind || attempt.after !== t.next.after))
 		)
 			return;
 		const receipt = nonce();
@@ -317,12 +342,21 @@ export class KimiKapSender {
 					"text" in result &&
 					typeof result.text === "string" &&
 					result.text.length <= 8192
-				)
+				) {
+					const next =
+						"next" in result &&
+						typeof result.next === "string" &&
+						KAP_READ_CURSOR.test(result.next) &&
+						result.next !== attempt.after
+							? { kind: attempt.kind, after: result.next }
+							: undefined;
 					results.push({
 						agent,
 						text: result.text,
 						resultId: `pulsar-kap-read-${receipt}`,
+						...(next && { next }),
 					});
+				}
 				break;
 			}
 		}

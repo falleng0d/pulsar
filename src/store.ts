@@ -1183,15 +1183,20 @@ export class Store {
 	 * Messages waiting for an agent, oldest first. A message pushed into the
 	 * agent's conversation is `delivered`, not waiting, so it is not repeated.
 	 */
-	unread(agentId: string, limit = 50): Message[] {
+	unread(
+		agentId: string,
+		limit = 50,
+		after?: Pick<Message, "createdAt" | "id">,
+	): Message[] {
 		return (
 			this.db
 				.prepare(
 					`SELECT m.* FROM messages m JOIN receipts r ON r.message_id = m.id
 					 WHERE r.agent_id = ? AND r.state = 'queued'
-					 ORDER BY m.created_at ASC LIMIT ?`,
+					 AND (m.created_at, m.id) > (?, ?)
+					 ORDER BY m.created_at, m.id LIMIT ?`,
 				)
-				.all(agentId, limit) as Row[]
+				.all(agentId, after?.createdAt ?? -1, after?.id ?? "", limit) as Row[]
 		).map(toMessage);
 	}
 

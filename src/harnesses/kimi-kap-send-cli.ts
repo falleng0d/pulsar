@@ -28,8 +28,14 @@ export function stageKapReply(ticket: string, messageId: string, body: string) {
 	return stageKapCommand(ticket, { kind: "reply", messageId, body });
 }
 
-export function stageKapRead(ticket: string, kind: "list" | "inbox") {
-	return stageKapCommand(ticket, { kind });
+export const KAP_READ_CURSOR = /^[a-zA-Z0-9._+@:/-]{1,512}(?:~[0-9]{1,8})?$/;
+
+export function stageKapRead(
+	ticket: string,
+	kind: "list" | "inbox",
+	after?: string,
+) {
+	return stageKapCommand(ticket, { kind, after });
 }
 
 async function stageKapCommand(
