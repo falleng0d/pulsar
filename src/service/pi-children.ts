@@ -1,3 +1,4 @@
+import { PiJournalIndex } from "../harnesses/pi-child-journal.ts";
 import {
 	readPiChildArchives,
 	verifyPiChildTranscript,
@@ -16,6 +17,7 @@ interface Child {
 	agent: Agent;
 	pending: Set<string>;
 	rootSessionId?: string;
+	reportedSessionId?: string;
 	proving?: Promise<void>;
 	close(): void;
 }
@@ -36,15 +38,34 @@ export class PiChildren {
 		return this.hosts.has(parent.id);
 	}
 
-	async list(parent: Agent) {
+	private index?: PiJournalIndex;
+	async list(parent: Agent, key?: string) {
 		const root = hostSessionId(parent);
-		const saved = await readPiChildArchives(parent);
+		this.index ??= new PiJournalIndex(this.service.store.db);
+		const saved = await readPiChildArchives(parent, this.index, key);
 		if (hostSessionId(parent) !== root) return [];
-		const live = [...(this.hosts.get(parent.id)?.children.values() ?? [])]
-			.filter((child) => !child.rootSessionId || child.rootSessionId === root)
-			.map(({ row }) => row);
-		const liveKeys = new Set(live.map((row) => row.key));
-		return [...live, ...saved.filter((row) => !liveKeys.has(row.key))];
+		const merged = new Map(saved.map((row) => [row.key, row]));
+		for (const child of this.hosts.get(parent.id)?.children.values() ?? []) {
+			if (
+				(key && child.row.key !== key) ||
+				(child.rootSessionId && child.rootSessionId !== root)
+			)
+				continue;
+			const row = child.row;
+			const verified = merged.get(row.key);
+			merged.set(
+				row.key,
+				row.state === "done" &&
+					!row.file &&
+					verified &&
+					(child.reportedSessionId
+						? verified.sessionId === child.reportedSessionId
+						: (verified.finishedAt ?? 0) >= row.startedAt)
+					? { ...row, sessionId: verified.sessionId, file: verified.file }
+					: row,
+			);
+		}
+		return [...merged.values()];
 	}
 
 	private async bindTranscript(
@@ -52,6 +73,8 @@ export class PiChildren {
 		child: Child,
 		p: Record<string, unknown>,
 	) {
+		if (typeof p.sessionId === "string" && p.sessionId.length <= 64)
+			child.reportedSessionId = p.sessionId;
 		if (child.row.file || child.proving || !p.sessionId || !p.sessionFile)
 			return;
 		const root = hostSessionId(parent);
@@ -269,6 +292,11 @@ export class PiChildren {
 			child.row.waitStatus = "gone";
 			child.row.updatedAt = child.row.finishedAt = Date.now();
 			child.close();
+			// The SDK can create the first on-disk row after the start announcement.
+			void (async () => {
+				await child.proving;
+				await this.bindTranscript(parent, child, p);
+			})().catch(() => {});
 			void subagents.refresh(parent.id);
 			return { ok: true };
 		}

@@ -229,7 +229,7 @@ export type FedAction =
 	| { op: "transcript.page"; agent: string; cursor: string | null }
 	| { op: "transcript.image"; agent: string; imageId: string }
 	/** The agent's subagents (newer nodes; older ones answer bad_request). */
-	| { op: "subagents.list"; agent: string }
+	| { op: "subagents.list"; agent: string; key?: string }
 	/** The agent's worktree changes, and one file's diff (the diff viewer). */
 	| { op: "changes.summary"; cursor?: string; agent: string; mode: ChangesMode }
 	| {

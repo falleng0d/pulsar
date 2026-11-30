@@ -219,11 +219,73 @@ export function forParentBody(
 	return `For your subagent "${sub.name}" (${key}): ${body}`;
 }
 
+function childRow(
+	agent: Agent,
+	f: FoundSubagent,
+	messaging: SubagentMessaging,
+	hasTranscript: boolean,
+	parentSubId: string | null = null,
+	name?: string,
+): SubagentRow {
+	const row: SubagentRow = {
+		id: agent.id + SUB_MARK + f.key,
+		...((agent.harness === "antigravity" ||
+			((agent.harness === "claude" || agent.harness === "codex") &&
+				agent.meta.acp === "1")) && {
+			parentMessageRecipient: parentMessageRecipient(
+				agent.id,
+				f.key,
+				f.sessionId,
+			),
+		}),
+		...(agent.harness === "pi" &&
+			agent.meta.acp !== "1" &&
+			f.state === "done" &&
+			!f.parentKey &&
+			f.file && {
+				piResumeSessionId: piResumeSession(agent.id, f.key, f.sessionId),
+			}),
+		parentId: agent.id,
+		cwd: f.cwd ?? agent.cwd,
+		name: name ?? f.name,
+		harness: agent.harness,
+		kind: f.kind,
+		color: f.color ?? null,
+		agentType: f.agentType,
+		...(f.model ? { model: f.model } : {}),
+		description: f.description,
+		...(f.conversationTitle ? { conversationTitle: f.conversationTitle } : {}),
+		state: f.state,
+		startedAt: f.startedAt,
+		updatedAt: f.updatedAt,
+		finishedAt: f.finishedAt,
+		callId: f.callId,
+		parentSubId: parentSubId,
+		hasTranscript: hasTranscript,
+		messaging,
+		canStop: false,
+	};
+	if (row.parentMessageRecipient && row.messaging.mode === "parent")
+		row.messaging.note = `Send via parent asks ${agent.name} to forward to this exact child. The delivery receipt is for the parent.`;
+	if (row.piResumeSessionId)
+		row.messaging = {
+			mode: "parent",
+			note: `Send via parent asks ${agent.name} to resume this exact pi child. The delivery receipt is for the parent.`,
+		};
+	if (row.cwd && row.hasTranscript) row.canReadChanges = true;
+	return row;
+}
+
 export class Subagents {
 	private readonly registry: Registry;
 	private readonly events: EventBus;
 	private entries = new Map<string, Entry>();
-	piHostRows: (parent: Agent) => Promise<FoundSubagent[]> = async () => [];
+	private readonly archivedPi = new Map<
+		string,
+		{ parent: Agent; sub: FoundSubagent }
+	>();
+	piHostRows: (parent: Agent, key?: string) => Promise<FoundSubagent[]> =
+		async () => [];
 	/** Set by the service when the node joins a pool. */
 	pool: PoolView | null = null;
 	/** A verified Claude hook can collect mail for this exact child. */
@@ -399,63 +461,32 @@ export class Subagents {
 			}
 			e.direct.set(target.id, target);
 		}
-		e.rows = found.map((f) => ({
-			id: idOf(f.key),
-			...((agent.harness === "antigravity" ||
-				((agent.harness === "claude" || agent.harness === "codex") &&
-					agent.meta.acp === "1")) && {
-				parentMessageRecipient: parentMessageRecipient(
-					agent.id,
-					f.key,
-					f.sessionId,
-				),
-			}),
-			...(agent.harness === "pi" &&
-				agent.meta.acp !== "1" &&
-				f.state === "done" &&
-				!f.parentKey &&
-				f.file && {
-					piResumeSessionId: piResumeSession(agent.id, f.key, f.sessionId),
-				}),
-			parentId: agent.id,
-			cwd: f.cwd ?? agent.cwd,
-			name: e.direct.get(idOf(f.key))?.name ?? f.name,
-			harness: agent.harness,
-			kind: f.kind,
-			color: f.color ?? null,
-			agentType: f.agentType,
-			...(f.model ? { model: f.model } : {}),
-			description: f.description,
-			...(f.conversationTitle
-				? { conversationTitle: f.conversationTitle }
-				: {}),
-			state: f.state,
-			startedAt: f.startedAt,
-			updatedAt: f.updatedAt,
-			finishedAt: f.finishedAt,
-			callId: f.callId,
-			parentSubId:
-				f.parentKey && keys.has(f.parentKey) ? idOf(f.parentKey) : null,
-			hasTranscript:
-				hasTranscript && Boolean(f.file || f.sessionId) && hasSource(driver, f),
-			messaging: messagingFor(
-				driver,
-				agent.name,
+		e.rows = found.map((f) =>
+			childRow(
+				agent,
 				f,
-				f.state === "done"
-					? "parent"
-					: e.direct.get(idOf(f.key))?.meta.subagentPull === "inbox"
-						? "inbox"
-						: e.direct.get(idOf(f.key))?.meta.subagentPull
-							? "pull"
-							: e.direct.has(idOf(f.key)) ||
-									this.registry.connectedSubagent(idOf(f.key))
-								? "native"
-								: this.registry.verifiedChildInbox(idOf(f.key))
-									? "inbox"
-									: "parent",
+				messagingFor(
+					driver,
+					agent.name,
+					f,
+					f.state === "done"
+						? "parent"
+						: e.direct.get(idOf(f.key))?.meta.subagentPull === "inbox"
+							? "inbox"
+							: e.direct.get(idOf(f.key))?.meta.subagentPull
+								? "pull"
+								: e.direct.has(idOf(f.key)) ||
+										this.registry.connectedSubagent(idOf(f.key))
+									? "native"
+									: this.registry.verifiedChildInbox(idOf(f.key))
+										? "inbox"
+										: "parent",
+				),
+				hasTranscript && Boolean(f.file || f.sessionId) && hasSource(driver, f),
+				f.parentKey && keys.has(f.parentKey) ? idOf(f.parentKey) : null,
+				e.direct.get(idOf(f.key))?.name,
 			),
-		}));
+		);
 		// Resolve native child targets only after publishing their current rows.
 		// Stop and the UI must use the same verified child connection or session.
 		for (const [index, row] of e.rows.entries()) {
@@ -464,15 +495,6 @@ export class Subagents {
 				parentMessageSupportsAttachments(agent.id, row.state === "done")
 			)
 				row.canForwardAttachments = true;
-			if (row.parentMessageRecipient && row.messaging.mode === "parent")
-				row.messaging.note = `Send via parent asks ${agent.name} to forward to this exact child. The delivery receipt is for the parent.`;
-			row.canStop = false;
-			if (row.piResumeSessionId)
-				row.messaging = {
-					mode: "parent",
-					note: `Send via parent asks ${agent.name} to resume this exact pi child. The delivery receipt is for the parent.`,
-				};
-			if (row.cwd && row.hasTranscript) row.canReadChanges = true;
 			const connected = this.registry.connectedSubagent(row.id);
 			if (
 				row.state !== "done" &&
@@ -712,7 +734,10 @@ export class Subagents {
 	async get(id: string, as?: Principal): Promise<SubagentRow> {
 		const parts = splitSubagentId(id);
 		if (parts && !isLocalSubagentId(id)) {
-			const list = await this.list(parts.parentId, as);
+			const list =
+				this.pool?.subagents && /\/pi:pid:[0-9]+$/.test(parts.parentId)
+					? await this.pool.subagents(parts.parentId, as, parts.key)
+					: await this.list(parts.parentId, as);
 			const hit = list.items.find((r) => r.id === id);
 			if (hit) return hit;
 		} else if (parts) {
@@ -741,12 +766,31 @@ export class Subagents {
 	async row(id: string): Promise<SubagentRow | undefined> {
 		const parts = splitSubagentId(id);
 		if (!parts || !isLocalSubagentId(id)) return undefined;
-		const e = this.entries.get(parts.parentId);
-		const hit = e?.rows.find((r) => r.id === id);
-		if (hit) return hit;
-		if (!this.parent(parts.parentId)) return undefined;
-		await this.refresh(parts.parentId);
-		return this.entries.get(parts.parentId)?.rows.find((r) => r.id === id);
+		const parent = this.parent(parts.parentId);
+		if (!parent) return;
+		const hit = this.entries.get(parent.id)?.rows.find((row) => row.id === id);
+		if (
+			parent.harness === "pi" &&
+			parent.meta.acp !== "1" &&
+			(!hit || hit.state === "done")
+		) {
+			const [sub] = await this.piHostRows(parent, parts.key);
+			this.archivedPi.delete(id);
+			if (!sub || sub.key !== parts.key) return;
+			if (sub.state === "done") {
+				if (this.archivedPi.size >= 64)
+					this.archivedPi.delete(this.archivedPi.keys().next().value!);
+				this.archivedPi.set(id, { parent, sub });
+				return childRow(
+					parent,
+					sub,
+					messagingFor(childDriver(parent)!, parent.name, sub, "parent"),
+					!!sub.file,
+				);
+			}
+		} else if (hit) return hit;
+		await this.refresh(parent.id);
+		return this.entries.get(parent.id)?.rows.find((row) => row.id === id);
 	}
 
 	/** A local subagent's discovered record (sync; only what was listed). */
@@ -757,7 +801,14 @@ export class Subagents {
 		const sub = this.entries
 			.get(parts.parentId)
 			?.found.find((f) => f.key === parts.key);
-		return parent && sub ? { parent, sub } : undefined;
+		const archived = this.archivedPi.get(id);
+		return archived &&
+			archived.parent === parent &&
+			(!sub || sub.state === "done")
+			? archived
+			: parent && sub
+				? { parent, sub }
+				: undefined;
 	}
 
 	/** Only the primary session's own, currently discovered child file can bind. */
@@ -1050,7 +1101,16 @@ export class Subagents {
 
 	/** Where a local subagent's transcript is (the tailer's resolver). */
 	async transcript(agent: Agent): Promise<ResolvedTranscript | null> {
-		const hit = this.found(agent.id);
+		let hit = this.found(agent.id);
+		if (
+			hit?.parent.harness === "pi" &&
+			hit.parent.meta.acp !== "1" &&
+			hit.sub.state === "done"
+		) {
+			const [current] = await this.piHostRows(hit.parent, hit.sub.key);
+			if (!current || current.key !== hit.sub.key) return null;
+			hit = { parent: hit.parent, sub: current };
+		}
 		if (!hit) return null;
 		const { parent, sub } = hit;
 		if (sub.fileAvailable === false) return null;

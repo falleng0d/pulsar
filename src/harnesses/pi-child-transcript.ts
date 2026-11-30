@@ -1,7 +1,7 @@
-import { lstat, realpath, stat } from "node:fs/promises";
+import { lstat, open, realpath, stat } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join } from "node:path";
-import { jsonLines } from "../transcripts/summary.ts";
-import { headAsync, tailAsync } from "../util.ts";
+import { headAsync } from "../util.ts";
+import type { PiJournalIndex } from "./pi-child-journal.ts";
 import { piAgentDir } from "./pi-paths.ts";
 import { hostSessionId, piSessionFileById } from "./pi-sessions.ts";
 import type { FoundSubagent, SessionRef } from "./types.ts";
@@ -89,14 +89,11 @@ export async function verifyPiChildTranscript(
 		: undefined;
 }
 
-const recent = new WeakMap<
-	SessionRef,
-	{ stamp: string; rows: Promise<FoundSubagent[]> }
->();
-
-/** Restore finished tasks from the provider's own records in the exact parent. */
+/** The journal owns the child key. The SDK headers prove the actual conversation. */
 export async function readPiChildArchives(
 	parent: SessionRef,
+	index: PiJournalIndex,
+	key?: string,
 ): Promise<FoundSubagent[]> {
 	const rootId = hostSessionId(parent);
 	if (!rootId || !SESSION_ID.test(rootId)) return [];
@@ -107,82 +104,73 @@ export async function readPiChildArchives(
 		realpath(source).catch(() => null),
 	]);
 	if (!root || !path || dirname(dirname(path)) !== root) return [];
-	const st = await stat(path).catch(() => null);
-	if (!st?.isFile()) return [];
-	const stamp = JSON.stringify([rootId, path, st.ino, st.size, st.mtimeMs]);
-	const cached = recent.get(parent);
-	if (cached?.stamp === stamp) return cached.rows;
-	const rows = savedChildren({ ...parent, sessionId: rootId }, rootId, path);
-	recent.set(parent, { stamp, rows });
-	return rows;
+	const handle = await open(path, "r").catch(() => null);
+	if (!handle) return [];
+	try {
+		if ((await header(path))?.id !== rootId) return [];
+		const before = await handle.stat();
+		if (!before.isFile()) return [];
+		await index.update(handle, path, metadata);
+		const current = await stat(path);
+		if (
+			current.dev !== before.dev ||
+			current.ino !== before.ino ||
+			current.size < before.size
+		)
+			return [];
+		const result: FoundSubagent[] = [];
+		for (const row of index.records(path, key) as FoundSubagent[]) {
+			const file = await verifyPiChildTranscript(
+				parent,
+				row.sessionId,
+				row.file,
+				path,
+			);
+			if (file) result.push({ ...row, file });
+		}
+		return result;
+	} finally {
+		await handle.close();
+	}
 }
 
-async function savedChildren(
-	parent: SessionRef,
-	rootId: string,
-	path: string,
-): Promise<FoundSubagent[]> {
-	if ((await header(path))?.id !== rootId) return [];
-	const found = new Map<string, FoundSubagent>();
-	const seen = new Set<string>();
-	for (const event of jsonLines(
-		await tailAsync(path, 2 * 1024 * 1024),
-	).reverse()) {
-		if (event.type !== "custom" || event.customType !== "subagents:record")
-			continue;
-		const record = event.data as Record<string, unknown> | undefined;
-		if (
-			!record ||
-			typeof record.id !== "string" ||
-			!/^[a-zA-Z0-9_-]{1,100}$/.test(record.id) ||
-			seen.has(record.id)
-		)
-			continue;
-		seen.add(record.id);
-		if (seen.size > 200) break;
-		if (
-			(record.status !== "completed" &&
-				record.status !== "failed" &&
-				record.status !== "stopped") ||
-			typeof record.sessionFile !== "string" ||
-			record.sessionFile.length > 4096 ||
-			typeof record.startedAt !== "number" ||
-			!Number.isFinite(record.startedAt) ||
-			typeof record.completedAt !== "number" ||
-			!Number.isFinite(record.completedAt)
-		)
-			continue;
-		const sid = /_([0-9a-f-]{36})\.jsonl$/i.exec(
-			basename(record.sessionFile),
-		)?.[1];
-		const file = await verifyPiChildTranscript(
-			parent,
-			sid,
-			record.sessionFile,
-			path,
-		);
-		if (!file || !sid) continue;
-		const name =
-			typeof record.type === "string" ? record.type.trim().slice(0, 120) : "";
-		found.set(record.id, {
-			key: record.id,
-			name: name || record.id,
-			agentType: name || null,
-			description:
-				typeof record.description === "string"
-					? record.description.slice(0, 500)
-					: null,
-			kind: "task",
-			state: "done",
-			waitStatus: "gone",
-			startedAt: record.startedAt,
-			updatedAt: record.completedAt,
-			finishedAt: record.completedAt,
-			callId: null,
-			parentKey: null,
-			sessionId: sid,
-			file,
-		});
-	}
-	return [...found.values()];
+function metadata(record: Record<string, unknown>): FoundSubagent | undefined {
+	if (typeof record.id !== "string") return;
+	if (
+		(record.status !== "completed" &&
+			record.status !== "failed" &&
+			record.status !== "stopped") ||
+		typeof record.sessionFile !== "string" ||
+		record.sessionFile.length > 4096 ||
+		typeof record.startedAt !== "number" ||
+		!Number.isFinite(record.startedAt) ||
+		typeof record.completedAt !== "number" ||
+		!Number.isFinite(record.completedAt)
+	)
+		return;
+	const sid = /_([0-9a-f-]{36})\.jsonl$/i.exec(
+		basename(record.sessionFile),
+	)?.[1];
+	if (!sid || !SESSION_ID.test(sid)) return;
+	const name =
+		typeof record.type === "string" ? record.type.trim().slice(0, 120) : "";
+	return {
+		key: record.id,
+		name: name || record.id,
+		agentType: name || null,
+		description:
+			typeof record.description === "string"
+				? record.description.slice(0, 500)
+				: null,
+		kind: "task",
+		state: "done",
+		waitStatus: "gone",
+		startedAt: record.startedAt,
+		updatedAt: record.completedAt,
+		finishedAt: record.completedAt,
+		callId: null,
+		parentKey: null,
+		sessionId: sid,
+		file: record.sessionFile,
+	};
 }

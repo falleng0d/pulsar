@@ -265,7 +265,18 @@ export function piChildMessaging(
 				child.stopped = status === "stopped";
 				live.delete(id);
 				refreshImageProbe();
-				if (bound) void report(id, "finished", { model: child.model });
+				if (bound) {
+					const row = runtime[pluginSlot]?.getRecord?.(id);
+					const manager =
+						row?.id === id && !row.parentAgentId && !row.workflowId
+							? row.session?.sessionManager
+							: undefined;
+					void report(id, "finished", {
+						model: child.model,
+						sessionId: manager?.getSessionId?.() ?? child.sessionId,
+						sessionFile: manager?.getSessionFile?.() ?? child.sessionFile,
+					});
+				}
 			}),
 		);
 	client.on("pi.child", async (frame) => {

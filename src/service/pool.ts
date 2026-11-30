@@ -143,7 +143,11 @@ export interface PoolView extends ActingRelay {
 	 * addresses). Absent before subagents existed; older peers answer
 	 * not_found.
 	 */
-	subagents?(address: string, as?: Principal): Promise<SubagentList>;
+	subagents?(
+		address: string,
+		as?: Principal,
+		key?: string,
+	): Promise<SubagentList>;
 	/** Worktree changes of remote agents, read through their home node. */
 	readonly changes?: RemoteChanges;
 	/** Attachment bytes and the `@` file list of remote agents, through their home node. */

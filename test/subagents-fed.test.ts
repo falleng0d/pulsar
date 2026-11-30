@@ -216,6 +216,97 @@ describe("subagents across the pool", () => {
 		expect(one.body.name).toBe("Survey");
 	});
 
+	test("a qualified exact pi link opens an archived child omitted from the home list", async () => {
+		const previous = process.env.PI_CODING_AGENT_DIR;
+		process.env.PI_CODING_AGENT_DIR = join(root, "pi-archive");
+		try {
+			const sid = crypto.randomUUID(),
+				childId = crypto.randomUUID(),
+				key = "abcd1234-1234-456";
+			const dir = join(
+				process.env.PI_CODING_AGENT_DIR,
+				"sessions",
+				"--history--",
+			);
+			mkdirSync(dir, { recursive: true });
+			const parentFile = join(dir, `native_${sid}.jsonl`),
+				childFile = join(dir, `native_${childId}.jsonl`);
+			const old = Date.now() - 3 * 86400_000;
+			const rows = (values: unknown[]) =>
+				`${values.map((x) => JSON.stringify(x)).join("\n")}\n`;
+			writeFileSync(
+				parentFile,
+				rows([
+					{ type: "session", id: sid, cwd: CWD },
+					{
+						type: "custom",
+						customType: "subagents:record",
+						data: {
+							id: key,
+							type: "reviewer",
+							status: "completed",
+							startedAt: old,
+							completedAt: old + 1,
+							sessionFile: childFile,
+						},
+					},
+				]),
+			);
+			writeFileSync(
+				childFile,
+				rows([
+					{ type: "session", id: childId, parentSession: parentFile, cwd: CWD },
+					{
+						type: "message",
+						id: "private",
+						timestamp: new Date(old).toISOString(),
+						message: {
+							role: "user",
+							content: [{ type: "text", text: "Remote archived pi turn" }],
+						},
+					},
+				]),
+			);
+			const parent = home.service.registry.upsert({
+				harness: "pi",
+				sessionId: null,
+				pid: process.pid,
+				cwd: CWD,
+				project: "archived",
+				branch: null,
+				tags: [],
+				name: "archived pi",
+				meta: { resumeKey: `pi:${sid}` },
+				registered: false,
+				status: "idle",
+			});
+			const owner = `${home.service.machineId}/${parent.id}`,
+				id = `${owner}/sub:${key}`;
+			await home.service.subagents.refresh(parent.id);
+			await viewer.fed.discover();
+			await until(() => Boolean(viewer.service.registry.find(owner)), 5000);
+			expect(
+				(await api<SubagentList>("viewer", `/agents/${enc(owner)}/subagents`))
+					.body.items,
+			).toEqual([]);
+			const one = await api<SubagentRow>("viewer", `/subagents/${enc(id)}`);
+			expect(one.status).toBe(200);
+			expect(one.body.id).toBe(id);
+			expect(one.body.piResumeSessionId).toBe(childId);
+			const page = await api<{ events: TranscriptEvent[] }>(
+				"viewer",
+				`/agents/${enc(id)}/transcript`,
+			);
+			expect(
+				page.body.events.some((e) =>
+					e.text.includes("Remote archived pi turn"),
+				),
+			).toBe(true);
+		} finally {
+			restoreEnv("PI_CODING_AGENT_DIR", previous);
+		}
+	});
+
 	test("a remote subagent's transcript is read through its home node", async () => {
 		const r = await api<{ events: TranscriptEvent[]; available: boolean }>(
 			"viewer",

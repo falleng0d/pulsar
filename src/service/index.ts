@@ -354,7 +354,8 @@ export class PulsarService {
 			events: this.events,
 		});
 		this.registry.hasNativePiChildren = (agent) => this.piChildren.has(agent);
-		this.subagents.piHostRows = (agent) => this.piChildren.list(agent);
+		this.subagents.piHostRows = (agent, key) =>
+			this.piChildren.list(agent, key);
 		this.registry.onAttentionChange = (id) => {
 			const child = isLocalSubagentId(id)
 				? id

@@ -492,12 +492,16 @@ export class Federation implements PoolView {
 	}
 
 	/** A remote agent's subagents, from its home node, as the original user. */
-	async subagents(address: string, as?: Principal): Promise<SubagentList> {
+	async subagents(
+		address: string,
+		as?: Principal,
+		key?: string,
+	): Promise<SubagentList> {
 		const slash = address.indexOf("/");
 		const localId = address.slice(slash + 1);
 		const r = await this.act(
 			address,
-			{ op: "subagents.list", agent: localId },
+			{ op: "subagents.list", agent: localId, ...(key && { key }) },
 			as,
 		);
 		return cleanSubagentList(r.list, address.slice(0, slash), localId);
@@ -2638,6 +2642,25 @@ export class Federation implements PoolView {
 				authorize(user, "agents");
 				if (!this.service.registry.get(agent))
 					return fail("not_found", `no agent ${agent}`);
+				if (action.key !== undefined) {
+					if (
+						typeof action.key !== "string" ||
+						!/^[a-zA-Z0-9_.:-]{1,200}$/.test(action.key)
+					)
+						return fail("bad_request", "Invalid child key");
+					const row = await this.service.subagents.row(
+						`${agent}/sub:${action.key}`,
+					);
+					return {
+						ok: true,
+						list: {
+							agentId: agent,
+							items: row ? [row] : [],
+							total: row ? 1 : 0,
+							running: row?.state === "running" ? 1 : 0,
+						},
+					};
+				}
 				return { ok: true, list: await this.service.subagents.list(agent) };
 			}
 			case "transcript.image": {
