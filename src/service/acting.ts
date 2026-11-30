@@ -108,6 +108,7 @@ interface ActingOptions {
 	/** Federation; null on a node with no pool links. */
 	relay: () => ActingRelay | null;
 	attachmentChild?: (id: string) => Promise<boolean>;
+	commandChild?: (id: string) => Promise<boolean>;
 }
 
 type Resolved =
@@ -333,8 +334,12 @@ export class Acting {
 	}
 
 	private async hasLocalTarget(op: ActingOp, id: string): Promise<boolean> {
-		if (op === "attachments.upload" && isLocalSubagentId(id))
-			return (await this.o.attachmentChild?.(id)) === true;
+		if (isLocalSubagentId(id)) {
+			if (op === "attachments.upload")
+				return (await this.o.attachmentChild?.(id)) === true;
+			if (op === "agents.command")
+				return (await this.o.commandChild?.(id)) === true;
+		}
 		return !!this.o.registry.get(id) || this.routesChildQueue(op, id);
 	}
 
@@ -364,7 +369,7 @@ export class Acting {
 		// The local registry may only share the parent. The home node must
 		// validate the exact child before issuing or accepting an assertion.
 		const remoteChild =
-			op === "attachments.upload" &&
+			(op === "attachments.upload" || op === "agents.command") &&
 			child &&
 			!!this.o.registry.find(child.parentId);
 		if (

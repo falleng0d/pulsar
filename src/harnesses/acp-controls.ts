@@ -49,6 +49,12 @@ function commandEntry(command: AvailableCommand): CommandEntry[] {
 	];
 }
 
+export function acpCommandEntries(
+	commands: AvailableCommand[],
+): CommandEntry[] {
+	return commands.slice(0, 500).flatMap(commandEntry);
+}
+
 export type AcpSelectorCommand = "model" | "effort";
 type Selection = { current: string; modes: ModeOption[]; configId?: string };
 
@@ -182,9 +188,7 @@ export class AcpSessionControls {
 	update(update: SessionUpdate): boolean {
 		switch (update.sessionUpdate) {
 			case "available_commands_update":
-				this.commands = update.availableCommands
-					.slice(0, 500)
-					.flatMap(commandEntry);
+				this.commands = acpCommandEntries(update.availableCommands);
 				return true;
 			case "config_option_update":
 				this.config(update.configOptions);

@@ -96,6 +96,8 @@ To check a local installation from this checkout, use `bun scripts/live/acp-smok
 
 The Cursor CLI installer also provides the `cursor-agent` alias. Kiro uses the ACP engine selected in its settings. For Claude and Codex, install `@agentclientprotocol/claude-agent-acp` or `@agentclientprotocol/codex-acp`. The Codex adapter package includes a compatible Codex CLI. For pi or Amp, install the community adapter and put the provider CLI on PATH.
 
+Direct managed OpenCode children use their own advertised ACP command catalog. Select a command or skill from the child's composer to run it in that child. Pulsar requires both an attached child and a catalog reported for that exact session. A child that can only receive messages through its parent has no command menu. OpenCode 2.4.3 advertised and ran a disposable workspace command and skill. OpenCode 2.2.5 advertised and ran the command but omitted the skill. [OpenCode ACP commands](https://opencode.ai/docs/cli/acp/#commands)
+
 ## Provider verification
 
 Fast-agent ACP 0.10.66 completed two turns with a loopback model, stopped an active turn, and restored history after restart. An approved `list_agents` call returned the fast-agent session’s own Pulsar ID. DeepAgents ACP 0.1.7 and 0.1.45 completed two turns and stopped an active turn. Both adapters keep sessions in process memory and omit client-supplied MCP servers. Pulsar keeps their transcript available after exit and hides Resume.

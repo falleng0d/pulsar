@@ -5,6 +5,14 @@
  * (features/slash).
  */
 import type { CommandEntry } from "../api/types.ts";
+import type { Target } from "../components/Composer.tsx";
+
+export function composerCommandAgent(target: Target, viaParent = false) {
+	if (viaParent) return null;
+	if (target.kind === "agent") return target.agent;
+	if (target.kind !== "ids" || target.ids.length !== 1) return null;
+	return target.commandAgent?.id === target.ids[0] ? target.commandAgent : null;
+}
 
 /** A command line as the daemon takes it (src/service/controls.ts parseCommand). */
 const LINE = /^\/[A-Za-z0-9][A-Za-z0-9:_.-]{0,127}(?: +[^\n]*)?$/;

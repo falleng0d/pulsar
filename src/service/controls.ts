@@ -43,6 +43,7 @@ import {
 import type { Principal } from "./caller.ts";
 import { type CatalogPorts, Catalogs } from "./catalog.ts";
 import { invokeNativeSkill, nativeSkillNames } from "./native-skills.ts";
+import { isLocalSubagentId, splitAddress } from "./pool.ts";
 import type { Sessions } from "./sessions.ts";
 
 /**
@@ -292,6 +293,8 @@ export class Controls {
 	readonly catalogs: Catalogs;
 	private readonly lookup: (id: string) => Agent | undefined;
 	private readonly sessions: Pick<Sessions, "extensionFor">;
+	private readonly commandChild?: (id: string) => Promise<Agent | undefined>;
+	private readonly machineId?: () => string;
 	private readonly ports: ControlPorts;
 	private pending = new Map<
 		string,
@@ -300,6 +303,8 @@ export class Controls {
 
 	constructor(deps: {
 		lookup: (id: string) => Agent | undefined;
+		commandChild?: (id: string) => Promise<Agent | undefined>;
+		machineId?: () => string;
 		sessions: Pick<Sessions, "extensionFor">;
 		acting?: Acting;
 		invokeSkill?: InvokeSkill;
@@ -307,6 +312,8 @@ export class Controls {
 		catalog?: Partial<CatalogPorts>;
 	}) {
 		this.lookup = deps.lookup;
+		this.commandChild = deps.commandChild;
+		this.machineId = deps.machineId;
 		this.invokeSkill = deps.invokeSkill;
 		this.sessions = deps.sessions;
 		this.ports = { ...realControlPorts, ...deps.ports };
@@ -320,7 +327,7 @@ export class Controls {
 			return this.setMode(local, modeParam(params, local.meta.acp === "1"));
 		});
 		deps.acting?.register("agents.command", async ({ agent, params, user }) =>
-			this.run(this.local(agent!), lineParam(params), user),
+			this.run(await this.localCommand(agent!), lineParam(params), user),
 		);
 	}
 
@@ -329,6 +336,13 @@ export class Controls {
 		if (!agent || agent.status === "gone")
 			throw new RpcError("not_found", `no agent ${id}`);
 		return agent;
+	}
+
+	private async localCommand(id: string) {
+		if (!isLocalSubagentId(id)) return this.local(id);
+		const child = await this.commandChild?.(id);
+		if (!child) throw new RpcError("not_found", `no command target ${id}`);
+		return child;
 	}
 
 	// ---- reads ----
@@ -346,12 +360,15 @@ export class Controls {
 
 	/** `GET /agents/:id/commands`. Callers authorize first. */
 	async commands(agentId: string, as?: Principal): Promise<CommandCatalog> {
-		const agent = this.lookup(agentId);
-		if (!agent) {
-			if (this.remote && agentId.includes("/"))
-				return this.remote.commands(agentId, as);
-			throw new RpcError("not_found", `no agent ${agentId}`);
-		}
+		const address = splitAddress(agentId);
+		const localAddress = address && address.machineId === this.machineId?.();
+		const id = localAddress ? address.localId : agentId;
+		if (address && !localAddress && this.remote)
+			return this.remote.commands(agentId, as);
+		const agent = isLocalSubagentId(id)
+			? await this.commandChild?.(id)
+			: this.lookup(id);
+		if (!agent) throw new RpcError("not_found", `no agent ${agentId}`);
 		if (isFolderGuess(agent))
 			return {
 				agentId: agent.id,
@@ -360,7 +377,7 @@ export class Controls {
 				runnable: false,
 				reason: FOLDER_GUESS,
 			};
-		if (agent.meta.acp === "1") {
+		if (agent.meta.acp === "1" || agent.meta.acpChildCommands === "1") {
 			const response = await this.askExtension(agent, { kind: "commands" });
 			const commands = Array.isArray(response?.commands)
 				? (response.commands as CommandEntry[])
@@ -370,7 +387,7 @@ export class Controls {
 				response.runnable === true &&
 				commands.length > 0;
 			return {
-				agentId: agent.id,
+				agentId,
 				harness: agent.harness,
 				commands,
 				runnable,
@@ -907,7 +924,7 @@ export class Controls {
 				via: "opencode",
 				detail: FOLDER_GUESS,
 			});
-		if (agent.meta.acp === "1")
+		if (agent.meta.acp === "1" || agent.meta.acpChildCommands === "1")
 			return done(
 				await this.acpAction(agent, { kind: "command", line }, "command"),
 			);
@@ -1102,7 +1119,9 @@ export class Controls {
 		request: Record<string, unknown>,
 		what: "mode" | "command",
 	): Promise<Omit<ControlResult, "agentId">> {
-		if (!this.sessions.extensionFor(agent.id))
+		const owner =
+			agent.meta.acpChildCommands === "1" ? agent.meta.subagentOf : agent.id;
+		if (!owner || !this.sessions.extensionFor(owner))
 			return { result: "unsupported", via: "acp", detail: NO_EXTENSION };
 		const result = await this.askExtension(agent, request);
 		return { ...extensionOutcome(result, what), via: "acp" };
@@ -1115,8 +1134,12 @@ export class Controls {
 		agent: Agent,
 		request: Record<string, unknown>,
 	): Promise<Record<string, unknown> | null> {
-		const ext = this.sessions.extensionFor(agent.id);
-		if (!ext) return Promise.resolve(null);
+		const managedChild = agent.meta.acpChildCommands === "1";
+		const child = managedChild ? agent.sessionId : null;
+		const owner = managedChild ? agent.meta.subagentOf : agent.id;
+		if (managedChild && !child) return Promise.resolve(null);
+		const ext = owner && this.sessions.extensionFor(owner);
+		if (!owner || !ext) return Promise.resolve(null);
 		const requestId = randomBytes(8).toString("base64url");
 		return new Promise((resolve) => {
 			const timer = setTimeout(() => {
@@ -1125,13 +1148,17 @@ export class Controls {
 			}, EXTENSION_TIMEOUT_MS);
 			timer.unref?.();
 			this.pending.set(requestId, {
-				agentId: agent.id,
+				agentId: owner,
 				resolve: (r) => {
 					clearTimeout(timer);
 					resolve(r);
 				},
 			});
-			ext.emit("control", { requestId, ...request });
+			ext.emit("control", {
+				requestId,
+				...request,
+				...(child && { childSessionId: child }),
+			});
 		});
 	}
 

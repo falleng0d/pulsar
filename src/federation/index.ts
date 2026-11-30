@@ -2713,7 +2713,10 @@ export class Federation implements PoolView {
 			case "controls.read": {
 				const agent = String(action.agent);
 				authorize(user, "transcript.read", agent);
-				if (!this.service.registry.get(agent))
+				if (
+					!this.service.registry.get(agent) &&
+					!(action.what === "commands" && isLocalSubagentId(agent))
+				)
 					return fail("not_found", `no agent ${agent}`);
 				return action.what === "commands"
 					? { ok: true, commands: await this.service.controls.commands(agent) }

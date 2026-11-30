@@ -28,7 +28,7 @@ import { lazy } from "../lib/lazy.tsx";
 import { type ComposerSlotProps, Slot } from "../lib/registry.tsx";
 import { navigate } from "../lib/router.ts";
 import { observer } from "../lib/signals.ts";
-import { commandLine } from "../lib/slash.ts";
+import { commandLine, composerCommandAgent } from "../lib/slash.ts";
 import { onReceipts, watchReceipts } from "../lib/store.ts";
 import { proveAsk } from "../prove/state.ts";
 import {
@@ -54,7 +54,13 @@ const pasteText = () => {};
 export type Target =
 	| { kind: "agent"; agent: AgentRow }
 	| { kind: "selector"; selector: string; label: string }
-	| { kind: "ids"; ids: string[]; label: string; workspaceAgent?: string };
+	| {
+			kind: "ids";
+			ids: string[];
+			label: string;
+			workspaceAgent?: string;
+			commandAgent?: Pick<AgentRow, "id" | "name" | "harness" | "model">;
+	  };
 
 /**
  * Who a composer writes to: a change drops the dry run and errors. Callers
@@ -418,15 +424,16 @@ function ComposerImpl({
 	 * terminal or through its harness's API): an acting op, so Prove Human
 	 * first. The daemon chooses the delivery method for the command.
 	 */
+	const commandAgent = composerCommandAgent(target, viaParent);
 	const runSlash = async (line: string, fromDraft: boolean) => {
-		if (target.kind !== "agent" || phase !== "idle") return;
+		if (!commandAgent || phase !== "idle") return;
 		setError(null);
 		setFailed(null);
 		setRan(null);
 		const { revision } = draft.checkpoint();
 		setPhase("sending");
 		try {
-			const r = await api.runCommand(target.agent.id, line);
+			const r = await api.runCommand(commandAgent.id, line);
 			if (r.result === "ok" && fromDraft) accept(revision);
 			if (active.current !== draft) return;
 			setPhase("idle");
@@ -447,12 +454,10 @@ function ComposerImpl({
 		if (!text.trim() && !draft.ready().length) return;
 		if (draft.blocked() || phase !== "idle" || !ta.current) return;
 		const line =
-			target.kind === "agent" &&
-			!draft.asText.value &&
-			!draft.files.value.length
+			commandAgent && !draft.asText.value && !draft.files.value.length
 				? commandLine(text)
 				: null;
-		if (line && target.kind === "agent") return runSlash(line, true);
+		if (line && commandAgent) return runSlash(line, true);
 		setRan(null);
 		// The files went to the agent's machine already: the message names them.
 		pending.current = {

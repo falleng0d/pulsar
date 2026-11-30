@@ -136,6 +136,47 @@ test("OpenCode binds only announced descendants, keeps private transcripts separ
 			state: "idle",
 			acpCancel: false,
 		});
+		const catalog = (name: string): SessionUpdate => ({
+			sessionUpdate: "available_commands_update",
+			availableCommands: [{ name, description: "Exact-session command" }],
+		});
+		expect(oc.directUpdate(root, catalog("root-only"))).toBeFalse();
+		expect(oc.directUpdate(unknown, catalog("foreign"))).toBeFalse();
+		expect(oc.directUpdate(child, catalog("skill:target"))).toBeTrue();
+		expect(oc.directUpdate(sibling, catalog("sibling-only"))).toBeTrue();
+		status(sibling, root, "completed");
+		expect(await oc.command(child)).toMatchObject({
+			commands: [{ name: "skill:target", skill: true }],
+			runnable: true,
+		});
+		expect(await oc.command(sibling)).toMatchObject({
+			commands: [{ name: "sibling-only" }],
+			runnable: true,
+		});
+		const beforeCommands = calls.length;
+		for (const [id, line] of [
+			[child, "/root-only"],
+			[child, "/sibling-only"],
+			[sibling, "/skill:target"],
+			[unknown, "/skill:target"],
+		] as const)
+			expect(await oc.command(id, line)).toMatchObject({
+				result: "unsupported",
+			});
+		expect(calls).toHaveLength(beforeCommands);
+		expect(await oc.command(child, "/skill:target")).toMatchObject({
+			result: "ok",
+		});
+		expect(calls.slice(beforeCommands)).toEqual([
+			{ method: "session/prompt", sessionId: child },
+		]);
+		await children.flush();
+		expect(
+			(await readAcpChildren("opencode", root)).find(
+				(r) => r.sessionId === child,
+			)?.acpCommands,
+		).toBeTrue();
+
 		const reopened = new AcpChildren("opencode", root, () => {}, rows);
 		reopened.persist();
 		await reopened.flush();

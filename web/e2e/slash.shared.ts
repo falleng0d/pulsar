@@ -1,5 +1,5 @@
 import type { APIRequestContext, Page } from "@playwright/test";
-import { openAgent } from "./composer.shared.ts";
+import { openAgent, plusMenu } from "./composer.shared.ts";
 import { agentId, expect, ready, test } from "./fixtures.ts";
 
 /**
@@ -38,6 +38,73 @@ const send = (composer: ReturnType<Page["locator"]>) =>
 	composer.getByRole("button", { name: "Send", exact: true }).click();
 
 export function slashSuite(platform: "desktop" | "phone") {
+	test(`the exact child owns its slash catalog and execution (${platform})`, async ({
+		page,
+		request,
+	}) => {
+		await openAgent(page, request, "name=apparish-auth");
+		const parent = await request.get(
+			"/api/v1/agents?selector=harness=opencode%20machine=studio&limit=50",
+			{ headers: { "X-Pulsar": "1" } },
+		);
+		const { items } = (await parent.json()) as {
+			items: { id: string; subagents?: { total: number } }[];
+		};
+		const root = items.find((row) => row.subagents?.total)!;
+		const child = `${root.id}/sub:ses_mockkid`;
+		await page.goto(`/#/s/${encodeURIComponent(child)}`);
+		const composer = page
+			.locator("[data-subagent-page]")
+			.last()
+			.locator(".composer");
+		if (platform === "phone") {
+			const menu = await plusMenu(page, composer);
+			await menu.getByRole("menuitem", { name: "Skills & Commands" }).click();
+			const sheet = page.getByTestId("slash-sheet");
+			await expect(sheet.getByText("Child-only test skill")).toBeVisible();
+			await expect(
+				sheet.getByRole("button", { name: "/compact", exact: true }),
+			).toHaveCount(0);
+			await sheet
+				.getByRole("button", { name: "/child-check", exact: true })
+				.click();
+			await expect(composer.locator(".composer-input")).toHaveValue(
+				"/child-check ",
+			);
+			await send(composer);
+		} else {
+			const field = composer.locator(".composer-input");
+			await field.fill("/child");
+			const list = page.getByRole("listbox", { name: "Commands" });
+			await expect(list).toContainText("Child-only test skill");
+			await field.press("Enter");
+			await expect(field).toHaveValue("/child-check ");
+			await send(composer);
+		}
+		await expect(
+			composer.getByRole("status").filter({ hasText: "Ran /child-check" }),
+		).toBeVisible();
+		const runs = (await ran(request)).filter(
+			({ line }) => line.trim() === "/child-check",
+		);
+		expect(runs).toHaveLength(1);
+		expect(runs[0]?.agent).toBe(child);
+		const fallback = await agentId(request, "name=apparish-auth");
+		await page.goto(`/#/s/${encodeURIComponent(`${fallback}/sub:a1explore`)}`);
+		await expect(page.locator('[data-messaging="parent"]')).toBeVisible();
+		if (platform === "phone") {
+			const menu = await plusMenu(page, composer);
+			await expect(
+				menu.getByRole("menuitem", { name: "Skills & Commands" }),
+			).toHaveCount(0);
+		} else {
+			await composer.locator(".composer-input").fill("/child");
+			await expect(page.getByRole("listbox", { name: "Commands" })).toHaveCount(
+				0,
+			);
+		}
+	});
+
 	test(`/ opens the menu; Enter inserts; the line runs in the session (${platform})`, async ({
 		page,
 		request,

@@ -471,6 +471,10 @@ export class PulsarService {
 			sessions: this.sessions,
 			store: this.store,
 		});
+		const commandChild = async (id: string) => {
+			const agent = await this.subagents.resolveLocalTarget(id);
+			return agent?.meta.acpChildCommands === "1" ? agent : undefined;
+		};
 		this.acting = new Acting({
 			registry: this.registry,
 			store: this.store,
@@ -478,6 +482,7 @@ export class PulsarService {
 			machineId: () => this.machineId,
 			machine: () => this.machine,
 			relay: () => this.registry.pool,
+			commandChild: async (id) => !!(await commandChild(id)),
 			attachmentChild: async (id) =>
 				!!(await this.subagents.resolveLocalTarget(id)),
 		});
@@ -701,6 +706,8 @@ export class PulsarService {
 			invokeSkill: (agent, prompt, user) =>
 				this.app.invokeSkill(agent, prompt, user),
 			lookup: localAgent,
+			commandChild,
+			machineId: () => this.machineId,
 			sessions: this.sessions,
 			acting: this.acting,
 			...opts.controls,

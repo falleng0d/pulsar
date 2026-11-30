@@ -166,6 +166,15 @@ export function SubagentView({
 						kind: "ids",
 						ids: [sub.id],
 						...(!viaParent && { workspaceAgent: sub.id }),
+						...(!viaParent &&
+							sub.canCommands && {
+								commandAgent: {
+									id: sub.id,
+									name: sub.name,
+									harness: sub.harness,
+									model: sub.model ?? null,
+								},
+							}),
 						label: !viaParent ? sub.name : `${parentName}, for ${sub.name}`,
 					}}
 					viaParent={viaParent}

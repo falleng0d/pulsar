@@ -221,6 +221,7 @@ function seed() {
 			canSteer: true,
 			hasTranscript: true,
 		});
+		kid.canCommands = true;
 		subs.set(oc.id, [kid]);
 		log(kid.id, "Explore the repository.", "Found the entry point.", true);
 	}

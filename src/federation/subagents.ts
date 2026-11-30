@@ -108,6 +108,7 @@ export function cleanSubagentList(
 				: null,
 			hasTranscript: x.hasTranscript === true,
 			canStop: x.canStop === true,
+			...(x.canCommands === true && { canCommands: true }),
 			...(typeof x.canSteer === "boolean" && { canSteer: x.canSteer }),
 			...(x.needsYou === true && state !== "done" ? { needsYou: true } : {}),
 			messaging: {

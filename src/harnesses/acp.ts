@@ -1852,6 +1852,7 @@ class Bridge {
 		callId?: unknown;
 		proof?: unknown;
 		tool?: unknown;
+		childSessionId?: unknown;
 		kind?: string;
 		line?: string;
 		mode?: string;
@@ -1868,6 +1869,28 @@ class Bridge {
 				result: "unsupported",
 				detail: "The ACP session is unavailable.",
 			};
+		if (request.childSessionId !== undefined) {
+			if (
+				typeof request.childSessionId !== "string" ||
+				!this.children?.announced(request.childSessionId)
+			)
+				return { result: "unsupported" };
+			if (request.kind === "commands")
+				return (
+					this.openCodeChildren?.command(request.childSessionId) ?? {
+						result: "unsupported",
+					}
+				);
+			if (request.kind === "command" && typeof request.line === "string")
+				return (
+					this.openCodeChildren?.command(
+						request.childSessionId,
+						request.line,
+					) ?? { result: "unsupported" }
+				);
+			return { result: "unsupported" };
+		}
+
 		if (request.kind === "acp.tool.scope") {
 			if (this.options.harness === "antigravity" || this.openCodeChildren) {
 				const sessionId = this.toolScopes?.consumeHostClaim(

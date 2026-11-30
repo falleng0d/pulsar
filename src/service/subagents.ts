@@ -406,6 +406,12 @@ export class Subagents {
 					row.state = connected.status;
 			}
 			const child = found[index]!;
+			if (
+				child.acpCommands === true &&
+				row.messaging.mode === "direct" &&
+				row.state !== "done"
+			)
+				row.canCommands = true;
 			const alias =
 				child.sessionId &&
 				this.registry.agentId(agent.harness, child.sessionId, null);
@@ -744,6 +750,7 @@ export class Subagents {
 							acpChildCancel: sub.acpCancel ? "1" : "0",
 							...(sub.acpPrompt && {
 								acpChildPrompt: "1",
+								...(sub.acpCommands === true && { acpChildCommands: "1" }),
 								acpImage: parent.meta.acpImage ?? "0",
 							}),
 						}

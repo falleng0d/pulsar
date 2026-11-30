@@ -173,6 +173,8 @@ export interface SubagentRow {
 	canStop?: boolean;
 	/** The running child can accept urgent input during its own turn. */
 	canSteer?: boolean;
+	/** This child has its own advertised command catalog. */
+	canCommands?: boolean;
 	messaging: SubagentMessaging;
 }
 

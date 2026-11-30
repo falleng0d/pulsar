@@ -31,6 +31,7 @@ import type { ComposerSlotProps } from "../../lib/registry.tsx";
 import { observer } from "../../lib/signals.ts";
 import {
 	commandLine,
+	composerCommandAgent,
 	insertText,
 	needsTerminal,
 	rankCommands,
@@ -82,7 +83,9 @@ function replaceText(
 }
 
 /** The agent's `/` list, loaded once the menu or sheet first needs it. */
-function useCatalog(agent: AgentRow | null, want: boolean) {
+type CommandAgent = Pick<AgentRow, "id" | "harness" | "model" | "capabilities">;
+
+function useCatalog(agent: CommandAgent | null | undefined, want: boolean) {
 	const agentId = agent?.id;
 	const capabilities = `${agent?.capabilities?.commands}/${agent?.capabilities?.skills}/${agent?.model ?? ""}`;
 	const [cat, setCat] = useState<CommandCatalog | null>(null);
@@ -110,7 +113,7 @@ const MENU_ID = "composer-slash";
 // ------------------------------------------------------------------ menu
 
 function SlashMenuImpl(p: ComposerSlotProps) {
-	const agent = agentOf(p);
+	const agent = composerCommandAgent(p.target, p.viaParent);
 	const [open, setOpen] = useState<{ q: string; end: number } | null>(null);
 	const [text, setText] = useState("");
 	const [active, setActive] = useState(0);
@@ -351,7 +354,7 @@ export const SlashMenu = observer(SlashMenuImpl);
 // --------------------------------------------------------- phone sheet
 
 function SlashButtonImpl(p: ComposerSlotProps) {
-	const agent = agentOf(p);
+	const agent = composerCommandAgent(p.target, p.viaParent);
 	const [open, setOpen] = useState(false);
 	const [mounted, setMounted] = useState(false);
 	// In the composer's + menu; the sheet stays mounted here.
@@ -404,7 +407,7 @@ function CommandSheet({
 	onRun,
 	onInsert,
 }: {
-	agent: AgentRow;
+	agent: CommandAgent;
 	open: boolean;
 	onClose: () => void;
 	onClosed: () => void;

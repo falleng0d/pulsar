@@ -78,6 +78,8 @@ export interface FoundSubagent {
 	acpCancel?: boolean;
 	/** The owning bridge successfully attached to this exact child for addressed prompts. */
 	acpPrompt?: boolean;
+	/** The attached ACP child advertised commands on its own session ID. */
+	acpCommands?: boolean;
 	/** This specific child exposes a verified addressed delivery path. */
 	direct?: boolean;
 }

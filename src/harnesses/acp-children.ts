@@ -6,6 +6,7 @@ import type {
 	SessionUpdate,
 	SubagentUpdate,
 } from "@agentclientprotocol/sdk";
+import type { CommandEntry } from "../http/wire.ts";
 import { parsePush } from "../push-frame.ts";
 import { pushEvent } from "../transcripts/summary.ts";
 import type { TranscriptEvent } from "../transcripts/types.ts";
@@ -18,7 +19,7 @@ import {
 	validId,
 } from "./acp-child-index.ts";
 import { acpContentText, acpMessageChunk } from "./acp-content.ts";
-import { acpReportedModel } from "./acp-controls.ts";
+import { acpCommandEntries, acpReportedModel } from "./acp-controls.ts";
 import { type AcpMediaRef, AcpMediaWriter } from "./acp-media.ts";
 import { AcpPlans, isPlanUpdate } from "./acp-plan.ts";
 import { compactionEvent, conversationTitle } from "./acp-session-info.ts";
@@ -38,6 +39,7 @@ type Child = {
 	media: AcpMediaWriter;
 	canCancel: boolean;
 	tools: AcpToolResults;
+	commands?: CommandEntry[];
 	messages: Map<string, Message>;
 	lastChunk?: {
 		key: string;
@@ -80,6 +82,7 @@ export class AcpChildren {
 				requiresAction: false,
 				acpCancel: false,
 				acpPrompt: false,
+				acpCommands: false,
 			});
 	}
 
@@ -103,7 +106,7 @@ export class AcpChildren {
 	) {
 		const child = this.children.get(id);
 		if (!child) return;
-		const base = { id: "acp:delivery:" + messageId, ts: Date.now() };
+		const base = { id: `acp:delivery:${messageId}`, ts: Date.now() };
 		const frame = parsePush(text);
 		const event: ChildEvent =
 			frame?.messageId === messageId
@@ -123,8 +126,14 @@ export class AcpChildren {
 		const row = this.children.get(id)?.row;
 		if (row && !row.acpPrompt) {
 			row.acpPrompt = true;
+			row.acpCommands = !!this.children.get(id)?.commands?.length;
 			this.persist();
 		}
+	}
+
+	commands(id: string): CommandEntry[] {
+		const child = this.children.get(id);
+		return child?.row.acpPrompt ? (child.commands ?? []) : [];
 	}
 
 	canCancel(id: string) {
@@ -139,6 +148,15 @@ export class AcpChildren {
 	): boolean {
 		const child = this.children.get(session);
 		if (session !== this.root && !child) return false;
+		if (child && update.sessionUpdate === "available_commands_update") {
+			child.commands = acpCommandEntries(update.availableCommands);
+			const available = !!child.row.acpPrompt && child.commands.length > 0;
+			if (available !== !!child.row.acpCommands) {
+				child.row.acpCommands = available;
+				this.persist();
+			}
+			return true;
+		}
 		if (update.sessionUpdate === "subagent_update") {
 			this.announce(session, update);
 			return true;

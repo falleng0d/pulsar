@@ -3062,11 +3062,27 @@ async function route(
 		["modes", "commands", "mode", "command"].includes(seg[2]!)
 	) {
 		const raw = seg[1]!;
-		const a = agentOr404(
-			raw.includes("/") ? raw.slice(raw.indexOf("/") + 1) : raw,
-		);
-		if (GET && seg[2] === "modes") return json(mockModes(a));
-		if (GET && seg[2] === "commands") return json(mockCommands(a));
+		const path = splitAddress(raw)?.localId ?? raw;
+		const child = subagentById(path);
+		const childCommand =
+			child?.canCommands && (seg[2] === "commands" || seg[2] === "command");
+		const a = childCommand ? null : agentOr404(path);
+		if (childCommand && GET && seg[2] === "commands")
+			return json({
+				agentId: raw,
+				harness: child.harness,
+				runnable: true,
+				commands: [
+					{
+						name: "child-check",
+						source: "agent",
+						skill: true,
+						description: "Child-only test skill",
+					},
+				],
+			});
+		if (GET && seg[2] === "modes") return json(mockModes(a!));
+		if (GET && seg[2] === "commands") return json(mockCommands(a!));
 		if (POST && (seg[2] === "mode" || seg[2] === "command")) {
 			const key = seg[2] === "mode" ? "mode" : "line";
 			const body = await jsonBody(req);
@@ -3083,8 +3099,14 @@ async function route(
 				{ [key]: value },
 				assertion,
 			);
+			if (childCommand) {
+				if (value.trim() !== "/child-check")
+					throw badRequest("unknown child command");
+				ranCommands.push({ agent: raw, line: value });
+				return json({ agentId: raw, result: "ok", via: "acp" });
+			}
 			return json(
-				seg[2] === "mode" ? mockSetMode(a, value) : mockRun(a, value),
+				seg[2] === "mode" ? mockSetMode(a!, value) : mockRun(a!, value),
 			);
 		}
 	}

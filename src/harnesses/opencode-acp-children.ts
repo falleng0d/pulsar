@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type {
 	ClientConnection,
 	ContentBlock,
@@ -157,12 +158,72 @@ export class OpenCodeAcpChildren {
 			active.ack();
 		if (
 			active ||
+			update.sessionUpdate === "available_commands_update" ||
 			update.sessionUpdate === "config_option_update" ||
 			update.sessionUpdate === "session_info_update"
 		)
 			this.children.update(session, update, () => {});
 		return true;
 	}
+	async command(id: string, line?: string) {
+		const child = this.sessions.get(id);
+		if (!child || !(await child.attached))
+			return {
+				result: "unsupported",
+				detail: "The child session is unavailable.",
+			};
+		const commands = this.children.commands(id);
+		const idle = child.state === "idle" && !child.active;
+		if (line === undefined)
+			return {
+				result: "ok",
+				commands,
+				runnable: idle && commands.length > 0,
+				...(!idle && {
+					detail: "Wait for the child to finish its current turn.",
+				}),
+			};
+		const name = /^\/([A-Za-z0-9][A-Za-z0-9:_.-]{0,127})(?:\s|$)/.exec(
+			line,
+		)?.[1];
+		if (
+			!name ||
+			line.length > 4000 ||
+			/\p{Cc}/u.test(line) ||
+			!commands.some((c) => c.name === name)
+		)
+			return {
+				result: "unsupported",
+				detail: "The child did not advertise this command.",
+			};
+		if (!idle)
+			return {
+				result: "busy",
+				detail: "Wait for the child to finish its current turn.",
+			};
+		return new Promise<Record<string, unknown>>((resolve) => {
+			void this.prompt(
+				id,
+				randomUUID(),
+				line,
+				undefined,
+				(ok, uncertain, busy) =>
+					resolve(
+						ok
+							? { result: "ok" }
+							: {
+									result: busy ? "busy" : "failed",
+									detail: uncertain
+										? "OpenCode did not confirm the command."
+										: "The child did not accept the command.",
+								},
+					),
+				undefined,
+				name,
+			);
+		});
+	}
+
 	async prompt(
 		id: string,
 		messageId: string,
@@ -170,6 +231,7 @@ export class OpenCodeAcpChildren {
 		images: UploadedImage[] | undefined,
 		receipt: (ok: boolean, uncertain?: boolean, busy?: boolean) => void,
 		started?: () => void,
+		command?: string,
 	) {
 		const child = this.sessions.get(id);
 		if (!child || !(await child.attached)) {
@@ -180,6 +242,13 @@ export class OpenCodeAcpChildren {
 		try {
 			content = await acpPrompt(text, images);
 		} catch {
+			receipt(false);
+			return;
+		}
+		if (
+			command &&
+			!this.children.commands(id).some((entry) => entry.name === command)
+		) {
 			receipt(false);
 			return;
 		}

@@ -6,18 +6,20 @@ import {
 	setDefaultTimeout,
 	test,
 } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { Federation } from "../src/federation/index.ts";
 import { PoolMembers } from "../src/federation/members.ts";
+import { hash, indexFile } from "../src/harnesses/acp-child-index.ts";
 import type { CommandCatalog, ControlResult } from "../src/http/wire.ts";
 import type { Caller } from "../src/service/caller.ts";
 import { PulsarService } from "../src/service/index.ts";
 import { Store } from "../src/store.ts";
 import { HttpTransport } from "../src/transport/http.ts";
+import type { Registration } from "../src/types.ts";
 import { FakeTailnet } from "./fake-tailnet.ts";
-import { registration, until } from "./helpers.ts";
+import { registration, restoreEnv, until } from "./helpers.ts";
 import { SoftAuthenticator } from "./webauthn.ts";
 
 /**
@@ -105,7 +107,7 @@ async function startNode(name: string): Promise<Node> {
 
 const asked: Array<Record<string, unknown>> = [];
 
-function agentOn(n: Node, name: string) {
+function agentOn(n: Node, name: string, options?: Partial<Registration>) {
 	const controller = new AbortController();
 	let id = "";
 	const caller: Caller = {
@@ -122,13 +124,23 @@ function agentOn(n: Node, name: string) {
 					result: "ok",
 					...(req.kind === "commands"
 						? {
-								commands: [
-									{
-										name: "deploy",
-										description: "Ship it",
-										source: "extension",
-									},
-								],
+								runnable: true,
+								commands:
+									typeof req.childSessionId === "string"
+										? [
+												{
+													name: req.childSessionId,
+													source: "agent",
+													skill: true,
+												},
+											]
+										: [
+												{
+													name: "deploy",
+													description: "Ship it",
+													source: "extension",
+												},
+											],
 							}
 						: {}),
 				}),
@@ -139,7 +151,7 @@ function agentOn(n: Node, name: string) {
 	n.service.setRole(caller, "extension");
 	const agent = n.service.registerAgent(
 		caller,
-		registration({ name, project: "demo", cwd: "/work/demo" }),
+		registration({ name, project: "demo", cwd: "/work/demo", ...options }),
 	);
 	id = agent.id;
 	return agent;
@@ -200,6 +212,91 @@ describe("modes and slash commands of an agent on another machine", () => {
 		expect(cat.commands).toContainEqual(
 			expect.objectContaining({ name: "deploy", source: "user" }),
 		);
+	});
+
+	test("child command catalogs and assertions are scoped to the exact child", async () => {
+		const previous = process.env.PULSAR_HOME;
+		process.env.PULSAR_HOME = home.dir;
+		try {
+			const parent = agentOn(home, "child-root", {
+				harness: "opencode",
+				sessionId: "ses_controlsRoot",
+				meta: { acp: "1" },
+			});
+			const sessions = ["ses_target", "ses_sibling"];
+			const file = indexFile("opencode", parent.sessionId!);
+			mkdirSync(dirname(file), { recursive: true });
+			writeFileSync(
+				file,
+				JSON.stringify(
+					sessions.map((sessionId) => ({
+						key: hash(sessionId),
+						sessionId,
+						name: sessionId,
+						state: "idle",
+						kind: "session",
+						startedAt: Date.now(),
+						updatedAt: Date.now(),
+						acpPrompt: true,
+						acpCommands: true,
+					})),
+				),
+			);
+			const root = `${home.service.machineId}/${parent.id}`;
+			const child = (session: string) => `${root}/sub:${hash(session)}`;
+			const target = child(sessions[0]!);
+			await until(() => !!relay.service.registry.find(root));
+			expect(await relay.service.controls.commands(target, USER)).toMatchObject(
+				{
+					agentId: target,
+					runnable: true,
+					commands: [{ name: sessions[0] }],
+				},
+			);
+			expect(
+				await relay.service.controls.commands(child(sessions[1]!), USER),
+			).toMatchObject({
+				commands: [{ name: sessions[1] }],
+			});
+			await expect(
+				relay.service.controls.commands(`${root}/sub:missing`, USER),
+			).rejects.toMatchObject({ code: "not_found" });
+			const params = { line: `/${sessions[0]}` };
+			const options = async () =>
+				phone.assert(
+					(await relay.service.acting.options(
+						USER,
+						"agents.command",
+						{ agent: target },
+						params,
+					)) as { challenge: string },
+					{ origin: originOf("relay") },
+				);
+			const run = (agent: string, assertion: unknown) =>
+				relay.service.acting.run(
+					USER,
+					"agents.command",
+					{ agent },
+					params,
+					assertion,
+				);
+			const before = asked.length;
+			await expect(run(root, await options())).rejects.toThrow();
+			await expect(run(child(sessions[1]!), await options())).rejects.toThrow();
+			expect(await run(target, await options())).toMatchObject({
+				result: "ok",
+				via: "acp",
+			});
+			expect(asked.slice(before)).toEqual([
+				expect.objectContaining({
+					kind: "command",
+					childSessionId: sessions[0],
+					line: params.line,
+				}),
+			]);
+		} finally {
+			restoreEnv("PULSAR_HOME", previous);
+		}
 	});
 
 	test("a command runs only with the home node's proof for exactly that line", async () => {
