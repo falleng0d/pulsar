@@ -161,6 +161,23 @@ test("native Antigravity shows task notifications and user-facing errors and ski
 	).toMatchObject([{ text: "Quota reached" }]);
 });
 
+test("completed native checkpoints show the shared compaction divider without internal summaries", () => {
+	const compact = field(5, "private context for the next turn");
+	const event = read(23, [32, 3, ...field(30, compact)]);
+	expect(event).toEqual([
+		{
+			...base,
+			role: "system",
+			kind: "system",
+			subtype: "compacted",
+			text: "Conversation compacted",
+		},
+	]);
+	expect(read(23, [32, 3, ...field(30, [...compact, 72, 1])])).toEqual([]);
+	expect(read(23, [32, 2, ...field(30, compact)])).toEqual([]);
+	expect(read(23, [32, 3, ...field(30, [])])).toEqual([]);
+});
+
 test("task rows keep multiline command output behind a bounded completion title", () => {
 	const notice = (text: string) =>
 		read(

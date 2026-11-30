@@ -207,6 +207,25 @@ export function antigravityStepEvents(
 			backgroundJob(base, title, status, body.slice(exit?.[0].length ?? 0)),
 		];
 	}
+	if (type === 23 && root.get(4) === 3) {
+		const checkpoint = message(root.get(30));
+		const summary = checkpoint.get(5);
+		if (
+			checkpoint.get(9) === 1 ||
+			!(summary instanceof Uint8Array) ||
+			!summary.length
+		)
+			return [];
+		return [
+			{
+				...base,
+				role: "system",
+				kind: "system",
+				subtype: "compacted",
+				text: "Conversation compacted",
+			},
+		];
+	}
 	if (type === 17) {
 		const error = message(message(root.get(24)).get(3));
 		if (!error.size) return [];
