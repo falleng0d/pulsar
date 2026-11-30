@@ -18,6 +18,7 @@ import type { TranscriptPageResult } from "../src/service/transcripts.ts";
 import { newParseState } from "../src/transcripts/types.ts";
 import type { PublicAgent } from "../src/types.ts";
 import { JPEG_BASE64, PNG_BASE64 } from "./fixtures/acp-image-samples.ts";
+import { SAMPLE_PDF } from "./fixtures/sample-pdf.ts";
 import { operator, startDaemon, until } from "./helpers.ts";
 import { SoftAuthenticator } from "./webauthn.ts";
 
@@ -183,6 +184,17 @@ test("managed ACP sends prompts, renders transcript, binds MCP tools, denies per
 			cursor = page.cursor;
 		} while (cursor);
 		throw new Error(`No image in ${text}`);
+	}
+
+	async function expectPdf(
+		agent: string,
+		doc?: { id: string; name?: string; url: string },
+	) {
+		expect(doc?.name).toBe("field-guide.pdf");
+		expect(doc?.url).toContain("/transcript/images/");
+		const served = await daemon.service.transcripts.image(agent, doc!.id, user);
+		expect(served.mediaType).toBe("application/pdf");
+		expect(served.data.equals(Buffer.from(SAMPLE_PDF))).toBe(true);
 	}
 
 	async function selectPlan() {
@@ -595,6 +607,7 @@ test("managed ACP sends prompts, renders transcript, binds MCP tools, denies per
 			"image/png",
 			"image/jpeg",
 		]);
+		await expectPdf(agentId, preview.documents?.[0]);
 		expect(preview).not.toHaveProperty("acpImages");
 		for (const [n, expected] of [PNG_BASE64, JPEG_BASE64].entries()) {
 			const item = preview.images![n]!;
@@ -1191,6 +1204,7 @@ test("managed ACP sends prompts, renders transcript, binds MCP tools, denies per
 		const toolPhoto = extended.events.find(
 			(e) => e.kind === "tool_result" && e.tool?.callId === "root-image-tool",
 		);
+		await expectPdf(agentId, toolPhoto?.documents?.[0]);
 		expect(toolPhoto?.images?.map((i) => i.mediaType)).toEqual(["image/png"]);
 		expect(
 			(
@@ -1346,9 +1360,15 @@ test("managed ACP sends prompts, renders transcript, binds MCP tools, denies per
 				(row) => row.id === savedChild,
 			),
 		);
-		const savedDiagram = (
-			await daemon.service.transcripts.page(savedChild)
-		).events.flatMap((e) => e.images ?? [])[0];
+		const recoveredChildPage =
+			await daemon.service.transcripts.page(savedChild);
+		const savedDiagram = recoveredChildPage.events.flatMap(
+			(e) => e.images ?? [],
+		)[0];
+		await expectPdf(
+			savedChild,
+			recoveredChildPage.events.flatMap((e) => e.documents ?? [])[0],
+		);
 		expect(savedDiagram?.mediaType).toBe("image/png");
 		expect(
 			(
@@ -1373,6 +1393,10 @@ test("managed ACP sends prompts, renders transcript, binds MCP tools, denies per
 		const events = acpTranscript.parse(savedHistory, newParseState());
 		expect(events).toHaveLength(460);
 		const savedPhoto = await imageMessage(importedAgent, "Saved photo");
+		await expectPdf(importedAgent, savedPhoto.documents?.[0]);
+		expect(savedHistory).not.toContain(
+			Buffer.from(SAMPLE_PDF).toString("base64"),
+		);
 		expect(savedPhoto.images).toHaveLength(1);
 		const photoId = savedPhoto.images![0]!.id;
 		expect(

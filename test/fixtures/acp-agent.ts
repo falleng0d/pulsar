@@ -4,6 +4,17 @@ import { createInterface } from "node:readline";
 
 import { JPEG_BASE64, PNG_BASE64 } from "./acp-image-samples.ts";
 
+import { SAMPLE_PDF } from "./sample-pdf.ts";
+
+const pdfResource = {
+	type: "resource",
+	resource: {
+		uri: "file:///fixture/field-guide.pdf",
+		mimeType: "application/pdf",
+		blob: Buffer.from(SAMPLE_PDF).toString("base64"),
+	},
+} as const;
+
 const mode = process.env.ACP_FIXTURE_MODE;
 const providerArchive = mode?.startsWith("provider-archive");
 const loadOnly = [
@@ -223,6 +234,11 @@ for await (const line of lines) {
 					content: { type: "image", data: JPEG_BASE64, mimeType: "image/jpeg" },
 				});
 				emitUpdate(sessionId, {
+					sessionUpdate: "user_message_chunk",
+					messageId: "saved-image",
+					content: pdfResource,
+				});
+				emitUpdate(sessionId, {
 					sessionUpdate: "subagent_update",
 					sessionId: "image-child",
 					title: "Saved diagram",
@@ -236,6 +252,11 @@ for await (const line of lines) {
 						mimeType: "image/png",
 						data: PNG_BASE64,
 					},
+				});
+				emitUpdate("image-child", {
+					sessionUpdate: "agent_message_chunk",
+					messageId: "saved-diagram",
+					content: pdfResource,
 				});
 				emitUpdate("fixture/unrelated", {
 					sessionUpdate: "agent_message_chunk",
@@ -472,6 +493,7 @@ for await (const line of lines) {
 			if (text.includes("fixture-return-preview")) {
 				for (const content of [
 					{ type: "text", text: "Photo from ACP" },
+					pdfResource,
 					{ type: "image", data: PNG_BASE64, mimeType: "image/png" },
 					{ type: "image", data: JPEG_BASE64, mimeType: "image/jpeg" },
 					{
@@ -492,6 +514,7 @@ for await (const line of lines) {
 					kind: "read",
 					status: "completed",
 					content: [
+						{ type: "content", content: pdfResource },
 						{
 							type: "content",
 							content: {

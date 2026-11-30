@@ -86,27 +86,4 @@ export const CHART = png(320, 180, (x, y) => {
 	return [250, 250, 248];
 });
 
-/** A two-page PDF with a line of text on each page (synthetic). */
-export const SAMPLE_PDF = (() => {
-	const objs = [
-		"<< /Type /Catalog /Pages 2 0 R >>",
-		"<< /Type /Pages /Kids [3 0 R 5 0 R] /Count 2 >>",
-		"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 420 300] /Contents 4 0 R /Resources << /Font << /F1 7 0 R >> >> >>",
-		"<< /Length 58 >>\nstream\nBT /F1 24 Tf 40 220 Td (Refresh flow, page 1) Tj ET\nendstream",
-		"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 420 300] /Contents 6 0 R /Resources << /Font << /F1 7 0 R >> >> >>",
-		"<< /Length 58 >>\nstream\nBT /F1 24 Tf 40 220 Td (Refresh flow, page 2) Tj ET\nendstream",
-		"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
-	];
-	let out = "%PDF-1.4\n";
-	const offsets: number[] = [];
-	objs.forEach((o, i) => {
-		offsets.push(out.length);
-		out += `${i + 1} 0 obj\n${o}\nendobj\n`;
-	});
-	const xref = out.length;
-	out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n`;
-	for (const off of offsets)
-		out += `${String(off).padStart(10, "0")} 00000 n \n`;
-	out += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
-	return new TextEncoder().encode(out);
-})();
+export { SAMPLE_PDF } from "../../test/fixtures/sample-pdf.ts";
