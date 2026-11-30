@@ -414,6 +414,14 @@ export class Router {
 		);
 	}
 
+	/** The first invocation of a new turn resets the previous Stop execution number. */
+	canSkipNativeHook(agentId: string, startsTurn: boolean) {
+		return (
+			!(startsTurn && this.nativeContinuations.has(agentId)) &&
+			!this.store.unreadCount(agentId)
+		);
+	}
+
 	/** Reserve only eligible messages and only until the host's following hook. */
 	planNativeContinuation(target: Agent, birth: string, execution: number) {
 		if (

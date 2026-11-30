@@ -57,6 +57,7 @@ export async function antigravitySessionHook(
 							{
 								protocol: PROTOCOL_VERSION,
 								nativeHookIdle: {
+									startsTurn: pre && input.invocationNum === 0,
 									pid: parent,
 									sessionId: input.conversationId,
 								},

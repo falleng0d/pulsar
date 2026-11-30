@@ -315,7 +315,7 @@ export class SocketTransport {
 		};
 		if (!reg) {
 			const probe = p.nativeHookIdle as
-				| { pid?: number; sessionId?: string }
+				| { pid?: number; sessionId?: string; startsTurn?: boolean }
 				| undefined;
 			if (
 				probe &&
@@ -338,7 +338,10 @@ export class SocketTransport {
 						!root.meta.subagentOf &&
 						root.meta.acp !== "1" &&
 						this.service.registry.hasNativeHook(root) &&
-						!this.service.store.unreadCount(root.id),
+						this.service.router.canSkipNativeHook(
+							root.id,
+							probe.startsTurn === true,
+						),
 				};
 			}
 			return none;

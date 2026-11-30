@@ -233,6 +233,17 @@ if (operation === "get-conversation-metadata") {
 			expect(
 				delivery.flatMap((d) => d.injectSteps ?? []).map((d) => d.userMessage),
 			).toEqual([expect.stringContaining("hook test message")]);
+			await native.client.call("inbox", { markRead: true });
+			for (let turn = 0; turn < 2; turn++) {
+				expect(await hook("PreInvocation", unbound, sessionId, 0)).toEqual({});
+				const later = await send("arrived after an empty first invocation");
+				expect(later.receipts[0]?.via).toBe("pulsar-next-turn");
+				expect(await boundary()).toMatchObject({ decision: "continue" });
+				expect(
+					(await hook("PreInvocation", unbound, sessionId, 1)).injectSteps,
+				).toHaveLength(1);
+				expect(await boundary()).toEqual({});
+			}
 			const alpha = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 			const beta = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 			const db = new DatabaseSync(
@@ -562,7 +573,7 @@ if (operation === "get-conversation-metadata") {
 			cleanup();
 		}
 	},
-	30_000,
+	60_000,
 );
 
 test.skipIf(process.platform === "win32")(

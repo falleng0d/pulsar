@@ -1932,7 +1932,7 @@ export class PulsarService {
 				if (
 					root === me &&
 					registry.hasNativeHook(me) &&
-					!this.store.unreadCount(me.id)
+					this.router.canSkipNativeHook(me.id, p.invocation === 0)
 				)
 					return { messages: [] };
 				const host = await driverFor(me.harness)?.verifyWakeHost?.(
