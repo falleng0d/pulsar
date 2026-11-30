@@ -1,4 +1,5 @@
 import { connect, type Socket } from "node:net";
+import { canonicalJson } from "../canonical.ts";
 import { VERSION } from "../version.ts";
 import { codexQuestions } from "./codex-interactions.ts";
 import {
@@ -66,6 +67,68 @@ const RECONNECT_MS = 10_000;
 /** Threads rejoined per sync, at most. */
 const RESUMES_PER_SYNC = 8;
 
+const NETWORK_SCHEMES = new Map([
+	["http", "http"],
+	["https", "https"],
+	["socks5Tcp", "socks5-tcp"],
+	["socks5Udp", "socks5-udp"],
+]);
+
+/** Only Codex's session choice is temporary. Policy amendments persist. */
+function commandSessionRules(params: Record<string, unknown>): string[] | null {
+	if (
+		!Array.isArray(params.availableDecisions) ||
+		!params.availableDecisions.includes("acceptForSession") ||
+		(params.kind && params.kind !== "command")
+	)
+		return null;
+	const env = params.environmentId;
+	const environment =
+		typeof env === "string" && env ? [`Environment: ${env}`] : [];
+	if (params.networkApprovalContext != null) {
+		const { host, protocol } = params.networkApprovalContext as Record<
+			string,
+			unknown
+		>;
+		if (typeof host !== "string" || !host || typeof protocol !== "string")
+			return null;
+		const scheme = NETWORK_SCHEMES.get(protocol);
+		if (!scheme) return null;
+		// Codex's network callback identifies its exact environment, host and port.
+		// If its format changes, keep the ordinary one-time decision.
+		const prefix = `network#${env}#${scheme}#${host.toLowerCase()}#`;
+		const id = itemOf(params);
+		const port =
+			id.startsWith(prefix) &&
+			/^(\d{1,5})#[^#]+$/.exec(id.slice(prefix.length))?.[1];
+		if (!port || +port < 1 || +port > 65535 || !environment.length) return null;
+		const address =
+			host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
+		return [`Connect to ${scheme}://${address}:${port}`, ...environment];
+	}
+	if (
+		typeof params.command !== "string" ||
+		!params.command ||
+		typeof params.cwd !== "string" ||
+		!params.cwd
+	)
+		return null;
+	const rules = [
+		`Command: ${params.command}`,
+		`Directory: ${params.cwd}`,
+		...environment,
+	];
+	if (params.additionalPermissions != null) {
+		if (
+			typeof params.additionalPermissions !== "object" ||
+			Array.isArray(params.additionalPermissions)
+		)
+			return null;
+		rules.push(`Permissions: ${canonicalJson(params.additionalPermissions)}`);
+	}
+	return rules;
+}
+
 /** A Codex server request as a card. Null for requests the app doesn't show. */
 export function codexPrompt(
 	method: string,
@@ -84,9 +147,7 @@ export function codexPrompt(
 			tool: "exec",
 			input,
 			prompt: null,
-			// Allow once only: what Codex's "for the session" covers isn't
-			// known exactly, and the card must list what an answer allows.
-			sessionRules: null,
+			sessionRules: commandSessionRules(params),
 			// Input to a running command, or a command the user typed: the TUI.
 			...(params.kind && params.kind !== "command" ? { readOnly: true } : {}),
 		};
@@ -129,10 +190,19 @@ export function codexPrompt(
 }
 
 /** The app's answer as the JSON-RPC result Codex expects; null if it has none. */
-export function codexResult(method: string, r: ServerReply): unknown | null {
+export function codexResult(
+	method: string,
+	r: ServerReply,
+	params: Record<string, unknown> = {},
+): unknown | null {
 	if (method === APPROVAL || method === PATCH) {
 		if (r.decision === "allow-once") return { decision: "accept" };
-		if (r.decision === "allow-session") return { decision: "acceptForSession" };
+		if (
+			r.decision === "allow-session" &&
+			method === APPROVAL &&
+			commandSessionRules(params)
+		)
+			return { decision: "acceptForSession" };
 		if (r.decision === "deny") return { decision: "decline" };
 		return null;
 	}
@@ -275,7 +345,22 @@ export class CodexWatch {
 		// Gone, or not (yet) replayed on this connection: never answer blind.
 		if (!req || !data || req.gen !== this.gen || !this.sock) return false;
 		if (itemOf(req.params) !== data.itemId) return false;
-		const result = codexResult(req.method, r);
+		const current = codexPrompt(req.method, req.params);
+		if (
+			!current ||
+			current.readOnly ||
+			req.threadId !== p.sessionId ||
+			req.key !== p.key
+		)
+			return false;
+		if (
+			r.decision === "allow-session" &&
+			(!p.sessionRules ||
+				canonicalJson(p.sessionRules) !== canonicalJson(current.sessionRules) ||
+				canonicalJson(p.input) !== canonicalJson(current.input))
+		)
+			return false;
+		const result = codexResult(req.method, r, req.params);
 		if (result === null) return false;
 		const done = new Promise<boolean>((resolve) => {
 			const timer = setTimeout(() => {

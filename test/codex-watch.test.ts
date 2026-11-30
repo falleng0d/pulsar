@@ -57,6 +57,8 @@ const exec = (threadId: string, itemId: string, command = "rm -rf build") => ({
 
 const ALLOW = { decision: "allow-once" as const, answer: null, note: null };
 
+const SESSION = { ...ALLOW, decision: "allow-session" as const };
+
 describe("Codex prompts answered from the app (app-server client)", () => {
 	test("rejoins only threads the daemon runs, with nothing but the thread id", async () => {
 		const f = await fake();
@@ -106,6 +108,65 @@ describe("Codex prompts answered from the app (app-server client)", () => {
 		expect(ok).toBe(true);
 		expect(f.answers).toEqual([{ id, result: { decision: "accept" } }]);
 		expect(w.prompts(T1)).toEqual([]);
+	});
+
+	test("only the displayed session grant can answer the live network request", async () => {
+		const f = await fake();
+		f.loaded.add(T1);
+		const w = watchOn(f);
+		await w.sync([T1]);
+		const method = "item/commandExecution/requestApproval";
+		const params = {
+			threadId: T1,
+			turnId: "turn",
+			kind: "command",
+			itemId: "network#local#http#fixture.example.test#8199#request",
+			environmentId: "local",
+			networkApprovalContext: {
+				host: "fixture.example.test",
+				protocol: "http",
+			},
+			availableDecisions: ["accept", "acceptForSession", "cancel"],
+		};
+		const id = f.request(method, params);
+		await until(() => !!w.prompts(T1)[0]);
+		const p = { ...w.prompts(T1)[0]!, sessionId: T1 };
+		expect(p.sessionRules).toEqual([
+			"Connect to http://fixture.example.test:8199",
+			"Environment: local",
+		]);
+		expect(await w.reply({ ...p, sessionId: T2 }, SESSION)).toBe(false);
+		expect(
+			await w.reply(
+				{ ...p, sessionRules: ["Connect to a different host"] },
+				SESSION,
+			),
+		).toBe(false);
+		expect(await w.reply(p, SESSION)).toBe(true);
+		expect(f.answers).toEqual([
+			{ id, result: { decision: "acceptForSession" } },
+		]);
+
+		const next = f.request(method, {
+			...params,
+			availableDecisions: ["accept", "cancel"],
+		});
+		await until(() => !!w.prompts(T1)[0]);
+		expect(w.prompts(T1)[0]!.sessionRules).toBeNull();
+		expect(await w.reply(p, SESSION)).toBe(false);
+		expect(await w.reply(p, ALLOW)).toBe(true);
+		expect(f.answers.at(-1)).toEqual({
+			id: next,
+			result: { decision: "accept" },
+		});
+		for (const invalid of [
+			{ environmentId: "other" },
+			{ itemId: "unknown-format" },
+		]) {
+			expect(
+				codexPrompt(method, { ...params, ...invalid })?.sessionRules,
+			).toBeNull();
+		}
 	});
 
 	test("questions: the app's answers go back per question id", async () => {
@@ -282,9 +343,34 @@ describe("Codex prompts answered from the app (app-server client)", () => {
 	test("decisions map to Codex's", () => {
 		const m = "item/commandExecution/requestApproval";
 		expect(codexResult(m, ALLOW)).toEqual({ decision: "accept" });
+		for (const availableDecisions of [
+			undefined,
+			null,
+			[
+				"accept",
+				{ acceptWithExecpolicyAmendment: { execpolicy_amendment: ["rm"] } },
+				"cancel",
+			],
+		]) {
+			const params = { ...exec(T1, "request"), availableDecisions };
+			expect(codexPrompt(m, params)?.sessionRules).toBeNull();
+			expect(codexResult(m, SESSION, params)).toBeNull();
+			expect(codexResult(m, ALLOW, params)).toEqual({ decision: "accept" });
+		}
+		const params = {
+			...exec(T1, "request"),
+			availableDecisions: ["acceptForSession"],
+		};
+		expect(codexPrompt(m, params)?.sessionRules).toEqual([
+			"Command: rm -rf build",
+			"Directory: /repo",
+		]);
+		expect(codexResult(m, SESSION, params)).toEqual({
+			decision: "acceptForSession",
+		});
 		expect(
-			codexResult(m, { decision: "allow-session", answer: null, note: null }),
-		).toEqual({ decision: "acceptForSession" });
+			codexResult("item/fileChange/requestApproval", SESSION, params),
+		).toBeNull();
 		expect(
 			codexResult(m, { decision: "deny", answer: null, note: "no" }),
 		).toEqual({ decision: "decline" });
