@@ -810,6 +810,8 @@ export interface MessageHit {
 export interface MessageSearchResponse {
 	q: string;
 	hits: MessageHit[];
+	/** Same child and query, next range of older transcript. Presence means search is incomplete. */
+	nextCursor?: string;
 	agents: AgentRow[];
 	/** Machines that did not answer in time. */
 	partial?: true;

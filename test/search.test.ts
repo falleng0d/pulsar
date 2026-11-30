@@ -853,3 +853,80 @@ test("one remote agent's search on an older home node finds nothing instead of f
 	).rejects.toThrow();
 	store.db.close();
 });
+
+test("scoped child search caches redaction per transcript revision and rejects extra peer hits", async () => {
+	const store = new Store(join(tempDir("child-cache"), "pulsar.db"));
+	const child = "claude:root/sub:child";
+	const address = `node/${child}`;
+	const now = Date.now();
+	let revision = "first";
+	let redactions = 0;
+	const search = new MessageSearch({
+		store,
+		now: () => now,
+		redact: (text) => {
+			redactions++;
+			return redactSecrets(text);
+		},
+		transcripts: {
+			source: async () => ({
+				kind: "file",
+				path: "fixture",
+				size: 200,
+				identity: "inode",
+				revision,
+			}),
+			page: async () => ({
+				available: true,
+				cursor: null,
+				events: [
+					{
+						id: revision,
+						role: "user",
+						kind: "text",
+						ts: now,
+						text: "continuation cached PASSWORD=onlyatest",
+					},
+				],
+			}),
+		} as never,
+		views: {} as never,
+		registry: {
+			find: () => undefined,
+			pool: {
+				machine: () => ({ name: "home" }),
+				searchAgentMessages: async () => {
+					const { hits } = await search.scopedLocal("continuation", child, 10);
+					const hit = hits[0]!;
+					return {
+						legacyChildRange: true,
+						hits: [
+							hit,
+							{ ...hit, agentId: "claude:root/sub:sibling" },
+							{ ...hit, agentId: `other/${child}` },
+						],
+					};
+				},
+			},
+		} as never,
+	});
+	try {
+		const first = await search.scopedLocal("continuation", child, 10);
+		expect(first.hits[0]?.snippet).not.toContain("onlyatest");
+		expect((await search.scopedLocal("cached", child, 10)).hits).toHaveLength(
+			1,
+		);
+		expect(redactions).toBe(1);
+		revision = "updated";
+		expect(
+			(await search.scopedLocal("cached", child, 10)).hits[0]?.eventId,
+		).toBe(revision);
+		expect(redactions).toBe(2);
+		const as = { kind: "human", login: OWNER, node: "phone" } as const;
+		const result = await search.search("continuation", as, { agent: address });
+		expect(result.hits.map((h) => h.agentId)).toEqual([address]);
+		expect(result).toMatchObject({ partial: true, missing: ["home"] });
+	} finally {
+		store.db.close();
+	}
+});

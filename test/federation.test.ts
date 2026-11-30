@@ -1510,7 +1510,7 @@ describe("pool-wide attention, idle waits and stop", () => {
 				);
 			appendFileSync(
 				join(folder, "subagents", "agent-aac001.jsonl"),
-				Array.from({ length: 225 }, (_, i) =>
+				Array.from({ length: 5400 }, (_, i) =>
 					rec({
 						type: "user",
 						uuid: `child-fill-${i}`,
@@ -1520,7 +1520,7 @@ describe("pool-wide attention, idle waits and stop", () => {
 						message: {
 							role: "user",
 							content:
-								i >= 223
+								i >= 5398
 									? "childtoken PASSWORD=scratch-only-password"
 									: "filler",
 						},
@@ -1533,13 +1533,29 @@ describe("pool-wide attention, idle waits and stop", () => {
 				["c", child],
 				["b", remote],
 			] as const) {
-				const find = (agent: string, q = "aac001", limit = 20) =>
+				const find = (agent: string, q = "aac001", limit = 20, cursor = "") =>
 					api<MessageSearchResponse>(
 						node,
-						`/search/messages?q=${q}&agent=${encodeURIComponent(agent)}&limit=${limit}`,
+						`/search/messages?q=${q}&agent=${encodeURIComponent(agent)}&limit=${limit}&cursor=${encodeURIComponent(cursor)}`,
 					);
-				const result = await find(id);
+				let result = await find(id);
 				expect(result.status).toBe(200);
+				expect(result.body.hits).toEqual([]);
+				expect(result.body.nextCursor).toBeTruthy();
+				const initial = result.body.nextCursor!;
+				expect(
+					(await find(id.replace("aac001", "aac002"), "aac001", 20, initial))
+						.status,
+				).toBe(400);
+				expect((await find(id, "changed", 20, initial)).status).toBe(400);
+				let ranges = 1;
+				while (result.body.nextCursor && ranges < 10) {
+					result = await find(id, "aac001", 20, result.body.nextCursor);
+					ranges++;
+				}
+				expect(ranges).toBeGreaterThan(4);
+				expect(result.body.nextCursor).toBeUndefined();
+				expect(result.body.partial).toBeUndefined();
 				expect(result.body.hits.map((h) => [h.agentId, h.snippet])).toEqual([
 					[id, "task for aac001"],
 					[id, "done by aac001"],
@@ -1555,6 +1571,12 @@ describe("pool-wide attention, idle waits and stop", () => {
 				).toBe(true);
 				const limited = await find(id, "childtoken", 1);
 				expect(limited.body.hits).toHaveLength(1);
+				expect(limited.body.nextCursor).toBeTruthy();
+				const more = await find(id, "childtoken", 1, limited.body.nextCursor);
+				expect(more.body.hits).toHaveLength(1);
+				expect(more.body.hits[0]?.eventId).not.toBe(
+					limited.body.hits[0]?.eventId,
+				);
 				expect(limited.body.hits[0]?.snippet).not.toContain(
 					"scratch-only-password",
 				);

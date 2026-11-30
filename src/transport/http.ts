@@ -249,6 +249,7 @@ const Q = {
 	searchMessages: z.object({
 		q: z.string().max(200).default(""),
 		agent: optionalText(500),
+		cursor: optionalText(4096),
 		limit: limit(20, 200),
 	}),
 	recent: z.object({ limit: limit(10, 50) }),
@@ -1515,6 +1516,7 @@ export class HttpTransport {
 				await this.service.messages.search(q.q, who(c), {
 					limit: q.limit,
 					...(q.agent ? { agent: q.agent } : {}),
+					...(q.cursor ? { cursor: q.cursor } : {}),
 				}),
 			);
 		});

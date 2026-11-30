@@ -168,16 +168,32 @@ export class Transcripts {
 	 */
 	async source(
 		agentId: string,
+		discover = false,
 	): Promise<
-		{ kind: "file"; path: string; size: number } | { kind: "poll" } | null
+		| {
+				kind: "file";
+				path: string;
+				size: number;
+				identity: string;
+				revision: string;
+		  }
+		| { kind: "poll" }
+		| null
 	> {
+		if (discover && !this.lookup(agentId)) await this.ensure(agentId);
 		const agent = this.lookup(agentId);
 		const r = agent ? await this.resolve(agent) : null;
 		if (!r) return null;
 		if (r.source.kind === "poll") return { kind: "poll" };
 		try {
 			const st = await stat(r.source.path);
-			return { kind: "file", path: r.source.path, size: st.size };
+			return {
+				kind: "file",
+				path: r.source.path,
+				size: st.size,
+				identity: `${st.dev}:${st.ino}`,
+				revision: `${st.ctimeMs}:${st.size}`,
+			};
 		} catch {
 			return null;
 		}

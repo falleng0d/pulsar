@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type {
 	AgentRow,
 	MessageHit,
@@ -39,10 +40,17 @@ export const MAX_HITS = 20;
 const PER_AGENT = 5;
 /** Hits a search in one agent's transcript returns (the find bar). */
 export const AGENT_HITS = 200;
+/** Upper bound on transcript IO for one scoped search request. */
+const CHILD_SEARCH_PAGES = 6;
+const CHILD_CACHE_CHARS = 1_000_000;
+const CHILD_CACHE_PAGES = 24;
+type ChildPage = { docs: Doc[]; older: string | null; bytes: number };
+type SearchPosition = { page: string | null; after?: string };
 
 /** What one machine found (agent ids are its own). */
 export interface LocalHits {
 	hits: MessageHit[];
+	nextCursor?: string;
 }
 
 const yieldLoop = () => new Promise<void>((r) => setImmediate(r));
@@ -63,6 +71,8 @@ export class MessageSearch {
 	private readonly views: Views;
 	private readonly redact: (text: string) => string;
 	private readonly now: () => number;
+	private readonly childPages = new Map<string, ChildPage>();
+	private childPageBytes = 0;
 
 	constructor(deps: {
 		store: Store;
@@ -237,41 +247,118 @@ export class MessageSearch {
 		return { hits };
 	}
 
-	/** Search one exact child on demand, without adding it to global search. */
+	/** Search exact child pages on demand. Redacted pages are cached outside the index. */
 	async scopedLocal(
 		q: string,
 		agentId: string,
 		limit: number,
+		continuation?: string,
 	): Promise<LocalHits> {
 		if (!isLocalSubagentId(agentId)) return this.local(q, { agentId, limit });
 		const query = parseQuery(q);
 		if (!query || this.off) return { hits: [] };
 		const now = this.now();
 		limit = clamp(limit, AGENT_HITS);
+		const source = await this.transcripts.source(agentId, true);
+		if (!source) return { hits: [] };
+		const scope = createHash("sha256")
+			.update(
+				JSON.stringify([
+					agentId,
+					q,
+					source.kind === "file" ? [source.path, source.identity] : null,
+				]),
+			)
+			.digest("base64url");
+		let pos = continuation
+			? readPosition(continuation, scope)
+			: { page: source.kind === "file" ? String(source.size) : null };
 		const hits: MessageHit[] = [];
 		const seen = new Set<string>();
-		let cursor: string | null = null;
-		for (let i = 0; i < FIRST_PASS_PAGES; i++) {
-			const page: TranscriptPageResult | null = await this.transcripts
-				.page(agentId, cursor)
-				.catch((e: unknown) => {
-					if (e instanceof RpcError && e.code === "not_found") return null;
-					throw e;
-				});
-			if (!page?.available) break;
-			const docs = this.docsFrom(agentId, page.events, cursor);
-			for (const doc of docs.reverse()) {
-				if (seen.has(doc.eventId)) continue;
+		for (let i = 0; i < CHILD_SEARCH_PAGES; i++) {
+			const key =
+				source.kind === "file"
+					? JSON.stringify([
+							agentId,
+							source.path,
+							source.identity,
+							source.revision,
+							pos.page,
+						])
+					: null;
+			const page = await this.childPage(agentId, pos.page, key);
+			if (!page)
+				throw new RpcError(
+					"unreachable",
+					"The child transcript changed during search",
+				);
+			const { docs, older } = page;
+			const offset = pos.after
+				? docs.findIndex((d) => searchAnchor(d.eventId) === pos.after) + 1
+				: 0;
+			if (pos.after && !offset)
+				throw new RpcError("bad_cursor", "The transcript search page changed");
+			for (let n = offset; n < docs.length; n++) {
+				const doc = docs[n]!;
+				if (seen.has(doc.eventId) || doc.ts < now - RETENTION_MS) continue;
 				seen.add(doc.eventId);
-				if (matches(query, doc.text))
-					hits.push(toHit(query, doc, score(query, doc, now)));
-				if (hits.length >= limit) break;
+				if (!matches(query, doc.text)) continue;
+				hits.push(toHit(query, doc, score(query, doc, now)));
+				if (hits.length === limit) {
+					const next =
+						n + 1 < docs.length
+							? { page: pos.page, after: searchAnchor(doc.eventId) }
+							: older && { page: older };
+					return searchPage(hits, scope, next || undefined);
+				}
 			}
-			if (hits.length >= limit || !page.cursor || page.cursor === cursor) break;
-			cursor = page.cursor;
+			if (!older || older === pos.page) break;
+			pos = { page: older };
+			if (i + 1 === CHILD_SEARCH_PAGES) return searchPage(hits, scope, pos);
 			await yieldLoop();
 		}
-		return { hits: hits.sort((a, b) => a.ts - b.ts) };
+		return searchPage(hits, scope);
+	}
+
+	private async childPage(
+		agentId: string,
+		cursor: string | null,
+		key: string | null,
+	) {
+		const cached = key && this.childPages.get(key);
+		if (key && cached) {
+			this.childPages.delete(key);
+			this.childPages.set(key, cached);
+			return cached;
+		}
+		const page: TranscriptPageResult | null = await this.transcripts
+			.page(agentId, cursor)
+			.catch((e: unknown) => {
+				if (e instanceof RpcError && e.code === "not_found") return null;
+				throw e;
+			});
+		if (!page?.available) return null;
+		const docs = this.docsFrom(agentId, page.events, cursor).reverse();
+		const bytes = docs.reduce(
+			(n, d) =>
+				n + d.text.length + d.eventId.length + (d.from?.length ?? 0) + 100,
+			0,
+		);
+		const value = { docs, older: page.cursor, bytes };
+		if (key && bytes <= CHILD_CACHE_CHARS && !this.childPages.has(key)) {
+			while (
+				this.childPages.size >= CHILD_CACHE_PAGES ||
+				this.childPageBytes + bytes > CHILD_CACHE_CHARS
+			) {
+				const first = this.childPages.keys().next().value;
+				if (first === undefined) break;
+				this.childPageBytes -= this.childPages.get(first)!.bytes;
+				this.childPages.delete(first);
+			}
+			this.childPages.set(key, value);
+			this.childPageBytes += bytes;
+		}
+		return value;
 	}
 
 	/**
@@ -283,12 +370,18 @@ export class MessageSearch {
 	async search(
 		q: string,
 		as: Principal,
-		opts: { limit?: number; agent?: string } = {},
+		opts: { limit?: number; agent?: string; cursor?: string } = {},
 	): Promise<MessageSearchResponse> {
 		const agent = opts.agent ?? (as.kind === "agent" ? as.agentId : undefined);
 		const pool = this.registry.pool;
+		if (
+			opts.cursor &&
+			!isLocalSubagentId(splitAddress(agent ?? "")?.localId ?? agent ?? "")
+		)
+			throw new RpcError("bad_cursor", "Invalid transcript search cursor");
 		let hits: MessageHit[] = [];
 		let missing: string[] = [];
+		let nextCursor: string | undefined;
 		if (agent !== undefined) {
 			const limit = clamp(opts.limit ?? AGENT_HITS, AGENT_HITS);
 			const remote = splitAddress(agent);
@@ -301,25 +394,37 @@ export class MessageSearch {
 			) {
 				if (pool.searchAgentMessages && parseQuery(q)) {
 					const { machineId, localId } = remote;
-					const theirs = await pool
-						.searchAgentMessages(agent, q, limit, as)
+					const theirs: LocalHits & { legacyChildRange?: true } = await pool
+						.searchAgentMessages(agent, q, limit, as, opts.cursor)
 						.catch((e: unknown) => {
 							// An older home node has no message search: nothing to find there.
 							if (
 								e instanceof RpcError &&
 								(e.code === "unsupported" || e.code === "bad_request")
 							)
-								return [];
+								return {
+									hits: [],
+									...(isLocalSubagentId(localId) && { legacyChildRange: true }),
+								};
 							throw e;
 						});
-					for (const h of theirs) {
+					nextCursor = isLocalSubagentId(localId)
+						? theirs.nextCursor
+						: undefined;
+					if (theirs.legacyChildRange)
+						missing.push(pool.machine(machineId)?.name ?? machineId);
+					for (const h of theirs.hits) {
 						const hit = cleanHit(h, machineId, localId);
 						if (hit?.agentId === agent) hits.push(hit);
 					}
 					hits.sort((a, b) => a.ts - b.ts);
 					hits = hits.slice(0, limit);
 				}
-			} else if (!remote) hits = (await this.scopedLocal(q, agent, limit)).hits;
+			} else if (!remote) {
+				const result = await this.scopedLocal(q, agent, limit, opts.cursor);
+				hits = result.hits;
+				nextCursor = result.nextCursor;
+			}
 		} else {
 			const limit = clamp(opts.limit ?? MAX_HITS, MAX_HITS);
 			hits = this.local(q, { limit }).hits;
@@ -344,9 +449,49 @@ export class MessageSearch {
 		return {
 			q,
 			hits,
+			...(nextCursor && { nextCursor }),
 			agents: [...agents.values()],
 			...(missing.length ? { partial: true as const, missing } : {}),
 		};
+	}
+}
+
+function searchAnchor(eventId: string): string {
+	return createHash("sha256").update(eventId).digest("base64url");
+}
+
+function searchPage(
+	hits: MessageHit[],
+	scope: string,
+	next?: SearchPosition,
+): LocalHits {
+	return {
+		hits: hits.sort((a, b) => a.ts - b.ts),
+		...(next && {
+			nextCursor: Buffer.from(
+				JSON.stringify([scope, next.page, next.after]),
+			).toString("base64url"),
+		}),
+	};
+}
+
+function readPosition(token: string, scope: string): SearchPosition {
+	try {
+		if (!/^[A-Za-z0-9_-]{1,4096}$/.test(token)) throw new Error();
+		const [key, page, after] = JSON.parse(
+			Buffer.from(token, "base64url").toString(),
+		);
+		if (
+			key !== scope ||
+			(page !== null &&
+				(typeof page !== "string" || page.length > 2000 || !page)) ||
+			(after !== null &&
+				(typeof after !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(after)))
+		)
+			throw new Error();
+		return { page, ...(after && { after }) };
+	} catch {
+		throw new RpcError("bad_cursor", "Invalid transcript search cursor");
 	}
 }
 

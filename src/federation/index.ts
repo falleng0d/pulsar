@@ -685,15 +685,34 @@ export class Federation implements PoolView {
 		q: string,
 		limit: number,
 		as?: Principal,
-	): Promise<MessageHit[]> {
+		cursor?: string,
+	): Promise<{
+		hits: MessageHit[];
+		nextCursor?: string;
+		legacyChildRange?: true;
+	}> {
 		const agent = address.slice(address.indexOf("/") + 1);
 		const r = await this.act(
 			address,
-			{ op: "search.messages", q, limit, agent },
+			{ op: "search.messages", q, limit, agent, ...(cursor && { cursor }) },
 			as,
 		);
 		if (!Array.isArray(r.hits)) throw new RpcError("unreachable", "no answer");
-		return r.hits as MessageHit[];
+		const hits = r.hits as MessageHit[];
+		if (!isLocalSubagentId(agent)) return { hits };
+		if (r.childRange !== true) return { hits, legacyChildRange: true };
+		const next = r.nextCursor;
+		if (next === undefined) return { hits };
+		if (
+			typeof next !== "string" ||
+			next === cursor ||
+			!/^[A-Za-z0-9_-]{1,4096}$/.test(next)
+		)
+			throw new RpcError(
+				"unreachable",
+				"Invalid transcript search continuation from peer",
+			);
+		return { hits, nextCursor: next };
 	}
 
 	/** Relayed Stop, step 1: the agent's home node issues a challenge for this Stop. */
@@ -2873,6 +2892,15 @@ export class Federation implements PoolView {
 				if (action.agent !== undefined && typeof action.agent !== "string")
 					return fail("bad_request", "Expected a local conversation ID");
 				const agent = action.agent;
+				const cursor = action.cursor;
+				if (
+					cursor !== undefined &&
+					(typeof cursor !== "string" ||
+						!agent ||
+						!isLocalSubagentId(agent) ||
+						cursor.length > 4096)
+				)
+					return fail("bad_cursor", "Invalid transcript search cursor");
 				authorize(user, "transcript.read", agent);
 				if (
 					agent !== undefined &&
@@ -2885,8 +2913,12 @@ export class Federation implements PoolView {
 				const found =
 					agent === undefined
 						? this.service.messages.local(q, { limit })
-						: await this.service.messages.scopedLocal(q, agent, limit);
-				return { ok: true, hits: found.hits };
+						: await this.service.messages.scopedLocal(q, agent, limit, cursor);
+				return {
+					ok: true,
+					...found,
+					...(agent && isLocalSubagentId(agent) && { childRange: true }),
+				};
 			}
 			case "approval.options": {
 				// Only this node's own prompts: never relay on to a third node.
