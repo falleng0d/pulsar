@@ -121,7 +121,10 @@ export class SocketTransport {
 		const caller: Caller = {
 			principal: { kind: "terminal" },
 			closed: closed.signal,
-			emit: (event, data) => writeFrame(socket, { event, data }),
+			emit: (event, data) => {
+				if (!caller.nativeWakeOnly || event === "wake")
+					writeFrame(socket, { event, data });
+			},
 			close: (reason) => {
 				writeFrame(socket, { event: "closed", data: { reason } });
 				socket.destroy();
@@ -163,6 +166,11 @@ export class SocketTransport {
 		if (!("method" in frame)) return;
 		this.service.touch();
 		try {
+			if (caller.nativeWakeOnly && frame.method !== "wake_result")
+				throw new RpcError(
+					"forbidden",
+					"This connection only serves native wake requests.",
+				);
 			const params = (frame.params ?? {}) as Record<string, unknown>;
 			const result =
 				frame.method === "hello"
@@ -292,6 +300,7 @@ export class SocketTransport {
 				);
 		}
 		if (reg?.role === "wake") {
+			caller.nativeWakeOnly = true;
 			const verify = driverFor(reg.harness)?.verifyWakeHost;
 			if (
 				!verify ||
@@ -310,6 +319,16 @@ export class SocketTransport {
 					"forbidden",
 					"Native wake requires an attached conversation.",
 				);
+			if (reg.meta?.nativeRootSessionId !== undefined) {
+				this.service.setRole(caller, "wake");
+				const child = await this.service.bindAntigravityChildWake(caller, reg);
+				return {
+					version: VERSION,
+					protocol: PROTOCOL_VERSION,
+					nativeWake: true,
+					agent: this.service.publicAgent(child),
+				};
+			}
 			const host = await verify(reg.pid, reg.sessionId);
 			if (!host)
 				throw new RpcError(

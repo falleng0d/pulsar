@@ -53,6 +53,8 @@ export function principalLabel(p: Principal): string {
  * subscriptions attach to it; aborting `closed` drops them.
  */
 export interface Caller {
+	/** A wake relay can only acknowledge its own daemon requests. */
+	nativeWakeOnly?: true;
 	/** Starts as the transport's default; the socket transport upgrades it on `hello`. */
 	principal: Principal;
 	readonly closed: AbortSignal;

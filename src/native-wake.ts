@@ -41,7 +41,13 @@ export async function startNativeWake(
 		client.close();
 	}
 	const binding = existing ?? (await antigravityBinding(sessionId));
-	if (!binding || binding.rootSessionId) return;
+	if (
+		!binding ||
+		binding.sessionId !== sessionId ||
+		(binding.rootSessionId &&
+			process.env.ANTIGRAVITY_CONVERSATION_ID !== sessionId)
+	)
+		return;
 	const worker = fork(process.argv[1]!, ["worker", "native-wake"], {
 		detached: true,
 		stdio: ["ignore", "ignore", "ignore", "ipc"],

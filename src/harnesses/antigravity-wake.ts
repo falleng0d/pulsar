@@ -89,7 +89,7 @@ export async function antigravityBinding(
 }
 
 /** The host supplies agentapi and its credentials. They stay in this process tree. */
-async function antigravityAgentApi(args: string[]) {
+async function antigravityAgentApi(args: string[], expectedRoot?: string) {
 	const binary = process.env.ANTIGRAVITY_AGENTAPI_EXE;
 	const native = binary && isAbsolute(binary);
 	const installed = join(
@@ -139,7 +139,9 @@ async function antigravityAgentApi(args: string[]) {
 			!Array.isArray(metadata) &&
 			Object.keys(metadata).length > 0 &&
 			(metadata.conversationId === undefined ||
-				metadata.conversationId === args[1])
+				metadata.conversationId === args[1]) &&
+			(expectedRoot === undefined ||
+				metadata.rootConversationId === expectedRoot)
 		);
 	} catch {
 		return unknown;
@@ -154,7 +156,10 @@ async function connectAntigravityRelay(
 ) {
 	if (
 		!(await current()) ||
-		!(await antigravityAgentApi(["get-conversation-metadata", b.sessionId]))
+		!(await antigravityAgentApi(
+			["get-conversation-metadata", b.sessionId],
+			b.rootSessionId,
+		))
 	)
 		throw new Error("Antigravity could not verify this native conversation.");
 	await client.connect(true);
@@ -162,7 +167,13 @@ async function connectAntigravityRelay(
 		const reg: Registration = {
 			harness: "antigravity",
 			role: "wake",
-			capabilities: ["wake-children"],
+			capabilities: b.rootSessionId ? [] : ["wake-children"],
+			...(b.rootSessionId && {
+				meta: {
+					nativeRootSessionId: b.rootSessionId,
+					nativeWakeBirth: b.birth,
+				},
+			}),
 			pid: b.pid,
 			sessionId: b.sessionId,
 			cwd: b.cwd,
@@ -170,12 +181,19 @@ async function connectAntigravityRelay(
 			branch: null,
 			tags: [],
 		};
-		const reply = await client.call<{ nativeWake?: boolean }>("hello", {
+		const reply = await client.call<{
+			nativeWake?: boolean;
+			agent?: { id: string };
+		}>("hello", {
 			protocol: PROTOCOL_VERSION,
 			registration: reg,
 		});
-		if (!reply.nativeWake)
-			throw new Error("Update the Pulsar daemon to enable native wake.");
+		const childId =
+			b.rootSessionId && `antigravity:${b.rootSessionId}/sub:${b.sessionId}`;
+		if (!reply.nativeWake || (childId && reply.agent?.id !== childId))
+			throw new Error(
+				"The daemon did not bind this Antigravity wake conversation.",
+			);
 	} catch (error) {
 		client.close();
 		throw error;
@@ -184,9 +202,10 @@ async function connectAntigravityRelay(
 
 function handleAntigravityWake(
 	client: DaemonClient,
-	sessionId: string,
+	binding: NativeBinding,
 	current: () => Promise<boolean>,
 ) {
+	const { sessionId, rootSessionId } = binding;
 	// A daemon reconnect can replay a queued request whose vendor acknowledgement
 	// arrived after the socket closed. Keep successful attempts in this relay.
 	const attempts = new Map<string, Promise<boolean | null>>();
@@ -203,11 +222,12 @@ function handleAntigravityWake(
 			typeof req.sessionId === "string" &&
 			typeof req.text === "string" &&
 			(req.sessionId === sessionId ||
-				antigravityChildOf(
-					antigravityConversations(),
-					sessionId,
-					req.sessionId,
-				))
+				(!rootSessionId &&
+					antigravityChildOf(
+						antigravityConversations(),
+						sessionId,
+						req.sessionId,
+					)))
 		) {
 			const key = JSON.stringify([req.sessionId, req.messageId, req.attempt]);
 			let send = attempts.get(key);
@@ -238,19 +258,41 @@ function handleAntigravityWake(
 
 export async function serveAntigravityWake(b: NativeBinding) {
 	const client = new DaemonClient();
+	const root = b.rootSessionId ?? b.sessionId;
+	if (
+		b.rootSessionId &&
+		process.env.ANTIGRAVITY_CONVERSATION_ID !== b.sessionId
+	)
+		return;
 	const state = async () => {
 		if (!pidAlive(b.pid)) return "gone";
 		const birth = await processStart(b.pid);
 		if (!birth) return "unavailable";
 		if (birth !== b.birth) return "gone";
-		const { sessionId } = await antigravityProcess(b.pid);
+		const { sessionId } = await antigravityProcess(b.pid, !!b.rootSessionId);
 		if (!sessionId) return "unavailable";
-		return sessionId === b.sessionId ? "active" : "gone";
+		if (sessionId !== root) return "gone";
+		if (
+			b.rootSessionId &&
+			!antigravityChildOf(antigravityConversations(), root, b.sessionId)
+		)
+			return "gone";
+		return "active";
 	};
 	const current = async () => (await state()) === "active";
-	handleAntigravityWake(client, b.sessionId, current);
+	handleAntigravityWake(client, b, current);
 	const connect = () => connectAntigravityRelay(client, b, current);
-	await connect();
+	try {
+		await connect();
+	} catch (error) {
+		// The first hello may race daemon scanning. Existing root behavior is
+		// unchanged and duplicate workers always relinquish the connection.
+		if (
+			!b.rootSessionId ||
+			(error as { code?: string }).code !== "native_wake_parent_pending"
+		)
+			throw error;
+	}
 	// The relay lives exactly as long as this conversation and reconnects after daemon upgrades.
 	let checking = false;
 	setInterval(async () => {

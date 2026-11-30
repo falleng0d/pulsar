@@ -1378,6 +1378,95 @@ export class PulsarService {
 		return agent;
 	}
 
+	/** A relay inheriting a child's credentials owns only that child's target. */
+	async bindAntigravityChildWake(
+		caller: Caller,
+		reg: Registration,
+	): Promise<Agent> {
+		const rootId = reg.meta?.nativeRootSessionId;
+		const birth = reg.meta?.nativeWakeBirth;
+		const sessionId = reg.sessionId;
+		const pid = reg.pid;
+		const refused = () =>
+			new RpcError(
+				"forbidden",
+				"Antigravity did not verify this child wake process.",
+			);
+		if (
+			reg.harness !== "antigravity" ||
+			reg.role !== "wake" ||
+			!caller.nativeWakeOnly ||
+			this.sessions.role(caller) !== "wake" ||
+			caller.principal.kind !== "terminal" ||
+			!rootId ||
+			!sessionId ||
+			!pid ||
+			rootId === sessionId ||
+			typeof birth !== "string" ||
+			!birth ||
+			birth.length > 100
+		)
+			throw refused();
+		const verify = driverFor("antigravity")?.verifyWakeHost;
+		if (!verify) throw refused();
+		const parentId = this.registry.agentId("antigravity", rootId, null);
+		const parent = this.registry.get(parentId);
+		if (
+			parent &&
+			(parent.pid !== pid ||
+				parent.status === "gone" ||
+				parent.meta.acp === "1")
+		)
+			throw refused();
+		if (parent) await this.subagents.refresh(parentId);
+		const [host, started] = await Promise.all([
+			verify(pid, rootId),
+			processStart(pid),
+		]);
+		if (!host || started !== birth || caller.closed.aborted) throw refused();
+		if (!parent)
+			throw new RpcError(
+				"native_wake_parent_pending",
+				"Antigravity root is not yet registered.",
+			);
+		const id = `${parentId}${SUB_MARK}${sessionId}`;
+		const child = this.subagents.agentFor(id);
+		const root = this.registry.get(parentId);
+		if (
+			!child ||
+			child.sessionId !== sessionId ||
+			child.status === "gone" ||
+			root?.pid !== pid ||
+			root.status === "gone" ||
+			root.meta.acp === "1"
+		)
+			throw refused();
+		if (this.sessions.wakeFor(id))
+			throw new RpcError(
+				"native_wake_bound",
+				"The Antigravity child already has a wake connection.",
+			);
+		// A refresh or an MCP connection may already have made a record for
+		// this child. The relay neither claims its inbox nor enables descendants.
+		const registered = this.registry.get(id) ?? child;
+		this.registry.registerSubagent(registered);
+		caller.principal = { kind: "agent", agentId: id };
+		this.sessions.bind(caller);
+		void this.subagents
+			.refresh(parentId)
+			.then(async () => {
+				if (caller.closed.aborted || this.registry.closed) return;
+				const target = this.subagents.localTarget(id);
+				if (target)
+					await this.router.flushQueued(
+						target,
+						this.deliveries.config.maxAttempts,
+					);
+			})
+			.catch(() => {});
+		return registered;
+	}
+
 	/** A native MCP connection speaks as a child after the harness verifies its lineage. */
 	async bindNativeChild(
 		caller: Caller,

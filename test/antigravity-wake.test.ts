@@ -741,3 +741,150 @@ exec "${lsof}" "$@"
 	},
 	30_000,
 );
+
+test.skipIf(process.platform === "win32")(
+	"a child wake registration serves only its exact recipient and can reconnect",
+	async () => {
+		const { daemon, home, cleanup } = await startDaemon();
+		const previousHome = process.env.HOME;
+		process.env.HOME = home;
+		const directory = join(home, ".gemini", "antigravity-cli");
+		mkdirSync(join(directory, "presence"), { recursive: true });
+		const host = spawn(
+			process.execPath,
+			[
+				"-e",
+				"require('node:fs').openSync(process.argv.at(-1),'w');process.stdin.resume();process.stdout.write('ready')",
+				join(directory, "presence", `${sessionId}.lock`),
+			],
+			{ argv0: "agy", cwd: home, stdio: ["pipe", "pipe", "ignore"] },
+		);
+		const exit = once(host, "close");
+		const clients: DaemonClient[] = [];
+		const child = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+		const sibling = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+		const root = `antigravity:${sessionId}`;
+		const address = `${root}/sub:${child}`;
+		const db = new DatabaseSync(join(directory, "conversation_summaries.db"));
+		try {
+			await once(host.stdout, "data");
+			db.exec(
+				"CREATE TABLE conversation_summaries(conversation_id TEXT, parent_conversation_id TEXT, title TEXT, last_modified_time TEXT, status TEXT, killed INTEGER)",
+			);
+			const insert = db.prepare(
+				"INSERT INTO conversation_summaries VALUES (?,?,?,?,'CASCADE_RUN_STATUS_IDLE',0)",
+			);
+			for (const id of [child, sibling])
+				insert.run(id, sessionId, id, new Date().toISOString());
+			const native = await agentClient(
+				registration({
+					harness: "antigravity",
+					sessionId,
+					pid: host.pid,
+					cwd: home,
+					role: "mcp",
+				}),
+			);
+			clients.push(native.client);
+			const op = await operator();
+			clients.push(op);
+			const { processStart } = await import("../src/processes.ts");
+			const birth = (await processStart(host.pid!))!;
+			const connect = async (childId: string, stamp = birth) => {
+				const client = new DaemonClient();
+				clients.push(client);
+				await client.connect(false);
+				const calls: string[] = [];
+				client.on("wake", async (event) => {
+					const req = event as { requestId: string; sessionId: string };
+					calls.push(req.sessionId);
+					await client.call("wake_result", {
+						requestId: req.requestId,
+						ok: true,
+						uncertain: false,
+					});
+				});
+				const reply = await client.call<{
+					nativeWake: boolean;
+					agent: { id: string };
+				}>("hello", {
+					protocol: PROTOCOL_VERSION,
+					registration: registration({
+						harness: "antigravity",
+						role: "wake",
+						pid: host.pid,
+						cwd: home,
+						sessionId: childId,
+						capabilities: ["wake-children"],
+						meta: { nativeRootSessionId: sessionId, nativeWakeBirth: stamp },
+					}),
+				});
+				return { client, calls, reply };
+			};
+			await expect(connect(child, "incorrect")).rejects.toThrow("verify");
+			await expect(connect(other)).rejects.toThrow("verify");
+			await expect(connect(sessionId)).rejects.toThrow("verify");
+			const relay = await connect(child);
+			expect(relay.reply).toMatchObject({
+				nativeWake: true,
+				agent: { id: address },
+			});
+			await expect(connect(child)).rejects.toThrow("already has");
+			await expect(relay.client.call("inbox")).rejects.toThrow("only serves");
+			await expect(
+				relay.client.call("send", { to: root, body: "forged" }),
+			).rejects.toThrow("only serves");
+			expect(
+				await relay.client.call("wake_result", {
+					requestId: crypto.randomUUID(),
+					ok: true,
+				}),
+			).toEqual({ ok: false });
+			await until(() => !!daemon.service.subagents.localTarget(address));
+			const direct = await op.call<{ receipts: Receipt[] }>("send", {
+				to: address,
+				body: "named child",
+			});
+			expect(direct.receipts[0]).toMatchObject({
+				state: "delivered",
+				via: "native-wake",
+				agentId: address,
+			});
+			await op.call("send", { to: root, body: "root only" });
+			await op
+				.call("send", { to: `${root}/sub:${sibling}`, body: "sibling only" })
+				.catch(() => {});
+			expect(relay.calls).toEqual([child]);
+			relay.client.close();
+			await until(
+				() =>
+					!daemon.service.registry.wakeRelay(
+						daemon.service.subagents.agentFor(address)!,
+					),
+			);
+			const replacement = await connect(child);
+			await until(() => !!daemon.service.subagents.localTarget(address));
+			const after = await op.call<{ receipts: Receipt[] }>("send", {
+				to: address,
+				body: "after reconnect",
+			});
+			expect(after.receipts[0]).toMatchObject({
+				state: "delivered",
+				via: "native-wake",
+			});
+			expect(replacement.calls).toEqual([child]);
+			await expect(
+				replacement.client.call("hello", { protocol: PROTOCOL_VERSION }),
+			).rejects.toThrow("only serves");
+		} finally {
+			for (const c of clients) c.close();
+			db.close();
+			host.kill();
+			await exit;
+			await daemon.stop();
+			restoreEnv("HOME", previousHome);
+			cleanup();
+		}
+	},
+	25_000,
+);
