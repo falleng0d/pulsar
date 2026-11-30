@@ -757,6 +757,12 @@ describe("@ files", () => {
 	test("a removed workspace has its own reason for browsing, search and file links", async () => {
 		const cwd = join(tmpFolder(), "temporary-worktree");
 		const files = new Files(() => ({ cwd }));
+		mkdirSync(cwd);
+		writeFileSync(join(cwd, "README.md"), "workspace contents");
+		expect(await files.read("child", "README.md")).toMatchObject({
+			available: true,
+		});
+		rmSync(cwd, { recursive: true });
 		const outcomes = () =>
 			Promise.all([
 				files.tree("child", ""),
