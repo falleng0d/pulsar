@@ -115,8 +115,7 @@ export async function projectDirs(
 ): Promise<string[]> {
 	const out: string[] = [];
 	let dir = cwd;
-	for (let i = 0; i < 12; i++) {
-		if (dir === home) break;
+	while (dir !== home) {
 		out.push(dir);
 		try {
 			await stat(join(dir, ".git"));

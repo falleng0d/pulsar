@@ -62,6 +62,22 @@ test("Antigravity resolves CLI, project, configured, and built-in skills with na
 	expect(entries.find((e) => e.name === "dupe")?.path).toBe(first);
 });
 
+test("deep workspaces inherit repository skills and stop at a nested worktree", async () => {
+	const inside = join(cwd, ...Array(16).fill("nested"));
+	await mkdir(inside, { recursive: true });
+	await skill(join(home, "bluepeak", ".agents", "skills"), "outer");
+	expect((await antigravityCommands(inside, home)).map((s) => s.name)).toEqual([
+		"outer",
+	]);
+
+	// Linked worktrees have a .git file instead of a .git directory.
+	await writeFile(join(cwd, ".git"), "gitdir: ../metadata");
+	await skill(join(cwd, ".agents", "skills"), "inner");
+	expect((await antigravityCommands(inside, home)).map((s) => s.name)).toEqual([
+		"inner",
+	]);
+});
+
 test("native slash requests target the exact skill, verified user and session; terminal controls stay local", async () => {
 	const file = await skill(
 		join(home, "bluepeak", ".agents", "skills"),
