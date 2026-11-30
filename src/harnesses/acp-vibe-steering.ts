@@ -17,14 +17,18 @@ if __version__ != "3.1.5":
     os.execv(sys.argv[1], sys.argv[1:])
 
 if __version__ == "3.1.5":
-    from uuid import uuid4
+    import asyncio
+    from contextvars import ContextVar
+    from uuid import UUID
     from pydantic import TypeAdapter
     from acp.helpers import ContentBlock
     from vibe.acp import agent
     from vibe.acp.content import project_prompt
     from vibe.app_server import session as native
+    from vibe.app_server.events import StatsUpdated
 
     blocks = TypeAdapter(list[ContentBlock])
+    prompt_stats = ContextVar("pulsar_prompt_stats", default=None)
 
     class PulsarVibeAgent(agent.VibeAcpAgent):
         async def initialize(self, *args, **kwargs):
@@ -34,6 +38,42 @@ if __version__ == "3.1.5":
                 "${VIBE_STEER_CAPABILITY}": True,
             }
             return result
+
+        async def prompt(self, session_id, prompt, **kwargs):
+            # Stats updates on the foreground prompt's own event stream are
+            # distinct from unsolicited jobs, load replay and config changes.
+            flight = (asyncio.current_task(), session_id, [])
+            token = prompt_stats.set(flight)
+            try:
+                result = await super().prompt(session_id, prompt, **kwargs)
+                result.field_meta = {
+                    **(result.field_meta or {}),
+                    "pulsar.vibe.turnStats": flight[2],
+                }
+                return result
+            finally:
+                prompt_stats.reset(token)
+
+        async def _forward_event(self, session, event):
+            flight = prompt_stats.get()
+            if (
+                isinstance(event, StatsUpdated) and flight is not None
+                and flight[0] is asyncio.current_task() and flight[1] == session.id
+                and session.app_server._consumed_turn_id is not None
+                and len(flight[2]) <= 256
+            ):
+                stats = event.params.stats
+                sample = [
+                    stats.session_prompt_tokens,
+                    stats.session_completion_tokens,
+                    stats.session_cached_tokens,
+                    stats.last_turn_prompt_tokens,
+                    stats.last_turn_completion_tokens,
+                    stats.last_turn_cached_tokens,
+                ]
+                if not flight[2] or sample != flight[2][-1]:
+                    flight[2].append(sample)
+            await super()._forward_event(session, event)
 
         async def ext_method(self, method, params):
             if method != "${VIBE_STEER_METHOD.slice(1)}":
@@ -57,7 +97,7 @@ if __version__ == "3.1.5":
                         session_id=app.session_id,
                         expected_turn_id=expected,
                         message=native._content_blocks(content.text, content.images, content.resources),
-                        client_user_message_id=str(uuid4()),
+                        client_user_message_id=str(UUID(params["inputId"])),
                     ),
                     wait_for_incoming=True,
                 )

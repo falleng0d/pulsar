@@ -28,10 +28,15 @@ const first = cumulative(23, 4, 5, 27);
 const second = cumulative(58, 12, 12, 43);
 const resumed = cumulative(102, 23, 21, 55);
 
-function finish(tally: VibeAcpUsage, value: typeof first, id = "input") {
+function finish(
+	tally: VibeAcpUsage,
+	value: typeof first,
+	id = "input",
+	stats?: unknown,
+) {
 	tally.userMessage(id);
 	tally.observe(value.update);
-	return tally.finish(value.usage, "end_turn");
+	return tally.finish(value.usage, "end_turn", stats);
 }
 
 test("Vibe accepts fresh and reopened baselines, and separates cached input", () => {
@@ -107,9 +112,59 @@ test("a steered turn is withheld while an explicit refusal preserves usage", () 
 	const tally = new VibeAcpUsage();
 	tally.observe(fresh.update);
 	tally.begin();
-	tally.guardSteering();
+	tally.expectSteer("missing");
 	expect(finish(tally, first)).toBeNull();
 	tally.begin();
-	tally.guardSteering()();
+	tally.expectSteer("refused")();
 	expect(finish(tally, second)?.totalTokens).toBe(43);
+});
+
+const firstStep = [23, 4, 5, 23, 4, 5];
+const secondStep = [58, 12, 12, 35, 8, 7];
+
+test("Vibe reconciles distinct native model steps into one steered turn", () => {
+	const tally = new VibeAcpUsage();
+	tally.observe(fresh.update);
+	tally.begin();
+	tally.expectSteer("first");
+	tally.expectSteer("second");
+	tally.userMessage("initial");
+	tally.userMessage("first");
+	tally.userMessage("first");
+	tally.userMessage("second");
+	expect(
+		finish(tally, second, "initial", [firstStep, firstStep, secondStep]),
+	).toEqual({
+		inputTokens: 46,
+		cachedReadTokens: 12,
+		outputTokens: 12,
+		totalTokens: 70,
+	});
+	tally.begin();
+	expect(finish(tally, resumed)?.totalTokens).toBe(55);
+});
+
+test.each([
+	{ reason: "no samples", stats: undefined },
+	{ reason: "missing first response", stats: [secondStep] },
+	{ reason: "missing last response", stats: [firstStep] },
+	{ reason: "wrong delta", stats: [firstStep, [58, 12, 12, 35, 13, 7]] },
+])("Vibe excludes a steered turn with $reason", ({ stats }) => {
+	const tally = new VibeAcpUsage();
+	tally.observe(fresh.update);
+	tally.begin();
+	tally.userMessage("original");
+	tally.expectSteer("exact");
+	tally.userMessage("exact");
+	expect(finish(tally, second, "original", stats)).toBeNull();
+});
+
+test("an unrelated input invalidates the matched native stats", () => {
+	const tally = new VibeAcpUsage();
+	tally.observe(fresh.update);
+	tally.begin();
+	tally.expectSteer("steer");
+	tally.userMessage("steer");
+	tally.userMessage("detached");
+	expect(finish(tally, second, "next", [firstStep, secondStep])).toBeNull();
 });

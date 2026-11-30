@@ -33,17 +33,67 @@ const reading = (value: unknown) =>
 		? (value as Record<string, unknown>)
 		: null;
 
+/** Each native stats snapshot reports the latest response delta, rather than
+ * the whole prompt total. Reconcile each scoped event before summing a turn. */
+function reconcileSteeredStats(
+	value: unknown,
+	before: Counters,
+	after: Counters,
+) {
+	if (!Array.isArray(value) || !value.length || value.length > 256)
+		return false;
+	let previous = before;
+	for (const sample of value) {
+		if (!Array.isArray(sample) || sample.length !== 6) return false;
+		const [i, o, c, di, dout, dc] = [
+			count(sample[0]),
+			count(sample[1]),
+			count(sample[2]),
+			count(sample[3]),
+			count(sample[4]),
+			count(sample[5]),
+		] as const;
+		if (
+			i === null ||
+			o === null ||
+			c === null ||
+			di === null ||
+			dout === null ||
+			dc === null ||
+			c > i ||
+			i < previous.input ||
+			o < previous.output ||
+			c < previous.cached
+		)
+			return false;
+		if (i === previous.input && o === previous.output && c === previous.cached)
+			continue;
+		if (
+			i - previous.input !== di ||
+			o - previous.output !== dout ||
+			c - previous.cached !== dc
+		)
+			return false;
+		previous = { input: i, output: o, cached: c, total: i + o };
+	}
+	return (
+		after.input === previous.input &&
+		after.output === previous.output &&
+		after.cached === previous.cached
+	);
+}
+
 interface Flight {
 	before: Counters | null;
 	update: { counts: Counters; lastTurn: number } | null;
 	userId?: string;
 	ambiguous?: true;
-	steering?: number;
+	steering: Map<string, boolean>;
 }
 
 /** The verified Vibe 3.1.5 snapshots report cumulative input inclusive of
  * cache reads. The prompt response carries the same counters. Only count a
- * witnessed, isolated difference across one prompt. */
+ * witnessed, isolated difference across one native turn. */
 export class VibeAcpUsage {
 	private baseline: Counters | null = null;
 	private flight?: Flight;
@@ -68,7 +118,7 @@ export class VibeAcpUsage {
 	}
 
 	begin() {
-		this.flight = { before: this.baseline, update: null };
+		this.flight = { before: this.baseline, update: null, steering: new Map() };
 		this.baseline = null;
 	}
 
@@ -78,22 +128,24 @@ export class VibeAcpUsage {
 			this.baseline = null;
 			return;
 		}
-		if (
-			typeof id !== "string" ||
-			!id ||
-			id.length > 200 ||
-			(flight.userId && flight.userId !== id)
-		)
+		if (typeof id !== "string" || !id || id.length > 200) {
 			flight.ambiguous = true;
-		else flight.userId = id;
+		} else if (flight.steering.has(id)) {
+			flight.steering.set(id, true);
+		} else if (flight.userId && flight.userId !== id) {
+			flight.ambiguous = true;
+		} else {
+			flight.userId = id;
+		}
 	}
 
-	/** Withhold an overlapping turn until native steering is explicitly refused. */
-	guardSteering() {
+	/** Native Vibe echoes the exact client input ID for accepted steering. */
+	expectSteer(id: string) {
 		const flight = this.flight;
-		if (flight) flight.steering = (flight.steering ?? 0) + 1;
+		flight?.steering.set(id, false);
 		return () => {
-			if (flight?.steering) flight.steering--;
+			if (flight?.steering.get(id) === true) flight.ambiguous = true;
+			flight?.steering.delete(id);
 		};
 	}
 
@@ -102,7 +154,7 @@ export class VibeAcpUsage {
 		if (this.flight) this.flight.ambiguous = true;
 	}
 
-	finish(value: unknown, stopReason?: string) {
+	finish(value: unknown, stopReason?: string, nativeStats?: unknown) {
 		const flight = this.flight;
 		this.flight = undefined;
 		const row = reading(value);
@@ -119,8 +171,9 @@ export class VibeAcpUsage {
 		if (!flight || !after) return null;
 		// A valid response is a baseline for a later prompt, even when the first
 		// one followed an unavailable baseline or the provider reset its counters.
-		if (!flight.ambiguous || flight.steering) this.baseline = after;
-		if (flight.ambiguous || flight.steering) return null;
+		if (!flight.ambiguous) this.baseline = after;
+		if (flight.ambiguous || [...flight.steering.values()].includes(false))
+			return null;
 		const { before, update, userId } = flight;
 		if (!before || !update || !userId || stopReason !== "end_turn") return null;
 		if (
@@ -139,7 +192,9 @@ export class VibeAcpUsage {
 			cached < 0 ||
 			uncached < 0 ||
 			output < 0 ||
-			total !== update.lastTurn
+			(flight.steering.size || nativeStats !== undefined
+				? !reconcileSteeredStats(nativeStats, before, after)
+				: total !== update.lastTurn)
 		)
 			return null;
 		return {

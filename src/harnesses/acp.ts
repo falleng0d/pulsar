@@ -1662,8 +1662,10 @@ class Bridge {
 		let submitted = false;
 		try {
 			const content = await this.preparePrompt(prompt);
-			const refuseUsageSteer =
-				protocol === "vibe" ? this.vibeUsage?.guardSteering() : undefined;
+			const inputId = protocol === "vibe" ? randomUUID() : undefined;
+			const refuseUsageSteer = inputId
+				? this.vibeUsage?.expectSteer(inputId)
+				: undefined;
 			submitted = true;
 			const result = await connection.agent.request<{
 				outcome?: unknown;
@@ -1680,6 +1682,7 @@ class Bridge {
 				{
 					sessionId,
 					prompt: content,
+					...(inputId && { inputId }),
 					...(run
 						? { expectedRunId: run }
 						: { _meta: { steering: { idleBehavior: "promptRequired" } } }),
@@ -1833,7 +1836,11 @@ class Bridge {
 				const usage = (result as { usage?: unknown }).usage;
 				this.recordTurnUsage(
 					this.vibeUsage
-						? this.vibeUsage.finish(usage, result.stopReason)
+						? this.vibeUsage.finish(
+								usage,
+								result.stopReason,
+								result._meta?.["pulsar.vibe.turnStats"],
+							)
 						: usage,
 				);
 				turn.stop?.ended(result.stopReason);
