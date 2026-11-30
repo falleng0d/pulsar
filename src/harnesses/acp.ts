@@ -2950,11 +2950,14 @@ export async function runAcpBridge(options: AcpBridgeOptions): Promise<void> {
 	const env: NodeJS.ProcessEnv = {
 		...process.env,
 		...options.env,
-		// Dirac root and tasklet shells share the same environment.
+		// Kimi and Dirac share the root shell environment with their children.
 		[ACP_IDENTITY_ENV]:
-			options.harness === "dirac" ? ACP_UNSCOPED_SHELL : identityPath,
+			options.harness === "dirac" || options.harness === "kimi"
+				? ACP_UNSCOPED_SHELL
+				: identityPath,
 	};
-	let mcpServers = [mcp];
+	// Kimi multiplexes one unscoped MCP connection across its root and children.
+	let mcpServers = options.harness === "kimi" ? [] : [mcp];
 	if (options.harness === "codewhale") {
 		try {
 			env.CODEWHALE_MCP_CONFIG = await codewhaleMcpConfig(
