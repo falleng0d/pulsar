@@ -349,7 +349,8 @@ export function registerExtensionControls(
 ) {
 	client.on("interrupt", (data) => {
 		const { requestId } = data as { requestId: string };
-		let result: "interrupted" | "not-running" | "unsupported" = "unsupported";
+		let result: "interrupted" | "pending" | "not-running" | "unsupported" =
+			"unsupported";
 		let detail: string | undefined;
 		try {
 			const ctx = context();
@@ -357,7 +358,10 @@ export function registerExtensionControls(
 			else if (ctx.isIdle()) result = "not-running";
 			else {
 				ctx.abort();
-				result = "interrupted";
+				result = "pending";
+				if (ctx.isIdle()) result = "interrupted";
+				else
+					detail = `Stop requested. Waiting for ${harness} to finish the current turn.`;
 			}
 		} catch (e) {
 			detail = (e as Error).message;

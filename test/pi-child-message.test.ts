@@ -43,7 +43,8 @@ test("a native pi host steers and stops only the addressed child", async () => {
 		bus.on(channel, ({ requestId, agentId }) => {
 			received.push([action, agentId]);
 			bus.emit(`${channel}:reply:${requestId}`, { success: true });
-			if (action === "stop") bus.emit("subagents:failed", { id: agentId });
+			if (action === "stop" && agentId === "pi-other")
+				bus.emit("subagents:failed", { id: agentId, status: "stopped" });
 		});
 	}
 	try {
@@ -75,7 +76,8 @@ test("a native pi host steers and stops only the addressed child", async () => {
 			{ kind: "terminal" },
 			id,
 		);
-		expect(result.result).toBe("interrupted");
+		expect(result.result).toBe("pending");
+		bus.emit("subagents:failed", { id: "pi-review", status: "stopped" });
 		expect(received).toEqual([
 			["steer", "pi-review"],
 			["stop", "pi-review"],
@@ -92,6 +94,14 @@ test("a native pi host steers and stops only the addressed child", async () => {
 				(row) => row.name === "critic",
 			)?.canStop,
 		).toBe(true);
+		expect(
+			(
+				await daemon.service.interrupts.stop(
+					{ kind: "terminal" },
+					`${parent.agent.id}/sub:pi-other`,
+				)
+			).result,
+		).toBe("interrupted");
 		parent.client.close();
 		await until(
 			() =>

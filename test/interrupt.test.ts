@@ -331,9 +331,9 @@ describe("pi/omp interrupt through the pulsar extension", () => {
 				return Boolean(ext && daemon.service.interrupts.can(ext));
 			});
 			const operator = { kind: "terminal" } as const;
-			expect(await daemon.service.stopAgent(operator, id)).toEqual({
+			expect(await daemon.service.stopAgent(operator, id)).toMatchObject({
 				agentId: id,
-				result: "interrupted",
+				result: "pending",
 				via: "extension",
 			});
 			expect(aborted).toBe(1);

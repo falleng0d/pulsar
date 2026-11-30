@@ -110,11 +110,13 @@ test("Stop uses only the verified OMP child's current turn", async () => {
 	const f = fixture("A");
 	let aborted = 0;
 	let idle = false;
+	let immediate = false;
 	const child = {
 		...context("A"),
 		isIdle: () => idle,
 		abort: () => {
 			aborted++;
+			if (immediate) idle = true;
 		},
 	};
 	try {
@@ -123,15 +125,19 @@ test("Stop uses only the verified OMP child's current turn", async () => {
 		expect(aborted).toBe(1);
 		expect(f.calls.at(-1)).toMatchObject({
 			method: "interrupt_result",
-			params: { requestId: "busy", result: "interrupted" },
+			params: { requestId: "busy", result: "pending" },
 		});
-		idle = true;
+		immediate = true;
+		f.interrupt("immediate");
+		expect(f.calls.at(-1)).toMatchObject({
+			params: { requestId: "immediate", result: "interrupted" },
+		});
 		f.interrupt("idle");
 		expect(f.calls.at(-1)).toMatchObject({ params: { result: "not-running" } });
 		f.child.observe({ ...child, ...context("B"), isIdle: () => false });
 		f.interrupt("wrong-session");
 		expect(f.calls.at(-1)).toMatchObject({ params: { result: "unsupported" } });
-		expect(aborted).toBe(1);
+		expect(aborted).toBe(2);
 	} finally {
 		f.child.stop();
 	}

@@ -117,12 +117,12 @@ Stop interrupts an agent's current turn; the session keeps running. Use the app 
 | Claude Code | Escape in a dedicated tmux pane, with confirmation when the session reports idle. Outside tmux, a turn observed by the installed Claude hooks supports **Stop pending**. At the next tool boundary, the hook blocks a new tool or ends the turn after an active tool returns. A pending Stop survives a Pulsar daemon restart and applies only to the original process and prompt. A model response with no tool calls can finish normally. |
 | Codex | `turn/interrupt` through Codex's app-server daemon |
 | OpenCode | `session.interrupt` on the OpenCode service (not a `--standalone` TUI) |
-| pi, omp | The Pulsar extension aborts the run |
+| pi, omp | The extension requests an abort. Stop shows **pending** while the host finishes its model call or tool. An idle host reports that no turn is running. |
 | Managed ACP sessions | The bridge sends `session/cancel` for the active prompt. |
 | Native Antigravity | A verified invocation hook accepts Stop for the selected conversation and user turn. Pulsar reports **Stop pending** until Antigravity reaches the end of its current model call. The hook stops the turn before its next tool runs. A later user turn is independent. If the hook is unavailable, Pulsar can send Esc when the confirmed session owns its tmux pane and its empty composer shows a running turn. |
 | Other native sessions | No Stop control. |
 
-For child agents, Pulsar enables Stop on a connected omp child that supports it, or on a verified Codex, OpenCode, or native Antigravity child session. A Claude tool hook can deliver a child message but cannot stop that child independently.
+For child agents, Pulsar enables Stop on a connected omp child, a first-level pi child with the pi-subagents v2 Stop API, and verified Codex, OpenCode, or native Antigravity child sessions. For a pi child, the Stop reply confirms interruption only when that child has already reported a stopped outcome. A Claude tool hook can deliver a child message but cannot stop that child independently.
 
 ## Modes and slash commands
 

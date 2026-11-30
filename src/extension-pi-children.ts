@@ -5,7 +5,7 @@ interface Bus {
 	on(channel: string, callback: (data: unknown) => void): () => void;
 	emit(channel: string, data: unknown): void;
 }
-type Info = { name: string; description: string };
+type Info = { name: string; description: string; stopped?: boolean };
 const object = (data: unknown) => (data ?? {}) as Record<string, unknown>;
 
 /** pi-subagents protocol v2 exposes steer/stop on exact, first-level child IDs. */
@@ -69,21 +69,35 @@ export function piChildMessaging(
 	for (const event of ["completed", "failed"])
 		unsubscribe.push(
 			events.on(`subagents:${event}`, (data) => {
-				const { id } = object(data);
-				if (typeof id === "string" && live.delete(id) && bound)
-					void report(id, "finished");
+				const { id, status } = object(data);
+				if (typeof id !== "string") return;
+				const child = live.get(id);
+				if (!child) return;
+				child.stopped = status === "stopped";
+				live.delete(id);
+				if (bound) void report(id, "finished");
 			}),
 		);
 	client.on("pi.child", async (frame) => {
 		const { key, event, data } = object(frame);
-		if (typeof key !== "string" || !live.has(key) || !bound) return;
+		if (typeof key !== "string" || !bound) return;
+		const child = live.get(key);
+		if (!child) return;
 		const payload = object(data);
 		if (event === "interrupt" && typeof payload.requestId === "string") {
 			const result = await rpc("stop", { agentId: key });
 			await report(key, "interrupt_result", {
 				requestId: payload.requestId,
-				result: result.success ? "interrupted" : "unsupported",
-				detail: result.error,
+				result: !result.success
+					? "unsupported"
+					: child.stopped
+						? "interrupted"
+						: "pending",
+				detail:
+					result.error ??
+					(result.success && !child.stopped
+						? "Stop requested. Waiting for the pi subagent to finish."
+						: undefined),
 			});
 		} else if (
 			event === "push" &&
