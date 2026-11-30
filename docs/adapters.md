@@ -105,7 +105,7 @@ Stop interrupts an agent's current turn; the session keeps running. Use the app 
 
 | Harness | How |
 | --- | --- |
-| Claude Code | Esc into its tmux pane (only sessions running inside tmux) |
+| Claude Code | Escape in a dedicated tmux pane. Pulsar confirms that the same session reports idle. |
 | Codex | `turn/interrupt` through Codex's app-server daemon |
 | OpenCode | `session.interrupt` on the OpenCode service (not a `--standalone` TUI) |
 | pi, omp | The Pulsar extension aborts the run |
