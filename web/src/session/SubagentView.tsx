@@ -13,7 +13,7 @@ import {
 	useSubagent,
 	useTranscript,
 } from "../data/index.ts";
-import { AgentAvatar, AgentMark } from "../ds/index.ts";
+import { AgentMark } from "../ds/index.ts";
 import { agentColor } from "../lib/agent-color.ts";
 import { age } from "../lib/format.ts";
 import { navigate, route } from "../lib/router.ts";
@@ -207,7 +207,6 @@ export function SubagentHeader({
 				<span>Subagents</span>
 			</nav>
 			<div className="sub-title">
-				<AgentAvatar harness={sub?.harness} size="sm" />
 				<AgentMark color={sub ? agentColor(sub) : null} />
 				<h1>{sub?.name ?? "Subagent"}</h1>
 				{sub && <SubagentStateWord sub={sub} now={now} />}

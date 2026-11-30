@@ -14,7 +14,7 @@ New sessions started from the Pulsar app use managed ACP when the provider's ACP
 
 **New agent** can set the model and reasoning effort before the first prompt on a managed launch. If the provider rejects the selection, Pulsar keeps the draft. Tests with Antigravity 1.5.18 and OpenCode 2.2.5 confirmed the selected settings on the first conversational request. Each provider also sent the prompt to its own title generator using a separate model.
 
-Use `pulsar acp <provider> --resume <session-id>` when the provider supports reopening ACP sessions. Run it from the original project directory. Resume existing native sessions with their harness's own resume command. See [Harness support](adapters.md).
+Use `pulsar acp <provider> --resume <session-id>` when the provider supports reopening ACP sessions. Run it from the original project directory. If Pulsar has no saved transcript and the provider supports loading history, Pulsar imports the provider’s replay. An existing Pulsar transcript keeps its recorded turns. Resume existing native sessions with their harness's own resume command. See [Harness support](adapters.md).
 
 The slash menu in a managed Antigravity session includes commands from the provider and skills installed on the session machine. Select a skill and enter any arguments. When the provider has no corresponding slash command, Pulsar asks Antigravity to read and apply the installed skill. [Antigravity skill locations](https://antigravity.google/docs/skills)
 
@@ -24,7 +24,7 @@ Antigravity can send a reply or ask a question after the original prompt ends. P
 
 Mistral Vibe can start scheduled work after the chat becomes idle. Pulsar shows the scheduled prompt, reply, and any permission request in the same conversation. In a live test with Vibe 3.1.5, **Stop** cancelled a scheduled write before Vibe created the file.
 
-When a managed provider announces ACP child sessions, Pulsar shows the child tree and a separate transcript for each child. Permission requests and questions appear in the child’s conversation and in Needs You. Stop is available on the session machine when the provider permits cancellation of that child. To send a message to a managed child, use its parent. [ACP subagents](https://agentclientprotocol.com/protocol/v1/subagents)
+When a managed provider announces ACP child sessions, Pulsar shows the child tree and a separate transcript for each child. Permission requests and questions appear in the child’s conversation and in Needs You. The child chat shows its own model when the provider reports one. When the provider permits cancellation, Stop interrupts that child. From another machine, confirm Stop with the passkey enrolled on the session machine. To send a message to a managed child, use its parent. [ACP subagents](https://agentclientprotocol.com/protocol/v1/subagents)
 
 Normal messages wait for the current turn to finish. FYI messages stay in the inbox. An urgent message can join a running turn when the adapter advertises steering and supports returning unconsumed input to Pulsar. This is available with Codex ACP 2.12.0+ and Claude Agent ACP 0.110.0+. If the adapter returns the input, Pulsar sends it as a regular prompt once the current turn ends. [ACP steering contract](https://github.com/agentclientprotocol/codex-acp/blob/main/docs/steering.md)
 

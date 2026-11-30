@@ -50,7 +50,7 @@ When a native Antigravity session has both a verified hook and a wake relay, **S
 
 On your phone, open **+ → Skills & Commands**, or type `/` in the message box. In a native Antigravity session, `/skills <name>` searches installed skills and `/help <name>` searches commands. Select a skill, add your request, and send it. A session with hooks receives queued requests when its next turn starts. A session with a native relay or a verified tmux pane can wake immediately. Commands that require an unavailable terminal are marked in the picker. [Antigravity CLI commands](https://antigravity.google/docs/cli/reference)
 
-When an omp or Antigravity agent has no activity summary, Pulsar uses the latest action from its session log, such as “Ran a command.” The list omits command arguments and message content.
+When a pi, OMP, OpenCode or Antigravity agent has no activity summary, Pulsar reads the latest action from its verified session, such as “Ran a command.” The list omits command arguments and message content.
 
 Limits:
 
