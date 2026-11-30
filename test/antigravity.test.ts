@@ -1,9 +1,16 @@
 import { expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+	mkdirSync,
+	mkdtempSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+	antigravityImagesByEnvelope,
 	antigravitySource,
 	readAntigravitySession,
 } from "../src/harnesses/antigravity.ts";
@@ -20,6 +27,7 @@ import {
 	parseAntigravityPresenceOwners,
 } from "../src/harnesses/antigravity-ident.ts";
 import { processStart } from "../src/processes.ts";
+import { TranscriptTailer } from "../src/transcripts/tailer.ts";
 import { agentClient, operator, registration, startDaemon } from "./helpers.ts";
 
 const first = "11111111-1111-4111-8111-111111111111";
@@ -265,13 +273,14 @@ function variable(value: number): number[] {
 function embedded(field: number, bytes: number[]) {
 	return [...variable(field * 8 + 2), ...variable(bytes.length), ...bytes];
 }
-function payload(type: number, text: string) {
+function payload(type: number, text: string, media: number[] = []) {
 	const time = embedded(5, embedded(1, [8, ...variable(1_700_000_000)]));
 	return Uint8Array.from([
 		...time,
 		...embedded(type === 14 ? 19 : 20, [
 			...embedded(type === 14 ? 2 : 1, [...Buffer.from(text)]),
 			...embedded(3, [...Buffer.from("private auxiliary text")]),
+			...media,
 		]),
 	]);
 }
@@ -318,6 +327,131 @@ test("Antigravity reads history and only polls when SQLite or its WAL changes", 
 		rmSync(dir, { recursive: true, force: true });
 	}
 });
+
+test.skipIf(process.platform === "win32")(
+	"Antigravity serves inline user images from the exact source step",
+	async () => {
+		const dir = mkdtempSync(join(tmpdir(), "pulsar-agy-image-"));
+		const path = join(dir, `${first}.db`);
+		const { DatabaseSync } = createRequire(import.meta.url)(
+			"node:sqlite",
+		) as typeof import("node:sqlite");
+		const db = new DatabaseSync(path);
+		const png = Buffer.concat([
+			Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+			Buffer.alloc(300_000, 7),
+		]);
+		const attachment = (bytes: Buffer, claimed = "image/png") =>
+			embedded(9, [
+				...embedded(1, [...Buffer.from(claimed)]),
+				...embedded(5, [...Buffer.from("/should/never/read.png")]),
+				...embedded(2, [...bytes]),
+			]);
+		const native = antigravitySource(path, first);
+		const other = antigravitySource(path, second);
+		const tailer = new TranscriptTailer({
+			resolve: async (id) => ({
+				source: id === first ? native : other,
+				parse: () => [],
+			}),
+		});
+		try {
+			db.exec(
+				"CREATE TABLE steps(idx INTEGER PRIMARY KEY, step_type INTEGER, step_format INTEGER, step_payload BLOB); CREATE TABLE trajectory_meta(cascade_id TEXT)",
+			);
+			db.prepare("INSERT INTO trajectory_meta VALUES (?)").run(first);
+			const insert = db.prepare("INSERT INTO steps VALUES (?, ?, ?, ?)");
+			insert.run(
+				0,
+				14,
+				0,
+				payload(14, "", [...attachment(png, "image/gif"), ...attachment(png)]),
+			);
+			insert.run(1, 15, 0, payload(15, "answer"));
+			const page = await tailer.read(first, null);
+			const event = page?.events[0];
+			expect(event).toMatchObject({
+				role: "user",
+				text: "",
+				images: [
+					{
+						mediaType: "image/png",
+						bytes: png.length,
+					},
+				],
+			});
+			const img = event!.images![0]!;
+			expect(img.id).toMatch(/#0#img1-[a-f0-9]{64}$/);
+			expect(img.url).toContain(encodeURIComponent(img.id));
+			expect(await tailer.image(first, img.id)).toEqual({
+				ok: true,
+				mediaType: "image/png",
+				data: png,
+			});
+			expect(await tailer.image(second, img.id)).toMatchObject({
+				ok: false,
+				reason: "not_found",
+			});
+			expect(
+				await tailer.image(second, img.id.replace(first, second)),
+			).toMatchObject({ ok: false, reason: "not_found" });
+			expect(
+				await tailer.image(first, img.id.replace("#0#", "#1#")),
+			).toMatchObject({ ok: false, reason: "not_found" });
+			const envelopeId = "m_test000001";
+			const envelope = `[human operator - Test] test image\n— via Pulsar from phone · reply: respond ${envelopeId}`;
+			const candidates = new Set([envelopeId]);
+			insert.run(2, 14, 0, payload(14, envelope, attachment(png)));
+			expect(
+				(await antigravityImagesByEnvelope(first, candidates, dir)).get(
+					envelopeId,
+				),
+			).toEqual({
+				text: envelope,
+				images: [{ data: png, mediaType: "image/png" }],
+			});
+			expect(
+				(await antigravityImagesByEnvelope(second, candidates, dir)).size,
+			).toBe(0);
+			// Never associate a replay frame if another turn repeats its ID, even without media.
+			insert.run(3, 14, 0, payload(14, envelope));
+			expect(
+				(await antigravityImagesByEnvelope(first, candidates, dir)).size,
+			).toBe(0);
+
+			db.prepare("DELETE FROM steps WHERE idx = 3").run();
+			db.prepare(`WITH RECURSIVE overflow(idx) AS (
+				VALUES (3) UNION ALL SELECT idx + 1 FROM overflow WHERE idx < 4098
+			)
+			INSERT INTO steps SELECT idx, 14, 0, ? FROM overflow`).run(
+				payload(14, "another prompt"),
+			);
+			expect(
+				(await antigravityImagesByEnvelope(first, candidates, dir)).size,
+			).toBe(0);
+
+			const alias = join(dir, "alias.db");
+			symlinkSync(path, alias);
+			expect(await antigravitySource(alias, first).image(img.id)).toMatchObject(
+				{ ok: false, reason: "not_found" },
+			);
+			db.prepare("UPDATE steps SET step_payload = ? WHERE idx = 0").run(
+				payload(14, "replacement", [
+					...attachment(png, "image/gif"),
+					...attachment(png.subarray(0, -1)),
+				]),
+			);
+			expect(await tailer.image(first, img.id)).toMatchObject({
+				ok: false,
+				reason: "not_found",
+			});
+		} finally {
+			tailer.close();
+			db.close();
+			rmSync(dir, { recursive: true, force: true });
+		}
+	},
+);
 
 test.skipIf(process.platform === "win32")(
 	"a legacy PID-only connection follows only its proved conversation promotion",

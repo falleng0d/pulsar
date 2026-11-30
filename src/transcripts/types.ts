@@ -139,6 +139,11 @@ export interface TranscriptImage {
 	bytes?: number;
 }
 
+/** An image read back from its source, or why it could not be. */
+export type ImageResult =
+	| { ok: true; mediaType: MediaType; data: Buffer }
+	| { ok: false; reason: "not_found" | "too_large" | "unsupported" };
+
 /**
  * Where a parsed image's data sits inside its source record: a JSON path from
  * the record's root (`"<json>"` steps into a JSON-encoded string) and how the
@@ -341,6 +346,8 @@ export type TranscriptSource =
 			fetch(cursor: string | null): Promise<TranscriptPage>;
 			/** An optional live read. Null means the source has not changed. */
 			poll?(): Promise<TranscriptPage | null>;
+			/** Look up bytes by an exact source event and content identifier. */
+			image?(id: string): Promise<ImageResult>;
 	  };
 
 /** What a harness driver adds to support live transcripts. */

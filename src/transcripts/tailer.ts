@@ -1,18 +1,18 @@
 import { type FSWatcher, type Stats, watch } from "node:fs";
 import { open, stat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
-import { debugLog } from "../log.ts";
 import { readAcpImage } from "./acp-images.ts";
 import { sniffImage } from "./image-type.ts";
 
 export { sniffImage } from "./image-type.ts";
 
+import { debugLog } from "../log.ts";
 import { base64Bytes, blobHash, dataUrl } from "./summary.ts";
 import {
 	DOCUMENT_MAX_BYTES,
 	IMAGE_MAX_BYTES,
+	type ImageResult,
 	type ImageSource,
-	type MediaType,
 	newParseState,
 	type ParseState,
 	type TranscriptEvent,
@@ -103,11 +103,6 @@ export interface TailerOptions {
 	/** Most image locations remembered across agents. */
 	imageIndexLimit?: number;
 }
-
-/** An image read back from its source, or why it could not be. */
-export type ImageResult =
-	| { ok: true; mediaType: MediaType; data: Buffer }
-	| { ok: false; reason: "not_found" | "too_large" | "unsupported" };
 
 const DEFAULTS = {
 	pollMs: 1000,
@@ -270,6 +265,15 @@ class ImageIndex {
 		return `${agentId}\0${imageId}`;
 	}
 
+	urls(agentId: string, events: TranscriptEvent[]) {
+		for (const e of events) {
+			for (const image of e.images ?? [])
+				image.url = this.opts.imageUrl(agentId, image.id);
+			for (const doc of e.documents ?? [])
+				doc.url = this.opts.imageUrl(agentId, doc.id);
+		}
+	}
+
 	/**
 	 * Gives the images in `events` (parsed from `line`) their URLs and indexes
 	 * them, then empties `state.images`.
@@ -281,12 +285,7 @@ class ImageIndex {
 		state: ParseState,
 		events: TranscriptEvent[],
 	) {
-		for (const e of events) {
-			for (const image of e.images ?? [])
-				image.url = this.opts.imageUrl(agentId, image.id);
-			for (const doc of e.documents ?? [])
-				doc.url = this.opts.imageUrl(agentId, doc.id);
-		}
+		this.urls(agentId, events);
 		if (state.images.size === 0) return;
 		for (const id of state.images.keys()) {
 			const key = ImageIndex.key(agentId, id);
@@ -776,6 +775,7 @@ class Watcher {
 		try {
 			const page = await (source.poll ? source.poll() : source.fetch(null));
 			if (!page) return;
+			this.images.urls(this.agentId, page.events);
 			const fresh: TranscriptEvent[] = [];
 			for (const e of page.events) {
 				const json = JSON.stringify(e);
@@ -851,7 +851,11 @@ export class TranscriptTailer {
 			null;
 		if (!resolved) return null;
 		const { source } = resolved;
-		if (source.kind === "poll") return source.fetch(cursor ?? null);
+		if (source.kind === "poll") {
+			const page = await source.fetch(cursor ?? null);
+			this.images.urls(agentId, page.events);
+			return page;
+		}
 		return this.readFile(
 			agentId,
 			resolved,
@@ -868,9 +872,11 @@ export class TranscriptTailer {
 	 */
 	async image(agentId: string, imageId: string): Promise<ImageResult> {
 		const missing: ImageResult = { ok: false, reason: "not_found" };
+		const resolved = await this.opts.resolve(agentId);
+		if (resolved?.source.kind === "poll")
+			return (await resolved.source.image?.(imageId)) ?? missing;
 		const at = this.images.get(agentId, imageId);
 		if (!at) return missing;
-		const resolved = await this.opts.resolve(agentId);
 		if (resolved?.source.kind !== "file" || resolved.source.path !== at.path)
 			return missing;
 		const st = await statOrNull(at.path);

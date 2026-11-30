@@ -40,11 +40,14 @@ export function fields(bytes: Uint8Array): WireFields {
 export function repeated(
 	bytes: Uint8Array | number | undefined,
 	field: number,
+	limit = Infinity,
 ) {
 	if (!(bytes instanceof Uint8Array)) return [];
 	const values: (number | Uint8Array)[] = [];
 	for (const [key, value] of entries(bytes)) {
-		if (key === field) values.push(value);
+		if (key !== field) continue;
+		values.push(value);
+		if (values.length >= limit) break;
 	}
 	return values;
 }
