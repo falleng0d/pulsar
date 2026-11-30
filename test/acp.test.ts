@@ -197,6 +197,32 @@ test("managed ACP sends prompts, renders transcript, binds MCP tools, denies per
 		expect(await bridge.exit).toBe(1);
 		expect(bridge.output()).toContain("ACP returned an invalid session ID");
 
+		// A join listener sees the registered extension before the bridge receives
+		// its hello response. These frames arrive before archive/identity setup ends.
+		const queryAtJoin = () => {
+			const agent = daemon.service.registry.get(agentId)!;
+			return Promise.all([
+				control().modes(agentId),
+				control().commands(agentId),
+				control().setMode(agent, "plan-v2"),
+				control().askExtension(agent, {
+					kind: "command",
+					line: "/fixture-command",
+				}),
+			]);
+		};
+		let earlyControls: ReturnType<typeof queryAtJoin> | undefined;
+		const unsubscribe = daemon.service.events.on(
+			"agent",
+			({ action, agent }) => {
+				if (
+					action === "join" &&
+					agent.id === agentId &&
+					daemon.service.sessions.extensionFor(agentId)
+				)
+					earlyControls ??= queryAtJoin();
+			},
+		);
 		const starts = [launch(undefined, "steer"), launch(undefined, "steer")];
 		await until(
 			() => starts.some(({ child }) => child.exitCode !== null),
@@ -209,6 +235,18 @@ test("managed ACP sends prompts, renders transcript, binds MCP tools, denies per
 		);
 		bridge = starts.find((entry) => entry !== rejected)!;
 		await session();
+		unsubscribe();
+		expect(await earlyControls).toMatchObject([
+			{ current: "ask", canSwitch: true, live: true },
+			{
+				runnable: true,
+				commands: expect.arrayContaining([
+					expect.objectContaining({ name: "fixture-command" }),
+				]),
+			},
+			{ result: "busy" },
+			{ result: "busy" },
+		]);
 		const duplicate = launch(undefined, "collision-watch");
 		expect(await duplicate.exit).toBe(1);
 		expect(duplicate.output()).toContain("is live in another process");

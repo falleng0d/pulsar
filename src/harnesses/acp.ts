@@ -199,6 +199,10 @@ class Bridge {
 	private retryMs = 500;
 	private stopping = false;
 	private ready = false;
+	private finishStartup!: () => void;
+	private readonly startupFinished = new Promise<void>((resolve) => {
+		this.finishStartup = resolve;
+	});
 	private startupConfig = false;
 	private firstPrompt = true;
 	private capabilities?: AgentCapabilities;
@@ -509,6 +513,7 @@ class Bridge {
 		this.ready = true;
 		this.children.persist();
 		this.applySetupUpdates(this.sessionId);
+		this.finishStartup();
 		this.refreshCapabilities();
 		void this.commands.refresh().then(() => this.refreshCapabilities());
 		this.drainQueue();
@@ -1454,6 +1459,13 @@ class Bridge {
 		line?: string;
 		mode?: string;
 	}) {
+		// Registration makes discovery visible before a resumed archive is open
+		// and the provider's buffered command/mode updates have been applied.
+		if (!this.ready && !this.stopping) {
+			if (request.kind === "mode.get" || request.kind === "commands")
+				await this.startupFinished;
+			else return { result: "busy", detail: "The ACP session is starting." };
+		}
 		if (!this.ready || !this.connection || !this.sessionId || this.stopping)
 			return {
 				result: "unsupported",
@@ -1773,6 +1785,7 @@ class Bridge {
 
 	async close() {
 		this.stopping = true;
+		this.finishStartup();
 		for (const id of this.childInteractions.keys())
 			this.cancelChildInteractions(id);
 		clearTimeout(this.reconnect);
