@@ -210,6 +210,8 @@ interface ComposerProps {
 	 * naming it (`SendRequest.viaParent`).
 	 */
 	viaParent?: boolean;
+	/** Steering support of a running recipient addressed through a child page. */
+	busySteer?: boolean;
 	/**
 	 * The conversation shows our sent bubble (a live transcript): the bubble
 	 * carries Delivered / Read / Replied, and the composer only failures.
@@ -229,6 +231,7 @@ function ComposerImpl({
 	compact = false,
 	inSheet = false,
 	viaParent = false,
+	busySteer,
 	bubbleReceipts = false,
 }: ComposerProps) {
 	const [hasText, setHasText] = useState(false);
@@ -520,10 +523,12 @@ function ComposerImpl({
 		target.kind === "agent" && target.agent.status === "busy"
 			? target.agent
 			: null;
-	const choices = choicesFor(busyRecipient?.capabilities?.steer);
+	const steer = busySteer ?? busyRecipient?.capabilities?.steer;
+	const choices = choicesFor(steer);
 	const showTiming =
-		!!busyRecipient &&
-		(busyRecipient.capabilities?.steer ?? busyRecipient.reach === "push");
+		busySteer === true ||
+		(!!busyRecipient &&
+			(busyRecipient.capabilities?.steer ?? busyRecipient.reach === "push"));
 	const form = compact ? (
 		<ComposerActionsProvider value={actionsApi}>
 			<Slot name="composer.top" {...slot} />

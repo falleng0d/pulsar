@@ -168,6 +168,15 @@ export function SubagentView({
 						label: !viaParent ? sub.name : `${parentName}, for ${sub.name}`,
 					}}
 					viaParent={viaParent}
+					busySteer={
+						viaParent
+							? parent?.status === "busy"
+								? parent.capabilities?.steer
+								: undefined
+							: sub.state === "running"
+								? sub.canSteer
+								: undefined
+					}
 					showTo={!mobile}
 					compact={mobile}
 					describedBy={noteId}

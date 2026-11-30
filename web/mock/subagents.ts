@@ -218,6 +218,7 @@ function seed() {
 			kind: "session",
 			agentType: "explore",
 			state: "running",
+			canSteer: true,
 			hasTranscript: true,
 		});
 		subs.set(oc.id, [kid]);

@@ -368,11 +368,13 @@ export class Subagents {
 			)
 				row.needsYou = true;
 			if (row.state !== "running") continue;
+			const direct = connected ?? this.localTarget(row.id);
 			const target =
 				agent.meta.acp === "1"
 					? this.record(row.id, agent, found[index]!)
-					: (connected ?? this.localTarget(row.id));
+					: direct;
 			row.canStop = !!target && this.registry.canStop(target);
+			row.canSteer = !!direct && this.registry.canSteer(direct);
 		}
 		const cutoff = this.now() - DONE_KEEP_MS;
 		e.listed = e.rows.filter(

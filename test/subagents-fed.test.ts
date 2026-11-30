@@ -540,6 +540,7 @@ describe("subagents across the pool", () => {
 			await until(() => delivered.length === 1, 5000);
 			const row = await api<SubagentRow>("viewer", `/subagents/${enc(id)}`);
 			expect(row.body.messaging.mode).toBe("direct");
+			expect(row.body.canSteer).toBe(true);
 			const res = await tailnet.request("phone", "viewer", "/api/v1/send", {
 				method: "POST",
 				headers: { "X-Pulsar": "1", "content-type": "application/json" },

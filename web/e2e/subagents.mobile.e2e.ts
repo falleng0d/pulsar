@@ -12,6 +12,38 @@ import { openChildFromCard } from "./subagent-card.shared.ts";
 subagentAttentionTest(true);
 
 test.describe("subagents (phone)", () => {
+	test("send now targets the running child from the phone composer", async ({
+		page,
+		request,
+	}) => {
+		const response = await request.get(
+			"/api/v1/agents?selector=harness=opencode%20machine=studio&limit=50",
+			{
+				headers: { "X-Pulsar": "1" },
+			},
+		);
+		const { items } = (await response.json()) as {
+			items: { id: string; subagents?: { total: number } }[];
+		};
+		const parent = items.find((agent) => agent.subagents?.total);
+		expect(parent).toBeDefined();
+		const id = `${parent!.id}/sub:ses_mockkid`;
+		await page.goto(`/#/s/${encodeURIComponent(id)}`);
+		const view = page.locator(`[data-subagent-page="${id}"]`);
+		await view.getByRole("radio", { name: "Send now" }).click();
+		await view
+			.getByRole("textbox", { name: "Message" })
+			.fill("check this first");
+		const sent = page.waitForRequest((request) =>
+			request.url().endsWith("/api/v1/send"),
+		);
+		await view.getByRole("button", { name: "Send", exact: true }).click();
+		expect((await sent).postDataJSON()).toMatchObject({
+			ids: [id],
+			priority: "urgent",
+		});
+	});
+
 	test("finished subagents are hidden until Settings shows them", async ({
 		page,
 		request,

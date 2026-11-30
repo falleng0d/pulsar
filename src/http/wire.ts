@@ -171,6 +171,8 @@ export interface SubagentRow {
 	hasTranscript: boolean;
 	/** Local stop is available only while the exact child can be cancelled. */
 	canStop?: boolean;
+	/** The running child can accept urgent input during its own turn. */
+	canSteer?: boolean;
 	messaging: SubagentMessaging;
 }
 
