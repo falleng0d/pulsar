@@ -283,6 +283,37 @@ if (operation === "get-conversation-metadata") {
 			expect(
 				daemon.service.store.receipt(stagedChild.message.id, dest),
 			).toMatchObject({ state: "delivered", via: "native-hook" });
+			const normalChild = await op.call<{
+				message: { id: string };
+				receipts: Receipt[];
+			}>("send", {
+				to: dest,
+				body: "child next-turn boundary",
+				priority: "normal",
+			});
+			expect(normalChild.receipts[0]?.via).toBe("pulsar-next-turn");
+			const childHook = (key: string, event: string) =>
+				hook(
+					event,
+					{ ...unbound, ANTIGRAVITY_CONVERSATION_ID: key },
+					key,
+					2,
+					cleanStop,
+				);
+			expect(await childHook(alpha, "Stop")).toEqual({});
+			expect(await boundary()).toEqual({});
+			expect(await childHook(beta, "Stop")).toMatchObject({
+				decision: "continue",
+			});
+			expect(await childHook(alpha, "PreInvocation")).toEqual({});
+			expect(await childHook(beta, "PreInvocation")).toEqual({
+				injectSteps: [
+					{ userMessage: expect.stringContaining("child next-turn boundary") },
+				],
+			});
+			expect(
+				daemon.service.store.receipt(normalChild.message.id, dest)?.state,
+			).toBe("delivered");
 			const lost = await send("unconfirmed hook delivery", "urgent");
 			const interrupted = new DaemonClient();
 			await interrupted.connect(false);

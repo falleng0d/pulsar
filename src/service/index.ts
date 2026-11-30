@@ -1957,26 +1957,37 @@ export class PulsarService {
 					Number.isSafeInteger(p.invocation) &&
 					p.invocation >= 0;
 				const birth =
-					root === me && (typeof p.hookRevision === "string" || stop || pre)
+					(root === me && typeof p.hookRevision === "string") || stop || pre
 						? await processStart(root.pid, "user")
 						: null;
-				if (birth && typeof p.hookRevision === "string")
+				if (root === me && birth && typeof p.hookRevision === "string")
 					await registry.refreshNativeHooks();
 				if (caller.closed.aborted || this.stopped) return { messages: [] };
 				const firstObservation = !registry.hasNativeHook(me);
-				registry.noteNativeHook(me, birth, p.hookRevision);
+				if (root === me) registry.noteNativeHook(me, birth, p.hookRevision);
 				if (firstObservation) await this.subagents.refresh(root.id);
+				const current =
+					root === me ? registry.get(me.id) : this.subagents.localTarget(me.id);
+				const liveRoot = registry.get(root.id);
+				if (
+					!current ||
+					!liveRoot ||
+					liveRoot.status === "gone" ||
+					liveRoot.pid !== p.pid ||
+					liveRoot.sessionId !== root.sessionId ||
+					(birth &&
+						liveRoot.meta.processStart &&
+						birth !== liveRoot.meta.processStart) ||
+					current.sessionId !== p.sessionId ||
+					current.status === "gone" ||
+					current.meta.acp === "1"
+				)
+					return { messages: [] };
 				if (stop) {
-					const current = root === me ? registry.get(me.id) : undefined;
 					return {
 						messages: [],
 						continueTurn:
 							!!birth &&
-							!!current &&
-							current.pid === p.pid &&
-							current.sessionId === p.sessionId &&
-							current.status !== "gone" &&
-							current.meta.acp !== "1" &&
 							this.router.planNativeContinuation(
 								current,
 								birth,
@@ -1987,7 +1998,7 @@ export class PulsarService {
 				return {
 					messages: this.router.takeForHook(
 						caller,
-						me,
+						current,
 						p.first === true,
 						pre && birth
 							? { birth, invocation: Number(p.invocation) }

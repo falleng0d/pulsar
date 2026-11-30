@@ -312,7 +312,7 @@ export class Router {
 		if (pending) return pending;
 		if (
 			message.priority === "normal" &&
-			!isLocalSubagentId(target.id) &&
+			(!isLocalSubagentId(target.id) || this.registry.hasNativeHook(target)) &&
 			this.registry.canSteer(target) &&
 			(target.status === "busy" || !this.extensionReadyForTurn(target))
 		) {
