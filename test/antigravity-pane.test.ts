@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { antigravityModeFromLog } from "../src/harnesses/antigravity-mode.ts";
 import {
 	hasAntigravityPane,
 	matchesAntigravityDraft,
@@ -30,6 +31,12 @@ describe("native Antigravity terminal", () => {
 			input: "empty",
 			mode: "plan",
 		});
+		expect(
+			read(
+				"> \x1b[90mAuto mode: edits & safe commands auto-approved (shift+tab to cycle)\x1b[39m",
+				"? for shortcuts         auto · Model · low",
+			),
+		).toMatchObject({ mode: "auto", input: "empty" });
 		expect(read("Approve this command?")).toMatchObject({ recognized: false });
 	});
 	test("matches a word-wrapped paste without dropping characters or real line breaks", () => {
@@ -90,4 +97,39 @@ describe("native Antigravity terminal", () => {
 		await Promise.all([first, second]);
 		expect(order).toEqual(["a", "b"]);
 	});
+});
+
+test("native mode fallback requires one process and the selected active session", () => {
+	const a = "a",
+		b = "b",
+		pid = 123;
+	const source = (file: string, msg: string) =>
+		`I1129 22:01:02.345678      49 ${file}.go:123] ${msg}\n`;
+	const start = source(
+		"server",
+		"Starting language server process with pid 123",
+	);
+	const select = (id: string) =>
+		source("server", `Starting conversation update stream for ${id}`);
+	const set = (mode: string) =>
+		source("manager", `SetCycleMode called: ${mode}`);
+	const parse = (value: string) => antigravityModeFromLog(value, a, pid);
+	expect(parse(start + set("plan") + select(a))).toBe("plan");
+	expect(
+		parse(
+			start +
+				set("auto") +
+				source("manager", "auto mode is unavailable, falling back to default") +
+				select(a),
+		),
+	).toBe("default");
+	expect(parse(start + select(a) + set("accept-edits") + set(""))).toBe(
+		"default",
+	);
+	expect(parse(start + select(b) + set("plan") + select(a))).toBeNull();
+	expect(parse(start + select(a) + set("plan") + select(b))).toBeNull();
+	expect(parse(start + select(a) + set("plan") + start)).toBeNull();
+	expect(parse(start + select(a) + set("future"))).toBeNull();
+	expect(parse(`${start + select(a)}SetCycleMode called: plan\n`)).toBeNull();
+	expect(parse(select(a) + set("plan"))).toBeNull();
 });

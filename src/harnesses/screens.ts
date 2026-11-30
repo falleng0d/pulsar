@@ -173,7 +173,7 @@ function readAntigravity(ansi: string): Screen {
 	while (plain.length && !plain.at(-1)!.trim()) plain.pop();
 	const footer = plain.at(-1) ?? "";
 	const match =
-		/^(?:\? for shortcuts|esc to cancel|\s)\s{2,}(?:(accept-edits|plan) · )?[^·]+ · [^·]+$/.exec(
+		/^(?:\? for shortcuts|esc to cancel|\s)\s{2,}(?:(accept-edits|auto|plan) · )?[^·]+ · [^·]+$/.exec(
 			footer,
 		);
 	if (!match) return UNRECOGNIZED;
@@ -210,7 +210,7 @@ function readAntigravity(ansi: string): Screen {
 		return UNRECOGNIZED;
 	// agy's mode hint is gray. An operator's draft with the same text is not.
 	const hint =
-		/^\s*(?:Plan mode: research & plan only|Accept-edits mode: file edits auto-approved) \(shift\+tab to cycle\)$/.test(
+		/^\s*(?:Plan mode: research & plan only|Accept-edits mode: file edits auto-approved|Auto mode: edits & safe commands auto-approved) \(shift\+tab to cycle\)$/.test(
 			text,
 		) && raw[top + 1]?.includes(`\x1b[90m${text}`);
 	return {

@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { validAcpModeId } from "../harnesses/acp-controls.ts";
+import { recordedAntigravityMode } from "../harnesses/antigravity-mode.ts";
 import {
 	antigravityPane,
 	withAntigravityPane,
@@ -76,7 +77,7 @@ export interface ControlPorts {
 	pane(agent: Agent): Promise<string | null>;
 	/** The pane with colours (`capture-pane -e`). */
 	capture(pane: string): Promise<string | null>;
-	keys(pane: string, keys: string[]): Promise<TmuxResult>;
+	keys(pane: string, keys: string[], rootPid?: number): Promise<TmuxResult>;
 	text(pane: string, text: string): Promise<TmuxResult>;
 	sleep(ms: number): Promise<void>;
 	codexReady(): Promise<boolean>;
@@ -102,7 +103,7 @@ export const realControlPorts: ControlPorts = {
 			: null;
 	},
 	capture: async (pane) => capture(pane, { ansi: true }),
-	keys: (pane, keys) => sendKeys(pane, { keys }),
+	keys: (pane, keys, rootPid) => sendKeys(pane, { keys }, { rootPid }),
 	text: (pane, text) => sendKeys(pane, { text }),
 	sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
 	codexReady: () => codexControlReady(),
@@ -605,6 +606,33 @@ export class Controls {
 
 		const pane = await this.ports.pane(agent);
 		const s = pane ? await this.screen(pane, agent.harness) : null;
+		if (agent.harness === "antigravity") {
+			const current = s?.recognized
+				? s.mode
+				: await recordedAntigravityMode(agent);
+			const canSwitch =
+				!!s?.recognized &&
+				!!s.mode &&
+				!s.busy &&
+				agent.status !== "busy" &&
+				s.input === "empty";
+			return {
+				...base,
+				current,
+				canSwitch,
+				live: !!s?.recognized && !!s.mode,
+				...(current === "auto"
+					? { modes: [...modes, { id: "auto", label: "Auto" }] }
+					: {}),
+				...(!canSwitch
+					? {
+							reason: pane
+								? "Switch modes at an idle, empty Antigravity prompt."
+								: NOT_IN_TMUX,
+						}
+					: {}),
+			};
+		}
 		if (s?.recognized && s.mode)
 			return { ...base, current: s.mode, live: true, canSwitch: true };
 
@@ -661,6 +689,13 @@ export class Controls {
 				await this.acpAction(agent, { kind: "mode.set", mode: target }, "mode"),
 			);
 		const modes = MODES[agent.harness] ?? [];
+		// Availability of Auto depends on the user's native sandbox and account.
+		// A visible Auto mode can be reported, but cannot be inferred for another session.
+		if (agent.harness === "antigravity" && target === "auto") {
+			const pane = await this.ports.pane(agent);
+			if (pane && (await this.screen(pane, agent.harness))?.mode === "auto")
+				return done({ result: "ok", via: "tmux", mode: "auto" });
+		}
 		if (!modes.some((m) => m.id === target))
 			return done({
 				result: "unsupported",
@@ -765,7 +800,27 @@ export class Controls {
 			};
 		let mode = first.mode;
 		for (let press = 0; press < MAX_PRESSES; press++) {
-			const sent = await this.ports.keys(pane, ["BTab"]);
+			if (agent.harness === "antigravity") {
+				const now = await this.screen(pane, agent.harness);
+				if (
+					!agent.pid ||
+					(await this.ports.pane(agent)) !== pane ||
+					!now?.recognized ||
+					now.mode !== mode ||
+					now.busy ||
+					now.input !== "empty"
+				)
+					return {
+						result: "blocked",
+						via,
+						detail: "The Antigravity session or prompt changed.",
+					};
+			}
+			const sent = await this.ports.keys(
+				pane,
+				["BTab"],
+				agent.harness === "antigravity" ? (agent.pid ?? undefined) : undefined,
+			);
 			if (!sent.ok) return { result: "failed", via, detail: sent.error };
 			const now = await this.until(pane, agent.harness, (s) => s.mode !== mode);
 			if (!now?.recognized || !now.mode)
