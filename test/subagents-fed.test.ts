@@ -8,6 +8,7 @@ import {
 	test,
 } from "bun:test";
 import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import {
 	appendFileSync,
 	mkdirSync,
@@ -25,6 +26,7 @@ import {
 } from "../src/federation/index.ts";
 import { PoolMembers } from "../src/federation/members.ts";
 import { cleanSubagentList } from "../src/federation/subagents.ts";
+import { hash, indexFile, logFile } from "../src/harnesses/acp-child-index.ts";
 import { AcpChildren } from "../src/harnesses/acp-children.ts";
 import { acpTranscriptUpdate } from "../src/harnesses/acp-content.ts";
 import { acpTranscriptPath } from "../src/harnesses/acp-transcript.ts";
@@ -41,6 +43,7 @@ import type {
 } from "../src/http/wire.ts";
 import type { Caller } from "../src/service/caller.ts";
 import { PulsarService } from "../src/service/index.ts";
+import { SessionHistory } from "../src/service/session-history.ts";
 import { Store } from "../src/store.ts";
 import type { TranscriptEvent } from "../src/transcripts/types.ts";
 import { HttpTransport } from "../src/transport/http.ts";
@@ -49,7 +52,7 @@ import { FakeTailnet } from "./fake-tailnet.ts";
 import { PNG_BASE64 } from "./fixtures/acp-image-samples.ts";
 import { SAMPLE_PDF } from "./fixtures/sample-pdf.ts";
 import { registration, restoreEnv, until } from "./helpers.ts";
-import { writeClaudeSub } from "./subagent-fixtures.ts";
+import { agentRecord, writeClaudeSub } from "./subagent-fixtures.ts";
 import { SoftAuthenticator } from "./webauthn.ts";
 
 /**
@@ -1329,3 +1332,153 @@ describe("subagents across the pool", () => {
 		expect(list.running).toBe(1);
 	});
 });
+
+test.each(["native", "managed"] as const)(
+	"saved %s parent exposes its exact read-only children locally and across mesh",
+	checkSavedChildren,
+);
+
+async function checkSavedChildren(mode: "native" | "managed") {
+	const previous = process.env.PULSAR_HOME;
+	process.env.PULSAR_HOME = home.dir;
+	const native = mode === "native";
+	const sessionId = randomUUID(),
+		decoyId = randomUUID();
+	const parentId = `claude:${sessionId}`,
+		otherId = `claude:${decoyId}`;
+	const cwd = "/work/original",
+		childCwd = native ? cwd : "/work/exact-child";
+	const nativeKey = "owned",
+		decoyKey = "other";
+	const key = native ? nativeKey : hash(nativeKey);
+	const foreignKey = native ? decoyKey : hash(decoyKey);
+	const childId = `${parentId}/sub:${key}`,
+		falseId = `${parentId}/sub:${foreignKey}`;
+	const history = new SessionHistory(home.store, home.name);
+	const user = {
+		kind: "human",
+		login: OWNER,
+		node: "phone",
+		verified: true,
+	} as const;
+	try {
+		for (const [id, session, child] of [
+			[parentId, sessionId, nativeKey],
+			[otherId, decoyId, decoyKey],
+		] as const) {
+			history.remember(
+				agentRecord({
+					id,
+					sessionId: session,
+					cwd,
+					name: "Same title",
+					status: "gone",
+					meta: native ? {} : { acp: "1", acpResume: "1" },
+				}),
+			);
+			if (native) {
+				writeClaudeSub(claudeSessionDir(cwd, session)!, child, {
+					finished: true,
+					description: "Same title",
+				});
+			} else {
+				const path = indexFile("claude", session);
+				mkdirSync(dirname(path), { recursive: true });
+				writeFileSync(
+					path,
+					JSON.stringify([
+						{
+							key: hash(child),
+							sessionId: child,
+							cwd: childCwd,
+							name: "Same title",
+							kind: "session",
+							state: "running",
+							startedAt: 123,
+							updatedAt: 456,
+						},
+					]),
+				);
+				writeFileSync(
+					logFile("claude", session, hash(child)),
+					`${JSON.stringify({
+						id: `fixture-${child}`,
+						role: "assistant",
+						kind: "message",
+						ts: 456,
+						text: `task for ${child}`,
+					})}\n`,
+				);
+			}
+		}
+		expect(home.service.registry.get(parentId)).toBeUndefined();
+		expect(
+			viewer.service.registry.find(`${home.service.machineId}/${parentId}`),
+		).toBeUndefined();
+		for (const [machine, prefix] of [
+			["home", ""],
+			["viewer", `${home.service.machineId}/`],
+		]) {
+			// The transcript deep link works before either child list is loaded.
+			const page = await api<{ available: boolean; events: TranscriptEvent[] }>(
+				machine!,
+				`/agents/${enc(prefix + childId)}/transcript`,
+			);
+			expect(page.status).toBe(200);
+			expect(page.body.available).toBe(true);
+			expect(
+				page.body.events.some((event) => event.text.includes("task for owned")),
+			).toBe(true);
+			expect(
+				page.body.events.some((event) => event.text.includes("task for other")),
+			).toBe(false);
+			const details = await api<AgentRow>(
+				machine!,
+				`/agents/${enc(prefix + parentId)}`,
+			);
+			expect(details.body).toMatchObject({
+				archived: true,
+				subagents: { total: 1, running: 0, done: 1 },
+			});
+			const row = await api<SubagentRow>(
+				machine!,
+				`/subagents/${enc(prefix + childId)}`,
+			);
+			expect(row.body).toMatchObject({
+				id: prefix + childId,
+				archived: true,
+				state: "done",
+				cwd: childCwd,
+				canStop: false,
+				hasTranscript: true,
+			});
+			expect(row.body.parentMessageRecipient).toBeUndefined();
+			const list = await api<SubagentList>(
+				machine!,
+				`/agents/${enc(prefix + parentId)}/subagents`,
+			);
+			expect(list.body).toMatchObject({
+				items: [{ id: prefix + childId }],
+				total: 1,
+				running: 0,
+			});
+			expect(
+				(await api(machine!, `/subagents/${enc(prefix + falseId)}`)).status,
+			).toBe(404);
+		}
+		expect(home.service.subagents.agentFor(childId)).toBeUndefined();
+		expect(await home.service.subagents.row(childId)).toBeUndefined();
+		expect(
+			await home.service.subagents.resolveLocalTarget(childId),
+		).toBeUndefined();
+		await expect(
+			viewer.service.app.send(user, {
+				ids: [`${home.service.machineId}/${childId}`],
+				viaParent: true,
+				body: "must remain read only",
+			}),
+		).rejects.toMatchObject({ code: "gone" });
+	} finally {
+		restoreEnv("PULSAR_HOME", previous);
+	}
+}

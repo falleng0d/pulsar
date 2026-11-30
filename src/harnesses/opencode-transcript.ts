@@ -18,7 +18,7 @@ import {
 	type TranscriptPage,
 	type TranscriptSupport,
 } from "../transcripts/types.ts";
-import type { SessionRef } from "./types.ts";
+import type { FoundSubagent, SessionRef } from "./types.ts";
 
 export function opencodeDbPath(): string {
 	const data = process.env.XDG_DATA_HOME ?? join(homedir(), ".local", "share");
@@ -56,6 +56,94 @@ export async function readOpencodeSession(id: string) {
 		}
 	} catch {
 		return null;
+	}
+}
+
+/** OpenCode stores the exact parent link and each child's workspace in SQLite. */
+export async function listArchivedOpencodeChildren(
+	root: string,
+	key?: string,
+): Promise<FoundSubagent[]> {
+	if (!nativeOpencodeId(root) || (key && !nativeOpencodeId(key))) return [];
+	try {
+		const db = open(opencodeDbPath());
+		try {
+			const byId = db.prepare(
+				"SELECT id,parent_id,title,directory,time_created,time_updated FROM session_v2 WHERE id=?",
+			);
+			if (byId.get(root)?.parent_id !== null) return [];
+			type Session = NonNullable<ReturnType<typeof byId.get>>;
+			const rows: Session[] = [];
+			const seen = new Set([root]);
+			if (key) {
+				const child = byId.get(key);
+				let parent = child?.parent_id;
+				for (
+					let depth = 0;
+					child && typeof parent === "string" && depth < 32;
+					depth++
+				) {
+					if (parent === root) {
+						rows.push(child);
+						break;
+					}
+					if (seen.has(parent) || !nativeOpencodeId(parent)) break;
+					seen.add(parent);
+					parent = byId.get(parent)?.parent_id;
+				}
+			} else {
+				const children = db.prepare(
+					`SELECT id,parent_id,title,directory,time_created,time_updated FROM session_v2
+					WHERE parent_id=? ORDER BY time_updated DESC,id LIMIT ?`,
+				);
+				const parents = [root];
+				for (const parent of parents) {
+					if (rows.length >= 200) break;
+					for (const row of children.all(parent, 200 - rows.length)) {
+						const id = row.id;
+						if (typeof id !== "string" || !nativeOpencodeId(id) || seen.has(id))
+							continue;
+						seen.add(id);
+						parents.push(id);
+						rows.push(row);
+					}
+				}
+			}
+			return rows.flatMap((row): FoundSubagent[] => {
+				const id = row.id;
+				if (typeof id !== "string" || typeof row.time_updated !== "number")
+					return [];
+				return [
+					{
+						key: id,
+						sessionId: id,
+						file: null,
+						name: str(row.title)?.slice(0, 120) ?? "OpenCode child",
+						...(typeof row.directory === "string" &&
+							isAbsolute(row.directory) && { cwd: row.directory }),
+						kind: "session",
+						state: "done",
+						agentType: null,
+						description: null,
+						startedAt:
+							typeof row.time_created === "number"
+								? row.time_created
+								: row.time_updated,
+						updatedAt: row.time_updated,
+						finishedAt: row.time_updated,
+						callId: null,
+						parentKey:
+							typeof row.parent_id === "string" && row.parent_id !== root
+								? row.parent_id
+								: null,
+					},
+				];
+			});
+		} finally {
+			db.close();
+		}
+	} catch {
+		return [];
 	}
 }
 

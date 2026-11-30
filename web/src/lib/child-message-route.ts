@@ -47,6 +47,7 @@ export function useChildMessageRoute(sub: SubagentRow | undefined) {
 	);
 	const optional =
 		!!sub?.parentMessageRecipient &&
+		!sub.archived &&
 		sub.messaging?.mode === "direct" &&
 		sub.state !== "done";
 	const liveParent =
@@ -61,6 +62,7 @@ export function useChildMessageRoute(sub: SubagentRow | undefined) {
 	const required = !!sub && messagesViaParent(sub);
 	const unavailable =
 		!sub?.messaging ||
+		!!sub.archived ||
 		(required && liveParent !== true) ||
 		(optional && preferred && liveParent === undefined);
 	return {

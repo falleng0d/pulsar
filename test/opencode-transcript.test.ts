@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
+	listArchivedOpencodeChildren,
 	opencodeActivity,
 	opencodeDbPath,
 	opencodeTranscript,
@@ -115,6 +116,42 @@ test("OpenCode history reads only the selected session, pages before a sequence,
 			add.run(`meta${seq}`, "ses_parent", seq, seq, seq, "metadata", "{}");
 		}
 		expect(opencodeActivity("ses_parent")).toBeNull();
+	} finally {
+		db.close();
+		if (previous === undefined) delete process.env.XDG_DATA_HOME;
+		else process.env.XDG_DATA_HOME = previous;
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("OpenCode archived child links use exact stored ancestry and an exact child workspace", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "pulsar-opencode-child-"));
+	const previous = process.env.XDG_DATA_HOME;
+	process.env.XDG_DATA_HOME = dir;
+	mkdirSync(join(dir, "opencode"));
+	const db = new DatabaseSync(opencodeDbPath());
+	try {
+		db.exec(`CREATE TABLE session_v2(id TEXT PRIMARY KEY,parent_id TEXT,title TEXT,directory TEXT,time_created INTEGER,time_updated INTEGER);
+			INSERT INTO session_v2 VALUES
+			('ses_root',NULL,'Same title','/work/root',1,2),
+			('ses_decoy',NULL,'Same title','/work/root',1,2),
+			('ses_child','ses_root','Same title','/work/selected',1,2),
+			('ses_nested','ses_child','Same title','/work/nested',1,2),
+			('ses_foreign','ses_decoy','Same title','/work/unrelated',1,2);`);
+		const rows = await listArchivedOpencodeChildren("ses_root");
+		expect(
+			rows.map(({ key, parentKey, cwd }) => [key, parentKey, cwd]),
+		).toEqual([
+			["ses_child", null, "/work/selected"],
+			["ses_nested", "ses_child", "/work/nested"],
+		]);
+		expect(
+			(await listArchivedOpencodeChildren("ses_root", "ses_nested"))[0]?.key,
+		).toBe("ses_nested");
+		expect(
+			await listArchivedOpencodeChildren("ses_root", "ses_foreign"),
+		).toEqual([]);
+		expect(await listArchivedOpencodeChildren("ses_child")).toEqual([]);
 	} finally {
 		db.close();
 		if (previous === undefined) delete process.env.XDG_DATA_HOME;

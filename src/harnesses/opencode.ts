@@ -17,6 +17,7 @@ import {
 import { opencodeIdent } from "./opencode-ident.ts";
 import { opencodePending, opencodeReply } from "./opencode-interactions.ts";
 import {
+	listArchivedOpencodeChildren,
 	nativeOpencodeId,
 	opencodeActivity,
 	opencodeTranscript,
@@ -326,6 +327,8 @@ export const opencode: HarnessDriver = {
 	// session and starts its turn (verified live with OpenCode 2.2.5).
 	subagents: {
 		list: listOpencodeSubagents,
+		archive: (agent, key) =>
+			listArchivedOpencodeChildren(agent.sessionId ?? "", key),
 		direct: true,
 		interruptBySession: true,
 	},

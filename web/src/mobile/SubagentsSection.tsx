@@ -22,10 +22,16 @@ import { IonToolbar } from "./ionic.ts";
  * Finished ones are listed only with "Show idle and finished subagents" (Settings).
  * Tapping one pushes its page.
  */
-function SubagentsSectionImpl({ agentId }: { agentId: string }) {
+function SubagentsSectionImpl({
+	agentId,
+	archived,
+}: {
+	agentId: string;
+	archived?: boolean;
+}) {
 	const [open, setOpen] = useState(false);
 	const now = useNow();
-	const show = showInactive.value;
+	const show = Boolean(archived) || showInactive.value;
 	const list = useSubagents(agentId).data;
 	const rows = list ? orderSubagents(visibleSubagents(list.items, show)) : [];
 	if (list && rows.length === 0) return null;

@@ -2643,17 +2643,22 @@ export class Federation implements PoolView {
 				return { ok: true, page };
 			}
 			case "subagents.list": {
-				const agent = String(action.agent);
+				const agent = action.agent;
 				authorize(user, "agents");
-				if (!this.service.registry.get(agent))
-					return fail("not_found", `no agent ${agent}`);
+				if (
+					typeof agent !== "string" ||
+					!agent ||
+					agent.length > 512 ||
+					agent.includes("/")
+				)
+					return fail("not_found", `no local agent ${agent}`);
 				if (action.key !== undefined) {
 					if (
 						typeof action.key !== "string" ||
 						!/^[a-zA-Z0-9_.:-]{1,200}$/.test(action.key)
 					)
 						return fail("bad_request", "Invalid child key");
-					const row = await this.service.subagents.row(
+					const row = await this.service.subagents.readRow(
 						`${agent}/sub:${action.key}`,
 					);
 					return {

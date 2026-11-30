@@ -31,9 +31,9 @@ import type { EventBus } from "./events.ts";
 import {
 	isAddress,
 	isLocalSubagentId,
-	isRemote,
 	type PoolView,
 	SUB_MARK,
+	splitAddress,
 	splitSubagentId,
 } from "./pool.ts";
 import type { Registry } from "./registry.ts";
@@ -226,20 +226,24 @@ function childRow(
 	hasTranscript: boolean,
 	parentSubId: string | null = null,
 	name?: string,
+	archived = false,
 ): SubagentRow {
 	const row: SubagentRow = {
 		id: agent.id + SUB_MARK + f.key,
 		...(f.codexTaskAddress && { codexTaskAddress: f.codexTaskAddress }),
-		...((agent.harness === "antigravity" ||
-			((agent.harness === "claude" || agent.harness === "codex") &&
-				agent.meta.acp === "1")) && {
-			parentMessageRecipient: parentMessageRecipient(
-				agent.id,
-				f.key,
-				f.sessionId,
-			),
-		}),
-		...(agent.harness === "pi" &&
+		...(archived && { archived: true as const }),
+		...(!archived &&
+			(agent.harness === "antigravity" ||
+				((agent.harness === "claude" || agent.harness === "codex") &&
+					agent.meta.acp === "1")) && {
+				parentMessageRecipient: parentMessageRecipient(
+					agent.id,
+					f.key,
+					f.sessionId,
+				),
+			}),
+		...(!archived &&
+			agent.harness === "pi" &&
 			agent.meta.acp !== "1" &&
 			f.state === "done" &&
 			!f.parentKey &&
@@ -275,7 +279,7 @@ function childRow(
 			note: `Send via parent asks ${agent.name} to resume this exact pi child. The delivery receipt is for the parent.`,
 		};
 	}
-	if (row.cwd && row.hasTranscript) row.canReadChanges = true;
+	if (!archived && row.cwd && row.hasTranscript) row.canReadChanges = true;
 	return row;
 }
 
@@ -311,10 +315,23 @@ export async function historicalSubagentRows(
 	});
 }
 
+interface ArchivedChildren {
+	parent: Agent;
+	found: FoundSubagent[];
+}
+interface ArchivedLookup {
+	readAt: number;
+	result: Promise<ArchivedChildren | undefined>;
+	value?: ArchivedChildren;
+	settled?: true;
+}
+
 export class Subagents {
 	private readonly registry: Registry;
 	private readonly events: EventBus;
 	private entries = new Map<string, Entry>();
+	private readonly archives = new Map<string, ArchivedLookup>();
+	private readonly resolveArchive: (id: string) => Promise<Agent | undefined>;
 	private readonly archivedPi = new Map<
 		string,
 		{ parent: Agent; sub: FoundSubagent }
@@ -332,9 +349,14 @@ export class Subagents {
 	/** Set by tests: the clock. */
 	now: () => number = Date.now;
 
-	constructor(deps: { registry: Registry; events: EventBus }) {
+	constructor(deps: {
+		registry: Registry;
+		events: EventBus;
+		resolveArchive?: (id: string) => Promise<Agent | undefined>;
+	}) {
 		this.registry = deps.registry;
 		this.events = deps.events;
+		this.resolveArchive = deps.resolveArchive ?? (async () => undefined);
 	}
 
 	/** The local agent that can have subagents, or undefined. */
@@ -736,6 +758,125 @@ export class Subagents {
 		if (this.now() - e.listedAt >= FRESH_MS) void this.refresh(parentId);
 	}
 
+	private archive(parentId: string, key?: string) {
+		const cacheKey = key ? parentId + SUB_MARK + key : parentId;
+		const cached = this.archives.get(cacheKey);
+		if (cached && (!cached.settled || this.now() - cached.readAt < FRESH_MS))
+			return cached.result;
+		const readAt = this.now();
+		const result = this.readArchive(parentId, key);
+		const entry: ArchivedLookup = { readAt, result };
+		this.archives.delete(cacheKey);
+		this.archives.set(cacheKey, entry);
+		while (this.archives.size > 64)
+			this.archives.delete(this.archives.keys().next().value!);
+		void result.then(
+			(value) => {
+				entry.value = value;
+				entry.settled = true;
+			},
+			() => {
+				if (this.archives.get(cacheKey) === entry)
+					this.archives.delete(cacheKey);
+			},
+		);
+		return result;
+	}
+
+	private async readArchive(
+		parentId: string,
+		key?: string,
+	): Promise<ArchivedChildren | undefined> {
+		const parent = await this.resolveArchive(parentId);
+		if (
+			parent?.id !== parentId ||
+			parent.status !== "gone" ||
+			this.registry.get(parentId)
+		)
+			return;
+		const driver = childDriver(parent)?.subagents;
+		if (!driver) return { parent, found: [] };
+		const found =
+			parent.harness === "pi" && parent.meta.acp !== "1"
+				? await this.piHostRows(parent, key)
+				: await (driver.archive?.(parent, key) ?? driver.list(parent));
+		if (this.registry.get(parentId)) return;
+		return {
+			parent,
+			found: found
+				.filter((row) => !key || row.key === key)
+				.sort((a, b) => b.startedAt - a.startedAt)
+				.slice(0, MAX_PER_PARENT)
+				.map((row) => ({
+					...row,
+					state: "done",
+					finishedAt: row.finishedAt ?? row.updatedAt,
+				})),
+		};
+	}
+
+	private archivedRow(parent: Agent, sub: FoundSubagent): SubagentRow {
+		return childRow(
+			parent,
+			sub,
+			{ mode: "parent", note: "This archived conversation is read-only." },
+			Boolean(sub.file || sub.sessionId) && hasSource(childDriver(parent), sub),
+			sub.parentKey ? parent.id + SUB_MARK + sub.parentKey : null,
+			undefined,
+			true,
+		);
+	}
+
+	private archivedChild(
+		id: string,
+	): { parent: Agent; sub: FoundSubagent } | undefined {
+		const parts = splitSubagentId(id);
+		if (!parts || !isLocalSubagentId(id) || this.registry.get(parts.parentId))
+			return;
+		const archive =
+			this.archives.get(id)?.value ?? this.archives.get(parts.parentId)?.value;
+		const sub = archive?.found.find((row) => row.key === parts.key);
+		return archive && sub ? { parent: archive.parent, sub } : undefined;
+	}
+
+	private async readArchivedChild(id: string) {
+		const parts = splitSubagentId(id);
+		if (
+			!parts ||
+			!isLocalSubagentId(id) ||
+			parts.key.length > 200 ||
+			this.registry.get(parts.parentId)
+		)
+			return;
+		const archive = await this.archive(parts.parentId);
+		if (!archive || this.registry.get(parts.parentId)) return;
+		const sub = archive.found.find((item) => item.key === parts.key);
+		if (sub) return { parent: archive.parent, sub };
+		const exact = await this.archive(parts.parentId, parts.key);
+		return !this.registry.get(parts.parentId) && exact?.found[0]
+			? { parent: exact.parent, sub: exact.found[0] }
+			: undefined;
+	}
+
+	/** Read-only detail lookup. Live control callers continue to use row(). */
+	async readRow(id: string): Promise<SubagentRow | undefined> {
+		const parts = splitSubagentId(id);
+		if (!parts || !isLocalSubagentId(id)) return;
+		const hit = await this.readArchivedChild(id);
+		if (this.registry.get(parts.parentId)) return this.row(id);
+		return hit ? this.archivedRow(hit.parent, hit.sub) : undefined;
+	}
+
+	/** The transcript tailer can see archived children without registering them. */
+	transcriptAgent(id: string): Agent | undefined {
+		const live = this.agentFor(id);
+		if (live) return live;
+		const archived = this.archivedChild(id);
+		return archived
+			? this.record(id, archived.parent, archived.sub)
+			: undefined;
+	}
+
 	/**
 	 * `GET /agents/:id/subagents`: a local agent's (listed now unless fresh),
 	 * or a remote one's from its home node.
@@ -747,10 +888,19 @@ export class Subagents {
 	): Promise<SubagentList> {
 		const local = this.registry.get(agentId);
 		if (!local) {
-			const remote = this.registry.find(agentId);
-			if (remote && isRemote(remote) && this.pool?.subagents)
+			const remote = splitAddress(agentId);
+			if (remote && !remote.localId.includes("/") && this.pool?.subagents)
 				return this.pool.subagents(agentId, as, { includeOlder });
-			throw new RpcError("not_found", `no agent ${agentId}`);
+			const archived = await this.archive(agentId);
+			if (this.registry.get(agentId))
+				return this.list(agentId, as, includeOlder);
+			if (!archived) throw new RpcError("not_found", `no agent ${agentId}`);
+			const items = await historicalSubagentRows(
+				archived.parent,
+				archived.found,
+				archived.found.map((sub) => this.archivedRow(archived.parent, sub)),
+			);
+			return { agentId, items, total: items.length, running: 0 };
 		}
 		const e = this.parent(agentId) ? this.entry(agentId) : null;
 		if (e) {
@@ -783,7 +933,7 @@ export class Subagents {
 			const hit = list.items.find((r) => r.id === id);
 			if (hit) return hit;
 		} else if (parts) {
-			const hit = await this.row(id);
+			const hit = await this.readRow(id);
 			if (hit) return hit;
 		}
 		throw new RpcError("not_found", `no subagent ${id}`);
@@ -1122,7 +1272,7 @@ export class Subagents {
 	 * home node. Undefined when it is not direct or not found.
 	 */
 	deliveryTarget(row: SubagentRow): Agent | undefined {
-		if (row.messaging.mode !== "direct" || row.state === "done")
+		if (row.archived || row.messaging.mode !== "direct" || row.state === "done")
 			return undefined;
 		if (isLocalSubagentId(row.id)) return this.localTarget(row.id);
 		const advertised = this.registry.find(row.id);
@@ -1157,7 +1307,7 @@ export class Subagents {
 
 	/** Where a local subagent's transcript is (the tailer's resolver). */
 	async transcript(agent: Agent): Promise<ResolvedTranscript | null> {
-		let hit = this.found(agent.id);
+		let hit = this.found(agent.id) ?? (await this.readArchivedChild(agent.id));
 		if (
 			hit?.parent.harness === "pi" &&
 			hit.parent.meta.acp !== "1" &&

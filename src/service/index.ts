@@ -351,6 +351,7 @@ export class PulsarService {
 				: hostMachineName(),
 		});
 		this.subagents = new Subagents({
+			resolveArchive: (id) => this.history.resolve(id),
 			registry: this.registry,
 			events: this.events,
 		});
@@ -637,7 +638,7 @@ export class PulsarService {
 		this.transcripts = new Transcripts(
 			(id) => {
 				// A local subagent: a record made from its parent, never registered.
-				if (isLocalSubagentId(id)) return this.subagents.agentFor(id);
+				if (isLocalSubagentId(id)) return this.subagents.transcriptAgent(id);
 				const agent = this.registry.find(id);
 				return agent && !agent.id.includes("/") ? agent : history.get(id);
 			},
@@ -649,7 +650,9 @@ export class PulsarService {
 						? this.subagents.transcript(agent)
 						: resolveTranscript(agent),
 				ensure: (id) =>
-					isLocalSubagentId(id) ? this.subagents.row(id) : history.recover(id),
+					isLocalSubagentId(id)
+						? this.subagents.readRow(id)
+						: history.recover(id),
 				missing: (agent) =>
 					opts.transcripts?.missing?.(agent) ??
 					(agent.meta.subagentOf

@@ -229,9 +229,23 @@ export class AppApi {
 					)
 					.map(({ id, name }) => ({ id, name }))
 			: [];
+		const children = await this.subagents
+			.list(saved.id, p, true)
+			.catch(() => null);
+		agent = current();
+		if (agent && agent.status !== "gone") return this.views.row(agent);
 		return {
 			...row,
 			archived: true,
+			...(children?.total
+				? {
+						subagents: {
+							total: children.total,
+							running: 0,
+							done: children.total,
+						},
+					}
+				: {}),
 			wake: "refuses",
 			...(openSessions.length ? { openSessions } : {}),
 		};
@@ -565,6 +579,11 @@ export class AppApi {
 				continue;
 			}
 			const row = await this.subagents.get(id, p);
+			if (row.archived)
+				throw new RpcError(
+					"gone",
+					"The archived child cannot receive messages.",
+				);
 			const direct = this.subagents.deliveryTarget(row);
 			if (direct && !viaParent) {
 				targets.push(direct);

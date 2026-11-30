@@ -359,6 +359,8 @@ export interface HarnessDriver {
 		stamp?(agent: Agent): Promise<string | null>;
 		/** Every subagent of `agent`, nested ones too (flat, `parentKey` set). */
 		list(agent: Agent): Promise<FoundSubagent[]>;
+		/** Exact saved child records without a live provider process. */
+		archive?(agent: Agent, key?: string): Promise<FoundSubagent[]>;
 		/** One subagent's transcript; null when the harness keeps none Pulsar can read. */
 		transcript?(
 			agent: Agent,

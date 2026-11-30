@@ -174,6 +174,8 @@ export interface SubagentRow {
 	/** Local stop is available only while the exact child can be cancelled. */
 	canStop?: boolean;
 	/** The home can read edits recorded in this exact child transcript. */
+	/** The parent is a saved session and this child can only be read. */
+	archived?: true;
 	canReadChanges?: true;
 	/** The running child can accept urgent input during its own turn. */
 	canSteer?: boolean;

@@ -7,6 +7,7 @@ import { dirname, join } from "node:path";
 import { hash, indexFile } from "../src/harnesses/acp-child-index.ts";
 import { antigravityConversations } from "../src/harnesses/antigravity-ident.ts";
 import { PulsarService } from "../src/service/index.ts";
+import { SessionHistory } from "../src/service/session-history.ts";
 import { Store } from "../src/store.ts";
 import { restoreEnv } from "./helpers.ts";
 import { agentRecord } from "./subagent-fixtures.ts";
@@ -159,6 +160,28 @@ test("managed Antigravity history joins successful native calls only to their ex
 			].sort(),
 		);
 		expect((await list(false)).every((r) => r.callId === null)).toBe(true);
+		// A daemon with no live registry rows recovers the same provider family
+		// and exact native fallbacks from the saved ACP binding.
+		new SessionHistory(store, "test").remember(agent);
+		const fresh = new PulsarService({ store, machine: "test", scan: false });
+		try {
+			expect(fresh.registry.get(agent.id)).toBeUndefined();
+			const rows = (await fresh.subagents.list(agent.id)).items;
+			expect(rows).toHaveLength(history.length);
+			expect(
+				rows.every(
+					(row) =>
+						row.archived && row.state === "done" && !row.parentMessageRecipient,
+				),
+			).toBe(true);
+			expect(rows.find((row) => row.id === id(first))?.callId).toBe(firstCall);
+			expect(rows.find((row) => row.id === id(second))?.callId).toBe(
+				secondCall,
+			);
+			expect(await fresh.subagents.row(id(second))).toBeUndefined();
+		} finally {
+			await fresh.stop();
+		}
 	} finally {
 		await service.stop();
 		for (const db of dbs) db.close();

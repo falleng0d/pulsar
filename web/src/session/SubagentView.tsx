@@ -197,17 +197,19 @@ export function SubagentView({
 							<option value="parent">Send via parent</option>
 						</select>
 					)}
-					{unavailable
-						? parent
-							? "Messaging is unavailable for this child."
-							: parentError
-								? "Could not load the parent session."
-								: "Checking the parent’s availability…"
-						: forward
-							? `Delivery is confirmed when ${parentName} receives the forwarding request.`
-							: directFinished
-								? `${sub.name} has finished. This message goes to the parent agent, ${parentName}.`
-								: messaging.note}
+					{sub.archived
+						? messaging.note
+						: unavailable
+							? parent
+								? "Messaging is unavailable for this child."
+								: parentError
+									? "Could not load the parent session."
+									: "Checking the parent’s availability…"
+							: forward
+								? `Delivery is confirmed when ${parentName} receives the forwarding request.`
+								: directFinished
+									? `${sub.name} has finished. This message goes to the parent agent, ${parentName}.`
+									: messaging.note}
 				</p>
 			)}
 			{sub && messaging && !unavailable && (

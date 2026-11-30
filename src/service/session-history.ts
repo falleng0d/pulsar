@@ -78,6 +78,10 @@ export class SessionHistory {
 					? {
 							acp: "1",
 							acpResume: agent.meta.acpResume === "1" ? "1" : "0",
+							...(agent.harness === "antigravity" &&
+							agent.meta.acpToolScope === "1"
+								? { acpToolScope: "1" }
+								: {}),
 							...(agent.meta.acpTitle ? { acpTitle: agent.meta.acpTitle } : {}),
 						}
 					: {}),

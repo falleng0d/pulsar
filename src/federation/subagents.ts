@@ -79,6 +79,7 @@ export function cleanSubagentList(
 		: []) {
 		if (!r || typeof r !== "object") continue;
 		const x = r as Record<string, unknown>;
+		const archived = x.archived === true;
 		const id = text(x.id, 400);
 		if (!id?.startsWith(prefix) || id.slice(prefix.length).includes("/"))
 			continue;
@@ -86,16 +87,21 @@ export function cleanSubagentList(
 			x.harness === "codex" ? codexTaskAddress(x.codexTaskAddress) : undefined;
 		const parentSub = text(x.parentSubId, 400);
 		const model = text(x.model, 200);
-		const state = STATES.has(x.state as SubagentState)
-			? (x.state as SubagentState)
-			: "done";
-		const mode = (x.messaging as Record<string, unknown> | undefined)?.mode;
-		const recipient = parentMessageRecipient(
-			localParent,
-			id.slice(prefix.length),
-			x.parentMessageRecipient,
-		);
+		const state =
+			!archived && STATES.has(x.state as SubagentState)
+				? (x.state as SubagentState)
+				: "done";
+		const mode =
+			!archived && (x.messaging as Record<string, unknown> | undefined)?.mode;
+		const recipient =
+			!archived &&
+			parentMessageRecipient(
+				localParent,
+				id.slice(prefix.length),
+				x.parentMessageRecipient,
+			);
 		const piSession =
+			!archived &&
 			x.harness === "pi" &&
 			x.state === "done" &&
 			!x.parentSubId &&
@@ -122,6 +128,7 @@ export function cleanSubagentList(
 				? { conversationTitle: conversationTitle(x.conversationTitle) }
 				: {}),
 			state,
+			...(archived && { archived: true as const }),
 			startedAt: num(x.startedAt),
 			updatedAt: num(x.updatedAt),
 			finishedAt: x.finishedAt == null ? null : num(x.finishedAt),
@@ -131,15 +138,19 @@ export function cleanSubagentList(
 				? `${machineId}/${parentSub}`
 				: null,
 			hasTranscript: x.hasTranscript === true,
-			canStop: x.canStop === true,
-			...(x.canReadChanges === true ? { canReadChanges: true as const } : {}),
-			...(x.canCommands === true && { canCommands: true }),
-			...(x.canCommands === true &&
+			canStop: !archived && x.canStop === true,
+			...(!archived && x.canReadChanges === true
+				? { canReadChanges: true as const }
+				: {}),
+			...(!archived && x.canCommands === true && { canCommands: true }),
+			...(!archived &&
+				x.canCommands === true &&
 				typeof x.controlsRevision === "string" &&
 				/^[a-f0-9]{16}$/.test(x.controlsRevision) && {
 					controlsRevision: x.controlsRevision,
 				}),
-			...(typeof x.canSteer === "boolean" && { canSteer: x.canSteer }),
+			...(!archived &&
+				typeof x.canSteer === "boolean" && { canSteer: x.canSteer }),
 			...(x.needsYou === true && state !== "done" ? { needsYou: true } : {}),
 			...(recipient && {
 				parentMessageRecipient: recipient,

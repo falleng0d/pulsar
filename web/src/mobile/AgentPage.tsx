@@ -203,9 +203,10 @@ function AgentPageImpl({ id }: { id: string }) {
 				}
 				below={
 					<>
-						{subagentsLabel(a?.subagents, showInactive.value) && (
-							<SubagentsSection agentId={id} />
-						)}
+						{subagentsLabel(
+							a?.subagents,
+							Boolean(a?.archived) || showInactive.value,
+						) && <SubagentsSection agentId={id} archived={a?.archived} />}
 						{banner}
 					</>
 				}
