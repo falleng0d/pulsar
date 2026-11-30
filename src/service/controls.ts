@@ -446,7 +446,12 @@ export class Controls {
 				commands: entries,
 				runnable,
 				...(commands.stale ? { stale: true } : {}),
-				...(runnable ? {} : { reason: NOT_IN_TMUX }),
+				...(!runnable && {
+					reason:
+						extension && !commands.extensionCatalogAvailable
+							? "The connected extension did not provide this session’s commands or skills."
+							: NOT_IN_TMUX,
+				}),
 			};
 		}
 		if (
@@ -575,7 +580,8 @@ export class Controls {
 						live: mode !== null,
 						canSwitch: false,
 						reason: String(
-							r?.detail ?? "The extension cannot switch modes here.",
+							r?.detail ??
+								"The connected extension did not report this session’s mode.",
 						),
 					};
 		}

@@ -556,7 +556,8 @@ export class Registry {
 		const ext = this.sessions.extensionFor(agent.id);
 		if (ext)
 			return (
-				!isLocalSubagentId(agent.id) || this.sessions.supports(ext, "stop")
+				!ext.legacyPushOnly &&
+				(!isLocalSubagentId(agent.id) || this.sessions.supports(ext, "stop"))
 			);
 		const driver = attachedDriver(agent);
 		if (isLocalSubagentId(agent.id)) {

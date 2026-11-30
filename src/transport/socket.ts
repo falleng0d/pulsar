@@ -199,6 +199,7 @@ export class SocketTransport {
 			);
 		}
 		let reg = p.registration as Registration | undefined;
+		delete caller.legacyPushOnly;
 		if (
 			reg?.role === "extension" &&
 			(reg.harness === "omp" || reg.harness === "pi") &&
@@ -209,8 +210,10 @@ export class SocketTransport {
 			reg.pid &&
 			typeof p.version === "string" &&
 			LEGACY_STEERING_VERSIONS.has(p.version)
-		)
+		) {
 			reg = { ...reg, capabilities: ["steer"] };
+			if (p.version.startsWith("1.")) caller.legacyPushOnly = true;
+		}
 		if (reg?.meta?.processStart !== undefined) {
 			const meta = { ...reg.meta };
 			delete meta.processStart;

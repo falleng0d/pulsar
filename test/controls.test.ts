@@ -885,6 +885,24 @@ describe("pi and omp through the extension", () => {
 			},
 		);
 	}
+	test("an unavailable native catalog stays distinct from an empty session catalog", async () => {
+		for (const harness of ["pi", "omp"]) {
+			const a = agent({ id: harness + ":1", harness });
+			let available = false;
+			const { controls } = rig({
+				agents: [a],
+				extension: () =>
+					available
+						? { result: "ok", commands: [] }
+						: { result: "unsupported" },
+			});
+			expect((await controls.commands(a.id)).reason).toContain(
+				"did not provide",
+			);
+			available = true;
+			expect((await controls.commands(a.id)).reason).toContain("tmux");
+		}
+	});
 	test("omp plan mode", async () => {
 		const a = agent({ id: "omp:1", harness: "omp" });
 		let plan = false;

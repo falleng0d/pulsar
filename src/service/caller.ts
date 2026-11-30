@@ -56,6 +56,8 @@ export interface Caller {
 	/** Starts as the transport's default; the socket transport upgrades it on `hello`. */
 	principal: Principal;
 	readonly closed: AbortSignal;
+	/** Published pi/OMP 1.x extensions handle push but have no Stop handler. */
+	legacyPushOnly?: boolean;
 	/** Pushes an event to this caller (a socket frame today). */
 	emit(event: string, data: unknown): void;
 	/** Ends this connection from the daemon's side, saying why. */

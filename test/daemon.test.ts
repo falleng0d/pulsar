@@ -101,6 +101,12 @@ describe("presence (goal 1)", () => {
 			});
 			expect(agent.capabilities).toEqual(row?.capabilities);
 			expect(row?.capabilities?.steer).toBe(expected);
+			expect(row?.capabilities?.stop).toBe(version !== "1.0.1");
+			if (version === "1.0.1")
+				expect(
+					(await daemon.service.interrupts.stop({ kind: "terminal" }, agent.id))
+						.result,
+				).toBe("unsupported");
 			expect(row?.capabilities?.inbox).toBe(false);
 		}
 	});

@@ -82,6 +82,7 @@ const realPorts = (): Omit<CatalogPorts, "opencode" | "extension"> => {
 type OpenCodeAction = { kind: "command" } | { kind: "skill"; id: string };
 
 export interface Listed {
+	extensionCatalogAvailable?: boolean;
 	claudeUserOnly?: Set<string>;
 	openCodeActions?: Map<string, OpenCodeAction>;
 	commands: CommandEntry[];
@@ -203,13 +204,14 @@ export class Catalogs {
 		if (agent.harness === "opencode") return this.build(agent);
 		const base = await this.cached(agent, fresh);
 		if (!nativeExtension) return base;
-		const live = await this.fromExtension(agent).catch(() => []);
+		const live = await this.fromExtension(agent).catch(() => null);
 		return {
 			...base,
+			extensionCatalogAvailable: live !== null,
 			commands: unique([
-				...live.filter((c) => c.source === "agent"),
+				...(live ?? []).filter((c) => c.source === "agent"),
 				...base.commands,
-				...live,
+				...(live ?? []),
 			]),
 		};
 	}
@@ -404,9 +406,10 @@ export class Catalogs {
 		return { entries, actions };
 	}
 
-	private async fromExtension(agent: Agent): Promise<CommandEntry[]> {
+	private async fromExtension(agent: Agent): Promise<CommandEntry[] | null> {
 		const r = await this.ports.extension(agent);
-		const list = Array.isArray(r?.commands) ? (r.commands as unknown[]) : [];
+		if (!Array.isArray(r?.commands)) return null;
+		const list = r.commands as unknown[];
 		const out: CommandEntry[] = [];
 		for (const raw of list.slice(0, MAX_ENTRIES)) {
 			if (!raw || typeof raw !== "object") continue;
