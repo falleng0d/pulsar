@@ -90,6 +90,34 @@ function rows(directory: string, root: string): Record<string, unknown>[] {
 	}
 }
 
+function* descendants(directory: string, root: string) {
+	const eligible = new Set([root]);
+	for (const row of rows(directory, root)) {
+		const key = row.conversation_id;
+		const parent = row.parent_conversation_id;
+		if (
+			typeof key !== "string" ||
+			!ANTIGRAVITY_SESSION_ID.test(key) ||
+			typeof parent !== "string" ||
+			!eligible.has(parent) ||
+			eligible.has(key)
+		)
+			continue;
+		eligible.add(key);
+		yield { row, key, parent };
+	}
+}
+
+/** Historical ownership, including children which have already stopped. */
+export function antigravityChildParents(directory: string, root: string) {
+	return new Map(
+		Array.from(descendants(directory, root), ({ key, parent }) => [
+			key,
+			parent,
+		]),
+	);
+}
+
 /** Only a live descendant explicitly named in the native index is addressable. */
 export function antigravityChildOf(
 	directory: string,
@@ -165,21 +193,8 @@ export function antigravityChildSupport(
 			const root = agent.sessionId;
 			if (!root || !ANTIGRAVITY_SESSION_ID.test(root)) return [];
 			const directory = conversations();
-			const found = rows(directory, root);
-			const eligible = new Set([root]);
 			const result: FoundSubagent[] = [];
-			for (const row of found) {
-				const key = row.conversation_id;
-				const parent = row.parent_conversation_id;
-				if (
-					typeof key !== "string" ||
-					!ANTIGRAVITY_SESSION_ID.test(key) ||
-					typeof parent !== "string" ||
-					!eligible.has(parent) ||
-					eligible.has(key)
-				)
-					continue;
-				eligible.add(key);
+			for (const { row, key, parent } of descendants(directory, root)) {
 				const path = join(directory, `${key}.db`);
 				const file = await lstat(path).catch(() => null);
 				const modified =

@@ -13,7 +13,10 @@ import {
 	type TranscriptEvent,
 	type TranscriptPage,
 } from "../transcripts/types.ts";
-import { antigravityChildSupport } from "./antigravity-children.ts";
+import {
+	antigravityChildParents,
+	antigravityChildSupport,
+} from "./antigravity-children.ts";
 import { antigravityTerminalWait } from "./antigravity-dialog.ts";
 import {
 	ANTIGRAVITY_SESSION_ID,
@@ -39,7 +42,10 @@ import {
 	antigravitySummaries,
 	savedAntigravitySummary,
 } from "./antigravity-status.ts";
-import { antigravityStepEvents } from "./antigravity-steps.ts";
+import {
+	antigravitySpawnedChild,
+	antigravityStepEvents,
+} from "./antigravity-steps.ts";
 import { antigravityModel } from "./antigravity-usage.ts";
 import type { HarnessDriver } from "./types.ts";
 
@@ -138,6 +144,109 @@ function exactAntigravityDb(
 	} catch {
 		return false;
 	}
+}
+
+/** Step metadata carries the call descriptor without reading binary tool results. */
+function* toolResultDescriptors(
+	db: ReturnType<typeof openAntigravityDb>,
+	budget: { rows: number; bytes: number },
+) {
+	const rows = db
+		.prepare(`SELECT idx, step_format,
+		CASE WHEN length(metadata) <= 65536 THEN metadata END AS descriptor
+		FROM steps WHERE step_type = 132 ORDER BY idx DESC LIMIT ?`)
+		.iterate(budget.rows + 1);
+	for (const row of rows) {
+		budget.rows--;
+		if (
+			budget.rows < 0 ||
+			row.step_format !== 0 ||
+			!(row.descriptor instanceof Uint8Array) ||
+			row.descriptor.length > budget.bytes
+		)
+			throw new Error("Incomplete native tool history");
+		budget.bytes -= row.descriptor.length;
+		const descriptor = message(fields(row.descriptor).get(4));
+		const id = utf8(descriptor.get(1));
+		if (!id) throw new Error("Missing native tool call ID");
+		yield { idx: row.idx!, id, name: utf8(descriptor.get(2)) };
+	}
+}
+
+/** Recover the native invoke receipt omitted from managed ACP tool results. */
+export async function antigravitySpawnCalls(
+	root: string,
+	expected: ReadonlyMap<string, string>,
+	directory = antigravityConversations(),
+) {
+	const calls = new Map<string, string>();
+	if (
+		!ANTIGRAVITY_SESSION_ID.test(root) ||
+		!expected.size ||
+		expected.size > 200
+	)
+		return calls;
+	const groups = new Map<string, Set<string>>();
+	for (const [child, parent] of antigravityChildParents(directory, root)) {
+		if (expected.get(child) !== parent) continue;
+		const children = groups.get(parent) ?? new Set<string>();
+		children.add(child);
+		groups.set(parent, children);
+	}
+
+	// Bound the whole request, including nested conversations. Scan complete
+	// descriptors for each parent so a duplicate invocation cannot claim a link.
+	const budget = { rows: 4096, bytes: 8 * 1024 * 1024 };
+	let databases = 0;
+	for (const [parent, children] of groups) {
+		if (++databases > 32 || budget.rows <= 0 || budget.bytes <= 0) break;
+		const path = join(directory, `${parent}.db`);
+		if (!(await lstat(path).catch(() => null))?.isFile()) continue;
+		let db: ReturnType<typeof openAntigravityDb> | undefined;
+		try {
+			db = openAntigravityDb(path);
+			db.exec("BEGIN");
+			if (!exactAntigravityDb(db, parent)) continue;
+			const read = db.prepare(
+				"SELECT status, CASE WHEN length(step_payload) <= ? THEN step_payload END AS payload FROM steps WHERE idx = ?",
+			);
+			const seen = new Set<string>();
+			const duplicate = new Set<string>();
+			const matches = new Map<string, string | null>();
+			for (const { id: call, name, idx } of toolResultDescriptors(db, budget)) {
+				if (seen.has(call)) duplicate.add(call);
+				seen.add(call);
+				if (name !== "invoke_subagent") continue;
+				if (!ANTIGRAVITY_SESSION_ID.test(call)) continue;
+				const row = read.get(Math.min(budget.bytes, MAX_PAYLOAD_BYTES), idx);
+				if (row?.status !== 3) continue;
+				const payload = row.payload;
+				if (!(payload instanceof Uint8Array))
+					throw new Error("Incomplete native spawn receipt");
+				budget.bytes -= payload.length;
+				const step = fields(payload);
+				const tool = message(message(step.get(5)).get(4));
+				if (
+					step.get(4) !== 3 ||
+					utf8(tool.get(1)) !== call ||
+					utf8(tool.get(2)) !== "invoke_subagent"
+				)
+					continue;
+				const child = antigravitySpawnedChild(
+					utf8(message(message(step.get(140)).get(2)).get(1)),
+				);
+				if (child && children.has(child))
+					matches.set(child, matches.has(child) ? null : call);
+			}
+			for (const [child, call] of matches)
+				if (call && !duplicate.has(call)) calls.set(child, call);
+		} catch {
+			// An unavailable or incomplete native database supplies no links.
+		} finally {
+			db?.close();
+		}
+	}
+	return calls;
 }
 
 export function antigravityPage(
@@ -335,31 +444,16 @@ export async function antigravityToolMediaByCall(
 		if (!exactAntigravityDb(db, session)) return none;
 		// metadata mirrors step field 5 and has no output media. Reject incomplete
 		// histories so an unread duplicate can never claim another tool's bytes.
-		const rows = db
-			.prepare(`SELECT idx, step_format,
-			CASE WHEN length(metadata) <= 65536 THEN metadata END AS descriptor
-			FROM steps WHERE step_type = 132 ORDER BY idx DESC LIMIT 4097`)
-			.iterate();
 		const matches = new Map<string, ToolMediaMatch>();
 		const seen = new Set<string>();
 		const select = db.prepare(
 			"SELECT step_payload FROM steps WHERE idx = ? AND length(step_payload) <= ?",
 		);
-		let count = 0;
-		let metadataBytes = 0;
 		let payloadBytes = 0;
-		for (const row of rows) {
-			if (
-				++count > 4096 ||
-				row.step_format !== 0 ||
-				!(row.descriptor instanceof Uint8Array)
-			)
-				return none;
-			metadataBytes += row.descriptor.length;
-			if (metadataBytes > 8 * 1024 * 1024) return none;
-			const descriptor = message(fields(row.descriptor).get(4));
-			const id = utf8(descriptor.get(1));
-			if (!id) return none;
+		for (const { idx, id, name: descriptorName } of toolResultDescriptors(db, {
+			rows: 4096,
+			bytes: 8 * 1024 * 1024,
+		})) {
 			if (!callIds.has(id)) continue;
 			if (seen.has(id)) {
 				matches.delete(id);
@@ -367,7 +461,7 @@ export async function antigravityToolMediaByCall(
 			}
 			seen.add(id);
 			const payload = select.get(
-				row.idx!,
+				idx,
 				Math.min(MAX_TOOL_PAYLOAD_BYTES, 64 * 1024 * 1024 - payloadBytes),
 			)?.step_payload;
 			if (!(payload instanceof Uint8Array)) continue;
@@ -375,11 +469,7 @@ export async function antigravityToolMediaByCall(
 			const root = fields(payload);
 			const source = message(message(root.get(5)).get(4));
 			const name = utf8(source.get(2));
-			if (
-				id !== utf8(source.get(1)) ||
-				!name ||
-				name !== utf8(descriptor.get(2))
-			)
+			if (id !== utf8(source.get(1)) || !name || name !== descriptorName)
 				continue;
 			const media = antigravityToolMedia(root);
 			if (!media.length) continue;

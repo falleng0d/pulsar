@@ -278,6 +278,38 @@ function childRow(
 	return row;
 }
 
+/** Add historical spawn links without changing the live list or its controls. */
+export async function historicalSubagentRows(
+	agent: Agent,
+	found: FoundSubagent[],
+	rows: SubagentRow[],
+) {
+	if (
+		!rows.length ||
+		agent.harness !== "antigravity" ||
+		agent.meta.acp !== "1" ||
+		!agent.sessionId
+	)
+		return rows;
+	const sessions = new Map(
+		found.map((child) => [agent.id + SUB_MARK + child.key, child.sessionId]),
+	);
+	const expected = new Map<string, string>();
+	for (const row of rows) {
+		const child = sessions.get(row.id);
+		const parent = row.parentSubId
+			? sessions.get(row.parentSubId)
+			: agent.sessionId;
+		if (child && parent) expected.set(child, parent);
+	}
+	const { antigravitySpawnCalls } = await import("../harnesses/antigravity.ts");
+	const calls = await antigravitySpawnCalls(agent.sessionId, expected);
+	return rows.map((row) => {
+		const callId = calls.get(sessions.get(row.id) ?? "");
+		return callId && !row.callId ? { ...row, callId } : row;
+	});
+}
+
 export class Subagents {
 	private readonly registry: Registry;
 	private readonly events: EventBus;
@@ -724,7 +756,10 @@ export class Subagents {
 			e.watchedAt = this.now();
 			if (this.now() - e.listedAt >= FRESH_MS) await this.refresh(agentId);
 		}
-		const items = (includeOlder ? e?.rows : e?.listed) ?? [];
+		const items =
+			e && includeOlder
+				? await historicalSubagentRows(local, e.found, e.rows)
+				: (e?.listed ?? []);
 		return {
 			agentId,
 			items,
