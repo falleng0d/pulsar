@@ -37,6 +37,7 @@ export function catalogFor(
 	void p.then((c) => {
 		// A provider can change the available effort levels when its model changes.
 		if (
+			c.harness === "opencode" ||
 			!c.runnable ||
 			!c.commands.length ||
 			c.commands.some((entry) => entry.argumentChoices?.length)

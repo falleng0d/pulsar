@@ -428,6 +428,24 @@ export class Controls {
 				...(runnable ? {} : { reason: NOT_IN_TMUX }),
 			};
 		}
+		if (
+			agent.harness === "opencode" &&
+			agent.sessionId &&
+			!(await this.ports.pane(agent))
+		) {
+			const actions = commands.openCodeActions;
+			const runnable = !!actions?.size;
+			return {
+				agentId: agent.id,
+				harness: agent.harness,
+				commands: commands.commands.map((entry) =>
+					actions?.has(entry.name) ? entry : { ...entry, terminalOnly: true },
+				),
+				runnable,
+				...(commands.stale && { stale: true }),
+				...(!runnable && { reason: NOT_IN_TMUX }),
+			};
+		}
 		const how = await this.commandPath(agent);
 		return {
 			agentId: agent.id,
@@ -1014,22 +1032,22 @@ export class Controls {
 		cmd: { name: string; args: string },
 	): Promise<Omit<ControlResult, "agentId"> | null> {
 		const via = "opencode-api";
-		const kinds = await this.catalogs.opencodeKinds();
+		const catalog = await this.catalogs.list(agent);
+		const action = catalog.openCodeActions?.get(cmd.name);
+		if (!action) return null;
 		const session = `/api/session/${encodeURIComponent(agent.sessionId!)}`;
-		const server = kinds.commands.includes(cmd.name);
-		const skill = kinds.skills.get(cmd.name);
-		if (!server && !skill) return null;
-		const r = server
-			? await this.ports.opencode("POST", `${session}/command`, {
-					name: cmd.name,
-					text: cmd.args,
-				})
-			: await this.ports.opencode("POST", `${session}/prompt`, {
-					text: cmd.args || `Use the ${cmd.name} skill.`,
-					skills: [{ id: skill }],
-					delivery: "queue",
-					resume: true,
-				});
+		const r =
+			action.kind === "command"
+				? await this.ports.opencode("POST", `${session}/command`, {
+						name: cmd.name,
+						text: cmd.args,
+					})
+				: await this.ports.opencode("POST", `${session}/prompt`, {
+						text: cmd.args || `Use the ${cmd.name} skill.`,
+						skills: [{ id: action.id }],
+						delivery: "queue",
+						resume: true,
+					});
 		return r.ok
 			? { result: "ok", via }
 			: { result: "failed", via, detail: r.error };

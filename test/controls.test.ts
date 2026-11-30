@@ -755,6 +755,78 @@ describe("OpenCode", () => {
 		expect(r).toMatchObject({ result: "ok", via: "tmux", mode: "plan" });
 	});
 
+	test("two project catalogs run the selected workspace skill and disable terminal-only commands", async () => {
+		const first = oc({ cwd: "/work/one & two" });
+		const second = oc({
+			cwd: "/work/three",
+			id: "opencode:ses2",
+			sessionId: "ses2",
+		});
+		const { controls, opencodeCalls } = rig({
+			agents: [first, second],
+			opencode(method, path) {
+				const url = new URL(path, "http://local");
+				const cwd = url.searchParams.get("location[directory]");
+				if (method === "GET" && url.pathname === "/api/skill" && cwd) {
+					const id = cwd === first.cwd ? "first-review" : "second-review";
+					return { ok: true, body: { data: [{ id, name: "Review changes" }] } };
+				}
+				return { ok: true, body: { data: [] } };
+			},
+		});
+		for (const [target, name] of [
+			[first, "first-review"],
+			[second, "second-review"],
+		] as const) {
+			const catalog = await controls.commands(target.id);
+			expect(catalog.commands).toContainEqual(
+				expect.objectContaining({ name, skill: true }),
+			);
+			expect(catalog.commands).toContainEqual(
+				expect.objectContaining({ name: "undo", terminalOnly: true }),
+			);
+			expect((await controls.run(target, `/${name} check`)).result).toBe("ok");
+		}
+		expect((await controls.run(second, "/first-review")).result).toBe(
+			"unsupported",
+		);
+		expect(
+			opencodeCalls
+				.filter((c) => c.method === "POST")
+				.map((c) => [c.path, c.body]),
+		).toEqual([
+			[
+				"/api/session/ses1/prompt",
+				expect.objectContaining({ skills: [{ id: "first-review" }] }),
+			],
+			[
+				"/api/session/ses2/prompt",
+				expect.objectContaining({ skills: [{ id: "second-review" }] }),
+			],
+		]);
+	});
+
+	test("a workspace that finished loading supplies its new skills on the next lookup", async () => {
+		const target = oc();
+		let ready = false;
+		const { controls } = rig({
+			agents: [target],
+			opencode: (_method, path) => ({
+				ok: true,
+				body: {
+					data:
+						ready && path.startsWith("/api/skill")
+							? [{ id: "fresh", name: "Fresh Skill" }]
+							: [],
+				},
+			}),
+		});
+		expect((await controls.commands(target.id)).runnable).toBe(false);
+		ready = true;
+		expect((await controls.commands(target.id)).commands).toContainEqual(
+			expect.objectContaining({ name: "fresh", skill: true }),
+		);
+	});
 	test("server commands and skills through the API; TUI commands typed", async () => {
 		const pane = new FakePane("opencode", ["build", "plan"]);
 		const a = oc();

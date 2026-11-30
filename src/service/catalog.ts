@@ -79,7 +79,10 @@ const realPorts = (): Omit<CatalogPorts, "opencode" | "extension"> => {
 	};
 };
 
+type OpenCodeAction = { kind: "command" } | { kind: "skill"; id: string };
+
 export interface Listed {
+	openCodeActions?: Map<string, OpenCodeAction>;
 	commands: CommandEntry[];
 	stale: boolean;
 }
@@ -173,10 +176,6 @@ function unique(list: CommandEntry[]): CommandEntry[] {
 export class Catalogs {
 	private readonly ports: CatalogPorts;
 	private cache = new Map<string, { at: number; listed: Promise<Listed> }>();
-	private kinds: {
-		at: number;
-		v: Promise<{ commands: string[]; skills: Map<string, string> }>;
-	} | null = null;
 
 	constructor(
 		ports: Partial<CatalogPorts> & Pick<CatalogPorts, "opencode" | "extension">,
@@ -201,6 +200,8 @@ export class Catalogs {
 
 	async list(agent: Agent): Promise<Listed> {
 		const nativeExtension = agent.harness === "pi" || agent.harness === "omp";
+		// The OpenCode service can return an empty catalog while it loads a workspace.
+		if (agent.harness === "opencode") return this.build(agent);
 		const base = await this.cached(agent);
 		if (!nativeExtension) return base;
 		const live = await this.fromExtension(agent).catch(() => []);
@@ -239,9 +240,12 @@ export class Catalogs {
 			...(b.dialog ? { dialog: true } : {}),
 		}));
 		const home = this.ports.home();
-		const extra = await this.custom(agent, home);
+		const native =
+			agent.harness === "opencode" ? await this.opencode(agent) : null;
+		const extra = native?.entries ?? (await this.custom(agent, home));
 		return {
 			commands: unique([...own, ...extra]),
+			...(native && { openCodeActions: native.actions }),
 			stale: builtins?.stale ?? false,
 		};
 	}
@@ -294,8 +298,6 @@ export class Catalogs {
 				out.push(...(await skillsIn(join(home, ".agents", "skills"), "user")));
 				return out;
 			}
-			case "opencode":
-				return this.opencode(agent);
 			case "pi":
 			case "omp":
 				return [];
@@ -304,8 +306,10 @@ export class Catalogs {
 		}
 	}
 
-	private async opencode(agent: Agent): Promise<CommandEntry[]> {
-		const dir = agent.cwd ? `?directory=${encodeURIComponent(agent.cwd)}` : "";
+	private async opencode(agent: Agent) {
+		const dir = agent.cwd
+			? `?location%5Bdirectory%5D=${encodeURIComponent(agent.cwd)}`
+			: "";
 		const [cmds, skills] = await Promise.all([
 			this.ports.opencode("GET", `/api/command${dir}`),
 			this.ports.opencode("GET", `/api/skill${dir}`),
@@ -316,48 +320,34 @@ export class Catalogs {
 			!relative(agent.cwd, path).startsWith("..")
 				? "project"
 				: "user";
-		const out: CommandEntry[] = [];
-		for (const c of listOf(cmds))
-			if (typeof c.name === "string")
-				out.push({
-					name: c.name,
-					description: oneLine(String(c.description ?? "")),
-					source: sourceOf(c.path ?? c.source),
-				});
-		for (const s of listOf(skills))
-			if (typeof s.name === "string")
-				out.push({
-					name: s.name,
-					description: oneLine(String(s.description ?? "")),
-					source: sourceOf(s.path),
-					skill: true,
-				});
-		return out;
-	}
-
-	/** OpenCode's server command names and skill ids by name (what its API runs). */
-	opencodeKinds(): Promise<{
-		commands: string[];
-		skills: Map<string, string>;
-	}> {
-		if (this.kinds && this.ports.now() - this.kinds.at < CACHE_MS)
-			return this.kinds.v;
-		const v = (async () => {
-			const [cmds, skills] = await Promise.all([
-				this.ports.opencode("GET", "/api/command"),
-				this.ports.opencode("GET", "/api/skill"),
-			]);
-			const commands = listOf(cmds)
-				.map((c) => c.name)
-				.filter((n): n is string => typeof n === "string");
-			const byName = new Map<string, string>();
-			for (const s of listOf(skills))
-				if (typeof s.name === "string")
-					byName.set(s.name, typeof s.id === "string" ? s.id : s.name);
-			return { commands, skills: byName };
-		})().catch(() => ({ commands: [], skills: new Map<string, string>() }));
-		this.kinds = { at: this.ports.now(), v };
-		return v;
+		const entries: CommandEntry[] = [];
+		const actions = new Map<string, OpenCodeAction>();
+		for (const c of listOf(cmds)) {
+			if (typeof c.name !== "string") continue;
+			actions.set(c.name, { kind: "command" });
+			entries.push({
+				name: c.name,
+				description: oneLine(String(c.description ?? "")),
+				source: sourceOf(c.path ?? c.source),
+			});
+		}
+		for (const s of listOf(skills)) {
+			if (typeof s.id !== "string" || typeof s.name !== "string") continue;
+			// Skill names can be display labels with spaces. The provider loads by ID.
+			const commandName = /^[A-Za-z0-9][A-Za-z0-9:_.-]{0,127}$/;
+			let name =
+				commandName.test(s.name) && !actions.has(s.name) ? s.name : s.id;
+			if (actions.has(name)) name = `skill:${s.id}`;
+			if (!commandName.test(name) || actions.has(name)) continue;
+			actions.set(name, { kind: "skill", id: s.id });
+			entries.push({
+				name,
+				description: oneLine(String(s.description ?? "")),
+				source: sourceOf(s.path),
+				skill: true,
+			});
+		}
+		return { entries, actions };
 	}
 
 	private async fromExtension(agent: Agent): Promise<CommandEntry[]> {
