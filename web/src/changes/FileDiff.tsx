@@ -13,6 +13,7 @@ import { parsePatch } from "./patch.ts";
 import { ReviewLines } from "./ReviewLines.tsx";
 
 export function PatchView({
+	recordedFileLines,
 	agentId,
 	oldPath,
 	mode,
@@ -20,6 +21,7 @@ export function PatchView({
 	path,
 	layout,
 }: {
+	recordedFileLines?: boolean;
 	agentId: string;
 	oldPath?: string;
 	mode: ChangesMode;
@@ -28,15 +30,16 @@ export function PatchView({
 	layout: "split" | "unified";
 }) {
 	const child = agentId.includes("/sub:");
+	const excerpt = child && !recordedFileLines;
 	const p = useMemo(() => {
 		const parsed = parsePatch(patch);
-		if (child) {
+		if (excerpt) {
 			let number = 0;
 			for (const item of parsed.items)
 				if ("hunk" in item) item.hunk = `Recorded edit ${++number}`;
 		}
 		return parsed;
-	}, [patch, child]);
+	}, [patch, excerpt]);
 	const lang = langForPath(path);
 	const A = useTokens(p.before, p.before ? lang : null);
 	const B = useTokens(p.after, p.after ? lang : null);
@@ -61,7 +64,7 @@ export function PatchView({
 		);
 		const header = p.items[start - 1];
 		select({
-			...(child && header && "hunk" in header && { excerpt: header.hunk }),
+			...(excerpt && header && "hunk" in header && { excerpt: header.hunk }),
 			side,
 			at,
 			first: rows[0]![prop]!,
@@ -76,7 +79,7 @@ export function PatchView({
 					key={`${selection.excerpt ?? ""}:${selection.side}:${selection.at}`}
 					agentId={agentId}
 					path={selection.side === "LEFT" ? (oldPath ?? path) : path}
-					source={`${selection.excerpt ?? (mode === "base" ? "branch vs base" : "working tree")}, ${selection.side === "LEFT" ? "before" : "after"}`}
+					source={`${selection.excerpt ?? (child ? "recorded file edit" : mode === "base" ? "branch vs base" : "working tree")}, ${selection.side === "LEFT" ? "before" : "after"}`}
 					{...selection}
 					onClose={() => select(null)}
 				/>
@@ -97,7 +100,7 @@ export function PatchView({
 									type="button"
 									className="review-ln"
 									aria-label={`Review ${side === "LEFT" ? "old" : "new"} line ${n}`}
-									title={child ? "Review excerpt line" : "Review line"}
+									title={excerpt ? "Review excerpt line" : "Review line"}
 									onClick={() => pick(row, side)}
 								>
 									{n}
@@ -147,6 +150,7 @@ export function FileDiff({
 				mode={mode}
 				oldPath={file.oldPath}
 				patch={d.patch}
+				recordedFileLines={d.recordedFileLines}
 				path={file.path}
 				layout={layout}
 			/>

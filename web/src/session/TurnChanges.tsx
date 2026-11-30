@@ -71,6 +71,10 @@ function FileDiffView({
 				A={A}
 				B={B}
 				layout={layout}
+				numbers={file.items.some(
+					(i) =>
+						"sign" in i && (i.oldLine !== undefined || i.newLine !== undefined),
+				)}
 				className="ds-turnchg-diff"
 			/>
 			{more > 0 && (

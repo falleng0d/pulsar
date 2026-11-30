@@ -1,5 +1,7 @@
 import { parsePush } from "../push-frame.ts";
 import { backgroundJob } from "../transcripts/background-job.ts";
+import { toolPath } from "../transcripts/describe.ts";
+import { recordedEdits } from "../transcripts/recorded-edits.ts";
 import {
 	attachImages,
 	callEvent,
@@ -24,6 +26,7 @@ import { xdCall, xdResult } from "./omp-xd.ts";
 function ompDetail(
 	tool: string | undefined,
 	details: unknown,
+	path?: string,
 ): ToolDetail | undefined {
 	const d = obj(details);
 	if (!d) return undefined;
@@ -35,7 +38,12 @@ function ompDetail(
 		return { count: num(d.fileCount) };
 	if (tool === "bash" && num(d.exitCode) !== undefined)
 		return { exitCode: num(d.exitCode) };
-	if (d.interrupted === true) return { interrupted: true };
+	if (d.interrupted === true || d.cancelled === true || d.canceled === true)
+		return { interrupted: true };
+	if (tool === "edit") {
+		const edits = recordedEdits(d, path);
+		return edits ? { edits } : undefined;
+	}
 	return undefined;
 }
 
@@ -180,7 +188,11 @@ export function parsePi(chunk: string, state: ParseState): TranscriptEvent[] {
 					contentText(message.content),
 					isError,
 					str(message.toolName),
-					ompDetail(str(message.toolName), message.details),
+					ompDetail(
+						str(message.toolName),
+						message.details,
+						toolPath(state.calls.get(callId)?.event.tool?.input),
+					),
 				);
 				attachImages(
 					state,

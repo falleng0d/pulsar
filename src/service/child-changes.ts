@@ -35,7 +35,7 @@ export function pollRevision(page: TranscriptPageResult) {
 
 /** The cursor never carries operator-supplied success evidence. When a result crosses a
  * window boundary, only the home node keeps the minimal public outcome for its call. */
-type Outcome = "failed" | "created" | "updated" | "completed";
+type Outcome = "recorded" | "failed" | "created" | "updated" | "completed";
 interface HistoryWindow {
 	revision: string;
 	page: string;
@@ -171,27 +171,51 @@ export async function childChanges(
 			tool.callId,
 			!toolSucceeded(tool)
 				? "failed"
-				: /updated|overwr/i.test(event.text)
-					? "updated"
-					: /creat|new file/i.test(event.text)
-						? "created"
-						: "completed",
+				: tool.detail?.edits?.length
+					? "recorded"
+					: /updated|overwr/i.test(event.text)
+						? "updated"
+						: /creat|new file/i.test(event.text)
+							? "created"
+							: "completed",
 		);
 	}
 	const rows = new Map<string, ChangedFile>();
 	const hashes = new Map<string, ReturnType<typeof createHash>>();
 	let patch = "";
+	let fileLines = true;
 	let tooLarge = false;
+	const calls = new Map(
+		Array.from(events.values())
+			.filter((e) => e.kind === "tool_call" && e.tool)
+			.map((e) => [e.tool!.callId, e]),
+	);
 	for (const event of events.values()) {
 		const tool = event.tool;
-		if (event.kind !== "tool_call" || !tool) continue;
+		if (!tool) continue;
+		const explicit = tool.detail?.edits;
 		const result = results.get(tool.callId);
-		results.delete(tool.callId);
+		const call = calls.get(tool.callId)?.tool;
+		if (event.kind === "tool_result") {
+			if (
+				!explicit?.length ||
+				!toolSucceeded(tool) ||
+				(call && !toolSucceeded(call))
+			)
+				continue;
+		} else if (event.kind === "tool_call") {
+			results.delete(tool.callId);
+			if (result === "recorded") continue;
+		} else continue;
 		if (!isFileEdit(tool.name)) continue;
-		if ((!result && !tool.done) || result === "failed" || !toolSucceeded(tool))
+		if (
+			(event.kind === "tool_call" && !result && !tool.done) ||
+			result === "failed" ||
+			!toolSucceeded(tool)
+		)
 			continue;
-		for (const piece of pieces(tool.name, tool.input, result)) {
-			const folder = tool.cwd ?? canonical;
+		for (const piece of pieces(tool.name, tool.input, result, explicit)) {
+			const folder = tool.cwd ?? call?.cwd ?? canonical;
 			const from = pathInRepo(piece.path, folder);
 			const path = piece.moveTo ? pathInRepo(piece.moveTo, folder) : from;
 			if (!path || !from) continue;
@@ -212,6 +236,14 @@ export async function childChanges(
 				key: "",
 			};
 			row.status = status;
+			if (
+				explicit?.some(
+					(f) => f.path === (piece.moveTo ?? piece.path) && !f.patch,
+				)
+			) {
+				row.added = null;
+				row.removed = null;
+			}
 			if (piece.moveTo) row.oldPath = from;
 			rows.set(path, row);
 			const hash = hashes.get(path) ?? createHash("sha256");
@@ -221,11 +253,16 @@ export async function childChanges(
 				const lines = hunk.rows;
 				const adds = lines.filter((r) => r.sign === "+").length;
 				const dels = lines.filter((r) => r.sign === "-").length;
-				row.added = (row.added ?? 0) + adds;
-				row.removed = (row.removed ?? 0) + dels;
+				if (row.added !== null) row.added += adds;
+				if (row.removed !== null) row.removed += dels;
 				if (!lines.length) continue;
 				// Preserve a provider's actual unified hunk header. Other tools return snippets.
-				const header = /^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@/.test(hunk.label)
+				const nativeHeader = /^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@/.test(
+					hunk.label,
+				);
+				if (path === requested && (!nativeHeader || !explicit?.length))
+					fileLines = false;
+				const header = nativeHeader
 					? hunk.label
 					: `@@ -1,${lines.length - adds} +1,${lines.length - dels} @@${hunk.label ? ` ${hunk.label}` : ""}`;
 				const text = [header, ...lines.map((r) => r.sign + r.text), ""].join(
@@ -256,6 +293,7 @@ export async function childChanges(
 				binary: false,
 				tooLarge,
 				patch: patch || null,
+				...(patch && fileLines && { recordedFileLines: true as const }),
 			}
 		: null;
 	// Carry only unmatched call IDs and their outcomes across windows.

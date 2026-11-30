@@ -267,26 +267,47 @@ export function ToolCard({
 	const isError = !!(res?.tool?.isError ?? call?.tool?.isError);
 	// A live call can arrive again with its result folded in (`done`).
 	const done = !!res || !!call?.tool?.done || call?.tool?.isError !== undefined;
+	const edits =
+		!isError && !detail?.denied && !detail?.interrupted
+			? detail?.edits
+			: undefined;
 	const line = useMemo(
 		() =>
-			call
-				? describeCall(name, input, {
-						// A refused or stopped call didn't run, and a failed edit changed
-						// nothing; a command that exited non-zero still ran.
-						done:
-							done &&
-							!(
-								isError && /^(edit|patch|write|notebook)$/.test(toolKind(name))
-							) &&
-							!detail?.denied &&
-							!detail?.interrupted,
-					})
-				: ({
-						kind: toolKind(name),
-						verb: name === "tool" ? "Tool result" : toolLabel(name),
-						facts: [],
-					} as ToolLine),
-		[call, name, input, done, isError, detail?.denied, detail?.interrupted],
+			edits?.length
+				? {
+						...describeCall(name, { path: edits[0]!.path }),
+						...(edits.length > 1 && {
+							target: { as: "text" as const, text: `${edits.length} files` },
+						}),
+					}
+				: call
+					? describeCall(name, input, {
+							// A refused or stopped call didn't run, and a failed edit changed
+							// nothing; a command that exited non-zero still ran.
+							done:
+								done &&
+								!(
+									isError &&
+									/^(edit|patch|write|notebook)$/.test(toolKind(name))
+								) &&
+								!detail?.denied &&
+								!detail?.interrupted,
+						})
+					: ({
+							kind: toolKind(name),
+							verb: name === "tool" ? "Tool result" : toolLabel(name),
+							facts: [],
+						} as ToolLine),
+		[
+			call,
+			name,
+			input,
+			done,
+			isError,
+			detail?.denied,
+			detail?.interrupted,
+			edits,
+		],
 	);
 	// A harness's own card, else a card shared by every harness (Pulsar's tools).
 	const custom = harnessUi(harness).toolCards?.[name] ?? pulsarCard(name);
@@ -298,6 +319,18 @@ export function ToolCard({
 	const state = cardState(detail, isError, done);
 
 	const stat = useMemo(() => {
+		if (edits?.length) {
+			let added = 0,
+				removed = 0;
+			for (const edit of edits) {
+				if (!edit.patch) return null;
+				for (const row of edit.patch.split("\n")) {
+					if (row.startsWith("+")) added++;
+					else if (row.startsWith("-")) removed++;
+				}
+			}
+			return { added, removed };
+		}
 		if (!call || (kind !== "edit" && kind !== "patch" && kind !== "write"))
 			return null;
 		if (kind === "patch") {
@@ -322,7 +355,7 @@ export function ToolCard({
 			return { added: n, removed: 0 };
 		}
 		return editStats(input);
-	}, [call, kind, input]);
+	}, [call, kind, input, edits]);
 
 	// Key result: worst news first, else what the tool found.
 	const facts = detail

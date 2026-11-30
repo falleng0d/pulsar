@@ -44,7 +44,16 @@ export interface TranscriptTool {
 export const DETAIL_LINKS = 10;
 
 /** Bounded facts about a tool result (see `TranscriptTool.detail`). */
+export interface RecordedEdit {
+	path: string;
+	status: "added" | "modified" | "deleted" | "moved";
+	oldPath?: string;
+	/** Bounded unified hunks from the native edit result, including its file coordinates. */
+	patch?: string;
+}
+
 export interface ToolDetail {
+	edits?: RecordedEdit[];
 	/** A shell command's exit code. */
 	exitCode?: number;
 	/** The person or the harness stopped the tool before it finished. */

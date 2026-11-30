@@ -51,10 +51,16 @@ export interface TurnChanges {
 const cache = new WeakMap<TranscriptEvent, Piece[]>();
 
 function callPieces(call: TranscriptEvent, result?: TranscriptEvent): Piece[] {
-	let p = cache.get(call);
+	const key = result ?? call;
+	let p = cache.get(key);
 	if (!p) {
-		p = pieces(call.tool?.name ?? "", call.tool?.input, result?.text);
-		cache.set(call, p);
+		p = pieces(
+			call.tool?.name ?? "",
+			call.tool?.input,
+			result?.text,
+			result?.tool?.detail?.edits ?? call.tool?.detail?.edits,
+		);
+		cache.set(key, p);
 	}
 	return p;
 }
@@ -75,6 +81,8 @@ function editCalls(parts: Item[], out: Extract<Item, { t: "tool" }>[] = []) {
 	for (const p of parts) {
 		if (p.t === "tool") {
 			if (p.call && isFileEdit(p.call.tool?.name)) out.push(p);
+			else if (!p.call && p.result?.tool?.detail?.edits?.length)
+				out.push({ ...p, call: p.result });
 		} else if (p.t === "task" || p.t === "side") editCalls(p.children, out);
 	}
 	return out;
@@ -162,17 +170,37 @@ function build(
 		hunks.forEach((h, i) => {
 			if (labelled)
 				file.items.push({ hunk: h.label || `Change ${i + 1}`, key: `h${i}` });
+			const coords = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(h.label);
+			let oldLine = Number(coords?.[1]),
+				newLine = Number(coords?.[2]);
 			for (const r of h.rows) {
+				const numbers = coords
+					? {
+							...(r.sign !== "+" && { oldLine: oldLine++ }),
+							...(r.sign !== "-" && { newLine: newLine++ }),
+						}
+					: {};
 				if (r.sign === "+") {
-					file.items.push({ sign: "+", b: after.length, text: r.text });
+					file.items.push({
+						...numbers,
+						sign: "+",
+						b: after.length,
+						text: r.text,
+					});
 					after.push(r.text);
 					file.added++;
 				} else if (r.sign === "-") {
-					file.items.push({ sign: "-", a: before.length, text: r.text });
+					file.items.push({
+						...numbers,
+						sign: "-",
+						a: before.length,
+						text: r.text,
+					});
 					before.push(r.text);
 					file.removed++;
 				} else {
 					file.items.push({
+						...numbers,
 						sign: " ",
 						a: before.length,
 						b: after.length,

@@ -352,6 +352,15 @@ export function toolDetail(
 	}
 	for (const [k, v] of Object.entries(extra))
 		if (v !== undefined) (d as Record<string, unknown>)[k] = v;
+	if (
+		d.edits &&
+		(isError ||
+			d.denied ||
+			d.interrupted ||
+			d.timedOutMs !== undefined ||
+			(d.exitCode ?? 0) !== 0)
+	)
+		delete d.edits;
 	return Object.keys(d).length ? d : undefined;
 }
 

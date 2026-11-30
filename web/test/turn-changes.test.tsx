@@ -443,3 +443,82 @@ describe("turn changes: the file viewer link", () => {
 		expect(link()).toBe("");
 	});
 });
+
+test("hashline edit cards and turn summaries retain native paths, counts, coordinates, and opaque fallback", async () => {
+	const { ToolCard } = await import("../src/session/ToolCard.tsx");
+	const events = parsePi(
+		[
+			{
+				type: "message",
+				id: "call",
+				message: {
+					role: "assistant",
+					content: [
+						{
+							type: "toolCall",
+							name: "edit",
+							id: "e",
+							arguments: { input: "opaque edit request" },
+						},
+					],
+				},
+			},
+			{
+				type: "message",
+				id: "result",
+				message: {
+					role: "toolResult",
+					toolName: "edit",
+					toolCallId: "e",
+					details: {
+						op: "update",
+						path: "src/sample.ts",
+						diff: " 29||context\n-30|before\n+30||after",
+						snapshotsPruned: true,
+					},
+					content: [],
+				},
+			},
+		]
+			.map((x) => JSON.stringify(x))
+			.join("\n"),
+		newParseState({ cwd: CWD, atStart: true }),
+	);
+	const cards = buildItems(events);
+	const card = cards.find((c) => c.t === "tool" && c.result)!;
+	if (card.t !== "tool") throw Error("no edit tool");
+	const files = turnChanges(cards, CWD)?.files;
+	expect(files?.map((f) => f.path)).toEqual(["src/sample.ts"]);
+	expect(files?.[0]?.items).toContainEqual({
+		sign: "+",
+		b: 1,
+		newLine: 30,
+		text: "|after",
+	});
+	expect(files?.[0]?.items).toContainEqual({
+		sign: "-",
+		a: 1,
+		oldLine: 30,
+		text: "before",
+	});
+	const html = renderToStaticMarkup(<ToolCard item={card} defaultOpen />);
+	expect(html).toContain("sample.ts");
+	const { EditBody } = await import("../src/session/tools/bodies.tsx");
+	const props = {
+		done: true,
+		name: "edit",
+		input: card.call?.tool?.input,
+		output: "",
+		isError: false,
+		layout: "unified" as const,
+	};
+	const body = renderToStaticMarkup(
+		<EditBody {...props} detail={card.result?.tool?.detail} />,
+	);
+	expect(body).toContain("|after");
+	expect(body).toContain("@@ -29,2 +29,2 @@");
+	const pending = renderToStaticMarkup(<EditBody {...props} done={false} />);
+
+	expect(pending).toContain("opaque edit request");
+	expect(pending).not.toContain("ds-edit");
+});

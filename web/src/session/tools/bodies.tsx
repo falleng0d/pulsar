@@ -26,12 +26,13 @@ import {
 } from "../../../../src/transcripts/describe.ts";
 import { messageContent } from "../../../../src/transcripts/tool-text.ts";
 import type { ToolDetail } from "../../api/types.ts";
+import { parsePatch } from "../../changes/patch.ts";
 import { MessageResponse } from "../../components/ai-elements/message.tsx";
 import { plural } from "../../lib/format.ts";
 import { Checklist } from "../Checklist.tsx";
 import { CodeBlock, TerminalBlock } from "../CodeBlock.tsx";
-import { Diff } from "../Diff.tsx";
-import { langForPath } from "../highlight.tsx";
+import { Diff, DiffBody } from "../Diff.tsx";
+import { langForPath, useTokens } from "../highlight.tsx";
 import { CommandBody } from "./CommandBody.tsx";
 import { readCells } from "./notebook.ts";
 
@@ -293,10 +294,58 @@ export function editPairs(input: unknown): EditPair[] {
 	});
 }
 
+function RecordedFile({
+	path,
+	patch,
+	layout,
+}: {
+	path: string;
+	patch?: string;
+	layout: BodyProps["layout"];
+}) {
+	const parsed = useMemo(() => parsePatch(patch ?? ""), [patch]);
+	const lang = langForPath(path);
+	const a = useTokens(parsed.before, lang),
+		b = useTokens(parsed.after, lang);
+	return (
+		<div className="ds-edit">
+			<div className="ds-edit-label">{path}</div>
+			{patch ? (
+				<DiffBody items={parsed.items} A={a} B={b} numbers layout={layout} />
+			) : (
+				<p className="ds-tool-note">No recorded lines are available.</p>
+			)}
+		</div>
+	);
+}
+
 export function EditBody(p: BodyProps) {
 	const path = toolPath(p.input);
 	const lang = langForPath(path);
-	const pairs = useMemo(() => editPairs(p.input), [p.input]);
+	const pairs = useMemo(
+		() => editPairs(p.input).filter((e) => e.before || e.after),
+		[p.input],
+	);
+	if (
+		p.done &&
+		!p.isError &&
+		!p.detail?.denied &&
+		!p.detail?.interrupted &&
+		p.detail?.edits?.length
+	)
+		return (
+			<>
+				{p.detail.edits.map((e, i) => (
+					<RecordedFile
+						key={i}
+						path={e.path}
+						patch={e.patch}
+						layout={p.layout}
+					/>
+				))}
+			</>
+		);
+	if (!pairs.length) return <GenericBody {...p} />;
 	return (
 		<>
 			{settled(p) && <StateNote {...p} />}

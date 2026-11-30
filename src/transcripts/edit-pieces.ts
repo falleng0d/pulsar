@@ -1,6 +1,6 @@
 import { diffLines } from "diff";
 import { patchFiles, patchText, toolKind, toolPath } from "./describe.ts";
-import type { TranscriptEvent, TranscriptTool } from "./types.ts";
+import type { RecordedEdit, TranscriptEvent, TranscriptTool } from "./types.ts";
 
 /** `written`: a whole-file write with no word on whether the file was new. */
 export type TurnFileStatus =
@@ -61,7 +61,30 @@ const NEW = ["new_string", "newText", "new_str", "newString"];
 const notAFile = (path: string) => /^(proc|xd):\/\//i.test(path);
 
 /** What one call changed, file by file (before checking it applied). */
-export function pieces(name: string, input: unknown, result?: string): Piece[] {
+export function pieces(
+	name: string,
+	input: unknown,
+	result?: string,
+	recorded?: RecordedEdit[],
+): Piece[] {
+	if (recorded?.length)
+		return recorded.map((file) => {
+			const hunks: Piece["hunks"] = [];
+			for (const line of file.patch?.split("\n") ?? []) {
+				if (line.startsWith("@@")) hunks.push({ label: line, rows: [] });
+				else {
+					const sign = line[0];
+					if (sign === " " || sign === "+" || sign === "-")
+						hunks.at(-1)?.rows.push({ sign, text: line.slice(1) });
+				}
+			}
+			return {
+				path: file.oldPath ?? file.path,
+				status: file.status,
+				...(file.oldPath && { moveTo: file.path }),
+				hunks,
+			};
+		});
 	const a = rec(input);
 	const kind = toolKind(name);
 	const path = toolPath(input);

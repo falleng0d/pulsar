@@ -21,8 +21,11 @@ function editedWorktree(
 ): boolean {
 	const tool = event.tool;
 	if (
-		event.kind !== "tool_call" ||
-		!tool?.done ||
+		!tool ||
+		!(
+			(event.kind === "tool_call" && tool.done) ||
+			(event.kind === "tool_result" && tool.detail?.edits?.length)
+		) ||
 		tool.isError ||
 		tool.detail?.denied ||
 		tool.detail?.interrupted ||
@@ -40,8 +43,9 @@ function editedWorktree(
 		return false;
 	// Some versions of the editor tool handle read-only "view" too.
 	if (obj(tool.input)?.command === "view") return false;
-	const paths =
-		kind === "patch"
+	const paths = tool.detail?.edits?.length
+		? tool.detail.edits.flatMap((e) => [e.path, e.oldPath ?? ""])
+		: kind === "patch"
 			? patchFiles(patchText(tool.input)).flatMap((file) => [
 					file.path,
 					file.moveTo ?? "",
@@ -96,7 +100,15 @@ export async function hasHistoricalEdits(
 			.toString("utf8")
 			.split("\n")) {
 			if (!line) continue;
-			if (line.length > RECORD_BYTES) {
+			// pi/OMP edit results can include large before/after snapshots alongside
+			// a small edit patch. The enclosing history read is already bounded.
+			if (
+				line.length > RECORD_BYTES &&
+				!(
+					/"role"\s*:\s*"toolResult"/.test(line) &&
+					/"toolName"\s*:\s*"edit"/.test(line)
+				)
+			) {
 				incomplete = true;
 				continue;
 			}

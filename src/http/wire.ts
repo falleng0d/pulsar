@@ -1012,6 +1012,8 @@ export interface ChangesSummary {
  * file, one over 512 KB (`tooLarge`), or one that is gone.
  */
 export interface FileDiff {
+	/** Every recorded child hunk has actual old/new file coordinates. */
+	recordedFileLines?: true;
 	/** Local child ID when showing recorded edits, including reverted edits. */
 	recordedChild?: string;
 	/** Window of recorded child edits, when reading older history. */
