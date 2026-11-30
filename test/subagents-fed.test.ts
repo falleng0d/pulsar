@@ -6,15 +6,25 @@ import {
 	setDefaultTimeout,
 	test,
 } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+	appendFileSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import type { SessionUpdate } from "@agentclientprotocol/sdk";
 import {
 	Federation,
 	type FederationIntervals,
 } from "../src/federation/index.ts";
 import { PoolMembers } from "../src/federation/members.ts";
 import { cleanSubagentList } from "../src/federation/subagents.ts";
+import { AcpChildren } from "../src/harnesses/acp-children.ts";
+import { acpTranscriptPath } from "../src/harnesses/acp-transcript.ts";
 import { claudeSessionDir } from "../src/harnesses/claude-subagents.ts";
 import { driverFor } from "../src/harnesses/index.ts";
 import type { FoundSubagent, HarnessDriver } from "../src/harnesses/types.ts";
@@ -26,6 +36,7 @@ import type { TranscriptEvent } from "../src/transcripts/types.ts";
 import { HttpTransport } from "../src/transport/http.ts";
 import type { Agent, Message } from "../src/types.ts";
 import { FakeTailnet } from "./fake-tailnet.ts";
+import { PNG_BASE64 } from "./fixtures/acp-image-samples.ts";
 import { registration, restoreEnv, until } from "./helpers.ts";
 import { writeClaudeSub } from "./subagent-fixtures.ts";
 import { SoftAuthenticator } from "./webauthn.ts";
@@ -207,6 +218,205 @@ describe("subagents across the pool", () => {
 			`/agents/${enc(`${address}/sub:nope`)}/transcript`,
 		);
 		expect(missing.status).toBe(404);
+	});
+
+	test("ACP child message images use the exact child's protected URL on both machines", async () => {
+		const previous = process.env.PULSAR_HOME;
+		process.env.PULSAR_HOME = home.dir;
+		try {
+			const rootSession = "image-test-root";
+			const rootLog = acpTranscriptPath("antigravity", rootSession);
+			mkdirSync(dirname(rootLog), { recursive: true });
+			writeFileSync(rootLog, "");
+			const parent = home.service.registry.upsert({
+				...registration({ harness: "antigravity", sessionId: rootSession }),
+				registered: true,
+				meta: { acp: "1" },
+				status: "busy",
+			});
+			const children = new AcpChildren("antigravity", rootSession, () => {});
+			const record = (event: Omit<TranscriptEvent, "ts">) =>
+				appendFileSync(
+					rootLog,
+					`${JSON.stringify({ ...event, ts: Date.now() })}\n`,
+				);
+			const update = (session: string, event: SessionUpdate) =>
+				children.update(session, event, record);
+			const block = {
+				type: "image",
+				mimeType: "image/png",
+				data: PNG_BASE64,
+			} as const;
+			for (const sessionId of ["draw", "sibling"]) {
+				update(rootSession, {
+					sessionUpdate: "subagent_update",
+					sessionId,
+					title: sessionId,
+					state: { state: "running" },
+				});
+			}
+			expect(
+				update("stranger", {
+					sessionUpdate: "agent_message_chunk",
+					content: block,
+				}),
+			).toBe(false);
+			for (const content of [
+				{ type: "text", text: "Diagram" } as const,
+				block,
+				{ type: "text", text: "complete" } as const,
+			])
+				update("draw", {
+					sessionUpdate: "agent_message_chunk",
+					messageId: "drawing",
+					content,
+				});
+			update("draw", {
+				sessionUpdate: "session_message",
+				messageId: "incoming",
+				senderSessionId: rootSession,
+				recipientSessionId: "draw",
+				content: [block],
+			});
+			update("draw", {
+				sessionUpdate: "session_message_chunk",
+				messageId: "incoming",
+				content: { type: "text", text: "progress" },
+			});
+			update("draw", {
+				sessionUpdate: "session_message",
+				messageId: "bad-peer",
+				senderSessionId: "stranger",
+				content: [block],
+			});
+			update("draw", {
+				sessionUpdate: "user_message_chunk",
+				content: { type: "image", mimeType: "image/svg+xml", data: PNG_BASE64 },
+			});
+			update("draw", {
+				sessionUpdate: "tool_call",
+				toolCallId: "draw-map",
+				title: "Draw map",
+				status: "in_progress",
+				content: [{ type: "content", content: block }],
+			});
+			update("draw", {
+				sessionUpdate: "tool_call_update",
+				toolCallId: "draw-map",
+				status: "completed",
+			});
+			update(rootSession, {
+				sessionUpdate: "session_message",
+				messageId: "root-peer-test",
+				senderSessionId: "draw",
+				recipientSessionId: rootSession,
+				content: [block],
+			});
+			await children.flush();
+			await home.service.subagents.refresh(parent.id);
+			const { items } = await home.service.subagents.list(parent.id);
+			const child = items.find((r) => r.name === "draw")!;
+			const sibling = items.find((r) => r.name === "sibling")!;
+			const childLog = (await home.service.subagents.transcript(
+				home.service.subagents.agentFor(child.id)!,
+			))!.source;
+			if (childLog.kind !== "file")
+				throw new Error("missing fixture child log");
+			expect(readFileSync(childLog.path, "utf8")).not.toContain(PNG_BASE64);
+			home.fed.feed.tick();
+			await until(
+				() =>
+					!!viewer.service.registry.find(
+						`${home.service.machineId}/${parent.id}`,
+					),
+			);
+			for (const [node, prefix] of [
+				["home", ""],
+				["viewer", `${home.service.machineId}/`],
+			] as const) {
+				const target = prefix + child.id;
+				const page = await api<{ events: TranscriptEvent[] }>(
+					node,
+					`/agents/${enc(target)}/transcript`,
+				);
+				expect(page.status).toBe(200);
+				expect(JSON.stringify(page.body)).not.toContain("acpImages");
+				expect(JSON.stringify(page.body)).not.toContain(PNG_BASE64);
+				expect(
+					page.body.events.find(
+						(e) => e.kind === "peer" && e.text === "progress",
+					)?.images,
+				).toHaveLength(1);
+				const images = page.body.events.flatMap((e) => e.images ?? []);
+				expect(images).toHaveLength(3);
+				expect(
+					page.body.events
+						.filter((e) => e.role === "assistant" && e.images?.length)
+						.map((e) => e.text),
+				).toEqual([expect.stringMatching(/Diagram[\s\S]*complete/)]);
+				expect(
+					page.body.events.find((e) => e.kind === "tool_result")?.images,
+				).toHaveLength(1);
+				expect(
+					page.body.events.some(
+						(e) => e.text.includes("[image]") && !e.images?.length,
+					),
+				).toBe(true);
+				for (const image of images) {
+					expect(image.url).toBe(
+						`/api/v1/agents/${enc(target)}/transcript/images/${enc(image.id)}`,
+					);
+					const get = (
+						url: string,
+						headers: Record<string, string> = { "X-Pulsar": "1" },
+					) => tailnet.request("phone", node, url, { headers });
+					expect((await get(image.url, {})).status).toBe(403);
+					const file = await get(image.url);
+					expect(file.status).toBe(200);
+					expect(file.headers.get("content-type")).toBe("image/png");
+					expect(Buffer.from(await file.arrayBuffer()).toString("base64")).toBe(
+						PNG_BASE64,
+					);
+					for (const different of [parent.id, sibling.id])
+						expect(
+							(
+								await get(
+									image.url.replace(enc(target), enc(prefix + different)),
+								)
+							).status,
+						).toBe(404);
+				}
+			}
+			const rootImage = (
+				await home.service.transcripts.page(parent.id)
+			).events.find((e) => e.kind === "peer")!.images![0]!;
+			expect(
+				(
+					await home.service.transcripts.image(parent.id, rootImage.id)
+				).data.toString("base64"),
+			).toBe(PNG_BASE64);
+			const previousPage = await home.service.transcripts.page(child.id);
+			const oldImage = previousPage.events.find((e) => e.kind === "peer")!
+				.images![0]!;
+			const replacement = "R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==";
+			update("draw", {
+				sessionUpdate: "session_message",
+				messageId: "incoming",
+				content: [{ type: "image", mimeType: "image/gif", data: replacement }],
+			});
+			await children.flush();
+			const updated = await home.service.transcripts.page(child.id);
+			const newImage = updated.events.find((e) => e.kind === "peer")!
+				.images![0]!;
+			expect(newImage.url).not.toBe(oldImage.url);
+			expect(
+				(
+					await home.service.transcripts.image(child.id, newImage.id)
+				).data.toString("base64"),
+			).toBe(replacement);
+		} finally {
+			restoreEnv("PULSAR_HOME", previous);
+		}
 	});
 
 	test("a message to a remote direct subagent reaches it through its home node", async () => {

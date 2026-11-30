@@ -840,6 +840,18 @@ test("managed ACP sends prompts, renders transcript, binds MCP tools, denies per
 			(await childHistory()).events.some((e) => e.text === "Exact child reply"),
 		);
 		const childPage = await childHistory();
+		const drawing = childPage.events.find(
+			(e) => e.role === "assistant" && e.images?.length,
+		)?.images?.[0];
+		expect(drawing?.mediaType).toBe("image/png");
+		const picture = await daemon.service.transcripts.image(
+			childAgent.id,
+			drawing!.id,
+		);
+		expect(picture.data.toString("base64")).toBe(PNG_BASE64);
+		await expect(
+			daemon.service.transcripts.image(grandchild.id, drawing!.id),
+		).rejects.toMatchObject({ code: "not_found" });
 		const rootPlans = lifecycle.events.filter((event) => event.checklist);
 		const childPlans = childPage.events.filter((event) => event.checklist);
 		expect(rootPlans.map((event) => event.checklist)).toEqual([
@@ -1327,6 +1339,21 @@ test("managed ACP sends prompts, renders transcript, binds MCP tools, denies per
 		);
 		expect(bridge.output()).not.toContain("Provider archive answer");
 		expect(daemon.service.registry.get(importedAgent)?.status).toBe("idle");
+		const savedChild = `${importedAgent}/sub:${createHash("sha256").update("image-child").digest("hex")}`;
+		await until(async () =>
+			(await daemon.service.subagents.list(importedAgent)).items.some(
+				(row) => row.id === savedChild,
+			),
+		);
+		const savedDiagram = (
+			await daemon.service.transcripts.page(savedChild)
+		).events.flatMap((e) => e.images ?? [])[0];
+		expect(savedDiagram?.mediaType).toBe("image/png");
+		expect(
+			(
+				await daemon.service.transcripts.image(savedChild, savedDiagram!.id)
+			).data.toString("base64"),
+		).toBe(PNG_BASE64);
 		const importedPage = await op.call<TranscriptPageResult>(
 			"transcript.read",
 			{

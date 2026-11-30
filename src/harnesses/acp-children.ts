@@ -12,9 +12,10 @@ import type { TranscriptEvent } from "../transcripts/types.ts";
 import type { Agent } from "../types.ts";
 import { acpContentText, acpMessageChunk } from "./acp-content.ts";
 import { acpReportedModel } from "./acp-controls.ts";
+import { type AcpImageRef, AcpMediaWriter } from "./acp-media.ts";
 import { AcpPlans, isPlanUpdate } from "./acp-plan.ts";
 import { compactionEvent, conversationTitle } from "./acp-session-info.ts";
-import { AcpToolResults } from "./acp-tool-results.ts";
+import { AcpToolResults, acpToolImages } from "./acp-tool-results.ts";
 import {
 	acpChildrenIndexPath,
 	acpTranscript,
@@ -25,6 +26,7 @@ import type { FoundSubagent, HarnessDriver } from "./types.ts";
 const MAX_CHILDREN = 200;
 const MAX_TEXT = 16 * 1024;
 const MAX_MESSAGES = 12;
+const MAX_EVENT_IMAGES = 32;
 const MAX_PENDING_TOOLS = 8;
 const MAX_QUEUED_TRANSCRIPT_BYTES = 2 * 1024 * 1024;
 const hash = (value: string) =>
@@ -38,18 +40,21 @@ const logFile = (harness: string, rootId: string, key: string) =>
 type Metadata = Omit<FoundSubagent, "file" | "direct"> & {
 	cwd: string | null;
 };
-type Message = { text: string; from?: string };
+type ChildEvent = Omit<TranscriptEvent, "ts"> & { acpImages?: AcpImageRef[] };
+type Message = { text: string; from?: string; images: AcpImageRef[] };
 type Child = {
 	parent: string;
 	row: Metadata;
+	media: AcpMediaWriter;
 	canCancel: boolean;
 	tools: AcpToolResults;
 	messages: Map<string, Message>;
-	lastChunk?: { key: string; id: string; text: string };
+	lastChunk?: { key: string; id: string; text: string; images?: AcpImageRef[] };
 };
 
 export class AcpChildren {
 	private readonly plans = new AcpPlans();
+	private readonly rootMedia: AcpMediaWriter;
 	private readonly rootMessages = new Map<string, Message>();
 	private readonly history = new Map<string, Metadata>();
 	private readonly children = new Map<string, Child>();
@@ -66,8 +71,11 @@ export class AcpChildren {
 		root: string,
 		onChange: () => void,
 		previous: Metadata[] = [],
+		rootMedia?: AcpMediaWriter,
 	) {
 		this.root = root;
+		this.rootMedia =
+			rootMedia ?? new AcpMediaWriter(acpTranscriptPath(harness, root));
 		this.harness = harness;
 		this.onChange = onChange;
 		for (const row of previous)
@@ -99,7 +107,7 @@ export class AcpChildren {
 	update(
 		session: string,
 		update: SessionUpdate,
-		recordRoot: (event: Omit<TranscriptEvent, "ts">) => void,
+		recordRoot: (event: ChildEvent) => void,
 	): boolean {
 		const child = this.children.get(session);
 		if (session !== this.root && !child) return false;
@@ -113,14 +121,14 @@ export class AcpChildren {
 		) {
 			this.sessionMessage(
 				child?.messages ?? this.rootMessages,
+				child?.media ?? this.rootMedia,
 				update,
 				child ? (event) => this.recordChild(child, event) : recordRoot,
 			);
 			return true;
 		}
 		if (!child) return false;
-		const record = (event: Omit<TranscriptEvent, "ts">) =>
-			this.recordChild(child, event);
+		const record = (event: ChildEvent) => this.recordChild(child, event);
 		if (isPlanUpdate(update)) {
 			const event = this.plans.apply(session, update);
 			if (event) {
@@ -158,41 +166,60 @@ export class AcpChildren {
 				if (!content) return true;
 				const kind = type === "agent_thought_chunk" ? "thinking" : "text";
 				const role = type === "user_message_chunk" ? "user" : "assistant";
+				const image = child.media.save(update.content);
 				const key = hash(
 					JSON.stringify([role, kind, update.messageId ?? null]),
 				);
-				const piece = child.lastChunk;
-				let id = piece?.key === key ? piece.id : randomUUID();
-				let text = (piece?.key === key ? piece.text : "") + content;
-
-				while (text.length > MAX_TEXT) {
-					const end = /[\uD800-\uDBFF]/.test(text[MAX_TEXT - 1] ?? "")
-						? MAX_TEXT - 1
-						: MAX_TEXT;
+				const previous = child.lastChunk;
+				const piece =
+					previous?.key === key &&
+					(!image ||
+						((previous.images?.length ?? 0) < MAX_EVENT_IMAGES &&
+							previous.text.length + content.length <= MAX_TEXT))
+						? previous
+						: undefined;
+				let id = piece?.id ?? randomUUID();
+				let images = piece?.images;
+				if (image) images = [...(images ?? []), image];
+				let text = (piece?.text ?? "") + content;
+				const emitChunk = (value: string) =>
 					record({
 						id: `acp:child:${id}`,
 						role,
 						kind,
-						text: text.slice(0, end),
+						text: value,
+						...(images?.length ? { acpImages: images } : {}),
 					});
+				while (text.length > MAX_TEXT) {
+					const end = /[\uD800-\uDBFF]/.test(text[MAX_TEXT - 1] ?? "")
+						? MAX_TEXT - 1
+						: MAX_TEXT;
+					emitChunk(text.slice(0, end));
 					text = text.slice(end);
 					id = randomUUID();
+					images = undefined;
 				}
-				child.lastChunk = { key, id, text };
-				record({ id: `acp:child:${id}`, role, kind, text });
+				child.lastChunk = { key, id, text, images };
+				emitChunk(text);
 				break;
 			}
 			case "tool_call":
 			case "tool_call_update":
 				if (update.sessionUpdate === "tool_call") child.lastChunk = undefined;
-				for (const event of child.tools.apply(update, this.harness, true))
+				for (const event of child.tools.apply(
+					update,
+					this.harness,
+					true,
+					undefined,
+					acpToolImages(update, child.media),
+				))
 					record(event);
 				break;
 		}
 		return true;
 	}
 
-	private recordChild(child: Child, event: Omit<TranscriptEvent, "ts">) {
+	private recordChild(child: Child, event: ChildEvent) {
 		const path = logFile(this.harness, this.root, child.row.key);
 		const line = `${JSON.stringify({ ...event, ts: Date.now() })}\n`;
 		const bytes = Buffer.byteLength(line);
@@ -225,15 +252,16 @@ export class AcpChildren {
 
 	private sessionMessage(
 		messages: Map<string, Message>,
+		media: AcpMediaWriter,
 		update: Extract<
 			SessionUpdate,
 			{ sessionUpdate: "session_message" | "session_message_chunk" }
 		>,
-		record: (event: Omit<TranscriptEvent, "ts">) => void,
+		record: (event: ChildEvent) => void,
 	) {
 		const id = `acp:child-message:${hash(update.messageId)}`;
 		const known = messages.get(id);
-		const state = known ?? { text: "" };
+		const state: Message = known ?? { text: "", images: [] };
 		if (update.sessionUpdate === "session_message") {
 			for (const peer of [update.senderSessionId, update.recipientSessionId])
 				if (peer && peer !== this.root && !this.children.has(peer)) return;
@@ -248,31 +276,55 @@ export class AcpChildren {
 			}
 			if (update.content !== undefined) {
 				state.text = "";
+				state.images = [];
 				for (const block of update.content ?? []) {
+					if (
+						block.type === "image" &&
+						state.images.length < MAX_EVENT_IMAGES
+					) {
+						const image = media.save(block);
+						if (image) {
+							state.images.push(image);
+							continue;
+						}
+					}
 					const content = acpContentText(block);
 					if (!content) continue;
-					state.text +=
-						(state.text ? "\n" : "") +
-						content.slice(0, MAX_TEXT - state.text.length);
-					if (state.text.length >= MAX_TEXT) break;
+					if (state.text.length < MAX_TEXT)
+						state.text += ((state.text ? "\n" : "") + content).slice(
+							0,
+							MAX_TEXT - state.text.length,
+						);
+					if (
+						state.text.length >= MAX_TEXT &&
+						state.images.length >= MAX_EVENT_IMAGES
+					)
+						break;
 				}
 			}
 		} else {
-			state.text = (state.text + acpMessageChunk(update.content)).slice(
-				0,
-				MAX_TEXT,
-			);
+			const image =
+				state.images.length < MAX_EVENT_IMAGES
+					? media.save(update.content)
+					: null;
+			if (image) state.images.push(image);
+			else
+				state.text = (state.text + acpMessageChunk(update.content)).slice(
+					0,
+					MAX_TEXT,
+				);
 		}
 		messages.set(id, state);
 		if (messages.size > MAX_MESSAGES)
 			messages.delete(messages.keys().next().value!);
-		if (known || state.text)
+		if (known || state.text || state.images.length)
 			record({
 				id,
 				role: "peer",
 				kind: "peer",
 				text: state.text.slice(0, MAX_TEXT),
 				from: state.from,
+				...(state.images.length ? { acpImages: state.images } : {}),
 			});
 	}
 
@@ -291,6 +343,7 @@ export class AcpChildren {
 				return;
 			child = {
 				parent,
+				media: new AcpMediaWriter(logFile(this.harness, this.root, key)),
 				row: previous ?? {
 					key,
 					name: "ACP child session",

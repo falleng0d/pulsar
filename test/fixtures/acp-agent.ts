@@ -222,6 +222,21 @@ for await (const line of lines) {
 					messageId: "saved-image",
 					content: { type: "image", data: JPEG_BASE64, mimeType: "image/jpeg" },
 				});
+				emitUpdate(sessionId, {
+					sessionUpdate: "subagent_update",
+					sessionId: "image-child",
+					title: "Saved diagram",
+					state: { state: "idle" },
+				});
+				emitUpdate("image-child", {
+					sessionUpdate: "agent_message_chunk",
+					messageId: "saved-diagram",
+					content: {
+						type: "image",
+						mimeType: "image/png",
+						data: PNG_BASE64,
+					},
+				});
 				emitUpdate("fixture/unrelated", {
 					sessionUpdate: "agent_message_chunk",
 					content: { type: "text", text: "Wrong archive data" },
@@ -619,6 +634,15 @@ for await (const line of lines) {
 					senderSessionId: sessionId,
 					recipientSessionId: childSessionId,
 					content: [{ type: "text", text: "Work for child" }],
+				});
+				emitUpdate(childSessionId, {
+					sessionUpdate: "agent_message_chunk",
+					messageId: "child-drawing",
+					content: {
+						type: "image",
+						mimeType: "image/png",
+						data: PNG_BASE64,
+					},
 				});
 				for (const text of ["Exact ", "child reply"])
 					emitUpdate(childSessionId, {
