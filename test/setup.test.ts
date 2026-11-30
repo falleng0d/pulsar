@@ -497,6 +497,9 @@ describe("Antigravity wake hooks", () => {
 		expect(configured[group].PreInvocation).toEqual([
 			configured[group].SessionStart[1],
 		]);
+		expect(configured[group].PostInvocation).toEqual(
+			configured[group].PreInvocation,
+		);
 		expect(configured[group].SessionStart[1].command).toContain(
 			"install path with '\\''quote",
 		);

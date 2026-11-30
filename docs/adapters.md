@@ -37,7 +37,7 @@ Pulsar replaces only the `pr:` tag it added. A `pr:` tag the agent set itself st
 | Native pi and omp | The connected Pulsar extension requests steering. The harness applies the input at its next opportunity. | The extension submits a follow-up. |
 | Managed Claude Agent ACP and Codex ACP | An adapter that advertises steering can accept input into the running prompt. Pulsar requires Claude Agent ACP 0.110.0 or later, or Codex ACP 2.12.0 or later. | The bridge runs one prompt at a time. If the turn ends before steering, the bridge starts a new prompt. |
 | Other managed ACP sessions, including Antigravity | The bridge waits for the current prompt to finish. | Starts a prompt on the same session. |
-| Native Antigravity CLI | The session hook delivers urgent input before the next model call. A native host relay accepts input on the schedule set by Antigravity. | The hook delivers normal input at the start of the next turn. A verified host relay or an idle native CLI with its own tmux pane can wake the conversation. |
+| Native Antigravity CLI | The session checks for urgent messages before and after each model call. If a message arrives during the last call, Antigravity continues the turn to answer it. A native host relay accepts input on the schedule set by Antigravity. | The hook delivers normal input at the start of the next turn. A verified host relay or an idle native CLI with its own tmux pane can wake the conversation. |
 | MCP connection only | The agent reads its inbox or receives a message during an active Pulsar wait. | Waits in the inbox. |
 
 **Don't wake** keeps the message in the inbox across all harnesses. A session can read it through Pulsar.

@@ -11,7 +11,10 @@ import {
 	validHookSession,
 } from "./antigravity-wake.ts";
 
-type HookOutput = { injectSteps?: Array<{ userMessage: string }> };
+type HookOutput = {
+	injectSteps?: Array<{ userMessage: string }>;
+	terminationBehavior?: "force_continue";
+};
 type HookMessage = { id: string; text: string };
 
 /** Antigravity reads one JSON object from stdout before it invokes the model. */
@@ -23,11 +26,13 @@ export async function antigravitySessionHook(
 	const deadline = Date.now() + (ANTIGRAVITY_HOOK_TIMEOUT_SECONDS - 2) * 1000;
 	const remaining = () => Math.max(1, deadline - Date.now());
 	let messages: HookMessage[] = [];
+	let afterInvocation = false;
 	try {
 		const input = JSON.parse(raw);
 		const start = input.hookEventName === "SessionStart";
+		afterInvocation = input.hookEventName === "PostInvocation";
 		if (
-			(start || input.hookEventName === "PreInvocation") &&
+			(start || afterInvocation || input.hookEventName === "PreInvocation") &&
 			typeof input.conversationId === "string" &&
 			validHookSession(input.conversationId)
 		) {
@@ -82,7 +87,7 @@ export async function antigravitySessionHook(
 						{
 							pid: binding.pid,
 							sessionId: binding.sessionId,
-							first: start || input.invocationNum === 0,
+							first: start || (!afterInvocation && input.invocationNum === 0),
 							hookRevision: config?.installed ? config.revision : undefined,
 						},
 						remaining(),
@@ -96,7 +101,12 @@ export async function antigravitySessionHook(
 	try {
 		await write(
 			messages.length
-				? { injectSteps: messages.map(({ text }) => ({ userMessage: text })) }
+				? {
+						injectSteps: messages.map(({ text }) => ({ userMessage: text })),
+						...(afterInvocation && {
+							terminationBehavior: "force_continue" as const,
+						}),
+					}
 				: {},
 		);
 		await Promise.allSettled(

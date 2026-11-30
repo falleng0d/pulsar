@@ -135,6 +135,25 @@ if (operation === "get-conversation-metadata") {
 			expect(daemon.service.store.receipt(staged.message.id, id)?.state).toBe(
 				"queued",
 			);
+			const late = await send("arrived during the final model call", "urgent");
+			expect(late.receipts[0]?.via).toBe("pulsar-native-steer");
+			expect(await hook("PostInvocation", unbound, sessionId, 0)).toEqual({
+				injectSteps: [
+					{
+						userMessage: expect.stringContaining(
+							"arrived during the final model call",
+						),
+					},
+				],
+				terminationBehavior: "force_continue",
+			});
+			expect(daemon.service.store.receipt(late.message.id, id)?.state).toBe(
+				"delivered",
+			);
+			expect(await hook("PostInvocation", unbound, sessionId, 1)).toEqual({});
+			expect(daemon.service.store.receipt(staged.message.id, id)?.state).toBe(
+				"queued",
+			);
 			const hookOnly = daemon.service.registry.get(id)!;
 			daemon.service.registry.setStatus(hookOnly, "busy");
 			const promoted = await send("promoted FYI for hook", "fyi");

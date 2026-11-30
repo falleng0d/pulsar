@@ -475,19 +475,20 @@ export class Router {
 			// The extension acks once the message is in the conversation.
 			return this.receipt(message.id, target, "sent", "extension", detail);
 		}
+		const relay = this.registry.wakeRelay(target);
+		const adapter = pushFor(target);
 		if (
 			message.priority === "urgent" &&
-			target.status === "busy" &&
-			this.registry.hasNativeHook(target)
+			this.registry.hasNativeHook(target) &&
+			(target.status === "busy" || (!relay && !adapter))
 		)
 			return this.receipt(
 				message.id,
 				target,
 				"queued",
 				NATIVE_STEER,
-				"Waiting for the active session’s next model invocation",
+				"Waiting for the session’s next message hook",
 			);
-		const relay = this.registry.wakeRelay(target);
 		if (relay) return this.wake(relay, target, message, text);
 		if (
 			target.meta.subagentPull === "1" ||
@@ -516,7 +517,6 @@ export class Router {
 				null,
 				"subagent is no longer connected",
 			);
-		const adapter = pushFor(target);
 		if (!adapter)
 			return this.receipt(
 				message.id,
