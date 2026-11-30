@@ -153,7 +153,17 @@ test("the owning ACP connection binds a child inbox without exposing a sibling o
 		) => {
 			const client = await caller();
 			const claim = issue(session, id, tool, args);
-			await client.call("acp.tool.bind", claim);
+			const result = await client.call<{
+				agent: { capabilities?: { inbox?: boolean } };
+			}>("acp.tool.bind", claim);
+			if (session !== reg.sessionId)
+				expect(result.agent.capabilities?.inbox).toBeTrue();
+			else
+				expect(
+					isolated.daemon.service.registry.view(
+						isolated.daemon.service.registry.get(host.agent.id)!,
+					).capabilities?.inbox,
+				).toBeTrue();
 			return client;
 		};
 		const readFirst = await bind("first", "initial", "inbox", {});

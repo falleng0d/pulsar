@@ -558,6 +558,10 @@ export class Registry {
 			const inbox =
 				active &&
 				(this.hasNativeHook(agent) ||
+					(acp && ext && agent.meta.acpToolScope === "1") ||
+					(agent.meta.acpChild === "1" &&
+						agent.meta.subagentPull === "inbox" &&
+						!!this.sessions.extensionFor(agent.meta.subagentOf ?? "")) ||
 					(ext &&
 						(this.sessions.supports(ext, "inbox") ||
 							(child && agent.meta.acks === "1"))) ||
