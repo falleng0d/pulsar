@@ -34,6 +34,7 @@ import {
 import { opencodeBin } from "../src/harnesses/opencode-api.ts";
 import { processSnapshot } from "../src/processes.ts";
 import { restoreEnv } from "./helpers.ts";
+import { agentRecord } from "./subagent-fixtures.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "pulsar-ocscan-"));
 const bin = join(dir, "bin");
@@ -142,6 +143,7 @@ process.stdout.write(JSON.stringify(answer(args[2], prompt)));
 let server: Server;
 const posts: Array<{ path: string; body: unknown }> = [];
 let postStatus = 200;
+let interruptReceipt: unknown;
 let password = "pw";
 let httpHits = 0;
 
@@ -161,11 +163,17 @@ beforeAll(async () => {
 			req.on("data", (c) => (body += c));
 			req.on("end", () => {
 				const path = req.url ?? "";
-				const prompt = JSON.parse(body);
+				const prompt = body ? JSON.parse(body) : undefined;
 				posts.push({ path, body: prompt });
 				res.writeHead(postStatus);
 				res.end(
-					postStatus === 200 ? JSON.stringify(answer(path, prompt)) : "{}",
+					postStatus === 200
+						? JSON.stringify(
+								path.endsWith("/interrupt")
+									? interruptReceipt
+									: answer(path, prompt),
+							)
+						: "{}",
 				);
 			});
 			return;
@@ -199,6 +207,7 @@ afterAll(async () => {
 beforeEach(() => {
 	password = "pw";
 	postStatus = 200;
+	interruptReceipt = undefined;
 	posts.length = 0;
 	httpHits = 0;
 	rmSync(cliLog, { force: true });
@@ -307,11 +316,33 @@ describe("OpenCode scan", () => {
 });
 
 describe("OpenCode push over the service's HTTP API", () => {
-	const agent = {
+	const agent = agentRecord({
 		id: "opencode:ses_busy",
+		meta: { sessionFrom: "active" },
 		harness: "opencode",
 		sessionId: "ses_busy",
-	} as Parameters<NonNullable<typeof opencode.push>["deliver"]>[0];
+	});
+
+	test.each([
+		[200, { data: { interrupted: true } }, "interrupted"],
+		[200, { interrupted: false }, "not-running"],
+		[200, { interrupted: "false" }, "pending"],
+		[200, null, "pending"],
+		[404, null, "not-running"],
+		[500, null, "pending"],
+		[400, null, "unsupported"],
+	] as const)(
+		"Stop with HTTP %i and receipt %j returns %s",
+		async (status, receipt, result) => {
+			postStatus = status;
+			interruptReceipt = receipt;
+			expect(await opencode.interrupt!(agent)).toMatchObject({ result });
+			expect(posts.map(({ path }) => path)).toEqual([
+				"/api/session/ses_busy/interrupt",
+			]);
+			expect(existsSync(cliLog)).toBe(false);
+		},
+	);
 
 	test("a message is one POST to the service, no `opencode` process", async () => {
 		const r = await opencode.push!.deliver(agent, "hello", "urgent", "x");

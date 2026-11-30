@@ -407,15 +407,28 @@ export const opencode: HarnessDriver = {
 			{ timeoutMs: 20_000, lane: "user" },
 		);
 		if (!r.ok) {
-			if (r.status === 404 || /404|SessionNotFound/i.test(r.error))
+			if (
+				r.status === 404 ||
+				(r.status === null && /\bSessionNotFound\b/i.test(r.error))
+			)
 				return { result: "not-running", via, detail: "no such session" };
-			return { result: "unsupported", via, detail: r.error };
+			return {
+				result: r.uncertain ? "pending" : "unsupported",
+				via,
+				detail: r.error,
+			};
 		}
 		const body = r.body as {
 			interrupted?: boolean;
 			data?: { interrupted?: boolean };
 		} | null;
 		const interrupted = body?.interrupted ?? body?.data?.interrupted;
+		if (typeof interrupted !== "boolean")
+			return {
+				result: "pending",
+				via,
+				detail: "OpenCode did not confirm whether the turn stopped.",
+			};
 		return { result: interrupted ? "interrupted" : "not-running", via };
 	},
 
