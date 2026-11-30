@@ -1131,6 +1131,66 @@ test("managed ACP sends prompts, renders transcript, binds MCP tools, denies per
 		expect(bridge.output()).toContain(
 			"does not advertise ACP session resume or load",
 		);
+
+		const imported = "fixture/provider-archive";
+		const importedAgent = "antigravity:fixture%2Fprovider-archive";
+		const importedPath = acpTranscriptPath("antigravity", imported);
+		bridge = launch(imported, "provider-archive-mismatch");
+		expect(await bridge.exit).toBe(1);
+		expect(bridge.output()).toContain("returned a different session ID");
+		await expect(readFile(importedPath)).rejects.toMatchObject({
+			code: "ENOENT",
+		});
+
+		bridge = launch(imported, "provider-archive-load");
+		await until(
+			() => bridge?.output().includes(`ACP session ${imported}`) === true,
+		);
+		expect(bridge.output()).not.toContain("Provider archive answer");
+		expect(daemon.service.registry.get(importedAgent)?.status).toBe("idle");
+		const importedPage = await op.call<TranscriptPageResult>(
+			"transcript.read",
+			{
+				agent: importedAgent,
+			},
+		);
+		expect(importedPage.events).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({
+					role: "user",
+					text: "Provider archive question",
+				}),
+				expect.objectContaining({
+					kind: "thinking",
+					text: "Provider archive thought",
+				}),
+				expect.objectContaining({
+					role: "assistant",
+					text: "Provider archive answer",
+				}),
+				expect.objectContaining({ kind: "tool_call", text: "Saved tool" }),
+				expect.objectContaining({
+					kind: "tool_result",
+					text: "Provider archive tool result",
+				}),
+			]),
+		);
+		expect(importedPage.events).toHaveLength(5);
+		const savedHistory = await readFile(importedPath, "utf8");
+		const competing = launch(imported, "provider-archive-resume");
+		expect(await competing.exit).toBe(1);
+		expect(competing.output()).not.toContain("Fixture received session/close");
+		expect(await readFile(importedPath, "utf8")).toBe(savedHistory);
+		bridge.child.kill("SIGTERM");
+		expect(await bridge.exit).toBe(0);
+		bridge = launch(imported, "provider-archive-resume");
+		await until(
+			() => bridge?.output().includes(`ACP session ${imported}`) === true,
+		);
+		expect(await readFile(importedPath, "utf8")).toBe(savedHistory);
+		bridge.child.kill("SIGTERM");
+		expect(await bridge.exit).toBe(0);
+
 		const configuredId = "antigravity:fixture%2Fconfigured";
 		const settings = ["--model", "fixture-plan", "--effort", "high"];
 		bridge = launch(undefined, "launch-settings-conflict", settings);

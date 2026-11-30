@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { closeSync, openSync, writeSync } from "node:fs";
-import { lstat, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
+import { link, lstat, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { Readable, Writable } from "node:stream";
@@ -116,6 +116,7 @@ function supportsHostOwnedSteering(initialized: InitializeResponse): boolean {
 }
 
 type Turn = {
+	replayTools?: AcpToolResults;
 	confirmLaunch?: boolean;
 	prompt?: Prompt;
 	childSessionId?: string;
@@ -152,6 +153,9 @@ class Bridge {
 		metadata: { count: 0, bytes: 0 },
 		plans: { count: 0, bytes: 0 },
 	};
+	private rootReplay?: SessionUpdate[];
+	private rootReplayBytes = 0;
+	private readingRootReplay = false;
 	private switchingConfig = false;
 	private usageObserved = false;
 	private conversationTitle: string | undefined;
@@ -187,6 +191,7 @@ class Bridge {
 	private firstPrompt = true;
 	private capabilities?: AgentCapabilities;
 	private registration?: Registration;
+	private ownsSession = false;
 
 	constructor(options: AcpBridgeOptions, identityPath: string) {
 		this.options = options;
@@ -325,6 +330,11 @@ class Bridge {
 			this.detachedActivity = "quiet";
 		const session = { cwd: this.options.cwd, mcpServers };
 		const requestedId = this.options.sessionId;
+		const existingArchive = requestedId
+			? await this.hasTranscript(
+					acpTranscriptPath(this.options.harness, requestedId),
+				)
+			: false;
 		const canResume = this.capabilities?.sessionCapabilities?.resume != null;
 		// This adapter keeps loadable sessions in the current process only.
 		const processLocalLoad =
@@ -352,11 +362,22 @@ class Bridge {
 				throw new Error(
 					`${this.options.harness} does not advertise ACP session resume or load`,
 				);
-			state = await connection.agent.request<LoadSessionResponse>(
-				canResume ? "session/resume" : "session/load",
-				{ ...session, sessionId: requestedId },
-				startup,
-			);
+			// Resume can attach without replaying history. Prefer load when there
+			// is no local transcript to show.
+			const loads = canLoad && (!existingArchive || !canResume);
+			if (loads && !existingArchive) {
+				this.rootReplay = [];
+				this.readingRootReplay = true;
+			}
+			try {
+				state = await connection.agent.request<LoadSessionResponse>(
+					loads ? "session/load" : "session/resume",
+					{ ...session, sessionId: requestedId },
+					startup,
+				);
+			} finally {
+				this.readingRootReplay = false;
+			}
 			if (
 				state &&
 				typeof state === "object" &&
@@ -396,9 +417,12 @@ class Bridge {
 		this.checkLaunchSettings();
 		await ensureDir(dirname(path));
 		stopSignal.throwIfAborted();
-		this.transcript = requestedId
-			? openSync(path, "a", 0o600)
-			: await this.claimTranscript(path, this.sessionId, stopSignal);
+		if (!requestedId)
+			this.transcript = await this.claimTranscript(
+				path,
+				this.sessionId,
+				stopSignal,
+			);
 		this.children = new AcpChildren(
 			this.options.harness,
 			this.sessionId,
@@ -448,6 +472,7 @@ class Bridge {
 		// The registry now owns this name, including future explicit renames.
 		delete this.registration.name;
 		stopSignal.throwIfAborted();
+		if (requestedId) await this.openLoadedTranscript(path, stopSignal);
 		const pendingPath = `${this.identityPath}.tmp`;
 		await writeFile(pendingPath, JSON.stringify(this.registration), {
 			mode: 0o600,
@@ -460,6 +485,49 @@ class Bridge {
 		void this.commands.refresh().then(() => this.refreshCapabilities());
 		this.drainQueue();
 		return { sessionId: this.sessionId, connection };
+	}
+
+	private async hasTranscript(path: string) {
+		const info = await lstat(path).catch((error: NodeJS.ErrnoException) => {
+			if (error.code === "ENOENT") return null;
+			throw error;
+		});
+		if (info && !info.isFile()) throw new Error("Invalid ACP transcript file");
+		return info !== null;
+	}
+
+	private async openLoadedTranscript(path: string, signal: AbortSignal) {
+		const updates = this.rootReplay;
+		this.rootReplay = undefined;
+		if (!updates?.length || (await this.hasTranscript(path))) {
+			this.transcript = openSync(path, "a", 0o600);
+			return;
+		}
+		const staged = `${path}.${randomUUID()}.tmp`;
+		// Publish only the complete bounded replay, without replacing an
+		// archive that became available while this provider was opening.
+		try {
+			this.transcript = openSync(staged, "ax", 0o600);
+			const replay: Turn = {
+				replayTools: new AcpToolResults(MAX_TEXT),
+				cancelled: false,
+				delivered: true,
+				printed: false,
+				permissions: new Map(),
+			};
+			for (const update of updates) this.update(replay, update);
+			this.writeBlock(replay);
+			signal.throwIfAborted();
+			await link(staged, path);
+		} catch (error) {
+			if (this.transcript !== undefined) closeSync(this.transcript);
+			this.transcript = undefined;
+			if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+			if (!(await this.hasTranscript(path))) throw error;
+			this.transcript = openSync(path, "a", 0o600);
+		} finally {
+			await rm(staged, { force: true });
+		}
 	}
 
 	private async claimTranscript(
@@ -581,6 +649,7 @@ class Bridge {
 				version: VERSION,
 				registration: this.registration,
 			});
+			this.ownsSession = true;
 			await this.daemon.call("set_status", {
 				status: this.turn || this.steering ? "busy" : "idle",
 			});
@@ -1039,9 +1108,17 @@ class Bridge {
 			case "user_message_chunk":
 			case "tool_call":
 			case "tool_call_update":
-				// Reopening a recorded root reads its transcript from disk. Its
-				// replay must not crowd out announcements or child transcripts.
-				if (sessionId === this.options.sessionId) return;
+				if (sessionId === this.options.sessionId) {
+					const replay = this.rootReplay;
+					if (!this.readingRootReplay || !replay || replay.length >= 200)
+						return;
+					const bytes = Buffer.byteLength(JSON.stringify(update));
+					if (this.rootReplayBytes + bytes > MAX_SETUP_NOTIFICATION_BYTES)
+						return;
+					this.rootReplayBytes += bytes;
+					replay.push(update);
+					return;
+				}
 				break;
 			case "plan":
 			case "plan_update":
@@ -1497,7 +1574,7 @@ class Bridge {
 			type === "agent_thought_chunk" ||
 			(type === "user_message_chunk" &&
 				!turn.prompt &&
-				this.detachedActivity === "quiet")
+				(turn.replayTools || this.detachedActivity === "quiet"))
 		) {
 			this.confirmDelivery(turn);
 			if (update.content.type !== "text") return;
@@ -1507,7 +1584,7 @@ class Bridge {
 					: type === "agent_thought_chunk"
 						? "thinking"
 						: "text";
-			if (kind === "text") turn.printed = true;
+			if (kind === "text" && !turn.replayTools) turn.printed = true;
 			if (
 				turn.block?.kind !== kind ||
 				turn.block.messageId !== update.messageId
@@ -1539,7 +1616,7 @@ class Bridge {
 				)
 					end--;
 				const part = update.content.text.slice(offset, end);
-				if (kind === "text") this.print(part);
+				if (kind === "text" && !turn.replayTools) this.print(part);
 				block.text += part;
 				offset = end;
 				if (
@@ -1556,9 +1633,14 @@ class Bridge {
 		}
 		if (type !== "tool_call" && type !== "tool_call_update") return;
 		this.confirmDelivery(turn);
-		if (type === "tool_call") {
+		if (type === "tool_call" || turn.replayTools) {
 			this.writeBlock(turn);
 			turn.block = undefined;
+		}
+		if (turn.replayTools) {
+			for (const event of turn.replayTools.apply(update, this.options.harness))
+				this.record(event, true);
+			return;
 		}
 		if (this.detachedActivity === "quiet" && !turn.childSessionId)
 			turn.permissionScope ??= Symbol();
@@ -1584,17 +1666,23 @@ class Bridge {
 	private writeBlock(turn: Turn) {
 		const block = turn.block;
 		if (!block || block.written === block.text.length) return;
-		this.record({
-			role: block.kind === "user" ? "user" : "assistant",
-			kind: block.kind === "user" ? "text" : block.kind,
-			text: block.text,
-			id: block.id,
-		});
+		this.record(
+			{
+				role: block.kind === "user" ? "user" : "assistant",
+				kind: block.kind === "user" ? "text" : block.kind,
+				text: block.text,
+				id: block.id,
+			},
+			!!turn.replayTools,
+		);
 		block.written = block.text.length;
 		block.lastWrite = Date.now();
 	}
 
-	private record(event: Omit<TranscriptEvent, "id" | "ts"> & { id?: string }) {
+	private record(
+		event: Omit<TranscriptEvent, "id" | "ts"> & { id?: string },
+		strict = false,
+	) {
 		if (this.transcript === undefined) return;
 		try {
 			const { text, ...rest } = event;
@@ -1611,9 +1699,13 @@ class Bridge {
 					row.tool = { ...row.tool, input: undefined, truncated: true };
 				line = JSON.stringify(row);
 			}
-			if (Buffer.byteLength(line) <= MAX_TEXT * 4)
-				writeSync(this.transcript, `${line}\n`);
+			if (Buffer.byteLength(line) <= MAX_TEXT * 4) {
+				const bytes = writeSync(this.transcript, `${line}\n`);
+				if (strict && bytes !== Buffer.byteLength(line) + 1)
+					throw new Error("Incomplete ACP transcript write");
+			}
 		} catch (error) {
+			if (strict) throw error;
 			console.error("ACP transcript write failed", error);
 		}
 	}
@@ -1638,7 +1730,12 @@ class Bridge {
 			if (!this.turn.prompt) this.writeBlock(this.turn);
 		}
 		const connection = this.connection;
-		if (connection && !connection.signal.aborted && this.sessionId) {
+		if (
+			connection &&
+			!connection.signal.aborted &&
+			this.sessionId &&
+			(!this.options.sessionId || this.ownsSession)
+		) {
 			if (this.capabilities?.sessionCapabilities?.close != null) {
 				await connection.agent
 					.request(

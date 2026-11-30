@@ -3,17 +3,20 @@ import { readFile } from "node:fs/promises";
 import { createInterface } from "node:readline";
 
 const mode = process.env.ACP_FIXTURE_MODE;
+const providerArchive = mode?.startsWith("provider-archive");
 const loadOnly = [
 	"load",
 	"wrong-load",
 	"process-local-load",
 	"vibe-detached",
 ].includes(mode ?? "");
-const sessionId = mode?.startsWith("launch-settings")
-	? mode === "launch-settings-drift"
-		? "fixture/drift"
-		: "fixture/configured"
-	: "fixture/acp";
+const sessionId = providerArchive
+	? "fixture/provider-archive"
+	: mode?.startsWith("launch-settings")
+		? mode === "launch-settings-drift"
+			? "fixture/drift"
+			: "fixture/configured"
+		: "fixture/acp";
 const childSessionId = "fixture/child";
 const grandchildSessionId = "fixture/grandchild";
 const reply = (id: number, result: unknown) =>
@@ -161,7 +164,7 @@ for await (const line of lines) {
 						? {}
 						: {
 								promptCapabilities: { image: mode !== "load" },
-								loadSession: loadOnly,
+								loadSession: loadOnly || providerArchive === true,
 								sessionCapabilities: loadOnly ? {} : { resume: {}, close: {} },
 							},
 			});
@@ -169,6 +172,52 @@ for await (const line of lines) {
 		case "session/new":
 		case "session/resume":
 		case "session/load": {
+			if (providerArchive) {
+				const expectsResume = mode === "provider-archive-resume";
+				if (method !== (expectsResume ? "session/resume" : "session/load"))
+					throw new Error("Fixture expected provider archive load or resume");
+				for (const [sessionUpdate, messageId, text] of [
+					["user_message_chunk", "u1", "Provider archive question"],
+					["agent_thought_chunk", "t1", "Provider archive thought"],
+					["agent_message_chunk", "a1", "Provider archive "],
+					["agent_message_chunk", "a1", "answer"],
+				])
+					emitUpdate(sessionId, {
+						sessionUpdate,
+						messageId,
+						content: { type: "text", text },
+					});
+				emitUpdate("fixture/unrelated", {
+					sessionUpdate: "agent_message_chunk",
+					content: { type: "text", text: "Wrong archive data" },
+				});
+				emitUpdate(sessionId, {
+					sessionUpdate: "tool_call",
+					toolCallId: "archive-tool",
+					title: "Saved tool",
+					status: "in_progress",
+				});
+				emitUpdate(sessionId, {
+					sessionUpdate: "tool_call_update",
+					toolCallId: "archive-tool",
+					status: "completed",
+					rawOutput: "Provider archive tool result",
+				});
+				emitUpdate(sessionId, {
+					sessionUpdate: "agent_message_chunk",
+					content: {
+						type: "text",
+						text: `Oversized history chunk ${"z".repeat(1_100_000)}`,
+					},
+				});
+				reply(id, {
+					...(mode === "provider-archive-mismatch"
+						? { sessionId: "other" }
+						: {}),
+					modes: modes(),
+				});
+				break;
+			}
 			if (mode === "vibe-detached" && method !== "session/new") {
 				if (method !== "session/load")
 					throw new Error("Fixture expected session/load");
@@ -809,7 +858,7 @@ for await (const line of lines) {
 			if (promptId !== undefined) reply(promptId, { stopReason: "cancelled" });
 			break;
 		case "session/close":
-			if (mode === "collision-watch")
+			if (mode === "collision-watch" || providerArchive)
 				process.stderr.write("Fixture received session/close\n");
 			mcp?.kill();
 			reply(id, {});
