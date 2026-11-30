@@ -184,6 +184,7 @@ describe("subagents across the pool", () => {
 		expect(ids).toEqual([`${address}/sub:f1`, `${address}/sub:f2`]);
 		const f2 = r.body.items.find((i) => i.id.endsWith("f2"))!;
 		expect(f2.parentId).toBe(address);
+		expect(f2.cwd).toBe(CWD);
 		expect(f2.parentSubId).toBe(`${address}/sub:f1`);
 		expect(f2.messaging.mode).toBe("parent");
 		const one = await api<SubagentRow>(
@@ -499,6 +500,27 @@ describe("subagents across the pool", () => {
 			closing.abort();
 			restoreEnv("HOME", oldHome);
 		}
+	});
+
+	test("a peer preserves complete absolute child paths and the older missing field", () => {
+		const cwd = (value?: string | null) =>
+			cleanSubagentList(
+				{
+					items: [
+						{
+							id: "pi:p/sub:k",
+							...(value === undefined ? {} : { cwd: value }),
+						},
+					],
+				},
+				"peer",
+				"pi:p",
+			).items[0]!;
+		for (const path of ["/tmp/work tree", "C:\\work\\project"])
+			expect(cwd(path).cwd).toBe(path);
+		for (const path of [null, "relative", "/a\x00b", "/a".repeat(2050)])
+			expect(cwd(path).cwd).toBeNull();
+		expect(cwd()).not.toHaveProperty("cwd");
 	});
 
 	test("a peer's list is checked: only that parent's subagents, bounded", () => {

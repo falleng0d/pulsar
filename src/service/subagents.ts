@@ -296,6 +296,7 @@ export class Subagents {
 		e.rows = found.map((f) => ({
 			id: idOf(f.key),
 			parentId: agent.id,
+			cwd: f.cwd ?? agent.cwd,
 			name: e.direct.get(idOf(f.key))?.name ?? f.name,
 			harness: agent.harness,
 			kind: f.kind,

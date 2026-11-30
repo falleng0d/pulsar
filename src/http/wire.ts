@@ -135,6 +135,8 @@ export interface SubagentMessaging {
  * broadcasts. Only their own id reaches them.
  */
 export interface SubagentRow {
+	/** Working directory on the home machine. Older peers omit it. */
+	cwd?: string | null;
 	/** Model explicitly reported for this child session. */
 	model?: string;
 	/** Conversation subject from the provider, independent of the agent name. */

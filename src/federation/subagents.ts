@@ -1,3 +1,4 @@
+import { posix, win32 } from "node:path";
 import { conversationTitle } from "../harnesses/acp-session-info.ts";
 import type {
 	SubagentCounts,
@@ -22,6 +23,13 @@ const MAX_ITEMS = 200;
 /** A peer's string: control and bidi characters removed, bounded; null when empty. */
 function text(v: unknown, max: number): string | null {
 	return typeof v === "string" ? clean(v, max) || null : null;
+}
+
+/** Keep valid paths verbatim. Cleaning a path could name a different folder. */
+function directory(raw: unknown): string | null {
+	if (typeof raw !== "string" || raw.length > 4096 || raw !== clean(raw, 4096))
+		return null;
+	return posix.isAbsolute(raw) || win32.isAbsolute(raw) ? raw : null;
 }
 
 function num(v: unknown): number {
@@ -77,6 +85,7 @@ export function cleanSubagentList(
 		items.push({
 			id: `${machineId}/${id}`,
 			parentId: `${machineId}/${localParent}`,
+			...(x.cwd === undefined ? {} : { cwd: directory(x.cwd) }),
 			name: text(x.name, 80) ?? "Subagent",
 			harness: text(x.harness, 40) ?? "unknown",
 			kind: KINDS.has(x.kind as SubagentKind)
