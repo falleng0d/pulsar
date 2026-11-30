@@ -58,6 +58,21 @@ const msg0: Message = {
 	createdAt: 0,
 };
 
+test("inbox sender harness survives a child or peer disconnect", () => {
+	for (const fromId of [
+		"claude:root/sub:child",
+		"peer/claude:root/sub:child",
+		"claude:root",
+	]) {
+		expect(delivered({ ...msg0, fromId }, undefined).from.harness).toBe(
+			"claude",
+		);
+	}
+	expect(
+		delivered({ ...msg0, fromId: "unidentified" }, undefined).from.harness,
+	).toBe("unknown");
+});
+
 describe("user sends", () => {
 	test("framed as the user's, not a peer's or the operator's", () => {
 		const msg: Message = {

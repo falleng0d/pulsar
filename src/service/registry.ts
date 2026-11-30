@@ -42,7 +42,7 @@ import {
 	splitSubagentId,
 } from "./pool.ts";
 import type { Sessions } from "./sessions.ts";
-import { newId, toPublic } from "./util.ts";
+import { newId, storedSenderHarness, toPublic } from "./util.ts";
 import type { Waiters } from "./waiters.ts";
 
 const RESERVED_NAMES = new Set(["operator", "user", "human", "system"]);
@@ -1639,7 +1639,7 @@ export class Registry {
 				...this.operator(),
 				id: msg.fromId,
 				name: msg.fromName,
-				harness: "unknown",
+				harness: storedSenderHarness(msg.fromId),
 				tags: [],
 				status: "gone",
 				activity: null,

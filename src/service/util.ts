@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { HARNESSES } from "../harnesses/catalog.ts";
 import { neutralizeHumanTag } from "../human-tag.ts";
 import type { Store } from "../store.ts";
 import type {
@@ -10,6 +11,7 @@ import type {
 	Receipt,
 } from "../types.ts";
 import { isFolderGuess } from "../types.ts";
+import { splitAddress } from "./pool.ts";
 
 /** A numeric request field clamped to [min, max]; missing or non-numeric input gets the default. */
 export function clampInt(
@@ -40,6 +42,15 @@ export function toPublic(agent: Agent): PublicAgent {
 	};
 }
 
+/** A stopped session still has its harness in the address Pulsar assigned it. */
+export function storedSenderHarness(id: string) {
+	const local = splitAddress(id)?.localId ?? id;
+	const at = local.indexOf(":");
+	if (at < 1) return "unknown";
+	const prefix = local.slice(0, at);
+	return HARNESSES.find((h) => h.id === prefix)?.id ?? "unknown";
+}
+
 /** A stored message with its sender's public details, as receivers see it. */
 export function delivered(
 	msg: Message,
@@ -52,7 +63,7 @@ export function delivered(
 		from: {
 			id: msg.fromId,
 			name: neutralizeHumanTag(msg.fromName),
-			harness: sender?.harness ?? "unknown",
+			harness: sender?.harness ?? storedSenderHarness(msg.fromId),
 			project: sender?.project ?? null,
 		},
 	};

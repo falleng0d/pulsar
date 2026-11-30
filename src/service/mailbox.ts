@@ -446,7 +446,7 @@ export class Mailbox {
 		}
 		return {
 			messages: messages.map((m) => {
-				const d = delivered(m, this.registry.get(m.fromId));
+				const d = delivered(m, this.registry.from(m.fromId, m.fromName));
 				const attempt = this.store.receipt(m.id, me.id)?.attempt ?? 1;
 				return attempt > 1 ? { ...d, attempt } : d;
 			}),
@@ -556,7 +556,10 @@ export class Mailbox {
 			if (existing)
 				return Promise.resolve({
 					event: "reply",
-					message: delivered(existing, this.registry.get(existing.fromId)),
+					message: delivered(
+						existing,
+						this.registry.from(existing.fromId, existing.fromName),
+					),
 				});
 			const message = this.store.getMessage(target);
 			if (message?.fromId === me.id && message.tracked === 2) {
@@ -571,7 +574,10 @@ export class Mailbox {
 				this.onRead(me, [queued]);
 				return Promise.resolve({
 					event: "message",
-					message: delivered(queued, this.registry.get(queued.fromId)),
+					message: delivered(
+						queued,
+						this.registry.from(queued.fromId, queued.fromName),
+					),
 				});
 			}
 		}
