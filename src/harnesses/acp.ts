@@ -1952,6 +1952,13 @@ class Bridge {
 		const connection = this.connection;
 		if (!connection) return "not-running";
 		if (childSessionId !== undefined) {
+			if (this.qwenScopes)
+				return this.qwenScopes.stop(childSessionId, (method, params) =>
+					connection.agent.request(method, params, {
+						cancellationSignal: AbortSignal.timeout(3000),
+						stopWaitingOnCancel: true,
+					}),
+				);
 			if (this.kap && this.children?.announced(childSessionId))
 				return this.kap.stopChild(childSessionId);
 			return (

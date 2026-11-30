@@ -9,13 +9,19 @@ import {
 import { dirname, join } from "node:path";
 import type { AcpChildren } from "./acp-children.ts";
 import { acpToolProof } from "./acp-tool-scope.ts";
+import type { InterruptResult } from "./types.ts";
 
 const TOOL = /^mcp__pulsar__([a-z_]{1,50})$/;
 const ID = /^[A-Za-z0-9._-]{1,180}$/;
 const MAX = 4096,
 	TTL = 15 * 60_000;
 type Pending = { session: string; tool: string; proof: string; until: number };
-type Actor = { parent: string; callId: string; stopped?: boolean };
+type Actor = {
+	parent: string;
+	callId: string;
+	background: boolean;
+	stopped?: boolean;
+};
 function systemFile() {
 	return process.platform === "darwin"
 		? "/Library/Application Support/QwenCode/settings.json"
@@ -36,7 +42,13 @@ export class QwenToolScopes {
 	private claims = new Map<string, Pending>();
 	private starts = new Map<
 		string,
-		{ parent: string; until: number; name?: string; prompt?: string }
+		{
+			parent: string;
+			until: number;
+			background: boolean;
+			name?: string;
+			prompt?: string;
+		}
 	>();
 	private actors = new Map<string, Actor>();
 	// A reused native spawn ID cannot identify a unique child, even after a stop.
@@ -119,6 +131,72 @@ export class QwenToolScopes {
 		env.QWEN_CODE_SYSTEM_SETTINGS_PATH = this.settings;
 		return true;
 	}
+	async stop(
+		actor: string,
+		request: (
+			method: string,
+			params: Record<string, string>,
+		) => Promise<unknown>,
+	): Promise<InterruptResult> {
+		const entry = this.actors.get(actor),
+			sessionId = this.root;
+		if (
+			!sessionId ||
+			!entry?.background ||
+			entry.stopped ||
+			!this.verified(actor)
+		)
+			return "not-running";
+		const status = (await request("qwen/status/session/tasks", {
+			sessionId,
+		})) as {
+			sessionId?: string;
+			tasks?: {
+				id: string;
+				kind: string;
+				toolUseId: string;
+				status: string;
+				isBackgrounded: boolean;
+			}[];
+		} | null;
+		if (status?.sessionId !== sessionId || !Array.isArray(status.tasks))
+			return "unsupported";
+		const matches = status.tasks.filter((t) => t?.id === actor);
+		const task = matches[0];
+		if (
+			matches.length !== 1 ||
+			task?.kind !== "agent" ||
+			!task.isBackgrounded ||
+			task.toolUseId !== entry.callId ||
+			!["running", "paused"].includes(task.status) ||
+			entry.stopped ||
+			!this.verified(actor)
+		)
+			return "not-running";
+		try {
+			const ack = (await request("qwen/control/session/task/cancel", {
+				sessionId,
+				taskId: actor,
+				taskKind: "agent",
+			})) as { cancelled?: boolean; status?: string } | null;
+			if (ack?.cancelled === false) return "not-running";
+			if (ack?.cancelled !== true || ack.status !== "cancelled")
+				return "pending";
+			this.children?.update(
+				entry.parent,
+				{
+					sessionUpdate: "subagent_update",
+					sessionId: actor,
+					capabilities: {},
+					state: { state: "idle", stopReason: "cancelled" },
+				},
+				() => {},
+			);
+			return "interrupted";
+		} catch {
+			return "pending";
+		}
+	}
 	async retireBootstrap() {
 		await writeFile(this.settings, "{}", { mode: 0o600 });
 	}
@@ -191,11 +269,16 @@ export class QwenToolScopes {
 					sessionId: actor,
 					title: birth.name || type,
 					state: { state: "running" },
+					...(birth.background && { capabilities: { cancel: {} } }),
 				},
 				() => {},
 			);
 			if (this.children.ownedBy(actor, birth.parent)) {
-				this.actors.set(actor, { parent: birth.parent, callId: call });
+				this.actors.set(actor, {
+					parent: birth.parent,
+					callId: call,
+					background: birth.background,
+				});
 				if (birth.prompt)
 					this.children.recordNativeText(
 						actor,
@@ -245,12 +328,14 @@ export class QwenToolScopes {
 			if (this.seenStarts.size >= MAX || this.starts.size >= 128) return {};
 			this.seenStarts.set(nativeId, true);
 			const input = frame.tool_input as {
+				run_in_background?: unknown;
 				description?: unknown;
 				prompt?: unknown;
 			} | null;
 			this.starts.set(nativeId, {
 				parent: actor,
 				until: Date.now() + TTL,
+				background: input?.run_in_background === true,
 				name:
 					typeof input?.description === "string"
 						? input.description.slice(0, 160)

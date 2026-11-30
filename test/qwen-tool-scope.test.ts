@@ -47,12 +47,16 @@ test("Qwen hook binds each invocation to its actor, input, root and immutable pa
 			});
 			return res.ok ? res.json() : res.status;
 		}
-		const birth = async (call: string, parent?: string) => {
+		const birth = async (call: string, parent?: string, background = false) => {
 			await hook("PreToolUse", {
 				agent_id: parent,
 				tool_name: "agent",
 				tool_call_id: call,
-				tool_input: { description: "Twin", prompt: `Own task ${call}` },
+				tool_input: {
+					description: "Twin",
+					prompt: `Own task ${call}`,
+					run_in_background: background,
+				},
 			});
 			await hook("SubagentStart", {
 				agent_type: "task",
@@ -62,7 +66,7 @@ test("Qwen hook binds each invocation to its actor, input, root and immutable pa
 		const child = "task-a",
 			nested = "task-n";
 		await birth("a");
-		await birth("b");
+		await birth("b", undefined, true);
 		await birth("n", child);
 		expect(children.ownedBy(nested, child)).toBe(true);
 		const args = { to: "peer", body: "exact body" };
@@ -95,6 +99,45 @@ test("Qwen hook binds each invocation to its actor, input, root and immutable pa
 			expect(await scope.consume(id, proof, "send")).toBe(actor ?? root);
 			expect(await scope.consume(id, proof, "send")).toBeUndefined();
 		}
+		const target = "task-b";
+		const task = {
+			kind: "agent",
+			id: target,
+			status: "running",
+			isBackgrounded: true,
+			toolUseId: "b",
+		};
+		const commands: Record<string, string>[] = [];
+		let status: unknown = { sessionId: root, tasks: [task] },
+			ack: unknown = { cancelled: true, status: "running" };
+		const request = async (method: string, params: Record<string, string>) => {
+			if (method === "qwen/status/session/tasks") return status;
+			expect(method).toBe("qwen/control/session/task/cancel");
+			commands.push(params);
+			return ack;
+		};
+		expect(await scope.stop(root, request)).toBe("not-running");
+		expect(await scope.stop(child, request)).toBe("not-running");
+		for (const tasks of [
+			[{ ...task, id: child }],
+			[task, task],
+			[{ ...task, toolUseId: "a" }],
+			[{ ...task, kind: "shell" }],
+			[{ ...task, isBackgrounded: false }],
+		]) {
+			status = { sessionId: root, tasks };
+			expect(await scope.stop(target, request)).toBe("not-running");
+		}
+		status = { sessionId: "another", tasks: [task] };
+		expect(await scope.stop(target, request)).toBe("unsupported");
+		expect(commands).toBeEmpty();
+		status = { sessionId: root, tasks: [task] };
+		expect(await scope.stop(target, request)).toBe("pending");
+		ack = { cancelled: true, status: "cancelled" };
+		expect(await scope.stop(target, request)).toBe("interrupted");
+		expect(commands).toEqual(
+			Array(2).fill({ sessionId: root, taskKind: "agent", taskId: target }),
+		);
 		const prior = await issue(nested);
 		await birth("a", "task-b");
 		expect(
