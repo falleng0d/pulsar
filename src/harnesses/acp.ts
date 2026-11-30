@@ -78,6 +78,8 @@ const MAX_RECEIPTS = MAX_QUEUE * 4;
 const MAX_PROMPT_BYTES = 256 * 1024;
 const MAX_OUTPUT_BACKLOG = 256 * 1024;
 const MAX_SETUP_NOTIFICATION_BYTES = 1024 * 1024;
+const MAX_REPLAY_ARCHIVE_BYTES = 16 * 1024 * 1024;
+const REPLAY_NOTICE_BYTES = 1024;
 const MAX_PERMISSION_REQUESTS = 16;
 const MAX_TEXT = 64 * 1024;
 const TRANSCRIPT_UPDATE_MS = 250;
@@ -115,8 +117,18 @@ function supportsHostOwnedSteering(initialized: InitializeResponse): boolean {
 	return difference === -1 || actual[difference]! > minimum[difference]!;
 }
 
+type RootReplay = {
+	path: string;
+	fd: number;
+	bytes: number;
+	partial: boolean;
+	full: boolean;
+	error?: Error;
+	tools: AcpToolResults;
+};
+
 type Turn = {
-	replayTools?: AcpToolResults;
+	replay?: RootReplay;
 	confirmLaunch?: boolean;
 	prompt?: Prompt;
 	childSessionId?: string;
@@ -153,8 +165,7 @@ class Bridge {
 		metadata: { count: 0, bytes: 0 },
 		plans: { count: 0, bytes: 0 },
 	};
-	private rootReplay?: SessionUpdate[];
-	private rootReplayBytes = 0;
+	private rootReplay?: Turn & { replay: RootReplay };
 	private readingRootReplay = false;
 	private switchingConfig = false;
 	private usageObserved = false;
@@ -366,7 +377,23 @@ class Bridge {
 			// is no local transcript to show.
 			const loads = canLoad && (!existingArchive || !canResume);
 			if (loads && !existingArchive) {
-				this.rootReplay = [];
+				const path = acpTranscriptPath(this.options.harness, requestedId);
+				await ensureDir(dirname(path));
+				const staged = `${path}.${randomUUID()}.tmp`;
+				this.rootReplay = {
+					replay: {
+						path: staged,
+						fd: openSync(staged, "ax", 0o600),
+						bytes: 0,
+						partial: false,
+						full: false,
+						tools: new AcpToolResults(MAX_TEXT),
+					},
+					cancelled: false,
+					delivered: true,
+					printed: false,
+					permissions: new Map(),
+				};
 				this.readingRootReplay = true;
 			}
 			try {
@@ -497,36 +524,45 @@ class Bridge {
 	}
 
 	private async openLoadedTranscript(path: string, signal: AbortSignal) {
-		const updates = this.rootReplay;
-		this.rootReplay = undefined;
-		if (!updates?.length || (await this.hasTranscript(path))) {
-			this.transcript = openSync(path, "a", 0o600);
-			return;
-		}
-		const staged = `${path}.${randomUUID()}.tmp`;
-		// Publish only the complete bounded replay, without replacing an
-		// archive that became available while this provider was opening.
-		try {
-			this.transcript = openSync(staged, "ax", 0o600);
-			const replay: Turn = {
-				replayTools: new AcpToolResults(MAX_TEXT),
-				cancelled: false,
-				delivered: true,
-				printed: false,
-				permissions: new Map(),
-			};
-			for (const update of updates) this.update(replay, update);
-			this.writeBlock(replay);
+		const turn = this.rootReplay;
+		if (turn) {
+			const { replay } = turn;
+			if (replay.error) throw replay.error;
+			this.writeBlock(turn);
+			if (replay.partial)
+				this.record(
+					{
+						role: "system",
+						kind: "system",
+						text: "Provider history is partial. Some entries exceeded Pulsar’s replay size limits.",
+					},
+					replay,
+					true,
+				);
+			// Never replace an archive that appeared during provider startup.
 			signal.throwIfAborted();
-			await link(staged, path);
-		} catch (error) {
-			if (this.transcript !== undefined) closeSync(this.transcript);
-			this.transcript = undefined;
-			if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-			if (!(await this.hasTranscript(path))) throw error;
-			this.transcript = openSync(path, "a", 0o600);
+			try {
+				await link(replay.path, path);
+			} catch (error) {
+				if (
+					(error as NodeJS.ErrnoException).code !== "EEXIST" ||
+					!(await this.hasTranscript(path))
+				)
+					throw error;
+			}
+			await this.discardRootReplay();
+		}
+		this.transcript = openSync(path, "a", 0o600);
+	}
+
+	private async discardRootReplay() {
+		const replay = this.rootReplay?.replay;
+		this.rootReplay = undefined;
+		if (!replay) return;
+		try {
+			closeSync(replay.fd);
 		} finally {
-			await rm(staged, { force: true });
+			await rm(replay.path, { force: true });
 		}
 	}
 
@@ -1109,14 +1145,26 @@ class Bridge {
 			case "tool_call":
 			case "tool_call_update":
 				if (sessionId === this.options.sessionId) {
-					const replay = this.rootReplay;
-					if (!this.readingRootReplay || !replay || replay.length >= 200)
-						return;
-					const bytes = Buffer.byteLength(JSON.stringify(update));
-					if (this.rootReplayBytes + bytes > MAX_SETUP_NOTIFICATION_BYTES)
-						return;
-					this.rootReplayBytes += bytes;
-					replay.push(update);
+					const turn = this.rootReplay;
+					if (!this.readingRootReplay || !turn) return;
+					const { replay } = turn;
+					if (replay.error || replay.full) return;
+					try {
+						if (
+							Buffer.byteLength(JSON.stringify(update)) >
+							MAX_SETUP_NOTIFICATION_BYTES
+						) {
+							this.writeBlock(turn);
+							turn.block = undefined;
+							replay.partial = true;
+						} else {
+							this.update(turn, update);
+						}
+					} catch (error) {
+						replay.error = new Error("ACP history replay write failed", {
+							cause: error,
+						});
+					}
 					return;
 				}
 				break;
@@ -1574,7 +1622,7 @@ class Bridge {
 			type === "agent_thought_chunk" ||
 			(type === "user_message_chunk" &&
 				!turn.prompt &&
-				(turn.replayTools || this.detachedActivity === "quiet"))
+				(turn.replay || this.detachedActivity === "quiet"))
 		) {
 			this.confirmDelivery(turn);
 			if (update.content.type !== "text") return;
@@ -1584,7 +1632,7 @@ class Bridge {
 					: type === "agent_thought_chunk"
 						? "thinking"
 						: "text";
-			if (kind === "text" && !turn.replayTools) turn.printed = true;
+			if (kind === "text" && !turn.replay) turn.printed = true;
 			if (
 				turn.block?.kind !== kind ||
 				turn.block.messageId !== update.messageId
@@ -1616,7 +1664,7 @@ class Bridge {
 				)
 					end--;
 				const part = update.content.text.slice(offset, end);
-				if (kind === "text" && !turn.replayTools) this.print(part);
+				if (kind === "text" && !turn.replay) this.print(part);
 				block.text += part;
 				offset = end;
 				if (
@@ -1625,7 +1673,10 @@ class Bridge {
 				) {
 					this.writeBlock(turn);
 					turn.block = undefined;
-				} else if (Date.now() - block.lastWrite >= TRANSCRIPT_UPDATE_MS) {
+				} else if (
+					!turn.replay &&
+					Date.now() - block.lastWrite >= TRANSCRIPT_UPDATE_MS
+				) {
 					this.writeBlock(turn);
 				}
 			}
@@ -1633,13 +1684,13 @@ class Bridge {
 		}
 		if (type !== "tool_call" && type !== "tool_call_update") return;
 		this.confirmDelivery(turn);
-		if (type === "tool_call" || turn.replayTools) {
+		if (type === "tool_call" || turn.replay) {
 			this.writeBlock(turn);
 			turn.block = undefined;
 		}
-		if (turn.replayTools) {
-			for (const event of turn.replayTools.apply(update, this.options.harness))
-				this.record(event, true);
+		if (turn.replay) {
+			for (const event of turn.replay.tools.apply(update, this.options.harness))
+				this.record(event, turn.replay);
 			return;
 		}
 		if (this.detachedActivity === "quiet" && !turn.childSessionId)
@@ -1673,7 +1724,7 @@ class Bridge {
 				text: block.text,
 				id: block.id,
 			},
-			!!turn.replayTools,
+			turn.replay,
 		);
 		block.written = block.text.length;
 		block.lastWrite = Date.now();
@@ -1681,9 +1732,11 @@ class Bridge {
 
 	private record(
 		event: Omit<TranscriptEvent, "id" | "ts"> & { id?: string },
-		strict = false,
+		replay?: RootReplay,
+		notice = false,
 	) {
-		if (this.transcript === undefined) return;
+		const file = replay?.fd ?? this.transcript;
+		if (file === undefined) return;
 		try {
 			const { text, ...rest } = event;
 			const row = {
@@ -1699,13 +1752,28 @@ class Bridge {
 					row.tool = { ...row.tool, input: undefined, truncated: true };
 				line = JSON.stringify(row);
 			}
-			if (Buffer.byteLength(line) <= MAX_TEXT * 4) {
-				const bytes = writeSync(this.transcript, `${line}\n`);
-				if (strict && bytes !== Buffer.byteLength(line) + 1)
+			const length = Buffer.byteLength(line) + 1;
+			if (length > MAX_TEXT * 4 + 1) {
+				if (replay) replay.partial = true;
+				return;
+			}
+			if (
+				replay &&
+				replay.bytes + length >
+					MAX_REPLAY_ARCHIVE_BYTES - (notice ? 0 : REPLAY_NOTICE_BYTES)
+			) {
+				replay.partial = true;
+				replay.full = true;
+				return;
+			}
+			const bytes = writeSync(file, `${line}\n`);
+			if (replay) {
+				if (bytes !== length)
 					throw new Error("Incomplete ACP transcript write");
+				replay.bytes += bytes;
 			}
 		} catch (error) {
-			if (strict) throw error;
+			if (replay) throw error;
 			console.error("ACP transcript write failed", error);
 		}
 	}
@@ -1758,6 +1826,7 @@ class Bridge {
 		await this.usageWriter?.finish();
 		this.daemon.close();
 		if (this.transcript !== undefined) closeSync(this.transcript);
+		await this.discardRootReplay();
 	}
 }
 

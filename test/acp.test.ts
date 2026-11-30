@@ -3,13 +3,17 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { readdir, readFile, rename } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { Daemon } from "../src/daemon.ts";
 import { cleanFedAgent } from "../src/federation/state.ts";
-import { acpTranscriptPath } from "../src/harnesses/acp-transcript.ts";
+import {
+	acpTranscript,
+	acpTranscriptPath,
+} from "../src/harnesses/acp-transcript.ts";
 import type { AttachmentUpload, InteractionAnswer } from "../src/http/wire.ts";
 import { SessionHistory } from "../src/service/session-history.ts";
 import type { TranscriptPageResult } from "../src/service/transcripts.ts";
+import { newParseState } from "../src/transcripts/types.ts";
 import type { PublicAgent } from "../src/types.ts";
 import { operator, startDaemon, until } from "./helpers.ts";
 import { SoftAuthenticator } from "./webauthn.ts";
@@ -1141,6 +1145,11 @@ test("managed ACP sends prompts, renders transcript, binds MCP tools, denies per
 		await expect(readFile(importedPath)).rejects.toMatchObject({
 			code: "ENOENT",
 		});
+		expect(
+			(await readdir(dirname(importedPath))).filter((name) =>
+				name.endsWith(".tmp"),
+			),
+		).toEqual([]);
 
 		bridge = launch(imported, "provider-archive-load");
 		await until(
@@ -1154,7 +1163,20 @@ test("managed ACP sends prompts, renders transcript, binds MCP tools, denies per
 				agent: importedAgent,
 			},
 		);
-		expect(importedPage.events).toEqual(
+		expect(importedPage.events.slice(-3)).toEqual([
+			expect.objectContaining({ text: "Final archive question" }),
+			expect.objectContaining({ text: "Final archive answer" }),
+			expect.objectContaining({
+				kind: "system",
+				text: expect.stringContaining("history is partial"),
+			}),
+		]);
+		const savedHistory = await readFile(importedPath, "utf8");
+		const events = acpTranscript.parse(savedHistory, newParseState());
+		expect(events).toHaveLength(458);
+		expect(savedHistory).not.toContain("Oversized history chunk");
+		expect(savedHistory).not.toContain("Wrong archive data");
+		expect(events).toEqual(
 			expect.arrayContaining([
 				expect.objectContaining({
 					role: "user",
@@ -1175,8 +1197,6 @@ test("managed ACP sends prompts, renders transcript, binds MCP tools, denies per
 				}),
 			]),
 		);
-		expect(importedPage.events).toHaveLength(5);
-		const savedHistory = await readFile(importedPath, "utf8");
 		const competing = launch(imported, "provider-archive-resume");
 		expect(await competing.exit).toBe(1);
 		expect(competing.output()).not.toContain("Fixture received session/close");
@@ -1188,6 +1208,28 @@ test("managed ACP sends prompts, renders transcript, binds MCP tools, denies per
 			() => bridge?.output().includes(`ACP session ${imported}`) === true,
 		);
 		expect(await readFile(importedPath, "utf8")).toBe(savedHistory);
+		bridge.child.kill("SIGTERM");
+		expect(await bridge.exit).toBe(0);
+
+		const capped = "fixture/provider-archive-cap";
+		bridge = launch(capped, "provider-archive-cap");
+		await until(
+			() => bridge?.output().includes(`ACP session ${capped}`) === true,
+		);
+		const cappedHistory = await readFile(
+			acpTranscriptPath("antigravity", capped),
+			"utf8",
+		);
+		expect(Buffer.byteLength(cappedHistory)).toBeGreaterThan(15 * 1024 * 1024);
+		expect(Buffer.byteLength(cappedHistory)).toBeLessThanOrEqual(
+			16 * 1024 * 1024,
+		);
+		expect(
+			JSON.parse(cappedHistory.trimEnd().split("\n").at(-1)!),
+		).toMatchObject({
+			kind: "system",
+			text: expect.stringContaining("history is partial"),
+		});
 		bridge.child.kill("SIGTERM");
 		expect(await bridge.exit).toBe(0);
 

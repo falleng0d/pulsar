@@ -11,7 +11,9 @@ const loadOnly = [
 	"vibe-detached",
 ].includes(mode ?? "");
 const sessionId = providerArchive
-	? "fixture/provider-archive"
+	? mode === "provider-archive-cap"
+		? "fixture/provider-archive-cap"
+		: "fixture/provider-archive"
 	: mode?.startsWith("launch-settings")
 		? mode === "launch-settings-drift"
 			? "fixture/drift"
@@ -203,13 +205,42 @@ for await (const line of lines) {
 					status: "completed",
 					rawOutput: "Provider archive tool result",
 				});
+				for (let turn = 0; turn < 225; turn++) {
+					for (const [sessionUpdate, text] of [
+						["user_message_chunk", `Archive question ${turn}`],
+						["agent_message_chunk", `Archive answer ${turn}`],
+					])
+						emitUpdate(sessionId, {
+							sessionUpdate,
+							messageId: `${sessionUpdate}-${turn}`,
+							content: { type: "text", text },
+						});
+				}
+				if (mode !== "provider-archive-cap")
+					emitUpdate(sessionId, {
+						sessionUpdate: "agent_message_chunk",
+						content: {
+							type: "text",
+							text: `Oversized history chunk ${"z".repeat(1_100_000)}`,
+						},
+					});
+				emitUpdate(sessionId, {
+					sessionUpdate: "user_message_chunk",
+					content: { type: "text", text: "Final archive question" },
+				});
 				emitUpdate(sessionId, {
 					sessionUpdate: "agent_message_chunk",
-					content: {
-						type: "text",
-						text: `Oversized history chunk ${"z".repeat(1_100_000)}`,
-					},
+					content: { type: "text", text: "Final archive answer" },
 				});
+				if (mode === "provider-archive-cap") {
+					const text = "x".repeat(900_000);
+					for (let chunk = 0; chunk < 20; chunk++)
+						emitUpdate(sessionId, {
+							sessionUpdate: "agent_message_chunk",
+							messageId: "long-answer",
+							content: { type: "text", text },
+						});
+				}
 				reply(id, {
 					...(mode === "provider-archive-mismatch"
 						? { sessionId: "other" }
