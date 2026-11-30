@@ -18,6 +18,8 @@ test("an embedded managed OMP provider leaves the ACP connection in charge", () 
 			},
 		});
 		expect(pulsarRuntime("/some/omp", process.argv[1])).toBe("node");
+		// A compiled host invoked with a script path has an ordinary argv[1].
+		expect(pulsarRuntime("/some/omp", "/some/cli.js")).toBe("node");
 		expect(pulsarRuntime("/some/bun", "/some/cli.ts")).toBe("/some/bun");
 	} finally {
 		process.argv = argv;

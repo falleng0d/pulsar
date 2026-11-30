@@ -184,6 +184,25 @@ describe("service hand-off", () => {
 		expect(daemonPid(s.env)).toBe(service.pid!);
 	}, 30_000);
 
+	test("SIGHUP stops the service cleanly and exits 1 so the manager restarts it", async () => {
+		const s = sandbox();
+		const service = spawn(node, [cli, "daemon", "--service"], {
+			env: s.env,
+			stdio: "ignore",
+		});
+		children.push(service);
+		await until(() => (daemonPid(s.env) === service.pid ? true : null));
+		const { promise: exited, resolve: exit } = Promise.withResolvers<
+			number | null
+		>();
+		service.once("exit", (code) => exit(code));
+		process.kill(service.pid!, "SIGHUP");
+		expect(await exited).toBe(1);
+		expect(readFileSync(join(s.state, "daemon.log"), "utf8")).toContain(
+			"daemon stopping: SIGHUP",
+		);
+	}, 30_000);
+
 	test("a service restart while clients keep starting on-demand daemons ends with the service serving", async () => {
 		// The service manager refuses `kickstart` from the clients (as the
 		// operator's log showed), so each client start runs on demand.

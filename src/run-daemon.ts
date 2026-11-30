@@ -73,10 +73,10 @@ export async function runDaemon(opts: { service?: boolean } = {}) {
 	log(
 		`daemon ${VERSION} started (pid ${process.pid}${service ? ", service mode" : ""})`,
 	);
-	const stop = async (why: string) => {
+	const stop = async (why: string, code = 0) => {
 		log(`daemon stopping: ${why}`);
 		await daemon.stop();
-		await leave(0);
+		await leave(code);
 	};
 	// Lost the socket to another daemon (it already stopped serving): exit.
 	// A service exits with an error, so launchd/systemd start it again and
@@ -87,6 +87,10 @@ export async function runDaemon(opts: { service?: boolean } = {}) {
 	};
 	process.on("SIGTERM", () => void stop("SIGTERM"));
 	process.on("SIGINT", () => void stop("SIGINT"));
+	// A build activation SIGHUPs the daemon. Stop cleanly; a service exits
+	// nonzero so launchd/systemd start the new build instead of leaving the
+	// old code serving (KeepAlive{SuccessfulExit:false}).
+	process.on("SIGHUP", () => void stop("SIGHUP", service ? 1 : 0));
 	process.on("uncaughtException", (e) => {
 		// State may be half-changed; exit so the next client starts a fresh daemon.
 		log(`uncaught: ${e.stack ?? e.message}`);

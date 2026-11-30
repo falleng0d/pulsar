@@ -1,3 +1,5 @@
+import { basename } from "node:path";
+
 /**
  * Builtins loaded on first use. `node:crypto` alone costs about 2 MB per
  * process (OpenSSL); the MCP server, hook and extension rarely need it.
@@ -5,12 +7,20 @@
 export const lazyCrypto = () =>
 	process.getBuiltinModule("node:crypto") as typeof import("node:crypto");
 
-/** A compiled Bun harness cannot execute a JavaScript CLI by running itself. */
+/**
+ * A compiled Bun harness cannot execute a JavaScript CLI by running itself.
+ * `$bunfs` covers an embedded entry; a compiled host invoked with a script
+ * path (`omp <cli.js> ...`) has an ordinary argv[1], so also treat any Bun
+ * executable that is not `bun` itself as a host that needs Node.
+ */
 export function pulsarRuntime(
 	execPath = process.execPath,
 	entry = process.argv[1],
 ) {
-	return entry && /[\\/]\$bunfs[\\/]/.test(entry) ? "node" : execPath;
+	if (entry && /[\\/]\$bunfs[\\/]/.test(entry)) return "node";
+	if (process.versions.bun && !/^bun(?:\.exe)?$/i.test(basename(execPath)))
+		return "node";
+	return execPath;
 }
 
 /**
