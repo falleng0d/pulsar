@@ -9,8 +9,25 @@ import {
 	KimiKapSender,
 	type KimiSendConfirmation,
 } from "../src/harnesses/kimi-kap-sender.ts";
+import {
+	kimiKapSendHint,
+	kimiKapVisibleCommand,
+	kimiKapVisibleText,
+} from "../src/harnesses/kimi-kap-visible.ts";
 import type { Message } from "../src/types.ts";
 import { agentClient, registration, startDaemon } from "./helpers.ts";
+
+test("display removes only the complete generated send hint and exact tool ticket", () => {
+	const ticket = `abc123.${"f".repeat(32)}`,
+		hint = kimiKapSendHint(ticket);
+	expect(kimiKapVisibleText(hint)).toBe("");
+	expect(kimiKapVisibleText(`original\n\n${hint}`)).toBe("original");
+	expect(kimiKapVisibleText(`${hint} and more`)).toBe(`${hint} and more`);
+	expect(
+		kimiKapVisibleCommand(`pulsar agent-send ${ticket} pi:one hello`),
+	).toBe("pulsar agent-send [ticket] pi:one hello");
+	expect(kimiKapVisibleCommand(`echo ${ticket}`)).toBe(`echo ${ticket}`);
+});
 
 test("only a completed Bash receipt in the issuing Kimi prompt can send its sealed content", async () => {
 	const rootId = `session_${randomUUID()}`,

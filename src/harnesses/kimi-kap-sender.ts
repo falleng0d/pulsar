@@ -6,6 +6,7 @@ import { basename, join } from "node:path";
 import type { ContentBlock } from "@agentclientprotocol/sdk";
 import { readFrames, writeFrame } from "../rpc.ts";
 import { KAP_STAGED, kapSendSocket } from "./kimi-kap-send-cli.ts";
+import { kimiKapSendHint } from "./kimi-kap-visible.ts";
 import { KIMI_CHILD, KIMI_SESSION } from "./kimi-state.ts";
 
 interface KimiSendTurn {
@@ -136,7 +137,7 @@ export class KimiKapSender {
 			...content,
 			{
 				type: "text",
-				text: `If this task needs a Pulsar message, use Bash with the exact command pulsar agent-send ${id} 'recipient-agent-id' 'message'. Use the recipient’s full Pulsar agent ID. This ticket permits one send during this prompt for five minutes. The command stages the message. Pulsar verifies the completed tool call before sending it.`,
+				text: kimiKapSendHint(id),
 			},
 		];
 	}
