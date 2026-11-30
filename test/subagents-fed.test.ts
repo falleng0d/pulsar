@@ -708,8 +708,20 @@ describe("subagents across the pool", () => {
 				sessionUpdate: "session_message",
 				messageId: "root-peer-test",
 				senderSessionId: "draw",
-				recipientSessionId: rootSession,
 				content: [block],
+			});
+			update(rootSession, {
+				sessionUpdate: "session_message",
+				messageId: "root-peer-test",
+				recipientSessionId: rootSession,
+			});
+			// Replacing only the recipient would put this conversation outside
+			// both endpoints. Keep the last update addressed to this transcript.
+			update(rootSession, {
+				sessionUpdate: "session_message",
+				messageId: "root-peer-test",
+				recipientSessionId: "sibling",
+				content: [{ type: "text", text: "Sibling-only message" }],
 			});
 			await children.flush();
 			await home.service.subagents.refresh(parent.id);
@@ -793,9 +805,22 @@ describe("subagents across the pool", () => {
 						).toBe(404);
 				}
 			}
-			const rootImage = (
+			const rootPeer = (
 				await home.service.transcripts.page(parent.id)
-			).events.find((e) => e.kind === "peer")!.images![0]!;
+			).events.find((e) => e.kind === "peer")!;
+			expect(rootPeer.from).toBe("draw");
+			expect(rootPeer.relatedChildKey).toBe(hash("draw"));
+			const rootImage = rootPeer.images![0]!;
+			update(rootSession, {
+				sessionUpdate: "session_message",
+				messageId: "root-peer-test",
+				senderSessionId: null,
+			});
+			const cleared = (
+				await home.service.transcripts.page(parent.id)
+			).events.find((e) => e.kind === "peer")!;
+			expect(cleared.from).toBeUndefined();
+			expect(cleared.relatedChildKey).toBeUndefined();
 			expect(
 				(
 					await home.service.transcripts.image(parent.id, rootImage.id)

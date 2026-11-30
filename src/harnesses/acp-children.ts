@@ -34,9 +34,9 @@ const MAX_PENDING_TOOLS = 8;
 const MAX_QUEUED_TRANSCRIPT_BYTES = 2 * 1024 * 1024;
 type ChildEvent = Omit<TranscriptEvent, "ts"> & { acpImages?: AcpMediaRef[] };
 type Message = {
-	relatedChildKey?: string;
+	sender?: string | null;
+	recipient?: string | null;
 	text: string;
-	from?: string;
 	attachments: AcpMediaRef[];
 };
 type Child = {
@@ -349,7 +349,14 @@ export class AcpChildren {
 		const known = messages.get(id);
 		const state: Message = known ?? { text: "", attachments: [] };
 		if (update.sessionUpdate === "session_message") {
-			const { senderSessionId: sender, recipientSessionId: recipient } = update;
+			const sender =
+				update.senderSessionId === undefined
+					? state.sender
+					: update.senderSessionId;
+			const recipient =
+				update.recipientSessionId === undefined
+					? state.recipient
+					: update.recipientSessionId;
 			// A complete peer update may appear in either participant's view,
 			// but it cannot belong to a third transcript. Partial updates can
 			// leave one or both IDs out, including chunks before metadata arrives.
@@ -357,21 +364,8 @@ export class AcpChildren {
 				return;
 			for (const peer of [sender, recipient])
 				if (peer && peer !== this.root && !this.children.has(peer)) return;
-			if (recipient !== undefined || sender !== undefined) {
-				const target = recipient ? this.children.get(recipient) : undefined;
-				state.relatedChildKey =
-					sender === session && target?.parent === session
-						? target.row.key
-						: undefined;
-			}
-			if (sender !== undefined) {
-				state.from =
-					sender === this.root
-						? "Parent session"
-						: sender
-							? this.children.get(sender)?.row.name
-							: undefined;
-			}
+			state.sender = sender;
+			state.recipient = recipient;
 			if (update.content !== undefined) {
 				state.text = "";
 				state.attachments = [];
@@ -412,18 +406,33 @@ export class AcpChildren {
 		messages.set(id, state);
 		if (messages.size > MAX_MESSAGES)
 			messages.delete(messages.keys().next().value!);
-		if (known || state.text || state.attachments.length)
+		if (known || state.text || state.attachments.length) {
+			const { sender, recipient } = state;
+			const peer =
+				sender === session
+					? recipient
+					: recipient === session
+						? sender
+						: undefined;
+			const child = peer ? this.children.get(peer) : undefined;
+			const from =
+				sender === this.root
+					? this.children.get(session)?.parent === this.root
+						? "Parent session"
+						: "Root session"
+					: sender
+						? this.children.get(sender)?.row.name
+						: undefined;
 			record({
 				id,
 				role: "peer",
 				kind: "peer",
 				text: state.text.slice(0, MAX_TEXT),
-				from: state.from,
-				...(state.relatedChildKey && {
-					relatedChildKey: state.relatedChildKey,
-				}),
+				from,
+				...(child?.parent === session && { relatedChildKey: child.row.key }),
 				...(state.attachments.length ? { acpImages: state.attachments } : {}),
 			});
+		}
 	}
 
 	private announce(parent: string, update: SubagentUpdate) {
