@@ -3,7 +3,7 @@ import { test as base, expect, scrollConversationUp } from "./fixtures.ts";
 import { realtime } from "./live.shared.ts";
 
 const test = base.extend<{ quietAgent: string }>({
-	quietAgent: async ({ request }, use) => {
+	quietAgent: async ({ request, page }, use) => {
 		// Pool agents can have an inline approval taller than the two test turns.
 		const added = await realtime(request, {
 			action: "add-agent",
@@ -20,7 +20,13 @@ const test = base.extend<{ quietAgent: string }>({
 			});
 			await use(id);
 		} finally {
-			await realtime(request, { action: "restore" });
+			// Leave the chat before removing its fixture. Its live subscription
+			// otherwise requests the deleted agent during cleanup.
+			try {
+				if (!page.isClosed()) await page.goto("about:blank");
+			} finally {
+				await realtime(request, { action: "restore" });
+			}
 		}
 	},
 });
