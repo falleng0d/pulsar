@@ -8,6 +8,24 @@ const MAX_APPEND = 32 * 1024 * 1024;
 const UUID = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
 type Result = "recorded" | "unclaimed" | "unconfirmed";
 
+export async function qwenProject(
+	cwd: string,
+	env: Readonly<Record<string, string | undefined>>,
+) {
+	const canonical = await realpath(cwd);
+	const project = (
+		process.platform === "win32" ? canonical.toLowerCase() : canonical
+	).replace(/[^a-zA-Z0-9]/g, "-");
+	const home = env.HOME || homedir();
+	const configured =
+		env.QWEN_RUNTIME_DIR || env.QWEN_HOME || join(home, ".qwen");
+	const root =
+		configured === "~" || /^~[/\\]/.test(configured)
+			? join(home, configured.slice(2))
+			: resolve(cwd, configured);
+	return { canonical, directory: join(root, "projects", project) };
+}
+
 /** A signal alone is not a receipt. Qwen can drop the drained input in a
  * UserPromptSubmit hook, or cancel it before it enters the model history. */
 export class QwenSteeringInput {
@@ -48,18 +66,8 @@ export class QwenSteeringInput {
 		env: Readonly<Record<string, string | undefined>>,
 	) {
 		if (!UUID.test(session)) return;
-		const canonical = await realpath(cwd);
-		const project = (
-			process.platform === "win32" ? canonical.toLowerCase() : canonical
-		).replace(/[^a-zA-Z0-9]/g, "-");
-		const home = env.HOME || homedir();
-		const configured =
-			env.QWEN_RUNTIME_DIR || env.QWEN_HOME || join(home, ".qwen");
-		const root =
-			configured === "~" || /^~[/\\]/.test(configured)
-				? join(home, configured.slice(2))
-				: resolve(cwd, configured);
-		const path = join(root, "projects", project, "chats", `${session}.jsonl`);
+		const { canonical, directory } = await qwenProject(cwd, env);
+		const path = join(directory, "chats", `${session}.jsonl`);
 		const journal = await open(
 			path,
 			constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,

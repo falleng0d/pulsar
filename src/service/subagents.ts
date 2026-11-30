@@ -15,6 +15,7 @@ import {
 	parentMessageSupportsAttachments,
 } from "../harnesses/parent-message.ts";
 import { piResumeSession } from "../harnesses/pi-child-resume.ts";
+import { qwenManagedChildren } from "../harnesses/qwen-children.ts";
 import type { FoundSubagent, HarnessDriver } from "../harnesses/types.ts";
 import type {
 	SubagentCounts,
@@ -120,6 +121,8 @@ const antigravityManagedChildren: ChildDriver = {
 };
 
 function childDriver(agent: Agent): ChildDriver | null {
+	if (agent.harness === "qwen" && agent.meta.acp === "1")
+		return qwenManagedChildren;
 	if (agent.harness === "kimi" && agent.meta.acp === "1")
 		return kimiManagedChildren;
 	if (
