@@ -187,7 +187,7 @@ export class KimiKapControls {
 			if (
 				Array.isArray(row.scopes) &&
 				row.scopes.length &&
-				!row.scopes.includes("acp")
+				!row.scopes.includes("web")
 			)
 				continue;
 			const command = {

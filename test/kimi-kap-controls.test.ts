@@ -54,6 +54,7 @@ test("KAP controls advertise and verify the exact provider profile before sendin
 							description: "Qualified skill",
 						},
 						{ name: "terminal-only", scopes: ["tui"] },
+						{ name: "server-only", scopes: ["web"] },
 					],
 				};
 			} else throw new Error(`unexpected request ${method} ${path}`);
@@ -76,6 +77,9 @@ test("KAP controls advertise and verify the exact provider profile before sendin
 	expect(
 		catalog.availableCommands.some((c) => c.name.includes("terminal-only")),
 	).toBe(false);
+	expect(
+		catalog.availableCommands.some((c) => c.name === "skill:server-only"),
+	).toBe(true);
 	expect(await controls.catalog(root, "agent-0")).toEqual({
 		configOptions: [],
 		availableCommands: [],
