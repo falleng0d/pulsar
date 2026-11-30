@@ -22,7 +22,12 @@ import type { TranscriptEvent } from "../src/transcripts/types.ts";
 import { HttpTransport } from "../src/transport/http.ts";
 import type { Agent } from "../src/types.ts";
 import { restoreEnv, until } from "./helpers.ts";
-import { rec, writeClaudeSub, writeClaudeTeam } from "./subagent-fixtures.ts";
+import {
+	agentRecord,
+	rec,
+	writeClaudeSub,
+	writeClaudeTeam,
+} from "./subagent-fixtures.ts";
 
 /**
  * Subagents through the service and the app's API: kept apart from the
@@ -301,6 +306,70 @@ describe("listing", () => {
 			list.list = real;
 		}
 	});
+});
+
+test("unvisited API parents publish counts on the first sweep and discover children after an empty list", async () => {
+	const isolatedStore = new Store(":memory:");
+	const svc = new PulsarService({ store: isolatedStore, scan: false });
+	const sessionId = "unvisited";
+	const parent = svc.registry.upsert(
+		agentRecord({
+			id: `codex:${sessionId}`,
+			harness: "codex",
+			sessionId,
+			status: "idle",
+		}),
+	);
+	const driver = driverFor("codex")!.subagents!;
+	const saved = driver.list;
+	let now = Date.now();
+	svc.subagents.now = () => now;
+	const child: FoundSubagent = {
+		key: "one",
+		name: "one",
+		kind: "session",
+		agentType: null,
+		description: null,
+		state: "idle",
+		startedAt: now,
+		updatedAt: now,
+		finishedAt: null,
+		callId: null,
+		parentKey: null,
+		sessionId: "one",
+		file: null,
+	};
+	let rows = [child];
+	let calls = 0;
+	driver.list = async () => {
+		calls++;
+		return rows;
+	};
+	const totals: number[] = [];
+	svc.events.on("subagents", (event) => {
+		if (event.agentId === parent.id) totals.push(event.counts?.total ?? 0);
+	});
+	try {
+		await svc.subagents.sweep();
+		expect(svc.subagents.counts(parent.id)?.total).toBe(1);
+		await svc.subagents.sweep();
+		expect(calls).toBe(1);
+		rows = [];
+		now += 30_000;
+		await svc.subagents.sweep();
+		expect(svc.subagents.counts(parent.id)).toBeUndefined();
+		rows = [child];
+		now += 30_000;
+		await svc.subagents.sweep();
+		expect(calls).toBe(2);
+		now += 600_000;
+		await svc.subagents.sweep();
+		expect(totals).toEqual([1, 0, 1]);
+	} finally {
+		driver.list = saved;
+		svc.stop();
+		isolatedStore.close();
+	}
 });
 
 describe("dead subagents", () => {

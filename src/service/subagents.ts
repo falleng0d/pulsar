@@ -37,10 +37,9 @@ import type { Registry } from "./registry.ts";
  * the registry, so selectors, `*`, broadcasts, counts and `list_agents`
  * never see them. Only their own id (`<parent>/sub:<key>`) reaches one.
  *
- * Discovery is lazy: `sweep` runs one cheap check per live agent (a folder's
- * mtime) and lists again only when it moved or a child still runs; a parent
- * someone looks at (its list or its transcript's subagent activity) is
- * listed on demand. Drivers re-read only files that changed.
+ * File-backed drivers report a cheap change stamp. API-backed drivers are
+ * queried on the first sweep, then less often for quiet parents. Opening a
+ * child list or receiving a spawn event refreshes it on demand.
  */
 
 /** A listed parent is listed again on demand at most this often. */
@@ -502,8 +501,8 @@ export class Subagents {
 	/**
 	 * The sweep: one cheap check per live agent; lists again only where the
 	 * stamp moved, a child still runs, a child is idle (every LIVE_SWEEP_MS),
-	 * finished ones may age out (every STALE_SWEEP_MS), or (API harnesses)
-	 * someone watches. A known parent that is gone has all its children done.
+	 * finished ones may age out (every STALE_SWEEP_MS), or an API-backed
+	 * parent needs its first, active, or quiet refresh. A known parent that is gone has all its children done.
 	 * Sequential, so it never floods the disk or a harness server.
 	 */
 	async sweep(waitedParents: ReadonlySet<string> = new Set()) {
@@ -538,11 +537,11 @@ export class Subagents {
 				}
 				continue;
 			}
-			const watched = e && now - e.watchedAt < WATCH_MS;
-			if (
-				((running || watched) && since >= API_SWEEP_MS) ||
-				(due && since >= API_SWEEP_MS)
-			)
+			// API-backed parents have no folder stamp. Populate their sidebar
+			// counts even if nobody opens their transcript or child list.
+			const watched = !!e?.watchedAt && now - e.watchedAt < WATCH_MS;
+			const active = agent.status === "busy" || (e?.live ?? 0) > 0 || watched;
+			if (!e?.listedAt || since >= (active ? API_SWEEP_MS : STALE_SWEEP_MS))
 				await this.refresh(agent.id);
 		}
 		// Parents that left: drop them (they come back listed if they return).
