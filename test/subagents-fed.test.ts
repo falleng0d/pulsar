@@ -216,6 +216,36 @@ describe("subagents across the pool", () => {
 		expect(one.body.name).toBe("Survey");
 	});
 
+	test("a remote link to an older Claude child survives the list cutoff", async () => {
+		const dir = claudeSessionDir(CWD, SESSION)!;
+		const key = "fa13";
+		writeClaudeSub(
+			dir,
+			key,
+			{
+				description: "Earlier nested work",
+				parentAgentId: "f1",
+				finished: true,
+			},
+			{ mtime: Date.now() - 3 * 86400_000 },
+		);
+		await home.service.subagents.refresh(lead.id);
+		const id = `${address}/sub:${key}`;
+		const list = await api<SubagentList>(
+			"viewer",
+			`/agents/${enc(address)}/subagents`,
+		);
+		expect(list.body.items.some((row) => row.id === id)).toBe(false);
+		const detail = await api<SubagentRow>("viewer", `/subagents/${enc(id)}`);
+		expect(detail.status).toBe(200);
+		expect(detail.body).toMatchObject({
+			id,
+			parentSubId: `${address}/sub:f1`,
+			state: "done",
+			hasTranscript: true,
+		});
+	});
+
 	test("a qualified exact pi link opens an archived child omitted from the home list", async () => {
 		const previous = process.env.PI_CODING_AGENT_DIR;
 		process.env.PI_CODING_AGENT_DIR = join(root, "pi-archive");

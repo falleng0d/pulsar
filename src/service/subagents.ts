@@ -731,13 +731,13 @@ export class Subagents {
 
 	/**
 	 * `GET /subagents/:id`: one subagent, local (listed when needed) or
-	 * remote (its parent's list from the home node).
+	 * remote (look up its exact key on the home node).
 	 */
 	async get(id: string, as?: Principal): Promise<SubagentRow> {
 		const parts = splitSubagentId(id);
 		if (parts && !isLocalSubagentId(id)) {
 			const list =
-				this.pool?.subagents && /\/pi:pid:[0-9]+$/.test(parts.parentId)
+				this.pool?.subagents && /^[a-zA-Z0-9_.:-]{1,200}$/.test(parts.key)
 					? await this.pool.subagents(parts.parentId, as, parts.key)
 					: await this.list(parts.parentId, as);
 			const hit = list.items.find((r) => r.id === id);
