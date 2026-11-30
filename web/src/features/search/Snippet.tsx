@@ -5,6 +5,7 @@ const WHO: Record<MessageHit["role"], string> = {
 	agent: "Agent:",
 	peer: "Message:",
 	tool: "Tool:",
+	system: "System:",
 };
 
 /**

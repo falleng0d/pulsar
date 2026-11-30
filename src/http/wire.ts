@@ -789,8 +789,8 @@ export interface SearchResponse {
 	tags: { tag: string; count: number; term: string }[];
 }
 
-/** Who wrote a message hit: the operator, the agent, another agent, or a tool call's title. */
-export type MessageHitRole = "user" | "agent" | "peer" | "tool";
+/** Who wrote a message hit: the operator, the agent, another agent, a tool call's title, or a system notice. */
+export type MessageHitRole = "user" | "agent" | "peer" | "tool" | "system";
 
 /** One transcript event that matched `GET /search/messages`. */
 export interface MessageHit {

@@ -31,7 +31,10 @@ import {
 import { PulsarService } from "../src/service/index.ts";
 import { MessageSearch, RETENTION_MS } from "../src/service/message-search.ts";
 import { Store } from "../src/store.ts";
-import { newParseState } from "../src/transcripts/types.ts";
+import {
+	newParseState,
+	type TranscriptEvent,
+} from "../src/transcripts/types.ts";
 import { HttpTransport } from "../src/transport/http.ts";
 import type { Agent } from "../src/types.ts";
 import { until } from "./helpers.ts";
@@ -297,9 +300,9 @@ test("rows from an older index version are dropped on open; the same version kee
 	new MessageIndex(first.db).upsert([doc("v1", "stored before the upgrade")]);
 	new MessageIndex(first.db).setState("pi:a", { path: "/x", top: 10 });
 	expect(new MessageIndex(first.db).count()).toBe(1);
-	// An index written by a build with the older redaction.
+	// The previous index lacks system notices. Its backfill cursor must reset.
 	first.db.exec(
-		"UPDATE meta SET value = '1' WHERE key = 'search_index_version'",
+		"UPDATE meta SET value = '2' WHERE key = 'search_index_version'",
 	);
 	first.db.close();
 	const store = new Store(path);
@@ -451,6 +454,118 @@ describe("message search service", () => {
 		store.db.close();
 	});
 
+	test("system search indexes only visible titles across live, global and archived conversations", async () => {
+		const ts = Date.now();
+		const rec = (id: string, type: string, fields: object) =>
+			`${JSON.stringify({
+				id,
+				type,
+				timestamp: new Date(ts).toISOString(),
+				...fields,
+			})}\n`;
+		const records =
+			rec("checkpoint", "compaction", {
+				shortSummary: "Orchard checkpoint PASSWORD=hiddenorchard",
+				summary: "internaltail",
+			}) +
+			rec("job", "custom_message", {
+				customType: "async-result",
+				content:
+					"Background job bg_orchard (unsafecommand) completed.\nprivateoutput",
+			});
+		const agent = addAgent("system-titles", records);
+		const base = { role: "system", kind: "system", ts } as const;
+		const events: TranscriptEvent[] = [
+			...parse(records, newParseState()),
+			{
+				...base,
+				id: "generic",
+				subtype: "compacted",
+				text: "Conversation compacted",
+			},
+			{
+				...base,
+				id: "interrupt",
+				subtype: "interrupted",
+				text: "privatediagnostic",
+			},
+			{
+				...base,
+				id: "task",
+				subtype: "task",
+				notice: {
+					type: "task_notification",
+					summary: "Orchard build finished",
+				},
+				text: "privatecommandresult",
+			},
+			{ ...base, id: "internal", subtype: "hidden", text: "internalhidden" },
+			{
+				...base,
+				id: "failed",
+				subtype: "task",
+				notice: { type: "task_notification", status: "failed" },
+				text: "privatestderr",
+			},
+			{ ...base, id: "gap", subtype: "compacted", text: "gap" },
+			{ ...base, id: "raw", subtype: "task", text: "unstructuredcommand" },
+			{ ...base, id: "shell", subtype: "shell", text: "privateshell" },
+		];
+		await service.messages.backfillAgent(agent.id);
+		expect(
+			service.messages.local("orchard", { agentId: agent.id }).hits,
+		).toHaveLength(2);
+		service.messages.tap(agent.id, events);
+		const archived = "pi:closed-orchard";
+		const archiveSearch = new MessageSearch({
+			store,
+			registry: { find: () => undefined } as never,
+			views: {} as never,
+			archivedId: async (id) => (id === archived ? archived : undefined),
+			transcripts: {
+				source: async () => ({
+					kind: "file",
+					path: "saved",
+					identity: "id",
+					revision: "one",
+				}),
+				page: async () => ({ available: true, events, cursor: null }),
+			} as never,
+		});
+		for (const search of [
+			(q: string) => service.messages.local(q),
+			(q: string) => service.messages.scopedLocal(q, agent.id, 20),
+			(q: string) => archiveSearch.scopedLocal(q, archived, 20),
+		]) {
+			for (const [query, ids] of [
+				["orchard", ["checkpoint", "job", "task"]],
+				["earlier messages were summarized", ["generic"]],
+				["interrupted", ["interrupt"]],
+				["task failed", ["failed"]],
+			] as const) {
+				const { hits } = await search(query);
+				expect(hits.map((h) => h.eventId).sort()).toEqual([...ids]);
+				expect(
+					hits.every(
+						(h) => h.role === "system" && !h.snippet.includes("hiddenorchard"),
+					),
+				).toBe(true);
+			}
+			for (const word of [
+				"privatediagnostic",
+				"internaltail",
+				"unsafecommand",
+				"privateoutput",
+				"privatecommandresult",
+				"internalhidden",
+				"privatestderr",
+				"unstructuredcommand",
+				"privateshell",
+				"hiddenorchard",
+			])
+				expect((await search(word)).hits).toHaveLength(0);
+		}
+	});
 	test("backfill indexes prompts, replies and tool titles; never thinking, tool output or old events", async () => {
 		const agent = addAgent(
 			"bf-1",
@@ -810,7 +925,11 @@ describe("every harness's transcript feeds the index", () => {
 				if (
 					e.kind === "thinking" ||
 					e.kind === "tool_result" ||
-					e.kind === "system"
+					(e.kind === "system" &&
+						!["interrupted", "compacted"].includes(e.subtype ?? "") &&
+						!["background_job", "task_notification"].includes(
+							e.notice?.type ?? "",
+						))
 				)
 					expect(kept.has(e.id)).toBe(false);
 			store.db.close();

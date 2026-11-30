@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import type { MessageHitRole } from "../http/wire.ts";
 import { debugLog } from "../log.ts";
 import { ftsExpression, matches, type Query, words } from "./text.ts";
 
@@ -11,7 +12,7 @@ import { ftsExpression, matches, type Query, words } from "./text.ts";
  * database made on one runtime opens on the other.
  */
 
-export type DocRole = "user" | "agent" | "peer" | "tool";
+export type DocRole = MessageHitRole;
 
 export interface Doc {
 	agentId: string;
@@ -42,9 +43,9 @@ export interface IndexState {
  * What the stored rows were made with. Bump it when what is stored changes
  * (redaction, which events are kept): rows from another version are dropped
  * on open and indexed again. 2: names like GITHUB_TOKEN= and Basic auth
- * are redacted.
+ * are redacted. 3: visible checkpoint, interruption and structured job titles.
  */
-export const INDEX_VERSION = 2;
+export const INDEX_VERSION = 3;
 /** Rows deleted per transaction (between yields to the event loop). */
 const DELETE_CHUNK = 100;
 /** Candidates one query reads before scoring. */

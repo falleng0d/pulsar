@@ -258,7 +258,7 @@ Cmd-K searches what you and your agents wrote, on every machine: type a word of 
 
 In a session, **Find** opens the find bar. It searches all of the session that search covers (below), not only what is on screen. Enter or the **Next match** button goes to the next match, Shift-Enter or **Previous match** to the previous one, and Esc closes it. Older messages load as needed.
 
-Search covers prompts, replies, messages between agents and the titles of tool calls from the last 30 days. Pool-wide search skips tool output, thinking, and child transcripts. For a long session already running when indexing starts, it covers about 5,000 recent events. Find in a child or saved conversation reads its own transcript in pages. To keep it from storing a copy of your transcripts, see `PULSAR_NO_SEARCH` in [docs/adapters.md](adapters.md).
+Search covers the last 30 days of prompts, replies, messages between agents, and tool call titles. You can also find the titles shown for checkpoints, interruptions, and background jobs. Pool-wide search skips tool output, thinking, and child transcripts. For a long session already running when indexing starts, it covers about 5,000 recent events. Find in a child or saved conversation reads its own transcript in pages. To keep it from storing a copy of your transcripts, see `PULSAR_NO_SEARCH` in [docs/adapters.md](adapters.md).
 
 ## Diagnostics
 

@@ -26,6 +26,7 @@ import {
 	useState,
 } from "react";
 import { describeCall } from "../../../src/transcripts/describe.ts";
+import { visibleSystemTitle } from "../../../src/transcripts/system-title.ts";
 import type { SubagentRow, TranscriptEvent } from "../api/types.ts";
 import { MessageResponse } from "../components/ai-elements/message.tsx";
 import { AgentAvatar, harnessName } from "../components/ui/agent-avatar.tsx";
@@ -911,7 +912,7 @@ function UserBody({ ev }: { ev: TranscriptEvent }) {
  */
 export function SystemRow({ ev }: { ev: TranscriptEvent }) {
 	if (ev.notice?.type === "background_job") {
-		const title = ev.notice.summary ?? "Background job finished";
+		const title = visibleSystemTitle(ev);
 		const label = (
 			<>
 				<BellIcon className="ds-notice-icon" aria-hidden="true" />
@@ -949,7 +950,7 @@ export function SystemRow({ ev }: { ev: TranscriptEvent }) {
 				>
 					<span>
 						<CircleStopIcon aria-hidden="true" />
-						Interrupted
+						{visibleSystemTitle(ev)}
 					</span>
 				</div>
 			);
@@ -962,9 +963,7 @@ export function SystemRow({ ev }: { ev: TranscriptEvent }) {
 				>
 					<span>
 						<FoldVerticalIcon aria-hidden="true" />
-						{ev.text === "Conversation compacted" || !ev.text.trim()
-							? "Earlier messages were summarized"
-							: ev.text}
+						{visibleSystemTitle(ev)}
 					</span>
 				</div>
 			);

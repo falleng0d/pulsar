@@ -1,5 +1,6 @@
 import { BellIcon } from "lucide-react";
 import { type ReactNode, useContext, useState } from "react";
+import { taskStatusTitle } from "../../../src/transcripts/system-title.ts";
 import type { TranscriptEvent, TranscriptNotice } from "../api/types.ts";
 import { MessageResponse } from "../components/ai-elements/message.tsx";
 import { AgentMark } from "../ds/index.ts";
@@ -127,10 +128,7 @@ export function noticeLabel(
 			if (n.status === "failed") return "Failed";
 			return hasText ? "Finished" : "Idle";
 		case "task_notification":
-			if (n.status === "failed") return "Task failed";
-			if (n.status === "killed" || n.status === "stopped")
-				return "Task stopped";
-			return "Task done";
+			return taskStatusTitle(n);
 		case "task_completed":
 			return "Task done";
 		case "task_assignment":

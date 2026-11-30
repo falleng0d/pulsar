@@ -16,6 +16,7 @@ import {
 	snippet,
 } from "../search/text.ts";
 import type { Store } from "../store.ts";
+import { visibleSystemTitle } from "../transcripts/system-title.ts";
 import type { TranscriptEvent } from "../transcripts/types.ts";
 import type { Agent } from "../types.ts";
 import type { Principal } from "./caller.ts";
@@ -57,7 +58,7 @@ const yieldLoop = () => new Promise<void>((r) => setImmediate(r));
 
 /**
  * Full-text search over transcripts. Indexes what people and agents wrote
- * (prompts, replies, peer messages, tool call titles; never tool output or
+ * (prompts, replies, peer messages, tool call and system notice titles; never tool output or
  * thinking), redacted, from two feeds: every live batch the transcript tailer
  * reads, and a low-priority backfill that reads each local agent's log from
  * where it stopped. Answers for this machine; the service merges the pool.
@@ -517,6 +518,10 @@ export function pick(
 	e: TranscriptEvent,
 ): { role: DocRole; text: string } | null {
 	if (e.subtype === "hidden") return null;
+	if (e.kind === "system") {
+		const title = visibleSystemTitle(e);
+		return title ? { role: "system", text: title } : null;
+	}
 	if (e.kind === "tool_call") {
 		const title = e.tool?.summary ?? e.tool?.name;
 		return title ? { role: "tool", text: title } : null;
@@ -560,7 +565,13 @@ function toHit(
 	};
 }
 
-const ROLES: ReadonlySet<string> = new Set(["user", "agent", "peer", "tool"]);
+const ROLES: ReadonlySet<string> = new Set([
+	"user",
+	"agent",
+	"peer",
+	"tool",
+	"system",
+]);
 
 /** A peer's hit, checked field by field, its agent id made a pool address. */
 function cleanHit(
