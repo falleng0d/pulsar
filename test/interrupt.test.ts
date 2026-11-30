@@ -105,7 +105,10 @@ beforeAll(async () => {
 					reply({ result: { data: [{ id: "turn-9", status: turnStatus }] } });
 				else if (msg.method === "turn/interrupt" && interruptError)
 					reply({ error: { code: -32600, message: interruptError } });
-				else reply({ result: {} });
+				else {
+					if (msg.method === "turn/interrupt") turnStatus = "interrupted";
+					reply({ result: {} });
+				}
 			}
 		});
 	});
@@ -143,8 +146,11 @@ describe("codex interrupt over the app-server socket", () => {
 			"initialize",
 			"initialized",
 			"turn/interrupt",
+			"initialize",
+			"initialized",
+			"thread/turns/list",
 		]);
-		expect(calls.at(-1)!.params).toEqual({
+		expect(calls.find((c) => c.method === "turn/interrupt")!.params).toEqual({
 			threadId: "thread-1",
 			turnId: "turn-9",
 		});
