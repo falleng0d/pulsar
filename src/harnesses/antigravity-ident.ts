@@ -263,9 +263,10 @@ export async function nativeAntigravityProcesses(
 	return { processes: await exact(candidates) };
 }
 
-async function antigravityPresenceOwners(
+export async function antigravityPresenceOwners(
 	run: typeof exec,
 	knownPids: readonly number[],
+	lane: Lane = "background",
 ): Promise<Map<number, PresenceOwner>> {
 	const directory = await realpath(
 		join(dirname(antigravityConversations()), "presence"),
@@ -297,7 +298,7 @@ async function antigravityPresenceOwners(
 				"--",
 				...files,
 			],
-			{ timeoutMs: 7_500, maxBuffer: 64 * 1024 },
+			{ timeoutMs: 7_500, maxBuffer: 64 * 1024, lane },
 		);
 		if (result.timedOut || result.overflow)
 			return new Map<number, PresenceOwner>();

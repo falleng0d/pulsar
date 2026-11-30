@@ -215,7 +215,7 @@ export const antigravity: HarnessDriver = {
 			return null;
 		const [native, actual] = await Promise.all([
 			nativeAntigravityPid(pid),
-			antigravityProcess(pid, false, "user"),
+			antigravityProcess(pid, true, "user"),
 		]);
 		return native && actual.sessionId === sessionId
 			? { cwd: actual.cwd }

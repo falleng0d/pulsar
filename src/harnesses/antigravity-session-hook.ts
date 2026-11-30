@@ -1,8 +1,15 @@
 import { DaemonClient } from "../client.ts";
 import { startNativeWake } from "../native-wake.ts";
 import { PROTOCOL_VERSION } from "../types.ts";
-import { antigravityHookConfig } from "./antigravity-hook-config.ts";
-import { antigravityBinding } from "./antigravity-wake.ts";
+import {
+	ANTIGRAVITY_HOOK_TIMEOUT_SECONDS,
+	antigravityHookConfig,
+} from "./antigravity-hook-config.ts";
+import {
+	antigravityBinding,
+	antigravityParent,
+	validHookSession,
+} from "./antigravity-wake.ts";
 
 type HookOutput = { injectSteps?: Array<{ userMessage: string }> };
 type HookMessage = { id: string; text: string };
@@ -13,18 +20,38 @@ export async function antigravitySessionHook(
 	write: (result: HookOutput) => Promise<void>,
 ) {
 	const client = new DaemonClient();
+	const deadline = Date.now() + (ANTIGRAVITY_HOOK_TIMEOUT_SECONDS - 2) * 1000;
+	const remaining = () => Math.max(1, deadline - Date.now());
 	let messages: HookMessage[] = [];
 	try {
 		const input = JSON.parse(raw);
 		const start = input.hookEventName === "SessionStart";
 		if (
 			(start || input.hookEventName === "PreInvocation") &&
-			typeof input.conversationId === "string"
+			typeof input.conversationId === "string" &&
+			validHookSession(input.conversationId)
 		) {
-			const binding = await antigravityBinding(input.conversationId);
+			await client.connect(false);
+			const parent = await antigravityParent();
+			const probe =
+				parent !== null && !process.env.ANTIGRAVITY_LS_ADDRESS && !start
+					? await client.call<{ nativeHookIdle?: boolean }>(
+							"hello",
+							{
+								protocol: PROTOCOL_VERSION,
+								nativeHookIdle: {
+									pid: parent,
+									sessionId: input.conversationId,
+								},
+							},
+							remaining(),
+						)
+					: null;
+			const binding = probe?.nativeHookIdle
+				? null
+				: await antigravityBinding(input.conversationId, parent);
 			if (binding) {
 				await startNativeWake("antigravity", binding.sessionId, binding);
-				await client.connect(false);
 				const { agent } = await client.call<{ agent: { id: string } }>(
 					"hello",
 					{
@@ -43,7 +70,7 @@ export async function antigravitySessionHook(
 							tags: [],
 						},
 					},
-					1000,
+					remaining(),
 				);
 				const expected = binding.rootSessionId
 					? `antigravity:${binding.rootSessionId}/sub:${binding.sessionId}`
@@ -58,7 +85,7 @@ export async function antigravitySessionHook(
 							first: start || input.invocationNum === 0,
 							hookRevision: config?.installed ? config.revision : undefined,
 						},
-						1000,
+						remaining(),
 					));
 				}
 			}

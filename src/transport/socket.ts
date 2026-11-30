@@ -313,7 +313,36 @@ export class SocketTransport {
 			agent: null,
 			ompChildMessaging: true,
 		};
-		if (!reg) return none;
+		if (!reg) {
+			const probe = p.nativeHookIdle as
+				| { pid?: number; sessionId?: string }
+				| undefined;
+			if (
+				probe &&
+				caller.principal.kind === "terminal" &&
+				Number.isSafeInteger(probe.pid) &&
+				typeof probe.sessionId === "string"
+			) {
+				const root = this.service.registry.get(
+					`antigravity:${probe.sessionId}`,
+				);
+				// This shortcut can only return an empty invocation. Delivery and hook
+				// registration always use verified native process and presence evidence.
+				return {
+					...none,
+					nativeHookIdle:
+						!!root &&
+						root.sessionId === probe.sessionId &&
+						root.pid === probe.pid &&
+						root.status !== "gone" &&
+						!root.meta.subagentOf &&
+						root.meta.acp !== "1" &&
+						this.service.registry.hasNativeHook(root) &&
+						!this.service.store.unreadCount(root.id),
+				};
+			}
+			return none;
+		}
 		if (reg.subagent !== undefined) {
 			const agent = await this.service.registerOmpChild(caller, reg);
 			return { ...none, agent: this.service.publicAgent(agent) };

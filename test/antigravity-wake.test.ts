@@ -3,6 +3,7 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
 import { DaemonClient } from "../src/client.ts";
 import { PROTOCOL_VERSION, type Receipt } from "../src/types.ts";
@@ -448,6 +449,141 @@ if (operation === "get-conversation-metadata") {
 			op.close();
 			await daemon.stop();
 			restoreEnv("HOME", realHome);
+			cleanup();
+		}
+	},
+	30_000,
+);
+
+test.skipIf(process.platform === "win32")(
+	"the attached hook delivers under scan pressure and skips descriptor checks when empty",
+	async () => {
+		const { daemon, home, cleanup } = await startDaemon();
+		const origHome = process.env.HOME,
+			origPath = process.env.PATH;
+		const lsof = Bun.which("lsof")!;
+		const ps = Bun.which("ps")!;
+		const bin = join(home, "bin");
+		const directory = join(home, ".gemini", "antigravity-cli", "presence");
+		const calls = join(home, "calls");
+		mkdirSync(bin);
+		mkdirSync(directory, { recursive: true });
+		writeFileSync(
+			join(bin, "ps"),
+			`#!/bin/sh
+case "$1" in -axo) echo full-scan >> "${calls}"; exit 1;; esac
+exec "${ps}" "$@"
+`,
+			{ mode: 0o700 },
+		);
+		writeFileSync(
+			join(bin, "lsof"),
+			`#!/bin/sh
+echo "\${HOOK_FIXTURE_SIDE:-daemon} $*" >> "${calls}"
+sleep 3.2
+exec "${lsof}" "$@"
+`,
+			{ mode: 0o700 },
+		);
+		process.env.HOME = home;
+		process.env.PATH = `${bin}:${origPath}`;
+		const cli = join(import.meta.dir, "../src/cli.ts");
+		const lock = join(directory, `${sessionId}.lock`);
+		const host = spawn(
+			process.execPath,
+			[
+				"-e",
+				`
+			const fs = require("node:fs"), { spawnSync } = require("node:child_process");
+			const lockFd = fs.openSync(process.argv.at(-1), "w");
+			const rl=require("node:readline").createInterface({input:process.stdin});
+			console.log("ready");
+			rl.on("line", line => {
+				if (line === "release") { fs.closeSync(lockFd); console.log("released"); return; }
+				const proc = spawnSync(process.execPath,[process.env.HOOK_FIXTURE_CLI,"hook","antigravity-session"],{input:line,encoding:"utf8"});
+				console.log(proc.status===0 ? proc.stdout.trim() : JSON.stringify({error: proc.stderr}));
+			});
+		`,
+				lock,
+			],
+			{
+				argv0: "agy",
+				cwd: home,
+				stdio: ["pipe", "pipe", "inherit"],
+				env: {
+					...process.env,
+					HOOK_FIXTURE_SIDE: "hook",
+					HOOK_FIXTURE_CLI: cli,
+					ANTIGRAVITY_CONVERSATION_ID: "",
+					ANTIGRAVITY_LS_ADDRESS: "",
+				},
+			},
+		);
+		const lines = createInterface({ input: host.stdout })[
+			Symbol.asyncIterator
+		]();
+		const invoke = async () => {
+			host.stdin.write(
+				`${JSON.stringify({
+					hookEventName: "PreInvocation",
+					invocationNum: 2,
+					conversationId: sessionId,
+				})}\n`,
+			);
+			return JSON.parse((await lines.next()).value!);
+		};
+		const op = await operator();
+		let mcp: DaemonClient | undefined;
+		try {
+			expect((await lines.next()).value).toBe("ready");
+			const native = await agentClient(
+				registration({
+					harness: "antigravity",
+					role: "mcp",
+					pid: host.pid!,
+					sessionId,
+					cwd: home,
+				}),
+			);
+			mcp = native.client;
+			const id = native.agent.id;
+			const staged = await op.call<{ message: { id: string } }>("send", {
+				to: id,
+				body: "queued under scan pressure",
+				priority: "urgent",
+			});
+			expect((await invoke()).injectSteps).toEqual([
+				{ userMessage: expect.stringContaining("queued under scan pressure") },
+			]);
+			expect(daemon.service.store.receipt(staged.message.id, id)).toMatchObject(
+				{ state: "delivered", via: "native-hook" },
+			);
+			const checks = readFileSync(calls, "utf8");
+			expect(checks).toContain(`hook -n -P -w -Ffn -p ${host.pid}`);
+			expect(checks).toContain(`daemon -n -P -w -Ffn -p ${host.pid}`);
+			expect(checks).not.toContain("full-scan");
+			expect(await invoke()).toEqual({});
+			expect(readFileSync(calls, "utf8")).toBe(checks);
+
+			// The saved hook observation cannot authorize delivery after losing its lock.
+			host.stdin.write("release\n");
+			expect((await lines.next()).value).toBe("released");
+			const held = await op.call<{ message: { id: string } }>("send", {
+				to: id,
+				body: "hold until verified",
+				priority: "urgent",
+			});
+			expect(await invoke()).toEqual({});
+			expect(daemon.service.store.receipt(held.message.id, id)?.state).toBe(
+				"queued",
+			);
+		} finally {
+			host.kill();
+			op.close();
+			mcp?.close();
+			await daemon.stop();
+			restoreEnv("PATH", origPath);
+			restoreEnv("HOME", origHome);
 			cleanup();
 		}
 	},

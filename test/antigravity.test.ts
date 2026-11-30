@@ -366,7 +366,8 @@ test.skipIf(process.platform === "win32")(
 			expect(seen).toHaveLength(1);
 		} finally {
 			client.close();
-			await cleanup();
+			await daemon.stop();
+			cleanup();
 		}
 	},
 );

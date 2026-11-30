@@ -2,16 +2,18 @@ import { access } from "node:fs/promises";
 import { dirname, isAbsolute, join } from "node:path";
 import { DaemonClient } from "../client.ts";
 import { exec } from "../exec.ts";
-import { pidAlive, processStart, processTable } from "../processes.ts";
+import { pidAlive, processStart } from "../processes.ts";
 import { PROTOCOL_VERSION, type Registration } from "../types.ts";
 import { antigravityChildOf } from "./antigravity-children.ts";
 import {
 	ANTIGRAVITY_SESSION_ID,
 	antigravityConversations,
+	antigravityPresenceOwners,
 	antigravityProcess,
+	nativeAntigravityPid,
 	nativeAntigravityProcess,
 } from "./antigravity-ident.ts";
-import { findHarnessAncestor } from "./ident.ts";
+import { identForProcess } from "./ident.ts";
 
 export type NativeBinding = {
 	pid: number;
@@ -21,49 +23,69 @@ export type NativeBinding = {
 	cwd: string;
 };
 
+/** Native hooks descend from their host, sometimes through a shell wrapper. */
+export async function antigravityParent(): Promise<number | null> {
+	let pid = process.ppid;
+	const deadline = Date.now() + 3_000;
+	for (let depth = 0; pid > 1 && depth < 16; depth++) {
+		const remaining = deadline - Date.now();
+		if (remaining <= 0) break;
+		const result = await exec(
+			process.platform === "darwin" ? "/bin/ps" : "ps",
+			["-p", String(pid), "-o", "ppid=,args="],
+			{ timeoutMs: remaining, maxBuffer: 128 * 1024, lane: "user" },
+		);
+		const row = result.ok && /^\s*(\d+)\s+(.+)$/.exec(result.stdout.trim());
+		if (!row) break;
+		if (nativeAntigravityProcess(row[2]!)) return pid;
+		if (identForProcess(row[2]!)) break;
+		pid = Number(row[1]);
+	}
+	return null;
+}
+
+export function validHookSession(sessionId: string) {
+	return (
+		ANTIGRAVITY_SESSION_ID.test(sessionId) &&
+		(!process.env.ANTIGRAVITY_CONVERSATION_ID ||
+			process.env.ANTIGRAVITY_CONVERSATION_ID === sessionId)
+	);
+}
+
 export async function antigravityBinding(
 	sessionId: string,
+	parent?: number | null,
 ): Promise<NativeBinding | null> {
-	if (
-		!ANTIGRAVITY_SESSION_ID.test(sessionId) ||
-		(process.env.ANTIGRAVITY_CONVERSATION_ID &&
-			process.env.ANTIGRAVITY_CONVERSATION_ID !== sessionId)
-	)
+	if (!validHookSession(sessionId)) return null;
+	let pid = parent === undefined ? await antigravityParent() : parent;
+	const owns = (root: string) =>
+		root === sessionId ||
+		antigravityChildOf(antigravityConversations(), root, sessionId);
+	if (!pid) {
+		// Detached command tools carry their native conversation ID. Require one
+		// lock owner; multiple eligible hosts cannot identify the caller.
+		if (process.env.ANTIGRAVITY_CONVERSATION_ID !== sessionId) return null;
+		const owners = await antigravityPresenceOwners(exec, [], "user");
+		const matches = [...owners].filter(([, owner]) => owns(owner.sessionId));
+		if (matches.length !== 1 || !(await nativeAntigravityPid(matches[0]![0])))
+			return null;
+		pid = matches[0]![0];
+	}
+	const [actual, birth] = await Promise.all([
+		antigravityProcess(pid, true, "user"),
+		processStart(pid),
+	]);
+	if (!actual.sessionId || !actual.cwd || !birth || !owns(actual.sessionId))
 		return null;
-	const table = await processTable();
-	const ancestor = await findHarnessAncestor(process.pid, table);
-	const supplied = sessionId;
-	const hosts = [...table.values()].filter(
-		(p) =>
-			nativeAntigravityProcess(p.args) &&
-			(ancestor?.harness === "antigravity"
-				? p.pid === ancestor.pid
-				: process.env.ANTIGRAVITY_CONVERSATION_ID === supplied),
-	);
-	const matches = (
-		await Promise.all(
-			hosts.map(async ({ pid }) => {
-				const [{ sessionId, cwd }, birth] = await Promise.all([
-					antigravityProcess(pid),
-					processStart(pid),
-				]);
-				if (!sessionId || !cwd || !birth) return null;
-				if (sessionId === supplied) return { pid, birth, sessionId, cwd };
-				if (
-					!antigravityChildOf(antigravityConversations(), sessionId, supplied)
-				)
-					return null;
-				return {
-					pid,
-					birth,
-					sessionId: supplied,
-					rootSessionId: sessionId,
-					cwd,
-				};
-			}),
-		)
-	).filter((b) => b !== null);
-	return matches.length === 1 ? matches[0]! : null;
+	return {
+		pid,
+		birth,
+		sessionId,
+		cwd: actual.cwd,
+		...(actual.sessionId !== sessionId
+			? { rootSessionId: actual.sessionId }
+			: {}),
+	};
 }
 
 /** The host supplies agentapi and its credentials. They stay in this process tree. */

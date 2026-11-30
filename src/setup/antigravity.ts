@@ -1,4 +1,5 @@
 import {
+	ANTIGRAVITY_HOOK_TIMEOUT_SECONDS,
 	antigravityHookCommand,
 	antigravityHookPath,
 	ANTIGRAVITY_HOOK_EVENTS as EVENTS,
@@ -19,7 +20,7 @@ export function withAntigravityWake(
 			const hook = {
 				type: "command" as const,
 				command: antigravityHookCommand(ctx.node, ctx.cli),
-				timeout: 5,
+				timeout: ANTIGRAVITY_HOOK_TIMEOUT_SECONDS,
 			};
 			return [
 				...setup.plan(ctx),

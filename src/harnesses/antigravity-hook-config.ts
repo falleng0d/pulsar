@@ -10,6 +10,9 @@ export const ANTIGRAVITY_HOOK_EVENTS = [
 	"SessionStart",
 	"PreInvocation",
 ] as const;
+// Covers parent discovery, the hook and daemon's independent descriptor checks,
+// child registration and the final delivery acknowledgement.
+export const ANTIGRAVITY_HOOK_TIMEOUT_SECONDS = 40;
 const MAX_CONFIG_BYTES = 256 * 1024;
 
 export function antigravityHookPath() {

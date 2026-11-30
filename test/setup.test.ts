@@ -491,7 +491,7 @@ describe("Antigravity wake hooks", () => {
 			{
 				type: "command",
 				command: expect.stringContaining(" hook antigravity-session"),
-				timeout: 5,
+				timeout: 40,
 			},
 		]);
 		expect(configured[group].PreInvocation).toEqual([
