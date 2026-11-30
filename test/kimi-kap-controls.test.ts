@@ -82,7 +82,10 @@ test("KAP controls advertise and verify the exact provider profile before sendin
 	).toBe(true);
 	expect(await controls.catalog(root, "agent-0")).toEqual({
 		configOptions: [],
-		availableCommands: [],
+		availableCommands: [
+			expect.objectContaining({ name: "usage" }),
+			expect.objectContaining({ name: "tasks" }),
+		],
 	});
 	expect(
 		await controls.command(

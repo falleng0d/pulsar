@@ -5,6 +5,7 @@ import type {
 } from "@agentclientprotocol/sdk";
 import { validAcpModeId } from "./acp-controls.ts";
 import type { KimiKapClient } from "./kimi-kap-client.ts";
+import { kimiKapTasks, kimiKapUsage } from "./kimi-kap-reports.ts";
 import { KIMI_SESSION } from "./kimi-state.ts";
 
 const MODES = [
@@ -18,7 +19,16 @@ const MODES = [
 	{ value: "yolo", name: "YOLO", description: "Auto-approve all operations." },
 ] as const;
 
+const REPORTS: AvailableCommand[] = [
+	{
+		name: "usage",
+		description: "Show tokens reported for this agent’s saved turns.",
+	},
+	{ name: "tasks", description: "Show the saved children of this agent." },
+];
+
 const COMMANDS: AvailableCommand[] = [
+	...REPORTS,
 	{ name: "compact", description: "Compact the current session." },
 	{ name: "status", description: "Show session activity, model and mode." },
 	{ name: "mcp", description: "List configured MCP servers." },
@@ -204,7 +214,8 @@ export class KimiKapControls {
 
 	async catalog(rootId: string, agentId: string) {
 		const path = rootPath(rootId);
-		if (agentId !== "main") return { configOptions: [], availableCommands: [] };
+		if (agentId !== "main")
+			return { configOptions: [], availableCommands: REPORTS };
 		const [profile, models, skills] = await Promise.all([
 			this.profile(path),
 			this.models().catch(() => []),
@@ -272,6 +283,14 @@ export class KimiKapControls {
 		if (!m?.[1]) return null;
 		const [, name, args] = m;
 		const path = rootPath(rootId);
+		if (name === "usage" || name === "tasks") {
+			if (args) throw new Error(`Use /${name} without arguments`);
+			const report = name === "usage" ? kimiKapUsage : kimiKapTasks;
+			return {
+				kind: "output",
+				text: await report(this.client, rootId, agentId),
+			};
+		}
 		if (agentId !== "main") {
 			if (
 				name.startsWith("skill:") ||
