@@ -10,12 +10,8 @@ import type {
 	FileDiff,
 } from "../http/wire.ts";
 import { RpcError } from "../rpc.ts";
-import {
-	isFileEdit,
-	pieces,
-	toolSucceeded,
-} from "../transcripts/edit-pieces.ts";
-import type { TranscriptEvent } from "../transcripts/types.ts";
+import { isFileEdit, pieces } from "../transcripts/edit-pieces.ts";
+import { type TranscriptEvent, toolSucceeded } from "../transcripts/types.ts";
 import type { Agent } from "../types.ts";
 import type { TranscriptPageResult } from "./transcripts.ts";
 

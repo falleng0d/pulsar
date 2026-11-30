@@ -1,7 +1,11 @@
 import { expect, test } from "bun:test";
 import { fields } from "../src/harnesses/antigravity-proto.ts";
 import { antigravityStepEvents } from "../src/harnesses/antigravity-steps.ts";
-import { TOOL_OUTPUT_CAP } from "../src/transcripts/types.ts";
+import { hasHistoricalEdits } from "../src/service/changes-history.ts";
+import {
+	TOOL_OUTPUT_CAP,
+	type TranscriptEvent,
+} from "../src/transcripts/types.ts";
 
 function varint(value: number): number[] {
 	return value < 128
@@ -144,4 +148,40 @@ test("native MCP calls use the shared tool presenter and remove the caller proof
 	const [e] = read(15, field(20, field(7, tool)));
 	expect(e?.tool?.name).toBe("mcp__pulsar__respond");
 	expect(e?.tool?.input).toEqual({ body: "hello" });
+});
+
+test("native transcript history pairs edit calls across pages on a clean worktree", async () => {
+	const dir = process.cwd();
+	const edit = descriptor("write-1", "edit_file", {
+		Path: "example.txt",
+		Target: "old",
+		Replacement: "new",
+	});
+	const calls = read(15, field(20, field(7, edit)));
+	const outcome = (status: number) =>
+		read(132, [32, status, ...field(5, field(4, edit))]);
+	const scan = (events: TranscriptEvent[], again = false) =>
+		hasHistoricalEdits(
+			{
+				source: {
+					kind: "poll",
+					fetch: async (cursor) =>
+						cursor
+							? { events: calls, cursor: again ? "older" : null }
+							: { events, cursor: "older" },
+				},
+				parse: () => [],
+			},
+			dir,
+			dir,
+		);
+
+	expect(await scan(outcome(3))).toBe(true);
+	expect(await scan(outcome(7))).toBe(false);
+	expect(await scan(outcome(6))).toBe(false);
+	expect(
+		await scan(outcome(3).map((e) => ({ ...e, sidechain: "sibling" }))),
+	).toBe(false);
+	expect(await scan([])).toBe(false);
+	expect(await scan([], true)).toBeNull();
 });

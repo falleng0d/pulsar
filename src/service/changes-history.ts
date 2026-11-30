@@ -9,7 +9,12 @@ import {
 } from "../transcripts/describe.ts";
 import { obj } from "../transcripts/summary.ts";
 import type { ResolvedTranscript } from "../transcripts/tailer.ts";
-import { newParseState, type TranscriptEvent } from "../transcripts/types.ts";
+import {
+	newParseState,
+	type TranscriptEvent,
+	type TranscriptSource,
+	toolSucceeded,
+} from "../transcripts/types.ts";
 
 const HISTORY_BYTES = 4 * 1024 * 1024;
 const RECORD_BYTES = 256 * 1024;
@@ -19,6 +24,7 @@ function editedWorktree(
 	cwd: string,
 	root: string,
 	canonicalCwd: string,
+	confirmed = false,
 ): boolean {
 	if (event.sidechain) return false;
 	const tool = event.tool;
@@ -26,14 +32,10 @@ function editedWorktree(
 		!tool ||
 		!permitsFileEdit(tool.protocolKind) ||
 		!(
-			(event.kind === "tool_call" && tool.done) ||
+			(event.kind === "tool_call" && (confirmed || tool.done)) ||
 			(event.kind === "tool_result" && tool.detail?.edits?.length)
 		) ||
-		tool.isError ||
-		tool.detail?.denied ||
-		tool.detail?.interrupted ||
-		tool.detail?.timedOutMs !== undefined ||
-		(tool.detail?.exitCode ?? 0) !== 0
+		!toolSucceeded(tool)
 	)
 		return false;
 	const kind = toolKind(tool.name);
@@ -73,14 +75,52 @@ function editedWorktree(
 	});
 }
 
-/** Bounded recent history for a proven local file, using each harness's parser. */
+/** Native database transcripts can put a result and its call on adjacent pages.
+ * Walk backwards and carry just the outcome while looking for its call. */
+async function polledHistory(
+	source: Extract<TranscriptSource, { kind: "poll" }>,
+	cwd: string,
+	root: string,
+) {
+	const canonical = await realpath(cwd).catch(() => cwd);
+	const outcomes = new Map<string, boolean>();
+	const visited = new Set<string>();
+	let cursor: string | null = null;
+	for (let n = 0; n < 8; n++) {
+		const page = await source.fetch(cursor);
+		for (let i = page.events.length - 1; i >= 0; i--) {
+			const event = page.events[i]!;
+			const tool = event.tool;
+			if (event.sidechain || !tool) continue;
+			if (event.kind === "tool_result") {
+				if (!outcomes.has(tool.callId))
+					outcomes.set(tool.callId, toolSucceeded(tool));
+			}
+			const ok = outcomes.get(tool.callId);
+			if (
+				ok !== false &&
+				editedWorktree(event, cwd, root, canonical, ok === true)
+			)
+				return true;
+		}
+		if (!page.cursor) return false;
+		if (visited.has(page.cursor)) return null;
+		visited.add(page.cursor);
+		cursor = page.cursor;
+	}
+	return null;
+}
+
+/** Check the exact transcript for recent changes in this Git worktree. */
 export async function hasHistoricalEdits(
 	transcript: ResolvedTranscript | null,
 	cwd: string,
 	root: string,
 ): Promise<boolean | null> {
 	const source = transcript?.source;
-	if (!transcript || source?.kind !== "file" || source.guess) return false;
+	if (!transcript || !source) return false;
+	if (source.kind === "poll") return polledHistory(source, cwd, root);
+	if (source.guess) return false;
 	const file = await open(source.path, "r");
 	try {
 		const info = await file.stat();

@@ -6,7 +6,11 @@ import {
 	toolKind,
 	toolPath,
 } from "./describe.ts";
-import type { RecordedEdit, TranscriptEvent, TranscriptTool } from "./types.ts";
+import {
+	type RecordedEdit,
+	type TranscriptEvent,
+	toolSucceeded,
+} from "./types.ts";
 
 /** `written`: a whole-file write with no word on whether the file was new. */
 export type TurnFileStatus =
@@ -217,15 +221,4 @@ export function applied(call: TranscriptEvent, result?: TranscriptEvent) {
 	const t = call.tool;
 	if (!t || (!result && !t.done)) return false;
 	return toolSucceeded(t) && (!result?.tool || toolSucceeded(result.tool));
-}
-
-export function toolSucceeded(tool: TranscriptTool) {
-	const d = tool.detail;
-	return (
-		!tool.isError &&
-		!d?.denied &&
-		!d?.interrupted &&
-		d?.timedOutMs === undefined &&
-		(d?.exitCode ?? 0) === 0
-	);
 }

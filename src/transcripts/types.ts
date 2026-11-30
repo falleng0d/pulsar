@@ -43,6 +43,17 @@ export interface TranscriptTool {
 	detail?: ToolDetail;
 }
 
+export function toolSucceeded(tool: TranscriptTool) {
+	const d = tool.detail;
+	return (
+		!tool.isError &&
+		!d?.denied &&
+		!d?.interrupted &&
+		d?.timedOutMs === undefined &&
+		(d?.exitCode ?? 0) === 0
+	);
+}
+
 /** Most links a `ToolDetail` keeps. */
 export const DETAIL_LINKS = 10;
 
