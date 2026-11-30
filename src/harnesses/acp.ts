@@ -51,7 +51,7 @@ import {
 } from "../types.ts";
 import type { UploadedImage } from "../upload-images.ts";
 import { AcpUsageWriter, loadAcpUsage } from "../usage/acp.ts";
-import { acpTurnUsage } from "../usage/acp-turn.ts";
+import { acpTurnUsage, supportsAcpTurnUsage } from "../usage/acp-turn.ts";
 import { VERSION } from "../version.ts";
 import { readAcpChildren } from "./acp-child-index.ts";
 import { AcpChildren } from "./acp-children.ts";
@@ -292,7 +292,7 @@ class Bridge {
 	private readingRootReplay = false;
 	private switchingConfig = false;
 	private usageObserved = false;
-	private openCodeTurnUsage = false;
+	private providerTurnUsage = false;
 	private readonly usageTurns: Array<{
 		id: string;
 		at: number;
@@ -786,9 +786,10 @@ class Bridge {
 				mcpServers,
 				this.steeringProtocol === "host-owned",
 			);
-		this.openCodeTurnUsage =
-			this.options.harness === "opencode" &&
-			initialized.agentInfo?.name === "OpenCode";
+		this.providerTurnUsage = supportsAcpTurnUsage(
+			this.options.harness,
+			initialized.agentInfo?.name ?? "",
+		);
 		const usageSession = {
 			harness: this.options.harness,
 			sessionId: this.sessionId,
@@ -1083,7 +1084,7 @@ class Bridge {
 	}
 
 	private recordTurnUsage(value: unknown) {
-		if (!this.openCodeTurnUsage) return;
+		if (!this.providerTurnUsage) return;
 		const usage = acpTurnUsage(this.options.harness, value);
 		if (!usage) return;
 		// Keep a bounded backlog across a daemon reconnect. Delivery is

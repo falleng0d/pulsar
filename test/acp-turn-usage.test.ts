@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
-import { acpTurnUsage } from "../src/usage/acp-turn.ts";
+import { acpTurnUsage, supportsAcpTurnUsage } from "../src/usage/acp-turn.ts";
 import { cleanAgentUsage, cleanLocalUsage } from "../src/usage/index.ts";
 import { ACP_UNATTRIBUTED_MODEL } from "../src/usage/prices.ts";
 import { agentClient, registration, startDaemon } from "./helpers.ts";
@@ -14,7 +14,20 @@ const reading = {
 
 test("only verified prompt usage contributes reconciled counts", () => {
 	expect(acpTurnUsage("opencode", reading)).toMatchObject(reading);
-	for (const harness of ["claude", "codex", "antigravity", "omp", "pi"])
+	expect(acpTurnUsage("kilo", reading)).toMatchObject(reading);
+	expect(supportsAcpTurnUsage("kilo", "Kilo")).toBe(true);
+	expect(supportsAcpTurnUsage("kilo", "OpenCode")).toBe(false);
+	for (const harness of [
+		"claude",
+		"codex",
+		"antigravity",
+		"omp",
+		"pi",
+		"qwen",
+		"goose",
+		"kimi",
+		"mistral-vibe",
+	])
 		expect(acpTurnUsage(harness, reading)).toBeNull();
 	for (const value of [
 		{ used: 9000, size: 10000, cost: { currency: "USD", amount: 8 } },
@@ -26,13 +39,18 @@ test("only verified prompt usage contributes reconciled counts", () => {
 		expect(acpTurnUsage("opencode", value)).toBeNull();
 });
 
-test("managed prompt totals are exact, deduplicated, and unpriced in agent and mesh reports", async () => {
+test.each(["opencode", "kilo"])(
+	"%s prompt totals are exact and unpriced",
+	checkUsage,
+);
+
+async function checkUsage(harness: string) {
 	const { daemon, cleanup } = await startDaemon();
 	const sessionId = `ses_${randomUUID()}`;
 	const owned = await agentClient(
-		registration({ harness: "opencode", sessionId, meta: { acp: "1" } }),
+		registration({ harness, sessionId, meta: { acp: "1" } }),
 	);
-	const native = await agentClient(registration({ harness: "opencode" }));
+	const native = await agentClient(registration({ harness }));
 	const usage = daemon.service.usage;
 	const event = { id: randomUUID(), at: Date.now(), usage: reading };
 	try {
@@ -62,7 +80,7 @@ test("managed prompt totals are exact, deduplicated, and unpriced in agent and m
 			costSources: ["unavailable"],
 		});
 		expect(cleanLocalUsage(usage.local("24h", 0))?.rows).toMatchObject([
-			{ harness: "opencode", model: ACP_UNATTRIBUTED_MODEL, records: 2 },
+			{ harness, model: ACP_UNATTRIBUTED_MODEL, records: 2 },
 		]);
 		const report = await usage.report(
 			"24h",
@@ -79,4 +97,4 @@ test("managed prompt totals are exact, deduplicated, and unpriced in agent and m
 		await daemon.stop();
 		cleanup();
 	}
-});
+}

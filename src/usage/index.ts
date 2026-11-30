@@ -19,6 +19,7 @@ import { splitAddress } from "../service/pool.ts";
 import type { Store } from "../store.ts";
 import type { Agent } from "../types.ts";
 import { type AcpUsage, loadAcpUsage } from "./acp.ts";
+import { supportsAcpTurnUsage } from "./acp-turn.ts";
 import { cleanLimits, current, Limits } from "./limits.ts";
 import {
 	costOf,
@@ -397,7 +398,10 @@ WHERE hour >= ? GROUP BY harness`,
 			...(acp?.context ? { context: acp.context } : {}),
 			...(acp?.cost ? { reportedCost: acp.cost } : {}),
 		};
-		if (!USAGE_HARNESSES.has(agent.harness) && agent.harness !== "opencode")
+		if (
+			!USAGE_HARNESSES.has(agent.harness) &&
+			!supportsAcpTurnUsage(agent.harness)
+		)
 			return { ...none, ...acpFields };
 		let sessionId = agent.sessionId;
 		let harness = agent.harness;

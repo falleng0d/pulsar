@@ -2,11 +2,21 @@ import { createHash } from "node:crypto";
 import type { Store } from "../store.ts";
 import { ACP_UNATTRIBUTED_MODEL } from "./prices.ts";
 
-// OpenCode reports totals for the completed prompt, without model attribution.
+// These providers report totals for the completed prompt without model attribution.
 // Other adapters use the same draft field for session totals. Native-backed
 // harnesses remain exclusively on their own usage sources.
+const PROMPT_USAGE_PROVIDERS = new Map([
+	["opencode", "OpenCode"],
+	["kilo", "Kilo"],
+]);
+
+export function supportsAcpTurnUsage(harness: string, providerName?: string) {
+	const name = PROMPT_USAGE_PROVIDERS.get(harness);
+	return !!name && (providerName === undefined || providerName === name);
+}
+
 export function acpTurnUsage(harness: string, value: unknown) {
-	if (harness !== "opencode" || !value || typeof value !== "object")
+	if (!supportsAcpTurnUsage(harness) || !value || typeof value !== "object")
 		return null;
 	const row = value as Record<string, unknown>;
 	const count = (v: unknown) =>
@@ -16,7 +26,7 @@ export function acpTurnUsage(harness: string, value: unknown) {
 	const total = count(row.totalTokens);
 	const cachedRead = count(row.cachedReadTokens ?? 0);
 	const thought = count(row.thoughtTokens ?? 0);
-	// OpenCode's input omits its explicit cache reads. Keep only disjoint
+	// These providers' input omits their explicit cache reads. Keep only disjoint
 	// counters that reconcile with the provider's published total. The wire
 	// does not identify a write TTL, so do not invent one.
 	if (
