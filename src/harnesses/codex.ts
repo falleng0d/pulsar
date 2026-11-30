@@ -84,12 +84,16 @@ export async function codexRolloutAsync(
 	return null;
 }
 
-async function latestTurn(threadId: string) {
+async function recentTurns(threadId: string, limit: number) {
 	const [turns] = (await codexRpc(
-		[["thread/turns/list", { threadId, limit: 1 }]],
+		[["thread/turns/list", { threadId, limit }]],
 		{ timeoutMs: 3000 },
 	)) as [{ data?: Array<{ id?: string; status?: string }> }];
-	return turns.data?.[0];
+	return Array.isArray(turns?.data) ? turns.data : [];
+}
+
+async function latestTurn(threadId: string) {
+	return (await recentTurns(threadId, 1))[0];
 }
 
 /** Whether the thread's latest turn still runs, from the app-server; null when it can't tell. */
@@ -373,20 +377,37 @@ export const codex: HarnessDriver = {
 		if (!agent.sessionId || !(await codexControlReady()))
 			return { result: "unsupported", via, detail: "no app-server socket" };
 		const threadId = agent.sessionId;
+		let turnId: string;
 		try {
 			const turn = await latestTurn(threadId);
 			if (turn?.status !== "inProgress" || !turn.id)
 				return { result: "not-running", via };
-			await codexRpc([["turn/interrupt", { threadId, turnId: turn.id }]]);
-			return { result: "interrupted", via };
+			turnId = turn.id;
+			await codexRpc([["turn/interrupt", { threadId, turnId }]]);
 		} catch (e) {
 			const msg = (e as Error).message;
-			// The turn ended between the two calls.
+			// The provider refuses an interrupt if a different turn is already active.
 			if (/no active turn|expected active turn/.test(msg))
 				return { result: "not-running", via };
-			// Not loaded in the daemon: an embedded-mode TUI, or not open at all.
 			return { result: "unsupported", via, detail: msg };
 		}
+		// The RPC replies when the target aborts or finishes naturally. Confirm
+		// that exact turn, which may no longer be latest if the queue advanced.
+		const turns = await recentTurns(threadId, 8).catch(() => []);
+		const status = turns.find((turn) => turn.id === turnId)?.status;
+		if (status === "interrupted") return { result: "interrupted", via };
+		if (status === "completed" || status === "failed")
+			return {
+				result: "not-running",
+				via,
+				detail: "The selected Codex turn already ended.",
+			};
+		return {
+			result: "pending",
+			via,
+			detail:
+				"Codex acknowledged Stop. The selected turn’s outcome is unconfirmed.",
+		};
 	},
 
 	/** The model in the thread's latest turn context (long rollouts state it near the start). */

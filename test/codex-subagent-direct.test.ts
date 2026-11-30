@@ -510,3 +510,47 @@ test("Codex thread history retains patch hunks, tool outcomes and stable compact
 		subtype: "compacted",
 	});
 });
+
+test("native Codex Stop verifies the requested turn even when the queue starts another", async () => {
+	let status = "interrupted";
+	let turnVisible = true;
+	let requested = false;
+	server.handlers.set("thread/turns/list", (params) => {
+		expect(params.threadId).toBe(parentId);
+		if (params.limit === 1)
+			return { data: [{ id: "selected", status: "inProgress" }] };
+		expect(requested).toBe(true);
+		return {
+			data: [
+				{ id: "newer", status: "inProgress" },
+				...(turnVisible ? [{ id: "selected", status }] : []),
+			],
+		};
+	});
+	server.handlers.set("turn/interrupt", (params) => {
+		expect(params).toEqual({ threadId: parentId, turnId: "selected" });
+		requested = true;
+		return {};
+	});
+	expect(await codex.interrupt!(parent)).toMatchObject({
+		result: "interrupted",
+	});
+	status = "completed";
+	expect(await codex.interrupt!(parent)).toMatchObject({
+		result: "not-running",
+	});
+	status = "failed";
+	expect(await codex.interrupt!(parent)).toMatchObject({
+		result: "not-running",
+	});
+	status = "inProgress";
+	expect(await codex.interrupt!(parent)).toMatchObject({ result: "pending" });
+	turnVisible = false;
+	expect(await codex.interrupt!(parent)).toMatchObject({ result: "pending" });
+	server.handlers.set("turn/interrupt", () => {
+		throw Error("expected active turn id selected but found newer");
+	});
+	expect(await codex.interrupt!(parent)).toMatchObject({
+		result: "not-running",
+	});
+});
