@@ -205,3 +205,48 @@ test("typed inline PDF links use archive ownership and never expose their encode
 		rmSync(dir, { recursive: true, force: true });
 	}
 });
+
+test("typed raster resources and data links require matching inline bytes and MIME", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "pulsar-acp-inline-raster-"));
+	try {
+		const transcript = join(dir, "root.jsonl");
+		const bytes = Buffer.from(PNG_BASE64, "base64");
+		const writer = new AcpMediaWriter(transcript, "replay", bytes.length);
+		const resource = {
+			type: "resource",
+			resource: {
+				uri: "file:///fixture.png",
+				mimeType: "image/png",
+				blob: PNG_BASE64,
+			},
+		} as const;
+		const link = {
+			type: "resource_link",
+			uri: `data:image/png;base64,${PNG_BASE64}`,
+			name: "fixture.png",
+		} as const;
+		const ref = writer.save(resource)!;
+		expect(ref).toMatchObject({ bytes: bytes.length, mediaType: "image/png" });
+		expect(acpContentText(resource)).toBe("[image]");
+		expect(acpContentText(link)).toBe("[image]");
+		expect(writer.save(link)).toEqual(ref);
+		expect(await readAcpMedia(transcript, ref)).toEqual(bytes);
+		expect(await readAcpMedia(join(dir, "other.jsonl"), ref)).toBeNull();
+		expect(writer.save({ ...link, mimeType: "image/jpeg" })).toBeNull();
+		expect(
+			writer.save({ ...link, uri: `data:image/jpeg;base64,${PNG_BASE64}` }),
+		).toBeNull();
+		expect(
+			writer.save({ ...link, uri: `data:image/svg+xml;base64,${PNG_BASE64}` }),
+		).toBeNull();
+		expect(writer.save({ ...link, uri: "file:///fixture.png" })).toBeNull();
+		expect(
+			writer.save({
+				...resource,
+				resource: { ...resource.resource, mimeType: "image/jpeg" },
+			}),
+		).toBeNull();
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});

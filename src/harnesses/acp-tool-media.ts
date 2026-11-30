@@ -1,34 +1,53 @@
 import type { ContentBlock, SessionUpdate } from "@agentclientprotocol/sdk";
 import { isAcpPdf } from "../transcripts/acp-images.ts";
-import { DOCUMENT_MAX_BYTES } from "../transcripts/types.ts";
+import { sniffImage } from "../transcripts/image-type.ts";
+import { DOCUMENT_MAX_BYTES, IMAGE_MAX_BYTES } from "../transcripts/types.ts";
+import { acpInlineType } from "./acp-content.ts";
 
 const MAX_ENCODED = Math.ceil(DOCUMENT_MAX_BYTES / 3) * 4;
 
 // Some MCP clients serialize Pydantic objects into text before forwarding the
 // result. Match the complete emitted records, including field order and MIME.
 const BLOB_RESOURCE =
-	/^type='resource' resource=BlobResourceContents\(uri=AnyUrl\('([^'\\\r\n]{1,4096})'\), mimeType='application\/pdf', meta=None, blob='([A-Za-z0-9+/]+={0,2})'\) annotations=None meta=None(?![\s\S])/;
+	/^type='resource' resource=BlobResourceContents\(uri=AnyUrl\('([^'\\\r\n]{1,4096})'\), mimeType='([a-z]+\/[a-z0-9.-]+)', meta=None, blob='([A-Za-z0-9+/]+={0,2})'\) annotations=None meta=None(?![\s\S])/;
 const DATA_LINK =
-	/^name=(?:'([^'\\\r\n]{1,255})'|"([^"\\\r\n]{1,255})") title=None uri=AnyUrl\('data:application\/pdf;base64,([A-Za-z0-9+/]+={0,2})'\) description=None mimeType='application\/pdf' size=None icons=None annotations=None meta=None type='resource_link'(?![\s\S])/;
+	/^name=(?:'([^'\\\r\n]{1,255})'|"([^"\\\r\n]{1,255})") title=None uri=AnyUrl\('data:([a-z]+\/[a-z0-9.-]+);base64,([A-Za-z0-9+/]+={0,2})'\) description=None mimeType='([a-z]+\/[a-z0-9.-]+)' size=None icons=None annotations=None meta=None type='resource_link'(?![\s\S])/;
 
-function pdfBlock(text: string): ContentBlock | null {
+function mediaBlock(text: string): ContentBlock | null {
 	if (text.length > MAX_ENCODED + 4500) return null;
 	const resource = BLOB_RESOURCE.exec(text);
 	const link = resource ? null : DATA_LINK.exec(text);
-	const blob = resource?.[2] ?? link?.[3];
-	if (!blob || blob.length % 4 !== 0 || blob.length > MAX_ENCODED) return null;
+	const mediaType = acpInlineType(resource?.[2] ?? link?.[3]);
+	const blob = resource?.[3] ?? link?.[4];
+	if (
+		!mediaType ||
+		(link && acpInlineType(link[5]) !== mediaType) ||
+		!blob ||
+		blob.length % 4 !== 0 ||
+		blob.length > MAX_ENCODED
+	)
+		return null;
+	const pdf = mediaType === "application/pdf";
 	const padding = blob.endsWith("==") ? 2 : blob.endsWith("=") ? 1 : 0;
-	if ((blob.length / 4) * 3 - padding > DOCUMENT_MAX_BYTES) return null;
-	// Check the header and EOF without allocating another document-sized buffer.
-	const edges = Buffer.concat([
-		Buffer.from(blob.slice(0, 24), "base64"),
-		Buffer.from(blob.slice(-1368), "base64"),
-	]);
-	if (!isAcpPdf(edges)) return null;
+	if (
+		(blob.length / 4) * 3 - padding >
+		(pdf ? DOCUMENT_MAX_BYTES : IMAGE_MAX_BYTES)
+	)
+		return null;
+	const head = Buffer.from(blob.slice(0, 24), "base64");
+	// Check the PDF ending without allocating another document-sized buffer.
+	if (
+		pdf
+			? !isAcpPdf(
+					Buffer.concat([head, Buffer.from(blob.slice(-1368), "base64")]),
+				)
+			: sniffImage(head) !== mediaType
+	)
+		return null;
 	return {
 		type: "resource",
 		resource: {
-			mimeType: "application/pdf",
+			mimeType: mediaType,
 			uri:
 				resource?.[1] ??
 				`file:///${encodeURIComponent(Buffer.from(link?.[1] ?? link?.[2] ?? "document.pdf").toString("utf8"))}`,
@@ -37,7 +56,7 @@ function pdfBlock(text: string): ContentBlock | null {
 	};
 }
 
-/** Restore inline PDF blocks from known MCP tool results. Never resolves a URI. */
+/** Restore inline media blocks from known MCP tool results. Never resolves a URI. */
 export function normalizeAcpToolMedia(update: SessionUpdate): SessionUpdate {
 	if (
 		(update.sessionUpdate !== "tool_call" &&
@@ -53,7 +72,7 @@ export function normalizeAcpToolMedia(update: SessionUpdate): SessionUpdate {
 			typeof item.content.text !== "string"
 		)
 			return item;
-		const block = pdfBlock(item.content.text);
+		const block = mediaBlock(item.content.text);
 		if (!block) return item;
 		changed = true;
 		return { ...item, content: block };

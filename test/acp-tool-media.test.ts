@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import type { SessionUpdate } from "@agentclientprotocol/sdk";
 import { normalizeAcpToolMedia } from "../src/harnesses/acp-tool-media.ts";
+import { PNG_BASE64 } from "./fixtures/acp-image-samples.ts";
 import { SAMPLE_PDF } from "./fixtures/sample-pdf.ts";
 
 const blob = Buffer.from(SAMPLE_PDF).toString("base64");
@@ -71,4 +72,34 @@ test("preserves prose, code, invalid PDFs, and URI-only tool results", () => {
 		content: { type: "text", text: resource },
 	};
 	expect(normalizeAcpToolMedia(nonTool)).toBe(nonTool);
+});
+
+test("restores Crow PNG blob and data-link records with consistent raster declarations", () => {
+	const raster = (record: string) =>
+		record.replaceAll("application/pdf", "image/png").replace(blob, PNG_BASE64);
+	const input = toolResult(raster(resource), raster(link));
+	const output = normalizeAcpToolMedia(input);
+	expect(output).toMatchObject({
+		content: [
+			{
+				content: {
+					type: "resource",
+					resource: { mimeType: "image/png", blob: PNG_BASE64 },
+				},
+			},
+			{
+				content: {
+					type: "resource",
+					resource: { mimeType: "image/png", blob: PNG_BASE64 },
+				},
+			},
+		],
+	});
+	const wrong = toolResult(
+		raster(resource).replace("mimeType='image/png'", "mimeType='image/gif'"),
+		raster(link).replace("mimeType='image/png'", "mimeType='image/jpeg'"),
+		raster(link).replaceAll("image/png", "image/svg+xml"),
+		`Shown as text: ${raster(resource)}`,
+	);
+	expect(normalizeAcpToolMedia(wrong)).toBe(wrong);
 });

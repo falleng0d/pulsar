@@ -23,7 +23,7 @@ import {
 	type MediaType,
 } from "../transcripts/types.ts";
 
-import { acpMediaPayload } from "./acp-content.ts";
+import { acpInlineMedia } from "./acp-content.ts";
 
 export type { AcpMediaRef } from "../transcripts/acp-images.ts";
 
@@ -71,9 +71,10 @@ export class AcpMediaWriter {
 	}
 
 	save(block: ContentBlock): AcpMediaRef | null {
-		const encoded = acpMediaPayload(block);
-		if (!encoded) return null;
-		const pdf = block.type !== "image";
+		const media = acpInlineMedia(block);
+		if (!media?.encoded) return null;
+		const { encoded, mediaType } = media;
+		const pdf = mediaType === "application/pdf";
 		const max = Math.min(
 			this.limit,
 			pdf ? DOCUMENT_MAX_BYTES : IMAGE_MAX_BYTES,
@@ -85,26 +86,21 @@ export class AcpMediaWriter {
 		)
 			return null;
 		const head = Buffer.from(encoded.slice(0, 24), "base64");
-		const mediaType =
-			head.subarray(0, 5).toString("latin1") === "%PDF-"
-				? "application/pdf"
-				: sniffImage(head);
-		const declared =
-			block.type === "image" ? block.mimeType : "application/pdf";
 		if (
-			!mediaType ||
-			(mediaType === "application/pdf" && !pdf) ||
-			mediaType !== (declared === "image/jpg" ? "image/jpeg" : declared)
+			pdf
+				? head.subarray(0, 5).toString("latin1") !== "%PDF-"
+				: sniffImage(head) !== mediaType
 		)
 			return null;
 		if (!/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) return null;
 		const ref = this.saveBytes(Buffer.from(encoded, "base64"), mediaType);
 		if (!ref) return null;
-		if (block.type === "resource_link") {
+		if (pdf && block.type === "resource_link") {
 			const name = acpPdfName(block.name);
 			if (name) ref.name = name;
 		}
 		if (
+			pdf &&
 			block.type === "resource" &&
 			typeof block.resource.uri === "string" &&
 			block.resource.uri.length <= 4096
