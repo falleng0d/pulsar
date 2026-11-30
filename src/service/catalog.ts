@@ -116,12 +116,13 @@ export async function commandsIn(
 			...(opts.plugin ? { plugin: opts.plugin } : {}),
 		});
 	};
-	for (const name of await entries(dir)) {
-		const path = join(dir, name);
-		if (name.endsWith(".md")) await add(path);
-		else
+	for (const entry of await entries(dir)) {
+		const path = join(dir, entry.name);
+		if (entry.name.endsWith(".md") && !entry.isDirectory()) await add(path);
+		else if (entry.isDirectory() || entry.isSymbolicLink())
 			for (const sub of await entries(path))
-				if (sub.endsWith(".md")) await add(join(path, sub));
+				if (sub.name.endsWith(".md") && !sub.isDirectory())
+					await add(join(path, sub.name));
 	}
 	return out;
 }

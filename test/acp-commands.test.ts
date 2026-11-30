@@ -102,14 +102,8 @@ test("Dirac annotates only provider-advertised skills matching its native roots"
 });
 
 test("native and managed Antigravity keep installed skills past entry 500 and recheck withdrawn skills", async () => {
-	const { mkdtemp, mkdir, rm, writeFile } = await import("node:fs/promises");
-	const { tmpdir } = await import("node:os");
-	const { join } = await import("node:path");
 	const { antigravityCommands } = await import(
 		"../src/harnesses/antigravity-commands.ts"
-	);
-	const { AcpCommandCatalog } = await import(
-		"../src/harnesses/acp-commands.ts"
 	);
 	const home = await mkdtemp(join(tmpdir(), "pulsar-large-skills-"));
 	try {

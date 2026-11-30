@@ -1,3 +1,4 @@
+import type { Dirent } from "node:fs";
 import { open, readdir, stat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import type { CommandEntry, CommandSource } from "../http/wire.ts";
@@ -56,9 +57,9 @@ export async function readText(path: string): Promise<string | null> {
 	}
 }
 
-export async function entries(dir: string): Promise<string[]> {
+export async function entries(dir: string): Promise<Dirent[]> {
 	try {
-		return await readdir(dir);
+		return await readdir(dir, { withFileTypes: true });
 	} catch {
 		return [];
 	}
@@ -71,8 +72,9 @@ export async function skillFilesIn(
 	opts: { prefix?: string; plugin?: string; userOnlySkills?: Set<string> } = {},
 ): Promise<Array<CommandEntry & { path: string }>> {
 	const out: Array<CommandEntry & { path: string }> = [];
-	for (const name of await entries(dir)) {
-		const path = join(dir, name, "SKILL.md");
+	for (const entry of await entries(dir)) {
+		if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
+		const path = join(dir, entry.name, "SKILL.md");
 		const skill = await skillFile(path, source, opts);
 		if (skill) out.push(skill);
 	}
