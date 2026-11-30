@@ -229,6 +229,34 @@ export function slashSuite(platform: "desktop" | "phone") {
 		}
 	});
 
+	test(`a provider-reported read-only mode is visible without selectable modes (${platform})`, async ({
+		page,
+		request,
+	}) => {
+		const id = await agentId(request, "name=apparish-auth");
+		await page.route("**/api/v1/agents/*/modes", (route) =>
+			route.fulfill({
+				json: {
+					agentId: id,
+					current: "goal",
+					live: true,
+					canSwitch: false,
+					modes: [],
+					reason: "Manage this mode in the terminal.",
+				},
+			}),
+		);
+		await openAgent(page, request, "name=apparish-auth");
+		const chip = page.getByTestId("mode-chip");
+		await expect(chip).toHaveText("goal");
+		await chip.click();
+		await expect(
+			page
+				.getByText("Manage this mode in the terminal.", { exact: false })
+				.last(),
+		).toBeVisible();
+	});
+
 	test(`an open menu follows a provider command replacement at idle (${platform})`, async ({
 		page,
 		request,

@@ -119,23 +119,21 @@ export async function chooseMode(agent: AgentRow) {
 		);
 		return;
 	}
-	if (!m.modes.length) {
+	if (!m.modes.length && !m.current) {
 		showToast(m.reason ?? "This agent has no modes", "warn");
 		return;
 	}
 	const { showActions } = await import("../../mobile/ui/actions.ts");
 	await showActions({
 		header: "Mode",
-		subHeader: m.canSwitch
-			? [
-					m.current
-						? `Now: ${m.modes.find((x) => x.id === m.current)?.label ?? m.current}${m.live ? "" : " (last seen)"}`
-						: null,
-					m.note,
-				]
-					.filter(Boolean)
-					.join(" · ")
-			: m.reason,
+		subHeader: [
+			m.current
+				? `Now: ${m.modes.find((x) => x.id === m.current)?.label ?? m.current}${m.live ? "" : " (last seen)"}`
+				: null,
+			m.canSwitch ? m.note : m.reason,
+		]
+			.filter(Boolean)
+			.join(" · "),
 		buttons: [
 			...m.modes.map((x) => ({
 				text: x.id === m.current ? `${x.label} ✓` : x.label,

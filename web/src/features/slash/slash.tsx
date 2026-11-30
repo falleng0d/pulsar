@@ -497,15 +497,13 @@ function ModeChipImpl(p: ComposerSlotProps) {
 			document.removeEventListener("keydown", esc);
 		};
 	}, [menu]);
-	if (!agent || !m?.modes.length) return null;
+	if (!agent || !m || (!m.modes.length && !m.current)) return null;
 	const current = m.modes.find((x) => x.id === m.current);
-	const label = current?.label ?? "Mode";
+	const label = current?.label ?? m.current ?? "Mode";
 	const title = [
-		m.live
-			? `Mode: ${label}`
-			: current
-				? `Mode: ${label} (last seen)`
-				: "Mode unknown",
+		m.current
+			? `Mode: ${label}${m.live ? "" : " (last seen)"}`
+			: "Mode unknown",
 		m.canSwitch ? m.note : m.reason,
 	]
 		.filter(Boolean)
@@ -513,7 +511,7 @@ function ModeChipImpl(p: ComposerSlotProps) {
 	const chip = (
 		<button
 			type="button"
-			className={`mode-chip${m.live ? "" : " is-stale"}${current?.id === "plan" ? " is-plan" : ""}`}
+			className={`mode-chip${m.live ? "" : " is-stale"}${m.current === "plan" ? " is-plan" : ""}`}
 			aria-haspopup="menu"
 			aria-expanded={menu}
 			aria-label={title}
