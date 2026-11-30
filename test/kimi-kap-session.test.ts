@@ -100,6 +100,13 @@ test("Kimi child controls require exact roster and session evidence", async () =
 		agent_id: "agent-0",
 		include_background: false,
 	});
+	turns["agent-0"]![0]!.items.push({
+		type: "tool_call",
+		item_id: "nested",
+		agent_refs: [{ role: "child", agent_id: "agent-2" }],
+	});
+	await s.turns("agent-0");
+	assert.equal(s.owns("agent-2"), true);
 	turns["agent-1"] = [
 		{
 			ordinal: 0,
@@ -116,6 +123,7 @@ test("Kimi child controls require exact roster and session evidence", async () =
 	];
 	await s.turns("agent-1");
 	assert.equal(s.owns("agent-0"), false);
+	assert.equal(s.owns("agent-2"), false);
 	await assert.rejects(s.cancel("agent-0"));
 	await assert.rejects(
 		KimiKapSession.open(client, cwd, id.replace("d436", "e436")),

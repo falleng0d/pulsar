@@ -90,11 +90,15 @@ export class KimiKapSession {
 	}
 
 	owns(agent: string) {
-		return (
-			agent === "main" ||
-			(this.children.has(agent) && !this.ambiguous.has(agent))
-		);
+		for (let depth = 0; depth <= 64; depth++) {
+			if (agent === "main") return true;
+			const parent = this.children.get(agent);
+			if (!parent || this.ambiguous.has(agent)) return false;
+			agent = parent;
+		}
+		return false;
 	}
+
 	parent(agent: string) {
 		return this.owns(agent) ? this.children.get(agent) : undefined;
 	}
@@ -134,8 +138,8 @@ export class KimiKapSession {
 		return page;
 	}
 
-	entries() {
-		return this.children.entries();
+	*entries() {
+		for (const entry of this.children) if (this.owns(entry[0])) yield entry;
 	}
 
 	async submit(
