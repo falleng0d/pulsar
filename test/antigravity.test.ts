@@ -14,6 +14,7 @@ import {
 	antigravitySession,
 	legacyMcpGeneration,
 	legacyMcpMatchesBirth,
+	nativeAntigravityPid,
 	nativeAntigravityProcess,
 	nativeAntigravityProcesses,
 	parseAntigravityPresenceOwners,
@@ -169,6 +170,21 @@ test("the Antigravity scan can verify native PIDs when the all-argv snapshot fai
 			[active, ambiguous],
 		),
 	).toEqual(new Map([[130, first]]));
+});
+
+test("the wake verifier asks ps for only the addressed native PID", async () => {
+	let argv = "/opt/bin/agy --continue";
+	const requests: string[][] = [];
+	const run = async (_command: string, args: string[]) => {
+		requests.push(args);
+		return { ok: true, stdout: argv, code: 0, timedOut: false, error: null };
+	};
+	expect(await nativeAntigravityPid(19, run)).toBe(true);
+	expect(requests).toEqual([["-p", "19", "-o", "args="]]);
+	argv = "agy acp --stdio";
+	expect(await nativeAntigravityPid(19, run)).toBe(false);
+	expect(await nativeAntigravityPid(-1, run)).toBe(false);
+	expect(requests).toHaveLength(2);
 });
 
 test("Antigravity detects an open conversation in a different native store", async () => {

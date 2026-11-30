@@ -1,7 +1,7 @@
 import { lstat, readdir, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { type ExecResult, exec } from "../exec.ts";
+import { type ExecResult, exec, type Lane } from "../exec.ts";
 import { currentCli } from "../paths.ts";
 import { freshProcessSnapshot, type ProcessInfo } from "../processes.ts";
 import { tailAsync } from "../util.ts";
@@ -71,6 +71,7 @@ export function antigravityFiles(output: string, directory: string) {
 export async function antigravityProcess(
 	pid: number | null,
 	requirePresence = false,
+	lane: Lane = "background",
 ) {
 	if (!pid || process.platform === "win32")
 		return { cwd: null, sessionId: null };
@@ -80,11 +81,11 @@ export async function antigravityProcess(
 		{
 			timeoutMs: requirePresence ? 7_500 : 3000,
 			maxBuffer: 4 * 1024 * 1024,
-			lane: "background",
+			lane,
 		},
 	);
 	if (
-		requirePresence &&
+		(requirePresence || lane === "user") &&
 		(result.timedOut || result.overflow || (!result.ok && result.code !== 1))
 	)
 		return { cwd: null, sessionId: null };
@@ -153,6 +154,18 @@ export function nativeAntigravityProcess(args: string) {
 			first,
 		)
 	);
+}
+
+/** Verify an already-addressed host without enumerating unrelated processes. */
+export async function nativeAntigravityPid(pid: number, run = exec) {
+	if (!Number.isSafeInteger(pid) || pid <= 1 || process.platform === "win32")
+		return false;
+	const result = await run(
+		process.platform === "darwin" ? "/bin/ps" : "ps",
+		["-p", String(pid), "-o", "args="],
+		{ timeoutMs: 2_000, maxBuffer: 128 * 1024, lane: "user" },
+	);
+	return result.ok && nativeAntigravityProcess(result.stdout.trim());
 }
 
 type PresenceOwner = { sessionId: string; observedAt: number };

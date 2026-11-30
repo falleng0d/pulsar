@@ -1,7 +1,7 @@
 import { lstat, stat } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
-import { freshProcessSnapshot, processStart } from "../processes.ts";
+import { processStart } from "../processes.ts";
 import { paneRoots } from "../tmux.ts";
 import { toolAction } from "../transcripts/activity.ts";
 import type { TranscriptEvent, TranscriptPage } from "../transcripts/types.ts";
@@ -11,7 +11,7 @@ import {
 	antigravityConversations,
 	antigravityIdent,
 	antigravityProcess,
-	nativeAntigravityProcess,
+	nativeAntigravityPid,
 	nativeAntigravityProcesses,
 } from "./antigravity-ident.ts";
 import {
@@ -207,12 +207,19 @@ export const antigravity: HarnessDriver = {
 		args: (id) => ["agy", "--conversation", id],
 	},
 	async verifyWakeHost(pid, sessionId) {
-		if (!ANTIGRAVITY_SESSION_ID.test(sessionId)) return null;
-		const table = await freshProcessSnapshot(0, "user");
-		const host = table?.get(pid);
-		if (!host || !nativeAntigravityProcess(host.args)) return null;
-		const actual = await antigravityProcess(pid);
-		return actual.sessionId === sessionId ? { cwd: actual.cwd } : null;
+		if (
+			!ANTIGRAVITY_SESSION_ID.test(sessionId) ||
+			!Number.isSafeInteger(pid) ||
+			pid <= 1
+		)
+			return null;
+		const [native, actual] = await Promise.all([
+			nativeAntigravityPid(pid),
+			antigravityProcess(pid, false, "user"),
+		]);
+		return native && actual.sessionId === sessionId
+			? { cwd: actual.cwd }
+			: null;
 	},
 	scan: {
 		intervalMs: 20_000,
