@@ -260,7 +260,7 @@ esac
 				}),
 			);
 			expect((await claude.interrupt!(a)).result).toBe(
-				next === "thread-1" ? "interrupted" : "unsupported",
+				next === "thread-1" ? "interrupted" : "pending",
 			);
 		}
 	});

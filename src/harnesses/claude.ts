@@ -178,7 +178,7 @@ async function interruptClaude(agent: Agent): Promise<InterruptOutcome> {
 	if (!sent.ok) return { result: "unsupported", via, detail: sent.error };
 	if (!(await claudeReturnedIdle(pid, sessionId)))
 		return {
-			result: "unsupported",
+			result: "pending",
 			via,
 			detail:
 				"Escape was sent, but Claude did not confirm that the turn stopped.",

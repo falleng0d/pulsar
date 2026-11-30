@@ -92,9 +92,10 @@ export function interruptAntigravity(
 			if (now.recognized && !now.busy) return { result: "interrupted", via };
 		}
 		return {
-			result: "unsupported",
+			result: "pending",
 			via,
-			detail: "Antigravity did not confirm the interruption.",
+			detail:
+				"Escape was sent. Antigravity has not confirmed that the turn stopped.",
 		};
 	});
 }

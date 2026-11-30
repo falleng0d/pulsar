@@ -298,9 +298,11 @@ test.describe("desktop", () => {
 			.first()
 			.click({ button: "right" });
 		await page.getByRole("menuitem", { name: "Stop…" }).click();
-		await expect(
-			page.getByRole("alertdialog", { name: "Confirm stop" }),
-		).toBeVisible();
+		const dialog = page.getByRole("alertdialog", { name: "Confirm stop" });
+		await expect(dialog).toBeVisible();
+		await dialog.getByRole("button", { name: "Cancel" }).click();
+		await expect(dialog).toHaveCount(0);
+		await page.goto("about:blank");
 	});
 
 	test("the palette has no Ask mode; an old #/ask link lands on Home", async ({
