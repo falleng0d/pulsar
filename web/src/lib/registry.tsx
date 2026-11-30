@@ -79,6 +79,7 @@ export interface SlotProps {
 	"sidebar.header": { mobile: boolean };
 	/** Actions in a session's header, next to Stop. */
 	"session.header": { agent: AgentRow; mobile: boolean };
+	"archive.header": { agent: AgentRow; mobile: boolean };
 	"subagent.header": { agent: SubagentRow; mobile: boolean };
 	"session.archive": { agent: AgentRow };
 	/** The composer toolbar's left end (attach). */
@@ -107,6 +108,7 @@ export interface SlotEntry<K extends SlotName> extends Entry {
 const slots: { [K in SlotName]: Registry<SlotEntry<K>> } = {
 	"sidebar.header": new Registry(),
 	"session.header": new Registry(),
+	"archive.header": new Registry(),
 	"subagent.header": new Registry(),
 	"session.archive": new Registry(),
 	"composer.left": new Registry(),

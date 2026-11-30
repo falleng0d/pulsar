@@ -622,6 +622,53 @@ describe("message search service", () => {
 		expect(tooLong.status).toBe(400);
 	});
 
+	test("closed root Find pages only its verified archive without indexing it", async () => {
+		const selected = addAgent(
+			"saved-find-selected",
+			piLine("first", "user", "meridian old PASSWORD=fixture-secret") +
+				piLine(
+					"ancient",
+					"user",
+					"meridian obsolete",
+					Date.now() - RETENTION_MS - 1000,
+				) +
+				piLine("last", "assistant", "meridian recent"),
+		);
+		const decoy = addAgent(
+			"saved-find-decoy",
+			piLine("other", "user", "meridian decoy"),
+		);
+		for (const agent of [selected, decoy]) {
+			await get(`/agents/${encodeURIComponent(agent.id)}`);
+			service.registry.delete(agent.id);
+		}
+		const request = async (agent: string, cursor?: string) => {
+			const params = new URLSearchParams({
+				q: "meridian",
+				agent,
+				limit: "1",
+				...(cursor && { cursor }),
+			});
+			const response = await get(`/search/messages?${params}`);
+			return { ...response, body: response.body as MessageSearchResponse };
+		};
+		const first = await request(selected.id);
+		expect(first.status).toBe(200);
+		expect(first.body.hits.map((x) => x.eventId)).toEqual(["last#0"]);
+		expect(first.body.nextCursor).toBeTruthy();
+		const next = await request(selected.id, first.body.nextCursor);
+		expect(next.body.hits.map((x) => x.eventId)).toEqual(["first"]);
+		expect(JSON.stringify(next.body)).not.toContain("fixture-secret");
+		expect((await request(decoy.id, first.body.nextCursor)).status).toBe(400);
+		expect((await request(decoy.id)).body.hits.map((x) => x.eventId)).toEqual([
+			"other",
+		]);
+		expect(await service.messages.backfillAgent(selected.id)).toBe(0);
+		expect(service.messages.index.find(q("meridian"))).toEqual([]);
+		expect((await get("/search/messages?q=meridian")).body).toMatchObject({
+			hits: [],
+		});
+	});
 	test("GET /search/messages?agent=: one agent's hits, oldest first, past the per-agent cap", async () => {
 		const agent = addAgent(
 			"find-1",
@@ -854,6 +901,42 @@ test("one remote agent's search on an older home node finds nothing instead of f
 	store.db.close();
 });
 
+test("a saved conversation on an older peer reports an incomplete search; the off switch sends no request", async () => {
+	const store = new Store(join(tempDir("archive-old-home"), "pulsar.db"));
+	let calls = 0;
+	const registry = {
+		find: () => undefined,
+		pool: {
+			get: () => undefined,
+			machine: () => ({ name: "older home" }),
+			searchAgentMessages: async () => {
+				calls++;
+				throw new RpcError("not_found", "no agent");
+			},
+		},
+	};
+	const deps = {
+		store,
+		transcripts: null as never,
+		views: {} as never,
+		registry: registry as never,
+	};
+	try {
+		const agent = "remote/pi:closed";
+		const who = { kind: "human", login: OWNER, node: "phone" } as const;
+		expect(
+			await new MessageSearch(deps).search("glacial", who, { agent }),
+		).toMatchObject({ partial: true, missing: ["older home"], hits: [] });
+		expect(
+			await new MessageSearch({ ...deps, off: true }).search("glacial", who, {
+				agent,
+			}),
+		).toMatchObject({ hits: [] });
+		expect(calls).toBe(1);
+	} finally {
+		store.db.close();
+	}
+});
 test("scoped child search caches redaction per transcript revision and rejects extra peer hits", async () => {
 	const store = new Store(join(tempDir("child-cache"), "pulsar.db"));
 	const child = "claude:root/sub:child";
@@ -894,12 +977,13 @@ test("scoped child search caches redaction per transcript revision and rejects e
 		registry: {
 			find: () => undefined,
 			pool: {
+				get: () => undefined,
 				machine: () => ({ name: "home" }),
 				searchAgentMessages: async () => {
 					const { hits } = await search.scopedLocal("continuation", child, 10);
 					const hit = hits[0]!;
 					return {
-						legacyChildRange: true,
+						legacyRange: true,
 						hits: [
 							hit,
 							{ ...hit, agentId: "claude:root/sub:sibling" },

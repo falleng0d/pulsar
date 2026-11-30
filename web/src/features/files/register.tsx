@@ -54,3 +54,4 @@ registerSlot("session.header", {
 	component: FilesButton,
 });
 registerSlot("subagent.header", { id: "files", component: FilesButton });
+registerSlot("archive.header", { id: "files", component: FilesButton });

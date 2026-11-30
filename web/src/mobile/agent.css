@@ -70,7 +70,9 @@ html.md .p-agent-actions ion-button {
    less git too (AgentPage's NARROW_FIND / NARROW_GIT). Their components stay
    mounted (sheets, find bar). */
 @media (max-width: 400px) {
-	.p-agent-header:not(.p-sub-header) .p-agent-actions .p-find-btn {
+	.p-agent-header:not(.p-sub-header)
+		.p-agent-actions
+		.p-find-btn:not(.is-archive) {
 		display: none;
 	}
 }

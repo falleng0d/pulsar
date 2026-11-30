@@ -117,7 +117,7 @@ import { Queue } from "./queue.ts";
 import { Registry } from "./registry.ts";
 import { Router } from "./router.ts";
 import { ServerInteractions } from "./server-interactions.ts";
-import { SessionHistory } from "./session-history.ts";
+import { archiveAddress, SessionHistory } from "./session-history.ts";
 import { Sessions } from "./sessions.ts";
 import { Subagents } from "./subagents.ts";
 import {
@@ -640,7 +640,11 @@ export class PulsarService {
 				// A local subagent: a record made from its parent, never registered.
 				if (isLocalSubagentId(id)) return this.subagents.transcriptAgent(id);
 				const agent = this.registry.find(id);
-				return agent && !agent.id.includes("/") ? agent : history.get(id);
+				if (agent && !agent.id.includes("/"))
+					return agent.status === "gone"
+						? (history.get(archiveAddress(agent) ?? id) ?? agent)
+						: agent;
+				return history.get(id);
 			},
 			{
 				...opts.transcripts,
@@ -759,6 +763,11 @@ export class PulsarService {
 		this.usage.scanner.onStored = () =>
 			this.events.emit("usage", { at: Date.now() });
 		this.messages = new MessageSearch({
+			archivedId: async (id) => {
+				const known = this.registry.get(id);
+				const key = known ? archiveAddress(known) : id;
+				return key ? (await history.resolve(key))?.id : undefined;
+			},
 			store: this.store,
 			transcripts: this.transcripts,
 			registry: this.registry,

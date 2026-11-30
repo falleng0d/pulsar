@@ -615,6 +615,48 @@ describe("messaging across machines", () => {
 });
 
 describe("forwarded user actions", () => {
+	test("Find pages a closed peer archive without exposing its sibling or global hits", async () => {
+		const saved = pi(c, "archive-find-reader", "archive reader"),
+			decoy = pi(c, "archive-find-sibling", "sibling reader");
+		for (const row of [saved, decoy]) {
+			const line = (id: string, text: string) =>
+				JSON.stringify({
+					id,
+					type: "message",
+					timestamp: new Date().toISOString(),
+					message: { role: "user", content: text },
+				});
+			writeFileSync(
+				c.files.get(row.sessionId!)!,
+				`${[
+					line("first", `glacial ${row.sessionId}`),
+					line("second", `glacial ${row.sessionId}`),
+				].join("\n")}\n`,
+			);
+			await c.service.app.agent(VERIFIED, row.id);
+			c.service.registry.delete(row.id);
+		}
+		const remote = `${c.service.machineId}/${saved.id}`;
+		await until(() => !b.service.registry.find(remote), 8000);
+		const url = `/search/messages?q=glacial&limit=1&agent=${encodeURIComponent(remote)}`;
+		const page = await api<MessageSearchResponse>("b", url);
+		expect(page.status).toBe(200);
+		expect(page.body.hits).toHaveLength(1);
+		expect(page.body.hits[0]?.agentId).toBe(remote);
+		expect(JSON.stringify(page.body.hits)).toContain("archive-find-reader");
+		expect(page.body.partial).toBeUndefined();
+		expect(page.body.nextCursor).toBeTruthy();
+		const earlier = await api<MessageSearchResponse>(
+			"b",
+			`${url}&cursor=${encodeURIComponent(page.body.nextCursor!)}`,
+		);
+		expect(earlier.body.hits).toHaveLength(1);
+		expect(earlier.body.hits[0]?.eventId).not.toBe(page.body.hits[0]?.eventId);
+		expect(
+			(await api<MessageSearchResponse>("b", "/search/messages?q=glacial")).body
+				.hits,
+		).toEqual([]);
+	});
 	test("search finds a saved conversation on its home after both registries forget it", async () => {
 		const archived = pi(c, "federated-archived", "offsite notebook");
 		const sibling = pi(c, "federated-sibling", "same folder");

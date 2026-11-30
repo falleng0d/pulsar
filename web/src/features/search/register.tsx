@@ -73,6 +73,7 @@ const Find = (
 	</Suspense>
 );
 registerSlot("session.header", { id: "search.find", component: Find });
+registerSlot("archive.header", { id: "search.find", component: Find });
 registerSlot("subagent.header", { id: "search.find", component: Find });
 
 // The phone searches messages from Home's search field (its "In messages"

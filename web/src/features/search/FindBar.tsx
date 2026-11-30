@@ -32,7 +32,7 @@ function FindButtonImpl({
 	agent,
 	mobile,
 }: {
-	agent: { id: string; hasTranscript?: boolean };
+	agent: { id: string; hasTranscript?: boolean; archived?: boolean };
 	mobile: boolean;
 }) {
 	const ref = useRef<HTMLElement | null>(null);
@@ -69,7 +69,7 @@ function FindButtonImpl({
 			ref={(el) => {
 				ref.current = el;
 			}}
-			className="p-find-btn"
+			className={agent.archived ? "p-find-btn is-archive" : "p-find-btn"}
 			title={why}
 		>
 			<IonButton

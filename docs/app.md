@@ -252,11 +252,13 @@ Cmd-Shift-B (or Broadcast… on a phone) opens the builder. Pick values in the f
 
 To reopen a closed conversation, search for its session name, project, or harness. Choose it under **Saved conversations on this machine** or **Saved conversations on other machines**. Other machines must be online and support saved conversation search. This uses saved session metadata and also works when transcript text indexing is off.
 
+Open a saved conversation and select **Find** to search its transcript, including on an online home machine that supports archived message search. Find reads only that conversation. Its messages stay out of the pool-wide index when you search the archive.
+
 Cmd-K searches what you and your agents wrote, on every machine: type a word of 3 letters or more and matching messages show under **In messages**, each with the agent, a snippet ("You:" for your own words, "Agent:" for the agent's) and when it was written. On a phone, type in the search field on the Agents tab: it filters the list, and matching messages show under it in **In messages**; **See all** opens them on a page of their own. Choosing a message opens its session at that message, with the find bar open.
 
 In a session, **Find** opens the find bar. It searches all of the session that search covers (below), not only what is on screen. Enter or the **Next match** button goes to the next match, Shift-Enter or **Previous match** to the previous one, and Esc closes it. Older messages load as needed.
 
-Search covers prompts, replies, messages between agents and the titles of tool calls from the last 30 days. It doesn't cover tool output, thinking or subagents, and for a long session that was already running when search started, only its most recent part (about 5,000 events). To keep it from storing a copy of your transcripts, see `PULSAR_NO_SEARCH` in [docs/adapters.md](adapters.md).
+Search covers prompts, replies, messages between agents and the titles of tool calls from the last 30 days. Pool-wide search skips tool output, thinking, and child transcripts. For a long session already running when indexing starts, it covers about 5,000 recent events. Find in a child or saved conversation reads its own transcript in pages. To keep it from storing a copy of your transcripts, see `PULSAR_NO_SEARCH` in [docs/adapters.md](adapters.md).
 
 ## Diagnostics
 

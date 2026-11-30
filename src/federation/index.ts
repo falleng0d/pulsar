@@ -698,7 +698,7 @@ export class Federation implements PoolView {
 	): Promise<{
 		hits: MessageHit[];
 		nextCursor?: string;
-		legacyChildRange?: true;
+		legacyRange?: true;
 	}> {
 		const agent = address.slice(address.indexOf("/") + 1);
 		const r = await this.act(
@@ -708,8 +708,11 @@ export class Federation implements PoolView {
 		);
 		if (!Array.isArray(r.hits)) throw new RpcError("unreachable", "no answer");
 		const hits = r.hits as MessageHit[];
-		if (!isLocalSubagentId(agent)) return { hits };
-		if (r.childRange !== true) return { hits, legacyChildRange: true };
+		const known = this.get(address);
+		if (isLocalSubagentId(agent) ? r.childRange !== true : r.rootRange !== true)
+			return !known || known.status === "gone" || isLocalSubagentId(agent)
+				? { hits, legacyRange: true }
+				: { hits };
 		const next = r.nextCursor;
 		if (next === undefined) return { hits };
 		if (
@@ -2970,18 +2973,11 @@ export class Federation implements PoolView {
 				const cursor = action.cursor;
 				if (
 					cursor !== undefined &&
-					(typeof cursor !== "string" ||
-						!agent ||
-						!isLocalSubagentId(agent) ||
-						cursor.length > 4096)
+					(typeof cursor !== "string" || !agent || cursor.length > 4096)
 				)
 					return fail("bad_cursor", "Invalid transcript search cursor");
 				authorize(user, "transcript.read", agent);
-				if (
-					agent !== undefined &&
-					((agent.includes("/") && !isLocalSubagentId(agent)) ||
-						!this.knows(agent))
-				)
+				if (agent?.includes("/") && !isLocalSubagentId(agent))
 					return fail("not_found", `no agent ${agent}`);
 				const q = String(action.q ?? "").slice(0, 200);
 				const limit = Number(action.limit) || 20;
@@ -2992,7 +2988,10 @@ export class Federation implements PoolView {
 				return {
 					ok: true,
 					...found,
-					...(agent && isLocalSubagentId(agent) && { childRange: true }),
+					...(agent &&
+						(isLocalSubagentId(agent)
+							? { childRange: true }
+							: { rootRange: true })),
 				};
 			}
 			case "approval.options": {

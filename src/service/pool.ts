@@ -134,7 +134,7 @@ export interface PoolView extends ActingRelay {
 	): Promise<{
 		hits: MessageHit[];
 		nextCursor?: string;
-		legacyChildRange?: true;
+		legacyRange?: true;
 	}>;
 	/** Transcripts of remote agents, read through their home node. */
 	readonly transcripts: RemoteTranscripts;

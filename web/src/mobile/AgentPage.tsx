@@ -193,7 +193,9 @@ function AgentPageImpl({ id }: { id: string }) {
 					)
 				}
 				end={
-					!a?.archived && (
+					a?.archived ? (
+						<Slot name="archive.header" agent={a} mobile />
+					) : (
 						<>
 							{a && <Slot name="session.header" agent={a} mobile />}
 							<ChangesButton id={id} />

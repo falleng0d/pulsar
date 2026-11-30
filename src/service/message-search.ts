@@ -41,10 +41,10 @@ const PER_AGENT = 5;
 /** Hits a search in one agent's transcript returns (the find bar). */
 export const AGENT_HITS = 200;
 /** Upper bound on transcript IO for one scoped search request. */
-const CHILD_SEARCH_PAGES = 6;
-const CHILD_CACHE_CHARS = 1_000_000;
-const CHILD_CACHE_PAGES = 24;
-type ChildPage = { docs: Doc[]; older: string | null; bytes: number };
+const SCOPED_SEARCH_PAGES = 6;
+const SCOPED_CACHE_CHARS = 1_000_000;
+const SCOPED_CACHE_PAGES = 24;
+type ScopedPage = { docs: Doc[]; older: string | null; bytes: number };
 type SearchPosition = { page: string | null; after?: string };
 
 /** What one machine found (agent ids are its own). */
@@ -67,16 +67,18 @@ export class MessageSearch {
 	/** `PULSAR_NO_SEARCH`: nothing is indexed and every search finds nothing. */
 	readonly off: boolean;
 	private readonly transcripts: Transcripts;
+	private readonly archivedId?: (id: string) => Promise<string | undefined>;
 	private readonly registry: Registry;
 	private readonly views: Views;
 	private readonly redact: (text: string) => string;
 	private readonly now: () => number;
-	private readonly childPages = new Map<string, ChildPage>();
-	private childPageBytes = 0;
+	private readonly scopedPages = new Map<string, ScopedPage>();
+	private scopedPageBytes = 0;
 
 	constructor(deps: {
 		store: Store;
 		transcripts: Transcripts;
+		archivedId?: (id: string) => Promise<string | undefined>;
 		registry: Registry;
 		views: Views;
 		engine?: "fts5" | "memory";
@@ -90,6 +92,7 @@ export class MessageSearch {
 		);
 		this.off = deps.off ?? false;
 		this.transcripts = deps.transcripts;
+		this.archivedId = deps.archivedId;
 		this.registry = deps.registry;
 		this.views = deps.views;
 		this.redact = deps.redact ?? redactSecrets;
@@ -127,9 +130,13 @@ export class MessageSearch {
 		return docs;
 	}
 
+	private liveAgent(id: string) {
+		const agent = this.registry.find(id);
+		return agent && agent.status !== "gone" ? agent : undefined;
+	}
 	/** The tailer's live feed: this machine's agents only. */
 	tap = (agentId: string, events: TranscriptEvent[]) => {
-		if (agentId.includes("/")) return;
+		if (this.off || agentId.includes("/") || !this.liveAgent(agentId)) return;
 		this.index.upsert(this.docsFrom(agentId, events, null));
 	};
 
@@ -142,9 +149,9 @@ export class MessageSearch {
 	async backfill(): Promise<number> {
 		let n = 0;
 		for (const agent of this.registry.all()) {
-			if (agent.id.includes("/")) continue;
+			if (agent.id.includes("/") || agent.status === "gone") continue;
 			try {
-				n += await this.backfillAgent(agent.id, agent.status !== "gone");
+				n += await this.backfillAgent(agent.id);
 			} catch (e) {
 				debugLog(`search backfill ${agent.id}: ${(e as Error).message}`);
 			}
@@ -162,15 +169,14 @@ export class MessageSearch {
 	}
 
 	/** Indexes what is new in one agent's transcript; returns events read. */
-	async backfillAgent(agentId: string, live = true): Promise<number> {
+	async backfillAgent(agentId: string): Promise<number> {
+		if (this.off || !this.liveAgent(agentId)) return 0;
 		const src = await this.transcripts.source(agentId);
 		if (!src) return 0;
 		if (src.kind === "poll") {
-			// A harness API answers only while its session runs.
-			if (!live) return 0;
 			// A harness API: its newest page, as the live poll would see it.
 			const page = await this.transcripts.page(agentId, null);
-			if (!page.available) return 0;
+			if (!page.available || !this.liveAgent(agentId)) return 0;
 			await this.write(this.docsFrom(agentId, page.events, null));
 			return page.events.length;
 		}
@@ -189,7 +195,7 @@ export class MessageSearch {
 		for (let pages = 1; ; pages++) {
 			const page = await this.transcripts.page(agentId, cursor);
 			// Not readable now: keep where we were, so the next pass reads it all.
-			if (!page.available) return read;
+			if (!page.available || !this.liveAgent(agentId)) return read;
 			read += page.events.length;
 			await this.write(this.docsFrom(agentId, page.events, cursor));
 			const begin = page.cursor;
@@ -220,7 +226,7 @@ export class MessageSearch {
 		const now = this.now();
 		if (opts.agentId) {
 			const limit = clamp(opts.limit ?? AGENT_HITS, AGENT_HITS);
-			const docs = this.registry.find(opts.agentId)
+			const docs = this.liveAgent(opts.agentId)
 				? this.index.find(query, { agentId: opts.agentId, limit })
 				: [];
 			return {
@@ -232,7 +238,7 @@ export class MessageSearch {
 		const limit = clamp(opts.limit ?? MAX_HITS, MAX_HITS);
 		const scored = this.index
 			.find(query)
-			.filter((d) => this.registry.find(d.agentId))
+			.filter((d) => this.liveAgent(d.agentId))
 			.map((d) => ({ d, s: score(query, d, now) }))
 			.sort((a, b) => b.s - a.s || b.d.ts - a.d.ts);
 		const perAgent = new Map<string, number>();
@@ -247,24 +253,36 @@ export class MessageSearch {
 		return { hits };
 	}
 
-	/** Search exact child pages on demand. Redacted pages are cached outside the index. */
+	/** Search exact child and archived transcript pages on demand. Redacted pages are cached outside the index. */
 	async scopedLocal(
 		q: string,
 		agentId: string,
 		limit: number,
 		continuation?: string,
 	): Promise<LocalHits> {
-		if (!isLocalSubagentId(agentId)) return this.local(q, { agentId, limit });
 		const query = parseQuery(q);
 		if (!query || this.off) return { hits: [] };
 		const now = this.now();
 		limit = clamp(limit, AGENT_HITS);
-		const source = await this.transcripts.source(agentId, true);
+		let sourceId = agentId;
+		if (!isLocalSubagentId(agentId)) {
+			const known = this.registry.find(agentId);
+			if (known && known.status !== "gone") {
+				if (continuation)
+					throw new RpcError("bad_cursor", "Invalid live search cursor");
+				return this.local(q, { agentId, limit });
+			}
+			const archived = await this.archivedId?.(agentId);
+			if (!archived) return { hits: [] };
+			sourceId = archived;
+		}
+		const source = await this.transcripts.source(sourceId, true);
 		if (!source) return { hits: [] };
 		const scope = createHash("sha256")
 			.update(
 				JSON.stringify([
 					agentId,
+					sourceId,
 					q,
 					source.kind === "file" ? [source.path, source.identity] : null,
 				]),
@@ -275,7 +293,7 @@ export class MessageSearch {
 			: { page: source.kind === "file" ? String(source.size) : null };
 		const hits: MessageHit[] = [];
 		const seen = new Set<string>();
-		for (let i = 0; i < CHILD_SEARCH_PAGES; i++) {
+		for (let i = 0; i < SCOPED_SEARCH_PAGES; i++) {
 			const key =
 				source.kind === "file"
 					? JSON.stringify([
@@ -286,11 +304,11 @@ export class MessageSearch {
 							pos.page,
 						])
 					: null;
-			const page = await this.childPage(agentId, pos.page, key);
+			const page = await this.readScopedPage(agentId, sourceId, pos.page, key);
 			if (!page)
 				throw new RpcError(
 					"unreachable",
-					"The child transcript changed during search",
+					"The transcript changed during search",
 				);
 			const { docs, older } = page;
 			const offset = pos.after
@@ -314,25 +332,26 @@ export class MessageSearch {
 			}
 			if (!older || older === pos.page) break;
 			pos = { page: older };
-			if (i + 1 === CHILD_SEARCH_PAGES) return searchPage(hits, scope, pos);
+			if (i + 1 === SCOPED_SEARCH_PAGES) return searchPage(hits, scope, pos);
 			await yieldLoop();
 		}
 		return searchPage(hits, scope);
 	}
 
-	private async childPage(
+	private async readScopedPage(
 		agentId: string,
+		sourceId: string,
 		cursor: string | null,
 		key: string | null,
 	) {
-		const cached = key && this.childPages.get(key);
+		const cached = key && this.scopedPages.get(key);
 		if (key && cached) {
-			this.childPages.delete(key);
-			this.childPages.set(key, cached);
+			this.scopedPages.delete(key);
+			this.scopedPages.set(key, cached);
 			return cached;
 		}
 		const page: TranscriptPageResult | null = await this.transcripts
-			.page(agentId, cursor)
+			.page(sourceId, cursor)
 			.catch((e: unknown) => {
 				if (e instanceof RpcError && e.code === "not_found") return null;
 				throw e;
@@ -345,18 +364,18 @@ export class MessageSearch {
 			0,
 		);
 		const value = { docs, older: page.cursor, bytes };
-		if (key && bytes <= CHILD_CACHE_CHARS && !this.childPages.has(key)) {
+		if (key && bytes <= SCOPED_CACHE_CHARS && !this.scopedPages.has(key)) {
 			while (
-				this.childPages.size >= CHILD_CACHE_PAGES ||
-				this.childPageBytes + bytes > CHILD_CACHE_CHARS
+				this.scopedPages.size >= SCOPED_CACHE_PAGES ||
+				this.scopedPageBytes + bytes > SCOPED_CACHE_CHARS
 			) {
-				const first = this.childPages.keys().next().value;
+				const first = this.scopedPages.keys().next().value;
 				if (first === undefined) break;
-				this.childPageBytes -= this.childPages.get(first)!.bytes;
-				this.childPages.delete(first);
+				this.scopedPageBytes -= this.scopedPages.get(first)!.bytes;
+				this.scopedPages.delete(first);
 			}
-			this.childPages.set(key, value);
-			this.childPageBytes += bytes;
+			this.scopedPages.set(key, value);
+			this.scopedPageBytes += bytes;
 		}
 		return value;
 	}
@@ -374,10 +393,8 @@ export class MessageSearch {
 	): Promise<MessageSearchResponse> {
 		const agent = opts.agent ?? (as.kind === "agent" ? as.agentId : undefined);
 		const pool = this.registry.pool;
-		if (
-			opts.cursor &&
-			!isLocalSubagentId(splitAddress(agent ?? "")?.localId ?? agent ?? "")
-		)
+		if (this.off) return { q, hits: [], agents: [] };
+		if (opts.cursor && !agent)
 			throw new RpcError("bad_cursor", "Invalid transcript search cursor");
 		let hits: MessageHit[] = [];
 		let missing: string[] = [];
@@ -385,33 +402,30 @@ export class MessageSearch {
 		if (agent !== undefined) {
 			const limit = clamp(opts.limit ?? AGENT_HITS, AGENT_HITS);
 			const remote = splitAddress(agent);
-			if (
-				remote &&
-				pool &&
-				(isLocalSubagentId(remote.localId)
-					? pool.machine(remote.machineId)
-					: pool.get(agent))
-			) {
+			const known = remote ? pool?.get(agent) : undefined;
+			if (remote && pool && (known || pool.machine(remote.machineId))) {
 				if (pool.searchAgentMessages && parseQuery(q)) {
 					const { machineId, localId } = remote;
-					const theirs: LocalHits & { legacyChildRange?: true } = await pool
+					const paged =
+						isLocalSubagentId(localId) || !known || known.status === "gone";
+					const theirs: LocalHits & { legacyRange?: true } = await pool
 						.searchAgentMessages(agent, q, limit, as, opts.cursor)
 						.catch((e: unknown) => {
-							// An older home node has no message search: nothing to find there.
+							// Older homes may reject a saved ID that left their live registry.
 							if (
 								e instanceof RpcError &&
-								(e.code === "unsupported" || e.code === "bad_request")
+								(e.code === "unsupported" ||
+									e.code === "bad_request" ||
+									(paged && e.code === "not_found"))
 							)
 								return {
 									hits: [],
-									...(isLocalSubagentId(localId) && { legacyChildRange: true }),
+									...(paged && { legacyRange: true }),
 								};
 							throw e;
 						});
-					nextCursor = isLocalSubagentId(localId)
-						? theirs.nextCursor
-						: undefined;
-					if (theirs.legacyChildRange)
+					nextCursor = theirs.nextCursor;
+					if (theirs.legacyRange)
 						missing.push(pool.machine(machineId)?.name ?? machineId);
 					for (const h of theirs.hits) {
 						const hit = cleanHit(h, machineId, localId);
@@ -434,7 +448,7 @@ export class MessageSearch {
 				for (const { machineId, hits: theirs } of remote.answers)
 					for (const h of theirs) {
 						const hit = cleanHit(h, machineId);
-						if (hit && this.registry.find(hit.agentId)) hits.push(hit);
+						if (hit && this.liveAgent(hit.agentId)) hits.push(hit);
 					}
 			}
 			hits.sort((a, b) => b.score - a.score || b.ts - a.ts);

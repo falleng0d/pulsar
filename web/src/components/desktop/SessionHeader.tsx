@@ -161,9 +161,11 @@ function DesktopSessionHeaderImpl({
 			</div>
 			<div className="d-sh-actions">
 				{extra}
-				{!agent.archived && (
-					<Slot name="session.header" agent={agent} mobile={false} />
-				)}
+				<Slot
+					name={agent.archived ? "archive.header" : "session.header"}
+					agent={agent}
+					mobile={false}
+				/>
 				<span
 					className="d-sh-model"
 					title={`${harnessName(agent.harness)}${agent.model ? ` · ${agent.model}` : ""}`}
