@@ -19,8 +19,12 @@ function legacyHint(ticket: string, sendOnly: boolean): string {
 	return `${START}${ticket}${SEND_END}${READ_START}${ticket}${INBOX_START}${ticket}${READ_END}`;
 }
 
+function replyHint(ticket: string): string {
+	return ` To reply to an incoming Pulsar message, use Bash with pulsar reply --actor-ticket ${ticket} 'message-id' 'reply'. Use the exact ID from the incoming message or inbox.`;
+}
+
 export function kimiKapSendHint(ticket: string, sendOnly = false): string {
-	return `${legacyHint(ticket, sendOnly)} To reply to an incoming Pulsar message, use Bash with pulsar reply --actor-ticket ${ticket} 'message-id' 'reply'. Use the exact ID from the incoming message or inbox.`;
+	return `${legacyHint(ticket, sendOnly)} For priority or reply tracking, use pulsar send --actor-ticket ${ticket} --priority normal --expect-reply 'recipient-agent-id' 'message'. Choose normal, urgent, or fyi. Omit --expect-reply for a one-way send.${replyHint(ticket)}`;
 }
 
 /** The display copy of a user input. Keep the provider turn intact for verification. */
@@ -28,14 +32,17 @@ export function kimiKapVisibleText(text: string): string {
 	const index = text.lastIndexOf(START);
 	if (index < 0 || (index > 0 && text[index - 1] !== "\n")) return text;
 	const ticket = text.slice(index + START.length, index + START.length + 39);
-	if (
-		!TICKET.test(ticket) ||
-		(text.slice(index) !== kimiKapSendHint(ticket) &&
-			text.slice(index) !== kimiKapSendHint(ticket, true) &&
-			text.slice(index) !== legacyHint(ticket, false) &&
-			text.slice(index) !== legacyHint(ticket, true))
-	)
-		return text;
+	if (!TICKET.test(ticket)) return text;
+	const hint = text.slice(index);
+	const recognized = [false, true].some((sendOnly) => {
+		const legacy = legacyHint(ticket, sendOnly);
+		return (
+			hint === kimiKapSendHint(ticket, sendOnly) ||
+			hint === legacy ||
+			hint === legacy + replyHint(ticket)
+		);
+	});
+	if (!recognized) return text;
 	return text.slice(0, index).replace(/\n+$/, "");
 }
 
@@ -43,7 +50,7 @@ export function kimiKapVisibleText(text: string): string {
 export function kimiKapVisibleCommand(command: string): string {
 	return command.replace(
 		new RegExp(
-			`^(pulsar agent-(?:send|list|inbox) |pulsar reply --actor-ticket )${TICKET.source}(?= |$)`,
+			`^(pulsar agent-(?:send|list|inbox) |pulsar (?:send|reply) --actor-ticket )${TICKET.source}(?= |$)`,
 		),
 		"$1[ticket]",
 	);

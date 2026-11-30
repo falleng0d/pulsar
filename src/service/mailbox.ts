@@ -184,7 +184,9 @@ export class Mailbox {
 				if (
 					prior.fromId !== sender.id ||
 					prior.to !== input.to ||
-					prior.body !== body
+					prior.body !== body ||
+					prior.priority !== normalPriority(input.priority) ||
+					prior.expectReply !== input.expectReply
 				)
 					throw new RpcError(
 						"forbidden",

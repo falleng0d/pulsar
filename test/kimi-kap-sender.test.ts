@@ -225,6 +225,63 @@ test("Kimi reply receipt seals the exact incoming ID and body", async () => {
 	}
 });
 
+test("Kimi send attests the exact staged priority and reply flag", async () => {
+	const rootId = `session_${randomUUID()}`,
+		prompt = randomUUID(),
+		agent = "agent-0";
+	const calls: KimiSendConfirmation[] = [];
+	const sender = new KimiKapSender(async (request) => calls.push(request));
+	try {
+		const [hint] = await sender.prepare(rootId, agent, prompt, []);
+		if (hint?.type !== "text") throw Error("missing hint");
+		const ticket = hint.text.match(
+			/agent-send ([a-zA-Z0-9]{6}\.[a-f0-9]{32}) /,
+		)![1]!;
+		await expect(
+			stageKapSend(ticket, "pi:target", "one", "invalid"),
+		).rejects.toThrow();
+		const output = await stageKapSend(
+			ticket,
+			"pi:target",
+			"one",
+			"urgent",
+			true,
+		);
+		const command = `pulsar send --actor-ticket ${ticket} -p urgent --expect-reply pi:target one`;
+		const observe = (command: string) =>
+			sender.observe(rootId, agent, {
+				items: [
+					{ type: "user_message", prompt_ids: [prompt] },
+					{
+						type: "tool_call",
+						name: "Bash",
+						status: "ended",
+						outcome: "completed",
+						input: { command },
+						output,
+					},
+				],
+			});
+		await observe(command.replace("urgent", "normal"));
+		await observe(command.replace(" --expect-reply", ""));
+		expect(calls).toEqual([]);
+		await observe(command);
+		expect(calls).toEqual([
+			{
+				rootId,
+				agent,
+				ticket,
+				to: "pi:target",
+				body: "one",
+				priority: "urgent",
+				expectReply: true,
+			},
+		]);
+	} finally {
+		await sender.close();
+	}
+});
+
 test("expired Kimi sends leave no live claim or delivery", async () => {
 	const rootId = `session_${randomUUID()}`,
 		prompt = randomUUID(),
@@ -413,6 +470,9 @@ test("Kimi's owning connection commits once under the exact child sender and tar
 			messages: [{ id: one.message.id, fromId: child.id }],
 			receipts: [{ messageId: one.message.id, agentId: other.agent.id }],
 		});
+		for (const flags of [{ priority: "urgent" }, { expectReply: true }])
+			await expect(confirm({ ...request, ...flags })).rejects.toThrow();
+
 		await expect(confirm({ ...request, body: "Changed" })).rejects.toThrow();
 		await expect(confirm({ ...request, agent: "agent-1" })).rejects.toThrow();
 		await expect(

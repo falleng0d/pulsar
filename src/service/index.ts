@@ -2140,6 +2140,14 @@ export class PulsarService {
 						"bad_request",
 						"A recipient and message body are required.",
 					);
+				const priority = p.priority ?? "normal";
+				if (
+					(priority !== "normal" &&
+						priority !== "urgent" &&
+						priority !== "fyi") ||
+					(p.expectReply !== undefined && typeof p.expectReply !== "boolean")
+				)
+					throw new RpcError("bad_request", "Invalid Kimi send flags.");
 				const target = registry.find(p.to);
 				if (!target || target.status === "gone" || target.id === sender.id)
 					throw new RpcError(
@@ -2151,9 +2159,9 @@ export class PulsarService {
 					{
 						to: p.to,
 						body: p.body,
-						expectReply: false,
+						expectReply: p.expectReply === true,
 						replyTo: null,
-						priority: "normal",
+						priority,
 					},
 					[target],
 					`m_ks${p.ticket.slice(7)}`,

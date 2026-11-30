@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import type { ContentBlock } from "@agentclientprotocol/sdk";
 import { readFrames, writeFrame } from "../rpc.ts";
+import type { Priority } from "../types.ts";
 import { KAP_STAGED, kapSendSocket } from "./kimi-kap-send-cli.ts";
 import { kimiKapSendHint } from "./kimi-kap-visible.ts";
 import { KIMI_CHILD, KIMI_SESSION } from "./kimi-state.ts";
@@ -21,7 +22,13 @@ interface KimiSendTurn {
 	}[];
 }
 type ActorCommand =
-	| { kind?: undefined; to: string; body: string }
+	| {
+			kind?: undefined;
+			to: string;
+			body: string;
+			priority?: Priority;
+			expectReply?: boolean;
+	  }
 	| { kind: "list" }
 	| { kind: "inbox" }
 	| { kind: "reply"; messageId: string; body: string };
@@ -70,12 +77,34 @@ function commandMatches(
 		return command === `pulsar agent-${attempt.kind} ${ticket}`;
 	const recipient = attempt.kind === "reply" ? attempt.messageId : attempt.to;
 	const { body } = attempt;
-	const prefix =
-		attempt.kind === "reply" ? "reply --actor-ticket" : "agent-send";
+	let prefixes: string[];
+	if (attempt.kind === "reply") prefixes = [`reply --actor-ticket ${ticket}`];
+	else {
+		const priorities = attempt.priority
+			? [
+					`--priority ${attempt.priority}`,
+					`--priority=${attempt.priority}`,
+					`-p ${attempt.priority}`,
+				]
+			: [""];
+		prefixes = priorities.flatMap((priority) => {
+			const flags = [
+				priority,
+				attempt.expectReply ? "--expect-reply" : "",
+			].filter(Boolean);
+			const prefix = `send --actor-ticket ${ticket}`;
+			if (flags.length === 0) return [prefix, `agent-send ${ticket}`];
+			return [...new Set([flags.join(" "), flags.reverse().join(" ")])].map(
+				(f) => `${prefix} ${f}`,
+			);
+		});
+	}
 	const words = (value: string) =>
 		safeWord.test(value) ? [value, quote(value)] : [quote(value)];
 	return words(recipient).some((a) =>
-		words(body).some((b) => command === `pulsar ${prefix} ${ticket} ${a} ${b}`),
+		words(body).some((b) =>
+			prefixes.some((prefix) => command === `pulsar ${prefix} ${a} ${b}`),
+		),
 	);
 }
 
@@ -170,11 +199,22 @@ export class KimiKapSender {
 	}
 	private stage(input: unknown) {
 		if (!input || typeof input !== "object" || this.closed) return;
-		const { ticket, to, body, kind, messageId } = input as Record<
-			string,
-			unknown
-		>;
+		const { ticket, to, body, kind, messageId, priority, expectReply } =
+			input as Record<string, unknown>;
 		if (typeof ticket !== "string") return;
+		if (
+			kind !== undefined &&
+			(priority !== undefined || expectReply !== undefined)
+		)
+			return;
+		if (
+			priority !== undefined &&
+			priority !== "normal" &&
+			priority !== "urgent" &&
+			priority !== "fyi"
+		)
+			return;
+		if (expectReply !== undefined && expectReply !== true) return;
 		let attempt: ActorCommand;
 		if (
 			(kind === "list" || kind === "inbox") &&
@@ -200,7 +240,12 @@ export class KimiKapSender {
 			to.length <= 512 &&
 			validBody(body)
 		)
-			attempt = { to, body };
+			attempt = {
+				to,
+				body,
+				...(priority && { priority }),
+				...(expectReply && { expectReply }),
+			};
 		else return;
 		const t = this.tickets.get(ticket);
 		if (

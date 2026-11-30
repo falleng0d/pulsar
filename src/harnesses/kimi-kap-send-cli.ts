@@ -18,8 +18,10 @@ export function stageKapSend(
 	ticket: string,
 	to: string,
 	body: string,
+	priority?: string,
+	expectReply?: boolean,
 ): Promise<string> {
-	return stageKapCommand(ticket, { to, body });
+	return stageKapCommand(ticket, { to, body, priority, expectReply });
 }
 
 export function stageKapReply(ticket: string, messageId: string, body: string) {
@@ -32,7 +34,7 @@ export function stageKapRead(ticket: string, kind: "list" | "inbox") {
 
 async function stageKapCommand(
 	ticket: string,
-	params: Record<string, string>,
+	params: Record<string, string | boolean | undefined>,
 ): Promise<string> {
 	const instance = KAP_TICKET.exec(ticket)?.[1];
 	if (!instance) throw new Error("Invalid Kimi send ticket");

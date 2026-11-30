@@ -13,6 +13,11 @@ import type {
 import { MAX_BLOCK_SECONDS, PROTOCOL_VERSION } from "./types.ts";
 import { VERSION } from "./version.ts";
 
+const SEND_FLAGS = {
+	priority: { type: "string", short: "p" },
+	"expect-reply": { type: "boolean" },
+} as const;
+
 const HELP = `Pulsar ${VERSION} — find and message AI agents across every harness on this machine
 
 Usage:
@@ -242,11 +247,36 @@ async function main(argv: string[]) {
 			return;
 		}
 		case "send": {
+			if (rest[0] === "--actor-ticket") {
+				const [ticket, ...args] = rest.slice(1);
+				const { values, positionals } = parseArgs({
+					args,
+					options: SEND_FLAGS,
+					allowPositionals: true,
+				});
+				const [to, body] = positionals;
+				if (!ticket || !to || !body || positionals.length !== 2)
+					fail(
+						"usage: pulsar send --actor-ticket <ticket> [--priority <normal|urgent|fyi>] [--expect-reply] <recipient-agent-id> <message>",
+					);
+				const { stageKapSend } = await import(
+					"./harnesses/kimi-kap-send-cli.ts"
+				);
+				console.log(
+					await stageKapSend(
+						ticket,
+						to,
+						body,
+						values.priority,
+						values["expect-reply"],
+					),
+				);
+				return;
+			}
 			const { values, positionals } = parseArgs({
 				args: rest,
 				options: {
-					priority: { type: "string", short: "p" },
-					"expect-reply": { type: "boolean" },
+					...SEND_FLAGS,
 					"await-reply": { type: "boolean" },
 					timeout: { type: "string" },
 				},
