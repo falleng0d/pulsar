@@ -106,6 +106,15 @@ async function main(argv: string[]) {
 		case "-h":
 			console.log(HELP);
 			return;
+		case "agent-send": {
+			if (rest.length !== 3)
+				fail(
+					"usage: pulsar agent-send <ticket> <recipient-agent-id> <message>",
+				);
+			const { stageKapSend } = await import("./harnesses/kimi-kap-send-cli.ts");
+			console.log(await stageKapSend(rest[0]!, rest[1]!, rest[2]!));
+			return;
+		}
 		case "hosted": {
 			const { hostedCommand } = await import("./hosted/cli.ts");
 			process.exitCode = await hostedCommand(rest);
