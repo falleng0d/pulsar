@@ -22,6 +22,7 @@ export interface UsageRecord {
 	cacheRead: number;
 	cacheWrite5m: number;
 	cacheWrite1h: number;
+	cacheWriteUnspecified?: number;
 	output: number;
 	/** Extra Claude usage for this provider message, kept separate for replay. */
 	claudeAdjustment?: {
@@ -58,7 +59,9 @@ export interface FileState {
 	context?: { used: number; window: number | null };
 	claudeIterations?: true;
 	claudeReplayUntil?: number;
-	qwenFileId?: string;
+	fileId?: string;
+	kimiStep?: string;
+	kimiUsage?: UsageRecord;
 }
 
 export type UsageHarness =
