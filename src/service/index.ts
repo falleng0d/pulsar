@@ -2063,7 +2063,7 @@ export class PulsarService {
 						priority: "normal",
 					},
 					[target],
-					`m_ks_${p.ticket.slice(7)}`,
+					`m_ks${p.ticket.slice(7)}`,
 				);
 			}
 			case "acp.tool.bind": {

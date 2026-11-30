@@ -18,7 +18,7 @@ test("managed Antigravity import restores only a unique, matching, image-free us
 	try {
 		const file = join(dir, "transcript.tmp");
 		const saved = new AcpMediaWriter(join(dir, "root.jsonl"), "replay");
-		const good = "m_aaaaaaaa",
+		const good = `m_ks${"a".repeat(32)}`,
 			dup = "m_bbbbbbbb",
 			mismatch = "m_cccccccc",
 			present = "m_dddddddd",

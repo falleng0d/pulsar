@@ -14,6 +14,7 @@ import {
 	kimiKapVisibleCommand,
 	kimiKapVisibleText,
 } from "../src/harnesses/kimi-kap-visible.ts";
+import { parsePush } from "../src/push-frame.ts";
 import type { Message } from "../src/types.ts";
 import { agentClient, registration, startDaemon } from "./helpers.ts";
 
@@ -193,6 +194,13 @@ test("Kimi's owning connection commits once under the exact child sender and tar
 		expect(
 			other.pushes.filter((p) => p.message.id === one.message.id),
 		).toHaveLength(1);
+		expect(one.message.id).toBe(`m_ks${"a".repeat(32)}`);
+		expect(parsePush(other.pushes[0]!.text)?.messageId).toBe(one.message.id);
+		const history = await other.client.call("history", { query: one.message.id });
+		expect(history).toMatchObject({
+			messages: [{ id: one.message.id, fromId: child.id }],
+			receipts: [{ messageId: one.message.id, agentId: other.agent.id }],
+		});
 		await expect(confirm({ ...request, body: "Changed" })).rejects.toThrow();
 		await expect(confirm({ ...request, agent: "agent-1" })).rejects.toThrow();
 		await expect(
