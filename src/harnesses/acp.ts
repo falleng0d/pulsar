@@ -371,6 +371,12 @@ class Bridge {
 		kap?: KimiKapAgent,
 	) {
 		this.kap = kap;
+		if (kap) {
+			this.detachedActivity = "quiet";
+			kap.onRootIdle = () => {
+				if (this.turn && !this.turn.prompt) this.settleDetached(this.turn);
+			};
+		}
 		this.piSteering = piSteering;
 		if (piSteering || options.harness === "dirac")
 			this.steerOwner = `${process.pid}.${randomUUID()}`;
@@ -3059,13 +3065,17 @@ export async function runAcpBridge(options: AcpBridgeOptions): Promise<void> {
 				import("./kimi-kap-client.ts"),
 				import("./kimi-kap-agent.ts"),
 			]);
+			const { kimiKapPath, markKimiKapOwner } = await import(
+				"./kimi-kap-owner.ts"
+			);
+			const hostPath = await kimiKapPath(identityDir, env.PATH);
 			client = await KimiKapClient.start(
 				binary,
 				cwd,
-				{ ...env, [ACP_IDENTITY_ENV]: ACP_UNSCOPED_SHELL },
+				{ ...env, PATH: hostPath, [ACP_IDENTITY_ENV]: ACP_UNSCOPED_SHELL },
 				controller.signal,
 			);
-			const { markKimiKapOwner } = await import("./kimi-kap-owner.ts");
+
 			kap = new KimiKapAgent(client, cwd, markKimiKapOwner);
 			bridge = new Bridge(
 				{ ...options, cwd },

@@ -35,6 +35,10 @@ test("Kimi shows the selected native child's own prompt, calls and reply", async
 		);
 		await mkdir(home("agent-0"), { recursive: true });
 		await mkdir(home("main"));
+		await writeFile(
+			join(home("main"), "wire.jsonl"),
+			`${JSON.stringify({ type: "subagent.spawned", subagentId: "agent-0", parentAgentId: "main", subagentName: "coder", description: "Check saved billing totals" })}\n`,
+		);
 		await symlink(home("agent-0"), home("agent-1"));
 		await writeFile(
 			join(dir, "state.json"),
@@ -89,6 +93,7 @@ test("Kimi shows the selected native child's own prompt, calls and reply", async
 		const rows = await driver.list(parent);
 		expect(rows.map((r) => r.key)).toEqual(["agent-0"]);
 		expect(rows[0]?.state).toBe("done");
+		expect(rows[0]?.name).toBe("Check saved billing totals");
 		const transcript = await driver.transcript!(parent, rows[0]!);
 		expect(transcript?.source.kind).toBe("file");
 		const visible = transcript!.parse(

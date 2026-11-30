@@ -5,6 +5,16 @@ import { headAsync } from "../util.ts";
 export const KIMI_SESSION =
 	/^session_[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 export const KIMI_CHILD = /^agent-\d{1,10}$/;
+/** Kimi documents Agent.description as the short task title for its UI. */
+export function kimiTaskTitle(value: unknown): string | undefined {
+	if (typeof value !== "string") return;
+	return (
+		value
+			.replace(/[\p{Cc}\p{Cf}]+/gu, " ")
+			.trim()
+			.slice(0, 160) || undefined
+	);
+}
 interface KimiAgent {
 	parentAgentId: string;
 	profileName?: string;

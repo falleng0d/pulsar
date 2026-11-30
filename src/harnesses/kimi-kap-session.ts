@@ -3,7 +3,7 @@ import { realpath } from "node:fs/promises";
 import type { ContentBlock } from "@agentclientprotocol/sdk";
 import { kimiKapContent } from "./kimi-kap-attachments.ts";
 import type { KimiKapClient } from "./kimi-kap-client.ts";
-import { KIMI_CHILD, KIMI_SESSION } from "./kimi-state.ts";
+import { KIMI_CHILD, KIMI_SESSION, kimiTaskTitle } from "./kimi-state.ts";
 
 export interface KapItem {
 	type: string;
@@ -52,6 +52,7 @@ type KapRead = Pick<KimiKapClient, "request">;
 export class KimiKapSession {
 	readonly path: string;
 	private readonly children = new Map<string, string>();
+	private readonly titles = new Map<string, string>();
 	private readonly ambiguous = new Set<string>();
 	private readonly requests = new WeakSet<KapInteraction>();
 	readonly client: KapRead;
@@ -99,6 +100,9 @@ export class KimiKapSession {
 		return false;
 	}
 
+	title(agent: string) {
+		return this.owns(agent) ? this.titles.get(agent) : undefined;
+	}
 	parent(agent: string) {
 		return this.owns(agent) ? this.children.get(agent) : undefined;
 	}
@@ -127,6 +131,19 @@ export class KimiKapSession {
 						this.ambiguous.has(child)
 					)
 						continue;
+					const input = item.input as {
+						description?: unknown;
+						resume?: unknown;
+					} | null;
+					if (
+						item.name === "Agent" &&
+						item.agent_refs?.length === 1 &&
+						!input?.resume &&
+						!this.titles.has(child)
+					) {
+						const title = kimiTaskTitle(input?.description);
+						if (title) this.titles.set(child, title);
+					}
 					const previous = this.children.get(child);
 					if (previous !== undefined && previous !== agent) {
 						this.ambiguous.add(child);

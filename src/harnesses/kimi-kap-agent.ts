@@ -10,7 +10,7 @@ import {
 import type { KimiKapClient } from "./kimi-kap-client.ts";
 import { KimiKapControls } from "./kimi-kap-controls.ts";
 import { kimiKapQuestion } from "./kimi-kap-questions.ts";
-import type { KimiKapSender } from "./kimi-kap-sender.ts";
+import type { KimiActorReadResult, KimiKapSender } from "./kimi-kap-sender.ts";
 import {
 	type KapInteraction,
 	type KapItem,
@@ -47,6 +47,7 @@ const MAX_CHILDREN = 200;
 export class KimiKapAgent {
 	readonly app: AgentApp;
 	sender?: KimiKapSender;
+	onRootIdle?: () => void;
 	private readonly controls: KimiKapControls;
 	private peer?: AgentContext;
 	private session?: KimiKapSession;
@@ -304,19 +305,26 @@ export class KimiKapAgent {
 		expectedTurn?: string,
 		confirmed?: () => void,
 		skills?: Array<{ name: string; args?: string }>,
+		resultId?: string,
 	) {
 		if (this.stopped || this.receipts.size >= 64)
 			throw new Error("Kimi delivery unavailable");
 		const session = this.session!;
-		const promptId = randomUUID();
+		const promptId = resultId ?? randomUUID();
 		const prepared =
-			(await this.sender?.prepare(session.id, agent, promptId, content)) ??
-			content;
+			(await this.sender?.prepare(
+				session.id,
+				agent,
+				promptId,
+				content,
+				!!resultId,
+			)) ?? content;
 		const id = await session.submit(agent, prepared, {
 			promptId,
 			steer: !!expectedTurn,
 			skills,
 		});
+		if (this.stopped) throw new Error("Kimi owner closed");
 		return new Promise<KapTurn>((resolve, reject) => {
 			let seen = false;
 			const timeout = setTimeout(() => {
@@ -361,6 +369,28 @@ export class KimiKapAgent {
 			this.wake();
 		});
 	}
+	private async returnRead(result: KimiActorReadResult) {
+		if (
+			!this.session?.owns(result.agent) ||
+			!/^pulsar-kap-read-[a-f0-9]{32}$/.test(result.resultId)
+		)
+			throw new Error("Unknown Kimi read recipient");
+		const page = await this.session.turns(
+			result.agent,
+			undefined,
+			this.abort.signal,
+		);
+		const active = page.turns.findLast((turn) => turn.status === "running");
+		await this.submit(
+			result.agent,
+			[{ type: "text", text: result.text }],
+			active?.turn_id,
+			undefined,
+			undefined,
+			result.resultId,
+		);
+	}
+
 	private wake() {
 		if (this.running) {
 			this.refreshRequested = true;
@@ -431,7 +461,8 @@ export class KimiKapAgent {
 							if (ref.role === "child") verify.add(ref.agent_id);
 				}
 			const current = turns.at(-1);
-			state.idle = current?.status !== "running";
+			state.idle =
+				current?.status !== "running" && current?.continuation !== "turn";
 			for (const [child, parent] of session.entries())
 				if (
 					parent === agent &&
@@ -446,7 +477,7 @@ export class KimiKapAgent {
 					await this.notify(parent, {
 						sessionUpdate: "subagent_update",
 						sessionId: this.address(agent),
-						title: agent,
+						title: session.title(agent) ?? agent,
 						cwd: this.cwd,
 						state: { state: status },
 						capabilities: { cancel: {} },
@@ -470,15 +501,20 @@ export class KimiKapAgent {
 				}
 			}
 			for (const [i, turn] of turns.entries()) {
-				if (!baseline)
-					await this.sender
-						?.observe(session.id, agent, turn)
-						.catch((error) =>
-							console.error(
-								"Kimi send confirmation failed",
-								error instanceof Error ? error.message : "unavailable",
-							),
+				if (!baseline && this.sender) {
+					const reads = await this.sender
+						.observe(session.id, agent, turn)
+						.catch(() => {
+							console.error("Kimi actor request was not confirmed");
+							return [];
+						});
+					for (const read of reads) {
+						if (read.agent !== agent) continue;
+						void this.returnRead(read).catch(() =>
+							console.error("Kimi did not confirm a private read result"),
 						);
+					}
+				}
 				for (const item of turn.items) {
 					for (const id of item.prompt_ids ?? []) {
 						const receipt = this.receipts.get(id);
@@ -501,6 +537,7 @@ export class KimiKapAgent {
 					}
 				}
 			}
+			if (agent === "main" && state.idle && !baseline) this.onRootIdle?.();
 			for (const k of state.previous.keys())
 				if (!keep.has(k)) state.previous.delete(k);
 		}

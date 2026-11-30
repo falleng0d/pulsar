@@ -18,7 +18,12 @@ import {
 	MAX_CHILDREN,
 	managedAcpSubagentDriver,
 } from "./acp-child-index.ts";
-import { KIMI_CHILD, KIMI_SESSION, readKimiAgents } from "./kimi-state.ts";
+import {
+	KIMI_CHILD,
+	KIMI_SESSION,
+	kimiTaskTitle,
+	readKimiAgents,
+} from "./kimi-state.ts";
 import type { FoundSubagent } from "./types.ts";
 
 async function sessionDir(agent: Agent) {
@@ -102,19 +107,31 @@ async function nativeChildren(agent: Agent, onlyKey?: string) {
 	const canonical = await realpath(directory);
 	const rows: FoundSubagent[] = [];
 	const starts = new Map<string, Record<string, unknown>>();
-	const rootJournal = join(directory, "agents", "main", "wire.jsonl");
-	if (
-		roster.size &&
-		(await realpath(rootJournal).catch(() => null)) ===
-			join(canonical, "agents", "main", "wire.jsonl")
-	) {
-		for (const event of jsonLines(await tailAsync(rootJournal))) {
+	const titles = new Map<string, string>();
+	const parentKeys = new Set(
+		Array.from(roster.entries(), ([key, child]) =>
+			!onlyKey || onlyKey === key ? child.parentAgentId : null,
+		).filter((key): key is string => !!key),
+	);
+	for (const parentKey of parentKeys) {
+		const parentJournal = join(directory, "agents", parentKey, "wire.jsonl");
+		if (
+			(await realpath(parentJournal).catch(() => null)) !==
+			join(canonical, "agents", parentKey, "wire.jsonl")
+		)
+			continue;
+		for (const event of jsonLines(await tailAsync(parentJournal))) {
 			if (
 				event.type === "subagent.spawned" &&
 				typeof event.subagentId === "string" &&
-				event.parentAgentId === roster.get(event.subagentId)?.parentAgentId
-			)
+				event.parentAgentId === parentKey &&
+				parentKey === roster.get(event.subagentId)?.parentAgentId
+			) {
 				starts.set(event.subagentId, event);
+				const title = kimiTaskTitle(event.description);
+				if (title && !titles.has(event.subagentId))
+					titles.set(event.subagentId, title);
+			}
 		}
 	}
 	for (const [key, child] of roster) {
@@ -138,7 +155,7 @@ async function nativeChildren(agent: Agent, onlyKey?: string) {
 		const start = starts.get(key);
 		rows.push({
 			key,
-			name: child.profileName ?? key,
+			name: titles.get(key) ?? child.profileName ?? key,
 			agentType: child.profileName ?? null,
 			kind: "task",
 			description: str(start?.description)?.slice(0, 512) ?? null,

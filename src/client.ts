@@ -29,9 +29,17 @@ async function cliEntry(): Promise<string> {
 	// copy never restarts an outdated daemon after an upgrade.
 	const installed = currentCli();
 	if (await exists(installed)) return installed;
+	return bundledCliEntry();
+}
+
+/** Use the CLI from the running package for version-matched subprocess helpers. */
+export async function bundledCliEntry(): Promise<string> {
 	const here = fileURLToPath(new URL(".", import.meta.url));
 	const js = `${here}cli.js`;
-	return (await exists(js)) ? js : `${here}cli.ts`;
+	return await access(js).then(
+		() => js,
+		() => `${here}cli.ts`,
+	);
 }
 
 /** Starts the daemon detached, so it outlives the session that started it. */

@@ -1,7 +1,8 @@
 import { execFile } from "node:child_process";
 import { constants } from "node:fs";
 import { mkdir, open, writeFile } from "node:fs/promises";
-import { basename, dirname } from "node:path";
+import { basename, delimiter, dirname, join } from "node:path";
+import { bundledCliEntry } from "../client.ts";
 import { acpTranscriptPath } from "./acp-transcript.ts";
 import { KIMI_SESSION } from "./kimi-state.ts";
 
@@ -28,6 +29,22 @@ export async function newKimiKapOwner(
 			(error, stdout) => resolve(!error && stdout.trim() === "2.8.1"),
 		),
 	);
+}
+
+/** Child shells may have a different global Pulsar version. Expose this
+ * owner's executable in its private environment without changing any install. */
+export async function kimiKapPath(
+	directory: string,
+	original: string | undefined,
+) {
+	const quote = (s: string) => `'${s.replaceAll("'", "'\\''")}'`;
+	const cli = await bundledCliEntry();
+	await writeFile(
+		join(directory, "pulsar"),
+		`#!/bin/sh\nexec ${quote(process.execPath)} ${quote(cli)} "$@"\n`,
+		{ flag: "wx", mode: 0o700 },
+	);
+	return original ? `${directory}${delimiter}${original}` : directory;
 }
 
 const path = (id: string) => `${acpTranscriptPath("kimi", id)}.kap`;
