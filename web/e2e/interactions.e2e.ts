@@ -112,6 +112,9 @@ test.describe("interactions", () => {
 		request,
 		context,
 	}) => {
+		await page.addInitScript(() => {
+			Object.assign(window, { __pulsarE2E: {} });
+		});
 		const id = await agentId(request, "name=apparish-auth");
 		await page.goto(localhostBase());
 		await withPasskey(page, request, context);
@@ -126,6 +129,24 @@ test.describe("interactions", () => {
 		await expect(card.locator(".ix-plan-body li")).toHaveCount(3);
 		await card.getByRole("button", { name: "Keep planning…" }).click();
 		await card.getByLabel("Feedback for the agent").fill("Add a load test");
+		if (await page.locator("html[data-platform=phone]").count()) {
+			await page.evaluate(async () => {
+				const hooks = (
+					window as unknown as {
+						__pulsarE2E: {
+							toast: (message: string, options: object) => Promise<unknown>;
+						};
+					}
+				).__pulsarE2E;
+				await hooks.toast("Fixture notification", { duration: 60000 });
+			});
+			const notice = page.getByText("Fixture notification");
+			await expect(notice).toBeVisible();
+			await expect(notice.locator("xpath=ancestor::ol")).toHaveAttribute(
+				"data-y-position",
+				"top",
+			);
+		}
 		await card.getByRole("button", { name: "Keep planning" }).click();
 		await proveInSheet(page);
 		await expect(page.locator(".prompt-outcome")).toContainText(
