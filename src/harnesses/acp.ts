@@ -99,9 +99,9 @@ import {
 	recoverAntigravityToolMedia,
 } from "./antigravity-tool-media.ts";
 import { codewhaleMcpConfig } from "./codewhale-mcp.ts";
-import type { KimiKapAgent } from "./kimi-kap-agent.ts";
 import { prepareKiloPlugin } from "./kilo-plugin.ts";
 import { kiloLineage } from "./kilo-tool-scope.ts";
+import type { KimiKapAgent } from "./kimi-kap-agent.ts";
 import {
 	OPENCODE_CHILD_UPDATES,
 	OpenCodeAcpChildren,
@@ -3174,7 +3174,7 @@ export async function runAcpBridge(options: AcpBridgeOptions): Promise<void> {
 		}
 		if (!fallback) return;
 	}
-		// Both providers multiplex an unscoped MCP connection. Kilo can attest its calls via a host plugin.
+	// Both providers multiplex an unscoped MCP connection. Kilo can attest its calls via a host plugin.
 	let mcpServers = ["kimi", "kilo"].includes(options.harness) ? [] : [mcp];
 	let scopedKilo = false;
 	if (options.harness === "kilo" && toolKey) {
