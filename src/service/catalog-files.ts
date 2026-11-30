@@ -69,7 +69,7 @@ export async function entries(dir: string): Promise<string[]> {
 export async function skillFilesIn(
 	dir: string,
 	source: CommandSource,
-	opts: { prefix?: string; plugin?: string } = {},
+	opts: { prefix?: string; plugin?: string; userOnlySkills?: Set<string> } = {},
 ): Promise<Array<CommandEntry & { path: string }>> {
 	const out: Array<CommandEntry & { path: string }> = [];
 	for (const name of await entries(dir)) {
@@ -83,7 +83,7 @@ export async function skillFilesIn(
 export async function skillFile(
 	path: string,
 	source: CommandSource,
-	opts: { prefix?: string; plugin?: string } = {},
+	opts: { prefix?: string; plugin?: string; userOnlySkills?: Set<string> } = {},
 ): Promise<(CommandEntry & { path: string }) | null> {
 	const text = await readText(path);
 	if (text === null) return null;
@@ -94,9 +94,12 @@ export async function skillFile(
 		fm.name && /^[\w:.-]{1,128}$/.test(fm.name)
 			? fm.name
 			: basename(dirname(path));
+	const name = `${opts.prefix ?? ""}${own}`;
+	if (fm["disable-model-invocation"]?.toLowerCase() === "true")
+		opts.userOnlySkills?.add(name);
 	return {
 		path,
-		name: `${opts.prefix ?? ""}${own}`,
+		name,
 		description: oneLine(fm.description),
 		source,
 		skill: true,

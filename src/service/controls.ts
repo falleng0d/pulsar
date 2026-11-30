@@ -42,6 +42,7 @@ import {
 } from "./antigravity-controls.ts";
 import type { Principal } from "./caller.ts";
 import { type CatalogPorts, Catalogs } from "./catalog.ts";
+import { invokeNativeSkill, nativeSkillNames } from "./native-skills.ts";
 import type { Sessions } from "./sessions.ts";
 
 /**
@@ -394,6 +395,26 @@ export class Controls {
 				runnable: false,
 				reason: "The agent is gone.",
 			};
+		if (
+			(agent.harness === "claude" || agent.harness === "codex") &&
+			!(await this.ports.pane(agent))
+		) {
+			const skills = await nativeSkillNames(agent, commands, this.ports.codex);
+			const entries = commands.commands.map((entry) =>
+				entry.skill && !entry.terminalOnly && skills.has(entry.name)
+					? entry
+					: { ...entry, terminalOnly: true },
+			);
+			const runnable = entries.some((entry) => !entry.terminalOnly);
+			return {
+				agentId: agent.id,
+				harness: agent.harness,
+				commands: entries,
+				runnable,
+				...(commands.stale && { stale: true }),
+				...(!runnable && { reason: NOT_IN_TMUX }),
+			};
+		}
 		if (agent.harness === "antigravity" && (await this.ports.pane(agent))) {
 			return {
 				agentId: agent.id,
@@ -945,6 +966,26 @@ export class Controls {
 			if (api) return done(api);
 		}
 
+		const pane = SCREENS.has(agent.harness)
+			? await this.ports.pane(agent)
+			: null;
+		if (!pane && (agent.harness === "claude" || agent.harness === "codex")) {
+			const listed = await this.catalogs.list(agent, true);
+			const entry = listed.commands.find((c) => c.name === cmd.name);
+			if (entry?.skill && !entry.terminalOnly)
+				return done(
+					await invokeNativeSkill(
+						agent,
+						entry,
+						cmd.args,
+						listed,
+						this.ports.codex,
+						this.invokeSkill,
+						user,
+					),
+				);
+			return done({ result: "unsupported", via: "tmux", detail: NOT_IN_TMUX });
+		}
 		let typed = line;
 		if (agent.harness === "codex") {
 			// Codex runs skills as `$name` mentions, not slash commands.
@@ -953,9 +994,6 @@ export class Controls {
 			if (entry?.skill) typed = `$${cmd.name}${cmd.args ? ` ${cmd.args}` : ""}`;
 		}
 
-		const pane = SCREENS.has(agent.harness)
-			? await this.ports.pane(agent)
-			: null;
 		if (!pane) {
 			const how = await this.commandPath(agent);
 			return done({

@@ -82,6 +82,7 @@ const realPorts = (): Omit<CatalogPorts, "opencode" | "extension"> => {
 type OpenCodeAction = { kind: "command" } | { kind: "skill"; id: string };
 
 export interface Listed {
+	claudeUserOnly?: Set<string>;
 	openCodeActions?: Map<string, OpenCodeAction>;
 	commands: CommandEntry[];
 	stale: boolean;
@@ -129,11 +130,9 @@ export async function commandsIn(
 async function claudePlugins(
 	home: string,
 	cwd: string | null,
+	enabledPlugins: Record<string, unknown>,
 ): Promise<Array<{ name: string; path: string }>> {
-	const settings = (await readJson(join(home, ".claude", "settings.json"))) as {
-		enabledPlugins?: Record<string, unknown>;
-	} | null;
-	const enabled = Object.entries(settings?.enabledPlugins ?? {})
+	const enabled = Object.entries(enabledPlugins)
 		.filter(([, on]) => on === true)
 		.map(([k]) => k);
 	const installed = (await readJson(
@@ -156,7 +155,7 @@ async function claudePlugins(
 					(cwd === i.projectPath || cwd.startsWith(i.projectPath + sep)),
 			) ??
 			installs.find((i) => i.scope === "user") ??
-			installs[0];
+			installs.find((i) => !i.projectPath);
 		if (pick?.installPath)
 			out.push({ name: key.split("@")[0]!, path: pick.installPath });
 	}
@@ -198,11 +197,11 @@ export class Catalogs {
 		});
 	}
 
-	async list(agent: Agent): Promise<Listed> {
+	async list(agent: Agent, fresh = false): Promise<Listed> {
 		const nativeExtension = agent.harness === "pi" || agent.harness === "omp";
 		// The OpenCode service can return an empty catalog while it loads a workspace.
 		if (agent.harness === "opencode") return this.build(agent);
-		const base = await this.cached(agent);
+		const base = await this.cached(agent, fresh);
 		if (!nativeExtension) return base;
 		const live = await this.fromExtension(agent).catch(() => []);
 		return {
@@ -215,10 +214,11 @@ export class Catalogs {
 		};
 	}
 
-	private cached(agent: Agent): Promise<Listed> {
+	private cached(agent: Agent, fresh: boolean): Promise<Listed> {
 		const key = `${agent.harness}\0${agent.cwd ?? ""}`;
 		const hit = this.cache.get(key);
-		if (hit && this.ports.now() - hit.at < CACHE_MS) return hit.listed;
+		if (!fresh && hit && this.ports.now() - hit.at < CACHE_MS)
+			return hit.listed;
 		if (this.cache.size > 200) this.cache.clear();
 		const listed = this.build(agent).catch(() => ({
 			commands: [],
@@ -242,15 +242,22 @@ export class Catalogs {
 		const home = this.ports.home();
 		const native =
 			agent.harness === "opencode" ? await this.opencode(agent) : null;
-		const extra = native?.entries ?? (await this.custom(agent, home));
+		const claudeUserOnly = new Set<string>();
+		const extra =
+			native?.entries ?? (await this.custom(agent, home, claudeUserOnly));
 		return {
 			commands: unique([...own, ...extra]),
+			...(agent.harness === "claude" && { claudeUserOnly }),
 			...(native && { openCodeActions: native.actions }),
 			stale: builtins?.stale ?? false,
 		};
 	}
 
-	private async custom(agent: Agent, home: string): Promise<CommandEntry[]> {
+	private async custom(
+		agent: Agent,
+		home: string,
+		userOnlySkills: Set<string>,
+	): Promise<CommandEntry[]> {
 		if (agent.harness === "antigravity")
 			return (await this.antigravitySkills(agent)).map(
 				({ path: _, ...entry }) => entry,
@@ -264,15 +271,49 @@ export class Catalogs {
 						...(await commandsIn(join(p, ".claude", "commands"), "project")),
 					);
 					out.push(
-						...(await skillsIn(join(p, ".claude", "skills"), "project")),
+						...(await skillsIn(join(p, ".claude", "skills"), "project", {
+							userOnlySkills,
+						})),
 					);
 				}
 				out.push(
 					...(await commandsIn(join(home, ".claude", "commands"), "user")),
 				);
-				out.push(...(await skillsIn(join(home, ".claude", "skills"), "user")));
-				for (const plugin of await claudePlugins(home, agent.cwd)) {
-					const opts = { prefix: `${plugin.name}:`, plugin: plugin.name };
+				out.push(
+					...(await skillsIn(join(home, ".claude", "skills"), "user", {
+						userOnlySkills,
+					})),
+				);
+				const settings = await Promise.all(
+					[
+						join(home, ".claude", "settings.json"),
+						...projects
+							.slice()
+							.reverse()
+							.flatMap((dir) => [
+								join(dir, ".claude", "settings.json"),
+								join(dir, ".claude", "settings.local.json"),
+							]),
+					].map(readJson),
+				);
+				const enabledPlugins = Object.assign(
+					{},
+					...settings.map(
+						(value) =>
+							(value as { enabledPlugins?: Record<string, unknown> } | null)
+								?.enabledPlugins,
+					),
+				);
+				for (const plugin of await claudePlugins(
+					home,
+					agent.cwd,
+					enabledPlugins,
+				)) {
+					const opts = {
+						prefix: `${plugin.name}:`,
+						plugin: plugin.name,
+						userOnlySkills,
+					};
 					out.push(
 						...(await commandsIn(
 							join(plugin.path, "commands"),
@@ -284,7 +325,20 @@ export class Catalogs {
 						...(await skillsIn(join(plugin.path, "skills"), "plugin", opts)),
 					);
 				}
-				return out;
+				const visibility = Object.assign(
+					{},
+					...settings.map(
+						(value) =>
+							(value as { skillOverrides?: Record<string, unknown> } | null)
+								?.skillOverrides,
+					),
+				);
+				return out.filter((entry) => {
+					if (!entry.skill || entry.plugin) return true;
+					const state = visibility[entry.name];
+					if (state === "user-invocable-only") userOnlySkills.add(entry.name);
+					return state !== "off";
+				});
 			}
 			case "codex": {
 				const out = await commandsIn(join(home, ".codex", "prompts"), "user", {

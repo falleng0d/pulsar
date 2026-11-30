@@ -136,6 +136,8 @@ The app can switch an agent's mode and run slash commands and skills in its sess
 | Antigravity | Default, Accept edits, Plan | Shift+Tab in the exact native session’s idle tmux pane | Built-ins use the owned terminal. Help, changelog, and installed skills also work through Pulsar. |
 | Other native sessions | Not supported | — | — |
 
+Outside tmux, a native Claude Code session can receive a verified operator request to invoke a skill with its own `Skill` tool. Skills marked for manual invocation still require the terminal. Claude enforces the session's permissions when it acts on the request. Native Codex checks its loaded thread and enabled skill list, then submits the provider's skill name and path to that thread's queue. The queue also starts the next turn when Codex is idle.
+
 Pulsar types only into the agent's own pane: the pane's process must be up the agent's process tree with no other agent between them, so a session started inside another agent's tool call is never typed into. The phone's one-tap Run is offered only for commands that take nothing and keep the session (not `/exit`, `/clear`, `/restart` and the like).
 
 Built-in commands in the `/` menu come from a list kept per CLI version (src/harnesses/builtins.ts). `pulsar doctor` says when the installed CLI is newer than the list. Custom commands and skills are read from where each harness keeps them.
