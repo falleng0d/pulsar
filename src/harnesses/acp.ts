@@ -2380,13 +2380,12 @@ class Bridge {
 					: {}),
 			};
 		}
-		if (busy)
-			return {
-				result: "busy",
-				detail: "Wait for the current ACP operation to finish.",
-			};
+		const busyResult = {
+			result: "busy" as const,
+			detail: "Wait for the current ACP operation to finish.",
+		};
 		if (request.kind === "mode.set" && typeof request.mode === "string")
-			return this.selectConfig(request.mode, "mode");
+			return busy ? busyResult : this.selectConfig(request.mode, "mode");
 
 		if (line !== null) {
 			if (!name || line.length > 4000 || /\p{Cc}/u.test(line))
@@ -2399,7 +2398,7 @@ class Bridge {
 				);
 				if (choices.length) {
 					if (args && this.controls.hasChoice(name, args))
-						return this.selectConfig(args, name);
+						return busy ? busyResult : this.selectConfig(args, name);
 					// A provider can also support a native /effort subcommand such as "status".
 					if (!native || (args && !(name === "effort" && native.args)))
 						return {
@@ -2411,6 +2410,7 @@ class Bridge {
 
 			const command = this.commandCatalog().get(name);
 			if (command) {
+				if (busy) return busyResult;
 				this.enqueue({
 					text: line,
 					command: true,

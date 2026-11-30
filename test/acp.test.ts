@@ -1139,6 +1139,10 @@ test("managed ACP sends prompts, renders transcript, binds MCP tools, denies per
 			result: "busy",
 			via: "acp",
 		});
+		expect(await runCommand("/effort missing")).toMatchObject({
+			result: "unsupported",
+			detail: expect.stringContaining("low, high"),
+		});
 		expect(await runCommand("/model fixture-base")).toMatchObject({
 			result: "busy",
 			via: "acp",
