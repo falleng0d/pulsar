@@ -47,9 +47,7 @@ export function antigravityImages(payload: Uint8Array | number | undefined) {
 }
 
 /** Only a successful named tool's public ToolResult (140.2.4) supplies media. */
-export function antigravityToolMedia(
-	root: WireFields,
-): Array<{
+export function antigravityToolMedia(root: WireFields): Array<{
 	bytes: Uint8Array;
 	mediaType: MediaType;
 	ordinal: number;
