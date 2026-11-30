@@ -162,3 +162,53 @@ test("ACP and native extension catalogs keep short entries past 500 within the s
 		).toBe(true);
 	}
 });
+
+test("ACP legacy thinking aliases do not appear as session modes", () => {
+	const controls = new AcpSessionControls();
+	const availableModes = [
+		{ id: "off", name: "Thinking: off" },
+		{ id: "high", name: "Thinking: high" },
+	];
+	const thinking = {
+		id: "thinking",
+		name: "Thinking",
+		type: "select" as const,
+		category: "thought_level" as const,
+		currentValue: "off",
+		options: availableModes
+			.map(({ id, name }) => ({ value: id, name }))
+			.reverse(),
+	};
+	controls.install({
+		modes: { currentModeId: "off", availableModes },
+		configOptions: [thinking],
+	});
+	expect(controls.modeChoices()).toEqual([]);
+	expect(controls.commandChoices("effort").map(({ value }) => value)).toEqual([
+		"high",
+		"off",
+	]);
+	controls.update({
+		sessionUpdate: "current_mode_update",
+		currentModeId: "high",
+	});
+	controls.update({ sessionUpdate: "config_option_update", configOptions: [] });
+	expect(controls.modeChoices()).toEqual([]);
+
+	const distinct = new AcpSessionControls();
+	distinct.install({
+		modes: {
+			currentModeId: "off",
+			availableModes: [
+				{ id: "off", name: "Permission checks off" },
+				{ id: "high", name: "High scrutiny" },
+			],
+		},
+		configOptions: [thinking],
+	});
+	expect(distinct.modeChoices().map(({ label }) => label)).toEqual([
+		"Permission checks off",
+		"High scrutiny",
+	]);
+	expect(distinct.current("effort")).toBe("off");
+});

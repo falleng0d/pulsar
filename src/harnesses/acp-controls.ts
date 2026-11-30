@@ -188,6 +188,15 @@ export class AcpSessionControls {
 		this.selectors.effort = configSelection(options, "thought_level");
 		this.model = acpReportedModel(options);
 		this.configured = configSelection(options, "mode");
+		// Some adapters publish reasoning effort twice for compatibility.
+		// The typed selector gives those choices their actual meaning.
+		const legacy = this.legacy;
+		const effort = this.selectors.effort;
+		if (legacy?.modes.length && legacy.modes.length === effort?.modes.length) {
+			const labels = new Map(effort.modes.map(({ id, label }) => [id, label]));
+			if (legacy.modes.every(({ id, label }) => labels.get(id) === label))
+				this.legacy = null;
+		}
 	}
 
 	commandHelp(command: AcpSelectorCommand): string {
