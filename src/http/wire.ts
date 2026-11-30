@@ -1571,6 +1571,8 @@ export type UsagePeriod = "24h" | "7d" | "30d" | "90d";
 /** Token counts; `input` is uncached input only. */
 export interface UsageTokens {
 	input: number;
+	/** Input tokens whose cache split was incomplete. */
+	inputUnspecified?: number;
 	cacheRead: number;
 	cacheWrite5m: number;
 	cacheWrite1h: number;
@@ -1637,11 +1639,13 @@ export interface UsageReport {
 export interface AgentUsage {
 	/** Retained usage buckets of this conversation, including its indexed subagents. */
 	period?: { firstHour: number; lastHour: number };
-	/** Each row uses its own model price. Absent for provider-reported totals. */
+	/** The model breakdown, with costs when they can be attributed. */
 	byModel?: { model: string; cost: number | null; records: number }[];
 	agent: string;
 	tokens: UsageTokens;
 	cost: number | null;
+	/** The provider supplied a cumulative estimate instead of Pulsar pricing these tokens. */
+	providerEstimate?: true;
 	/** Cost of priced models when at least one other model is unpriced. */
 	pricedSubtotal?: number;
 	tokenSources?: UsageTokenSource[];

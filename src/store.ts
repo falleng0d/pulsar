@@ -457,6 +457,14 @@ CREATE INDEX IF NOT EXISTS usage_native_owner ON usage_native_responses(response
 				);
 		},
 	},
+	{
+		ensure: (db) => {
+			if (!hasColumn(db, "usage_hourly", "input_unspecified"))
+				db.exec(
+					"ALTER TABLE usage_hourly ADD COLUMN input_unspecified INTEGER NOT NULL DEFAULT 0",
+				);
+		},
+	},
 ];
 
 /** The schema version this pulsar writes. */

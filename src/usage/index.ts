@@ -50,7 +50,11 @@ const PERIOD_MS: Record<UsagePeriod, number> = {
 /** The `meta` key holding the operator's price edits. */
 const PRICES_KEY = "usage.prices";
 /** Harnesses whose session files are read (agents of others have no usage). */
-const USAGE_HARNESSES = new Set([...Object.keys(usageSources), "antigravity"]);
+const USAGE_HARNESSES = new Set([
+	...Object.keys(usageSources),
+	"antigravity",
+	"goose",
+]);
 
 /** One machine's usage, unpriced: what a peer sends (`act: usage.rows`). */
 export interface LocalUsage {
@@ -105,8 +109,10 @@ const ZERO: UsageTokens = {
 
 function tokens(r: Row): UsageTokens {
 	const writes = Number(r.cache_write_unspecified) || 0;
+	const unspecified = Number(r.input_unspecified) || 0;
 	return {
 		...(writes > 0 && { cacheWriteUnspecified: writes }),
+		...(unspecified > 0 && { inputUnspecified: unspecified }),
 		input: Number(r.input) || 0,
 		cacheRead: Number(r.cache_read) || 0,
 		cacheWrite5m: Number(r.cache_write_5m) || 0,
@@ -119,8 +125,10 @@ function tokens(r: Row): UsageTokens {
 function addTokens(a: UsageTokens, b: UsageTokens): UsageTokens {
 	const writes =
 		(a.cacheWriteUnspecified ?? 0) + (b.cacheWriteUnspecified ?? 0);
+	const unspecified = (a.inputUnspecified ?? 0) + (b.inputUnspecified ?? 0);
 	return {
 		...(writes > 0 && { cacheWriteUnspecified: writes }),
+		...(unspecified > 0 && { inputUnspecified: unspecified }),
 		input: a.input + b.input,
 		cacheRead: a.cacheRead + b.cacheRead,
 		cacheWrite5m: a.cacheWrite5m + b.cacheWrite5m,
@@ -138,8 +146,10 @@ function cleanTokens(v: unknown): UsageTokens {
 		return Number.isFinite(x) && x > 0 ? Math.floor(x) : 0;
 	};
 	const writes = n("cacheWriteUnspecified");
+	const unspecified = n("inputUnspecified");
 	return {
 		...(writes > 0 && { cacheWriteUnspecified: writes }),
+		...(unspecified > 0 && { inputUnspecified: unspecified }),
 		input: n("input"),
 		cacheRead: n("cacheRead"),
 		cacheWrite5m: n("cacheWrite5m"),
@@ -344,7 +354,7 @@ export class Usage {
 		const rows = this.store.db
 			.prepare(
 				`SELECT ${t} AS t, harness, model,
-	SUM(input) AS input, SUM(cache_read) AS cache_read,
+	SUM(input) AS input, SUM(input_unspecified) AS input_unspecified, SUM(cache_read) AS cache_read,
 	SUM(cache_write_5m) AS cache_write_5m, SUM(cache_write_1h) AS cache_write_1h,
 	SUM(cache_write_unspecified) AS cache_write_unspecified,
 	SUM(output) AS output, SUM(records) AS records
@@ -434,7 +444,7 @@ WHERE hour >= ? GROUP BY harness`,
 		if (!sessionId) return none;
 		const rows = this.store.db
 			.prepare(
-				`SELECT model, MIN(hour) AS firstHour, MAX(hour) AS lastHour, SUM(input) AS input, SUM(cache_read) AS cache_read,
+				`SELECT model, MIN(hour) AS firstHour, MAX(hour) AS lastHour, SUM(input) AS input, SUM(input_unspecified) AS input_unspecified, SUM(cache_read) AS cache_read,
 	SUM(cache_write_5m) AS cache_write_5m, SUM(cache_write_1h) AS cache_write_1h,
 	SUM(cache_write_unspecified) AS cache_write_unspecified,
 	SUM(output) AS output, SUM(records) AS records
@@ -481,7 +491,7 @@ ORDER BY (path LIKE '%' || ? || '.jsonl') DESC, last_at DESC LIMIT 1`,
 		const table = priceTable(this.custom());
 		const cache = new Map<string, Price | null>();
 		return (model: string, t: UsageTokens, harness: string): number | null => {
-			if (t.cacheWriteUnspecified) return null;
+			if (t.cacheWriteUnspecified || t.inputUnspecified) return null;
 			const key = `${harness}\0${model}`;
 			let p = cache.get(key);
 			if (p === undefined) {
@@ -593,9 +603,12 @@ ORDER BY (path LIKE '%' || ? || '.jsonl') DESC, last_at DESC LIMIT 1`,
 		return {
 			agent: address,
 			...(u.period ? { period: u.period } : {}),
-			...(!reported && byModel.length
+			...((!reported || reported.source === "estimated") && byModel.length
 				? {
-						byModel: byModel.sort(
+						byModel: (reported
+							? byModel.map((row) => ({ ...row, cost: null }))
+							: byModel
+						).sort(
 							(a, b) =>
 								(b.cost ?? -1) - (a.cost ?? -1) ||
 								a.model.localeCompare(b.model),
@@ -603,6 +616,9 @@ ORDER BY (path LIKE '%' || ? || '.jsonl') DESC, last_at DESC LIMIT 1`,
 					}
 				: {}),
 			tokens: u.tokens,
+			...(reported?.source === "estimated" && {
+				providerEstimate: true as const,
+			}),
 			cost: costSources.has("unavailable") ? null : cost,
 			...(costSources.has("unavailable") && costSources.size > 1
 				? { pricedSubtotal: cost }

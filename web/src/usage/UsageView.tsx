@@ -546,7 +546,7 @@ export function TypeShares({
 		}
 		const t = rows.reduce(
 			(a, r) => ({
-				input: a.input + r.input,
+				input: a.input + r.input + (r.inputUnspecified ?? 0),
 				read: a.read + r.cacheRead,
 				write: a.write + cacheWrites(r),
 				output: a.output + r.output,

@@ -30,10 +30,13 @@ export default function AgentUsage({ agentId }: { agentId: string }) {
 	const costSources = u.costSources ?? [
 		u.cost === null ? "unavailable" : "estimated",
 	];
+	const sourceLabel = u.providerEstimate
+		? "Provider estimate"
+		: costSourcesLabel(costSources);
 	const label =
 		u.cost === null && u.tokens.records > 0
-			? `${compact(total)} ${tokenSourcesLabel(tokenSources)} · ${costSourcesLabel(costSources)}`
-			: costSourcesLabel(costSources);
+			? `${compact(total)} ${tokenSourcesLabel(tokenSources)} · ${sourceLabel}`
+			: sourceLabel;
 	const dates = new Intl.DateTimeFormat(undefined, {
 		month: "short",
 		day: "numeric",

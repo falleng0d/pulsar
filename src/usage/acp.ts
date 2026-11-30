@@ -58,9 +58,13 @@ export async function loadAcpUsage(session: Session): Promise<AcpUsage | null> {
 		const value = JSON.parse(
 			await readFile(pathOf(session), "utf8"),
 		) as Partial<AcpUsage>;
+		const cost = costOf(value?.cost);
 		return {
 			context: contextOf(value?.context?.used, value?.context?.window),
-			cost: costOf(value?.cost),
+			cost:
+				cost && session.harness === "goose"
+					? { ...cost, source: "estimated" }
+					: cost,
 		};
 	} catch {
 		return null;
@@ -86,7 +90,7 @@ export async function saveAcpUsage(
 			: update.cost?.currency === "USD"
 				? costOf({
 						amount: update.cost.amount,
-						source: "reported",
+						source: session.harness === "goose" ? "estimated" : "reported",
 					})
 				: null;
 

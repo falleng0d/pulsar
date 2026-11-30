@@ -96,13 +96,15 @@ export const cacheWrites = (t: UsageTokens) =>
 
 /** Every token the models read or wrote. */
 export const processed = (t: UsageTokens) =>
-	t.input + t.cacheRead + cacheWrites(t) + t.output;
+	t.input + (t.inputUnspecified ?? 0) + t.cacheRead + cacheWrites(t) + t.output;
 
 export function addTokens(a: UsageTokens, b: UsageTokens): UsageTokens {
 	const writes =
 		(a.cacheWriteUnspecified ?? 0) + (b.cacheWriteUnspecified ?? 0);
+	const unspecified = (a.inputUnspecified ?? 0) + (b.inputUnspecified ?? 0);
 	return {
 		...(writes > 0 && { cacheWriteUnspecified: writes }),
+		...(unspecified > 0 && { inputUnspecified: unspecified }),
 		input: a.input + b.input,
 		cacheRead: a.cacheRead + b.cacheRead,
 		cacheWrite5m: a.cacheWrite5m + b.cacheWrite5m,

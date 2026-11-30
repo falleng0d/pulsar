@@ -262,7 +262,11 @@ export function ModelSheet({
 				</div>
 				<div>
 					<dt>Cache hit rate</dt>
-					<dd className="usage-num">{percent(cacheHitRate(tokens))}</dd>
+					<dd className="usage-num">
+						{tokens.inputUnspecified
+							? "Unavailable"
+							: percent(cacheHitRate(tokens))}
+					</dd>
 				</div>
 				<div>
 					<dt>Per million tokens</dt>
@@ -271,6 +275,12 @@ export function ModelSheet({
 					</dd>
 				</div>
 			</dl>
+			{Boolean(tokens.inputUnspecified) && (
+				<p className="usage-muted">
+					{compact(tokens.inputUnspecified ?? 0)} input tokens with no complete
+					cache breakdown
+				</p>
+			)}
 			{Boolean(tokens.cacheWriteUnspecified) && (
 				<p className="usage-muted">
 					{compact(tokens.cacheWriteUnspecified ?? 0)} cache write tokens with

@@ -12,6 +12,7 @@ import { lazyCrypto } from "../lazy.ts";
 import type { Store } from "../store.ts";
 import { headAsync } from "../util.ts";
 import { replaceAntigravityUsage } from "./antigravity.ts";
+import { gooseUsagePath, scanGooseUsage } from "./goose.ts";
 import {
 	askOpencodeUsage,
 	claudeStatePath,
@@ -44,6 +45,8 @@ import { usageSources } from "./sources.ts";
 export type UsageRoots = Record<UsageHarness, string | null> & {
 	/** Antigravity stores each conversation in a WAL-backed SQLite DB. */
 	antigravity?: string | null;
+	/** Goose's per-response native ledger. */
+	gooseDb?: string | null;
 	/** Claude Code's `.claude.json` (its cached `/usage` answer). */
 	claudeState: string | null;
 	/** OpenCode's database (OpenCode Go hard stops). */
@@ -59,6 +62,7 @@ export function defaultRoots(): UsageRoots {
 			usageHarnesses.map((h) => [h, usageSources[h].root()]),
 		) as Record<UsageHarness, string>),
 		antigravity: antigravityConversations(),
+		gooseDb: gooseUsagePath(),
 		claudeState: claudeStatePath(),
 		opencodeDb: opencodeDbPath(),
 		opencodeUsage: askOpencodeUsage,
@@ -223,6 +227,12 @@ export class UsageScanner {
 		}
 		if (roots.antigravity)
 			await this.readAntigravity(roots.antigravity, known, since);
+		if (roots.gooseDb)
+			this.stored += await scanGooseUsage(
+				this.store,
+				roots.gooseDb,
+				since,
+			).catch(() => 0);
 		await this.readOtherLimits(roots, now);
 		this.prune(now);
 		this.scannedAt = Date.now();
