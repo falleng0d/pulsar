@@ -3053,6 +3053,7 @@ export async function runAcpBridge(options: AcpBridgeOptions): Promise<void> {
 			bridge: Bridge | undefined,
 			kap: KimiKapAgent | undefined;
 		let stopInput: (() => void) | undefined;
+		let fallback = false;
 		try {
 			const [{ KimiKapClient }, { KimiKapAgent }] = await Promise.all([
 				import("./kimi-kap-client.ts"),
@@ -3099,6 +3100,11 @@ export async function runAcpBridge(options: AcpBridgeOptions): Promise<void> {
 				]);
 			if (!controller.signal.aborted)
 				throw new Error("Kimi managed owner closed");
+		} catch (error) {
+			if (client || options.sessionId || controller.signal.aborted) throw error;
+			// No KAP session could have been created before the private server
+			// completed its handshake. The stock ACP transport is still available.
+			fallback = true;
 		} finally {
 			stopInput?.();
 			kap?.close();
@@ -3107,9 +3113,9 @@ export async function runAcpBridge(options: AcpBridgeOptions): Promise<void> {
 			await client?.close();
 			for (const event of ["SIGTERM", "SIGINT", "SIGHUP"] as const)
 				process.removeListener(event, stop);
-			await rm(identityDir, { recursive: true, force: true });
+			if (!fallback) await rm(identityDir, { recursive: true, force: true });
 		}
-		return;
+		if (!fallback) return;
 	}
 	let mcpServers = [mcp];
 	if (options.harness === "codewhale") {
