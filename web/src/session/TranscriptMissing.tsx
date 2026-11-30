@@ -1,8 +1,42 @@
 import { useEffect, useState } from "react";
+import { ApiError } from "../api/client.ts";
 import { harnessName } from "../components/ui/agent-avatar.tsx";
 import type { TranscriptMissing } from "../data/patch.ts";
 import { e2eNumber } from "../lib/e2e.ts";
 import { TranscriptSkeleton } from "./ConversationView.tsx";
+
+/** Initial load failed. A background refresh keeps the last readable conversation. */
+export function ConversationLoadError({
+	error,
+	machine,
+	offlineHint,
+	fallback,
+	onRetry,
+}: {
+	error: unknown;
+	machine?: string;
+	offlineHint?: string;
+	fallback: string;
+	onRetry: () => void;
+}) {
+	const offline = error instanceof ApiError && error.code === "unreachable";
+	return (
+		<div
+			className={`ds-banner ${offline ? "warn" : "error"} banner`}
+			role={offline ? "status" : "alert"}
+		>
+			{offline
+				? `${machine || "The session machine"} is unreachable.`
+				: error instanceof ApiError
+					? error.message
+					: fallback}{" "}
+			{offline && offlineHint && `${offlineHint} `}
+			<button type="button" className="link" onClick={onRetry}>
+				Retry
+			</button>
+		</div>
+	);
+}
 
 /**
  * How long a transcript not found yet shows as loading before the notice

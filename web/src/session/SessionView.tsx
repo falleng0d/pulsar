@@ -8,7 +8,6 @@ import {
 	useState,
 } from "react";
 import { useStickToBottomContext } from "use-stick-to-bottom";
-import { ApiError } from "../api/client.ts";
 import type { AgentRow } from "../api/types.ts";
 import { PromptInline, promptCallId } from "../approval/PromptInline.tsx";
 import { Composer } from "../components/Composer.tsx";
@@ -28,7 +27,10 @@ import {
 	TranscriptSkeleton,
 } from "./ConversationView.tsx";
 import { Transcript, type TranscriptProps } from "./Transcript.tsx";
-import { TranscriptMissingNotice } from "./TranscriptMissing.tsx";
+import {
+	ConversationLoadError,
+	TranscriptMissingNotice,
+} from "./TranscriptMissing.tsx";
 import { useSessionNotice } from "./use-session-notice.ts";
 
 const TerminalCard = lazy(() => import("../approval/TerminalCard.tsx"));
@@ -69,12 +71,6 @@ function SessionViewImpl({
 	});
 	const t = useTranscript(id);
 	const events = t.events;
-	const err =
-		t.error && !t.data
-			? t.error instanceof ApiError
-				? { code: t.error.code, msg: t.error.message }
-				: { msg: "Couldn't load this session" }
-			: null;
 	const loading = t.isPending;
 	const available = t.available && (agent?.hasTranscript ?? true);
 	// Why there is no transcript, from the page (never from a cached row
@@ -210,7 +206,6 @@ function SessionViewImpl({
 		() => (callId && prompt ? { callId, node: prompt } : null),
 		[callId, att, ap?.state, ap?.outcome, mobile],
 	);
-	const unreachable = err?.code === "unreachable";
 	const behind = begin + WINDOW < events.length;
 	const last = windowed[windowed.length - 1];
 	const working = agent?.state === "busy" && last?.role === "user";
@@ -246,24 +241,14 @@ function SessionViewImpl({
 				{loading && events.length === 0 && (
 					<TranscriptSkeleton variant={mobile ? "phone" : "desktop"} />
 				)}
-				{unreachable && agent && (
-					<div className="ds-banner warn banner" role="status">
-						<strong>{agent.machine} is unreachable.</strong> The transcript
-						isn't available right now. Messages you send will wait and arrive
-						when it's back.
-					</div>
-				)}
-				{err && !unreachable && (
-					<div className="ds-banner error banner" role="alert">
-						{err.msg}{" "}
-						<button
-							type="button"
-							className="link"
-							onClick={() => void t.refetch()}
-						>
-							Retry
-						</button>
-					</div>
+				{t.error && !t.data && (
+					<ConversationLoadError
+						error={t.error}
+						machine={agent?.machine}
+						offlineHint="Messages you send will wait and arrive when it’s back."
+						fallback="Couldn't load this session"
+						onRetry={() => void t.refetch()}
+					/>
 				)}
 				{agent && missing && !loading && events.length === 0 && (
 					<TranscriptMissingNotice

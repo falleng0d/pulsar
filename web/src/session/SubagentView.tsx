@@ -21,7 +21,10 @@ import { findAgent, showToast } from "../lib/store.ts";
 import { messagesViaParent } from "../lib/subagents.ts";
 import { ConversationView, TranscriptSkeleton } from "./ConversationView.tsx";
 import { Transcript } from "./Transcript.tsx";
-import { TranscriptMissingNotice } from "./TranscriptMissing.tsx";
+import {
+	ConversationLoadError,
+	TranscriptMissingNotice,
+} from "./TranscriptMissing.tsx";
 import { useSessionNotice } from "./use-session-notice.ts";
 
 /** At most this many events in the DOM; older ones behind "load earlier". */
@@ -117,7 +120,24 @@ export function SubagentView({
 						This subagent is gone (its parent ended or its log was removed).
 					</div>
 				)}
-				{sub && t.isPending && <TranscriptSkeleton variant={variant} />}
+				{q.error && !sub && !gone && (
+					<ConversationLoadError
+						error={q.error}
+						fallback="Couldn't load this subagent"
+						onRetry={() => void q.refetch()}
+					/>
+				)}
+				{sub && t.error && !t.data && (
+					<ConversationLoadError
+						error={t.error}
+						machine={parent?.machine}
+						fallback="Couldn't load this transcript"
+						onRetry={() => void t.refetch()}
+					/>
+				)}
+				{(q.isPending || (sub && t.isPending)) && (
+					<TranscriptSkeleton variant={variant} />
+				)}
 				{sub && !t.isPending && missing && t.events.length === 0 && (
 					<TranscriptMissingNotice
 						key={id}

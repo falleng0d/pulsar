@@ -1,6 +1,7 @@
 import { agentId, expect, ready, test } from "./fixtures.ts";
 import { subagentAttentionTest } from "./subagent-attention.shared.ts";
 import { openChildFromCard } from "./subagent-card.shared.ts";
+import { subagentRetryTest } from "./subagent-retry.shared.ts";
 
 /**
  * Subagents on the phone (web/mock/subagents.ts): the agent page lists them
@@ -9,6 +10,7 @@ import { openChildFromCard } from "./subagent-card.shared.ts";
  * Finished ones are listed only with "Show idle and finished subagents" (Settings).
  */
 
+subagentRetryTest();
 subagentAttentionTest(true);
 
 test.describe("subagents (phone)", () => {
