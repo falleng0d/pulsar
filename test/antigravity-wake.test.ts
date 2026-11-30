@@ -72,6 +72,7 @@ if (operation === "get-conversation-metadata") {
 			extraEnv: NodeJS.ProcessEnv = {},
 			conversationId = sessionId,
 			invocationNum = 0,
+			data: Record<string, unknown> = {},
 		) => {
 			const proc = spawn(
 				process.execPath,
@@ -88,7 +89,12 @@ if (operation === "get-conversation-metadata") {
 			proc.stderr.on("data", (chunk) => (stderr += chunk));
 			const finished = once(proc, "close");
 			proc.stdin.end(
-				JSON.stringify({ hookEventName: event, conversationId, invocationNum }),
+				JSON.stringify({
+					hookEventName: event,
+					conversationId,
+					invocationNum,
+					...data,
+				}),
 			);
 			const [code] = await finished;
 			if (code !== 0) throw new Error(stderr || `hook exited ${code}`);
@@ -172,6 +178,50 @@ if (operation === "get-conversation-metadata") {
 			expect(
 				daemon.service.store.receipt(promoted.message.id, id),
 			).toMatchObject({ state: "delivered", via: "native-hook" });
+			const cleanStop = {
+				terminationReason: "NO_TOOL_CALL",
+				fullyIdle: true,
+				continuationActive: false,
+				executionNum: 0,
+				error: "",
+			};
+			const boundary = (data = cleanStop) =>
+				hook("Stop", unbound, sessionId, 0, data);
+			const boundaryFyi = await send("do not start a turn", "fyi");
+			expect(await boundary()).toEqual({});
+			const next = await send("turn-boundary normal");
+			expect(next.receipts[0]?.via).toBe("pulsar-next-turn");
+			expect(
+				await boundary({ ...cleanStop, terminationReason: "CANCELLED" }),
+			).toEqual({});
+			expect(await boundary({ ...cleanStop, error: "provider error" })).toEqual(
+				{},
+			);
+			expect(await boundary({ ...cleanStop, fullyIdle: false })).toEqual({});
+			const outputs = await Promise.all([boundary(), boundary()]);
+			expect(outputs.filter((out) => out.decision === "continue")).toEqual([
+				{
+					decision: "continue",
+					reason: "Check for the next queued user message.",
+				},
+			]);
+			expect(daemon.service.store.receipt(next.message.id, id)?.state).toBe(
+				"queued",
+			);
+			expect(await hook("PostInvocation", unbound, sessionId, 4)).toEqual({});
+			expect(await hook("PreInvocation", unbound, sessionId, 5)).toEqual({
+				injectSteps: [
+					{ userMessage: expect.stringContaining("turn-boundary normal") },
+				],
+			});
+			expect(daemon.service.store.receipt(next.message.id, id)?.state).toBe(
+				"delivered",
+			);
+			expect(
+				daemon.service.store.receipt(boundaryFyi.message.id, id)?.state,
+			).toBe("queued");
+			expect(await boundary()).toEqual({});
+
 			daemon.service.registry.setStatus(
 				daemon.service.registry.get(id)!,
 				"idle",

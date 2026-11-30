@@ -23,6 +23,16 @@ export const URGENT_HANDOFF = "sent with urgent priority";
 export const NATIVE_STEER = "pulsar-native-steer";
 export const NEXT_TURN = "pulsar-next-turn";
 
+const HOOK_BATCH = 8;
+const CONTINUATION_TTL_MS = 60_000;
+type Continuation = {
+	pid: number | null;
+	birth: string;
+	execution: number;
+	expires: number;
+	ids: Set<string>;
+};
+
 /**
  * Local delivery: inbound policy, inbox cap, waiting `ask`/`wait` calls, live
  * connections, and the push path (extension connection or harness driver).
@@ -43,6 +53,8 @@ export class Router {
 		{ agentId: string; status: "busy" | "idle" }
 	>();
 	private readonly releasingNextTurn = new Set<string>();
+	private readonly nativeContinuations = new Map<string, Continuation>();
+	private readonly hookSubmissions = new Map<string, number>();
 	private readonly pushing = new Map<string, Promise<Receipt>>();
 	private readonly waking = new Map<string, Promise<Receipt>>();
 	private readonly wakeRequests = new Map<
@@ -402,20 +414,88 @@ export class Router {
 		);
 	}
 
+	/** Reserve only eligible messages and only until the host's following hook. */
+	planNativeContinuation(target: Agent, birth: string, execution: number) {
+		if (
+			target.inbound !== "accept" ||
+			this.sessions.extensionFor(target.id) ||
+			this.registry.wakeRelay(target) ||
+			pushFor(target) ||
+			this.releasingNextTurn.has(target.id) ||
+			this.hookSubmissions.has(target.id)
+		)
+			return false;
+		const prior = this.nativeContinuations.get(target.id);
+		if (
+			prior?.pid === target.pid &&
+			prior.birth === birth &&
+			execution <= prior.execution
+		)
+			return false;
+		// A newly starting push may not yet have written its receipt.
+		for (const key of this.pushing.keys()) {
+			if (JSON.parse(key)[0] === target.id) return false;
+		}
+		const unread = this.store.unread(target.id, LIMITS.inboxCap);
+		const ids = new Set(
+			unread
+				.filter(
+					(m) =>
+						m.priority === "normal" && this.nativeNextTurn(target.id, m.id),
+				)
+				.slice(0, HOOK_BATCH)
+				.map((m) => m.id),
+		);
+		if (!ids.size) return false;
+		this.nativeContinuations.delete(target.id);
+		this.nativeContinuations.set(target.id, {
+			pid: target.pid,
+			birth,
+			execution,
+			ids,
+			expires: Date.now() + CONTINUATION_TTL_MS,
+		});
+		if (this.nativeContinuations.size > 256)
+			this.nativeContinuations.delete(
+				this.nativeContinuations.keys().next().value!,
+			);
+		return true;
+	}
+
+	private nativeNextTurn(target: string, message: string) {
+		const receipt = this.store.receipt(message, target);
+		return receipt?.state === "queued" && receipt.via === NEXT_TURN;
+	}
+
 	/** Handoff only unread input. A claim prevents a concurrent inbox read or push from duplicating it. */
 	takeForHook(
 		caller: Caller,
 		target: Agent,
 		first: boolean,
+		pre?: { birth: string; invocation: number },
 	): Array<{ id: string; text: string }> {
 		if (target.inbound !== "accept" || caller.closed.aborted) return [];
+		const reservation = this.nativeContinuations.get(target.id);
+		let ready: Set<string> | undefined;
+		if (pre && reservation) {
+			if (pre.invocation === 0) this.nativeContinuations.delete(target.id);
+			else if (
+				reservation.pid === target.pid &&
+				reservation.birth === pre.birth
+			) {
+				if (reservation.expires >= Date.now()) ready = new Set(reservation.ids);
+				reservation.ids.clear();
+			}
+		}
 		const messages: Array<{ id: string; text: string; attempt: number }> = [];
 		for (const m of this.store.unread(target.id, LIMITS.inboxCap)) {
 			const pending = this.store.receipt(m.id, target.id);
 			const priority = pending?.via === NATIVE_STEER ? "urgent" : m.priority;
 			if (
 				priority === "fyi" ||
-				(priority === "normal" && !first) ||
+				(priority === "normal" &&
+					!first &&
+					(!ready?.has(m.id) || !this.nativeNextTurn(target.id, m.id))) ||
 				this.activeHandoff(target.id, m.id)
 			)
 				continue;
@@ -431,12 +511,19 @@ export class Router {
 			);
 			this.handedOff(m, target, receipt);
 			messages.push({ id: m.id, text, attempt });
-			if (messages.length === 8) break;
+			if (messages.length === HOOK_BATCH) break;
 		}
-		if (messages.length)
+		if (messages.length) {
+			this.hookSubmissions.set(
+				target.id,
+				(this.hookSubmissions.get(target.id) ?? 0) + 1,
+			);
 			caller.closed.addEventListener(
 				"abort",
 				() => {
+					const pending = this.hookSubmissions.get(target.id) ?? 0;
+					if (pending <= 1) this.hookSubmissions.delete(target.id);
+					else this.hookSubmissions.set(target.id, pending - 1);
 					for (const m of messages) {
 						const current = this.store.receipt(m.id, target.id);
 						if (
@@ -458,6 +545,7 @@ export class Router {
 				},
 				{ once: true },
 			);
+		}
 		return messages;
 	}
 

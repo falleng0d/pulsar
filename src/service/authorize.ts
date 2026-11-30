@@ -38,6 +38,7 @@ export const OPS = [
 	"approval.request",
 	"claude.subagent.bind",
 	"native.hook.collect",
+	"native.hook.continue",
 	"claude.subagent.collect",
 	"claude.subagent.confirm",
 	/** The pi/omp extension relays a host dialog (blocks until answered), or says it was answered locally. */
@@ -143,6 +144,7 @@ const AGENT_ONLY: ReadonlySet<Op> = new Set<Op>([
 	"approval.request",
 	"claude.subagent.bind",
 	"native.hook.collect",
+	"native.hook.continue",
 	"claude.subagent.collect",
 	"claude.subagent.confirm",
 	"interaction.ask",

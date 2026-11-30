@@ -24,7 +24,7 @@ export function withAntigravityWake(
 			};
 			return [
 				...setup.plan(ctx),
-				...[...EVENTS, "PostInvocation"].map((event) => ({
+				...[...EVENTS, "PostInvocation", "Stop"].map((event) => ({
 					client: "antigravity",
 					describe: `add a ${event} hook in ~/.gemini/config/hooks.json for native message wake`,
 					apply: () => updateNamedHook(file, GROUP, event, MARKER, hook),

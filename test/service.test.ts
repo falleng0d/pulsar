@@ -64,6 +64,7 @@ describe("authorize matrix", () => {
 	};
 	const agentOnly = new Set<Op>([
 		"native.hook.collect",
+		"native.hook.continue",
 		"acp.children",
 		"acp.notice",
 		"claude.subagent.bind",

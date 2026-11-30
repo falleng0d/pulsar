@@ -1909,6 +1909,7 @@ export class PulsarService {
 						await this.claudeChildHooks.bind(caller, p.proof, p.tool),
 					),
 				};
+			case "native.hook.continue":
 			case "native.hook.collect": {
 				const me = registry.self(caller);
 				const root = me.meta.subagentOf ? registry.get(me.meta.subagentOf) : me;
@@ -1943,17 +1944,55 @@ export class PulsarService {
 						"forbidden",
 						"Native conversation is no longer active.",
 					);
+				const stop = method === "native.hook.continue";
+				if (
+					stop &&
+					(typeof p.stopExecution !== "number" ||
+						!Number.isSafeInteger(p.stopExecution) ||
+						p.stopExecution < 0)
+				)
+					return { messages: [] };
+				const pre =
+					typeof p.invocation === "number" &&
+					Number.isSafeInteger(p.invocation) &&
+					p.invocation >= 0;
 				const birth =
-					root === me && typeof p.hookRevision === "string"
+					root === me && (typeof p.hookRevision === "string" || stop || pre)
 						? await processStart(root.pid, "user")
 						: null;
-				if (birth) await registry.refreshNativeHooks();
+				if (birth && typeof p.hookRevision === "string")
+					await registry.refreshNativeHooks();
 				if (caller.closed.aborted || this.stopped) return { messages: [] };
 				const firstObservation = !registry.hasNativeHook(me);
 				registry.noteNativeHook(me, birth, p.hookRevision);
 				if (firstObservation) await this.subagents.refresh(root.id);
+				if (stop) {
+					const current = root === me ? registry.get(me.id) : undefined;
+					return {
+						messages: [],
+						continueTurn:
+							!!birth &&
+							!!current &&
+							current.pid === p.pid &&
+							current.sessionId === p.sessionId &&
+							current.status !== "gone" &&
+							current.meta.acp !== "1" &&
+							this.router.planNativeContinuation(
+								current,
+								birth,
+								Number(p.stopExecution),
+							),
+					};
+				}
 				return {
-					messages: this.router.takeForHook(caller, me, p.first === true),
+					messages: this.router.takeForHook(
+						caller,
+						me,
+						p.first === true,
+						pre && birth
+							? { birth, invocation: Number(p.invocation) }
+							: undefined,
+					),
 				};
 			}
 			case "claude.subagent.collect":
