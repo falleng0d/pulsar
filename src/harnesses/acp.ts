@@ -48,7 +48,11 @@ import { readAcpChildren } from "./acp-child-index.ts";
 import { AcpChildren } from "./acp-children.ts";
 import { AcpCommandCatalog } from "./acp-commands.ts";
 import { acpMessageChunk, acpTranscriptUpdate } from "./acp-content.ts";
-import { type AcpSelectorCommand, AcpSessionControls } from "./acp-controls.ts";
+import {
+	type AcpSelectorCommand,
+	AcpSessionControls,
+	isAcpSelectorCommand,
+} from "./acp-controls.ts";
 import {
 	diracTaskJournal,
 	diracWhisperReceipt,
@@ -2316,7 +2320,7 @@ class Bridge {
 			if (!name || line.length > 4000 || /\p{Cc}/u.test(line))
 				return { result: "unsupported", detail: "Invalid ACP command." };
 			const args = line.slice(name.length + 1).trim();
-			if (name === "model" || name === "effort") {
+			if (isAcpSelectorCommand(name)) {
 				const choices = this.controls.commandChoices(name);
 				const native = this.controls.commands.find(
 					(entry) => entry.name === name,

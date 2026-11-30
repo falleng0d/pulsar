@@ -415,6 +415,30 @@ test("managed ACP sends prompts, renders transcript, binds MCP tools, denies per
 		});
 		expect((await current())?.model).toBe("fixture-plan");
 		expect((await control().modes(agentId)).current).toBe("plan-v2");
+		const collaboration = async () =>
+			(await control().commands(agentId)).commands.find(
+				({ name }) => name === "collaboration",
+			);
+		expect(await collaboration()).toMatchObject({
+			currentArgument: "default",
+			argumentChoices: [
+				{ value: "default", label: "Default" },
+				{ value: "plan", label: "Plan" },
+			],
+		});
+		expect(await runCommand("/collaboration missing")).toMatchObject({
+			result: "unsupported",
+		});
+		expect(await runCommand("/collaboration plan")).toMatchObject({
+			result: "ok",
+			via: "acp",
+		});
+		expect(await collaboration()).toMatchObject({ currentArgument: "plan" });
+		expect((await control().modes(agentId)).current).toBe("plan-v2");
+		expect(await runCommand("/collaboration default")).toMatchObject({
+			result: "ok",
+		});
+		expect(await collaboration()).toMatchObject({ currentArgument: "default" });
 		expect(await runCommand("/effort status")).toMatchObject({ result: "ok" });
 		await until(
 			async () =>

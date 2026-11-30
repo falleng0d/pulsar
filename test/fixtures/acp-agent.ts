@@ -82,6 +82,7 @@ const strangerPermissionId = 994;
 let currentMode = "ask";
 let currentModel: string | undefined;
 let currentEffort = "low";
+let collaboration = "default";
 const modes = () => ({
 	currentModeId: currentMode,
 	availableModes: [
@@ -118,9 +119,20 @@ const effortOption = () => ({
 		{ value: "high", name: "High" },
 	],
 });
+const collaborationOption = () => ({
+	id: "fixture.collaboration",
+	name: "Collaboration mode",
+	category: "collaboration_mode",
+	type: "select",
+	currentValue: collaboration,
+	options: [
+		{ value: "default", name: "Default" },
+		{ value: "plan", name: "Plan" },
+	],
+});
+const selectors = () => [modelOption(), effortOption(), collaborationOption()];
 const config = () => [
-	modelOption(),
-	effortOption(),
+	...selectors(),
 	{
 		id: "fixture.mode",
 		name: "Session mode",
@@ -153,7 +165,7 @@ if (mode === "launch-settings-drift") {
 			sessionId,
 			update: {
 				sessionUpdate: "config_option_update",
-				configOptions: [modelOption(), effortOption()],
+				configOptions: selectors(),
 			},
 		});
 	});
@@ -473,8 +485,7 @@ for await (const line of lines) {
 					reply(id, {
 						...(method === "session/new" ? { sessionId } : {}),
 						modes: modes(),
-						configOptions:
-							mode === "resume" ? config() : [modelOption(), effortOption()],
+						configOptions: mode === "resume" ? config() : selectors(),
 					});
 				}
 				if (data.id === 2) mcpResult?.(data.result.content[0].text);
@@ -508,14 +519,17 @@ for await (const line of lines) {
 					throw new Error("Unexpected reasoning effort");
 				currentEffort = params.value;
 				if (mode === "launch-settings-conflict") currentModel = "fixture-base";
+			} else if (params.configId === "fixture.collaboration") {
+				if (params.value !== "default" && params.value !== "plan")
+					throw new Error("Unexpected collaboration mode");
+				collaboration = params.value;
 			} else {
 				if (mode !== "resume" || params.configId !== "fixture.mode")
 					throw new Error("Fixture expected legacy mode selection");
 				currentMode = params.value;
 			}
 			reply(id, {
-				configOptions:
-					mode === "resume" ? config() : [modelOption(), effortOption()],
+				configOptions: mode === "resume" ? config() : selectors(),
 			});
 			break;
 		case "session/prompt": {

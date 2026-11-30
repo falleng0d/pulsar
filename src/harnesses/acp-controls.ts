@@ -59,13 +59,29 @@ export function acpCommandEntries(
 	return boundedCommands(commands.flatMap(commandEntry));
 }
 
-export type AcpSelectorCommand = "model" | "effort";
+const ACP_SELECTORS = {
+	model: { category: "model", label: "model", args: "<model>" },
+	effort: {
+		category: "thought_level",
+		label: "reasoning effort",
+		args: "<level>",
+	},
+	collaboration: {
+		category: "collaboration_mode",
+		label: "collaboration mode",
+		args: "<mode>",
+	},
+} as const;
+
+export type AcpSelectorCommand = keyof typeof ACP_SELECTORS;
+export function isAcpSelectorCommand(name: string): name is AcpSelectorCommand {
+	return Object.hasOwn(ACP_SELECTORS, name);
+}
+
+type Category = "mode" | (typeof ACP_SELECTORS)[AcpSelectorCommand]["category"];
 type Selection = { current: string; modes: ModeOption[]; configId?: string };
 
-function selectOption(
-	options: SessionConfigOption[],
-	category: "mode" | "model" | "thought_level",
-) {
+function selectOption(options: SessionConfigOption[], category: Category) {
 	const option = options.find(
 		(item) => item.category === category && item.type === "select",
 	);
@@ -79,7 +95,7 @@ export function acpReportedModel(options: SessionConfigOption[]) {
 
 function configSelection(
 	options: SessionConfigOption[],
-	category: "mode" | "model" | "thought_level",
+	category: Category,
 ): Selection | null {
 	const option = selectOption(options, category);
 	if (!option) return null;
@@ -101,6 +117,7 @@ export class AcpSessionControls {
 	private selectors: Record<AcpSelectorCommand, Selection | null> = {
 		model: null,
 		effort: null,
+		collaboration: null,
 	};
 	commands: CommandEntry[] = [];
 	model: string | null = null;
@@ -157,11 +174,13 @@ export class AcpSessionControls {
 
 	catalog(): CommandEntry[] {
 		const entries = new Map(this.commands.map((entry) => [entry.name, entry]));
-		for (const name of ["model", "effort"] as const) {
+		for (const name of Object.keys(ACP_SELECTORS).filter(
+			isAcpSelectorCommand,
+		)) {
 			const argumentChoices = this.commandChoices(name);
 			if (!argumentChoices.length) continue;
 			const native = entries.get(name);
-			const label = name === "model" ? "model" : "reasoning effort";
+			const { label, args } = ACP_SELECTORS[name];
 			const selected = argumentChoices.find(
 				({ value }) => value === this.selectors[name]?.current,
 			);
@@ -172,7 +191,7 @@ export class AcpSessionControls {
 				...native,
 				name,
 				source: "agent",
-				args: name === "model" ? "<model>" : "<level>",
+				args,
 				argumentChoices,
 				...(selected ? { currentArgument: selected.value } : {}),
 				description: selected
@@ -186,6 +205,10 @@ export class AcpSessionControls {
 	private config(options: SessionConfigOption[]) {
 		this.selectors.model = configSelection(options, "model");
 		this.selectors.effort = configSelection(options, "thought_level");
+		this.selectors.collaboration = configSelection(
+			options,
+			"collaboration_mode",
+		);
 		this.model = acpReportedModel(options);
 		this.configured = configSelection(options, "mode");
 		// Some adapters publish reasoning effort twice for compatibility.
