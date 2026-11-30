@@ -93,6 +93,29 @@ describe("notice card", () => {
 		expect(html).toContain("Survey the callers");
 	});
 
+	test("transcript search can locate individual system events", () => {
+		for (const subtype of [
+			"interrupted",
+			"compacted",
+			"task",
+			"shell",
+			"command",
+			undefined,
+		] as const) {
+			const event: TranscriptEvent = {
+				id: "transcript#4",
+				role: "system",
+				kind: "system",
+				text: "Details",
+				ts: 1,
+				subtype,
+			};
+			expect(renderToStaticMarkup(<SystemRow ev={event} />)).toContain(
+				'data-ev-id="transcript#4"',
+			);
+		}
+	});
+
 	test("content is text, never markup", () => {
 		const html = card(
 			ev(

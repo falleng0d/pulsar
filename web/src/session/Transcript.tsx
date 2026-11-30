@@ -935,14 +935,18 @@ export function SystemRow({ ev }: { ev: TranscriptEvent }) {
 	if (hasNotice(ev)) return <NoticeCard ev={ev} />;
 	if (isGap(ev))
 		return (
-			<div className="ev gap ds-divider" role="separator">
+			<div data-ev-id={ev.id} className="ev gap ds-divider" role="separator">
 				<span>Some events were skipped</span>
 			</div>
 		);
 	switch (ev.subtype) {
 		case "interrupted":
 			return (
-				<div className="ev system ds-divider is-interrupted" role="separator">
+				<div
+					data-ev-id={ev.id}
+					className="ev system ds-divider is-interrupted"
+					role="separator"
+				>
 					<span>
 						<CircleStopIcon aria-hidden="true" />
 						Interrupted
@@ -951,7 +955,11 @@ export function SystemRow({ ev }: { ev: TranscriptEvent }) {
 			);
 		case "compacted":
 			return (
-				<div className="ev system ds-divider is-compacted" role="separator">
+				<div
+					data-ev-id={ev.id}
+					className="ev system ds-divider is-compacted"
+					role="separator"
+				>
 					<span>
 						<FoldVerticalIcon aria-hidden="true" />
 						{ev.text === "Conversation compacted" || !ev.text.trim()
@@ -962,7 +970,11 @@ export function SystemRow({ ev }: { ev: TranscriptEvent }) {
 			);
 		case "task":
 			return (
-				<div className="ev system ds-system ds-notice" role="status">
+				<div
+					data-ev-id={ev.id}
+					className="ev system ds-system ds-notice"
+					role="status"
+				>
 					<BellIcon aria-hidden="true" />
 					<span>{ev.text}</span>
 					{ev.relatedChildKey && <ChildLink childKey={ev.relatedChildKey} />}
@@ -971,7 +983,7 @@ export function SystemRow({ ev }: { ev: TranscriptEvent }) {
 		case "command":
 		case "shell":
 			return (
-				<div className="ev system ds-system-out">
+				<div data-ev-id={ev.id} className="ev system ds-system-out">
 					<CodeBlock
 						code={ev.text}
 						tone="terminal"
@@ -981,6 +993,10 @@ export function SystemRow({ ev }: { ev: TranscriptEvent }) {
 				</div>
 			);
 		default:
-			return <div className="ev system ds-system">{ev.text}</div>;
+			return (
+				<div data-ev-id={ev.id} className="ev system ds-system">
+					{ev.text}
+				</div>
+			);
 	}
 }
