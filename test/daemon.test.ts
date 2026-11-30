@@ -99,6 +99,7 @@ describe("presence (goal 1)", () => {
 			const [row] = await client.call<PublicAgent[]>("list", {
 				selector: agent.id,
 			});
+			expect(agent.capabilities).toEqual(row?.capabilities);
 			expect(row?.capabilities?.steer).toBe(expected);
 			expect(row?.capabilities?.inbox).toBe(false);
 		}

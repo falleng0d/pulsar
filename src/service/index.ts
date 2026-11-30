@@ -1705,7 +1705,7 @@ export class PulsarService {
 
 	/** An agent as callers see it (no driver meta). */
 	publicAgent(agent: Agent): PublicAgent {
-		return agent.meta.subagentOf ? this.registry.view(agent) : toPublic(agent);
+		return this.registry.view(agent);
 	}
 
 	/** Runs one request for a caller. `hello` belongs to the transport. */
