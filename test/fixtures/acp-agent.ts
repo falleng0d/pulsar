@@ -769,6 +769,19 @@ for await (const line of lines) {
 					recipientSessionId: childSessionId,
 					content: [{ type: "text", text: "Work for child" }],
 				});
+				emitUpdate(grandchildSessionId, {
+					sessionUpdate: "session_message",
+					messageId: "unrelated-transcript",
+					senderSessionId: sessionId,
+					recipientSessionId: childSessionId,
+					content: [{ type: "text", text: "Wrong transcript" }],
+				});
+				emitUpdate(grandchildSessionId, {
+					sessionUpdate: "session_message",
+					messageId: "partial-participants",
+					recipientSessionId: grandchildSessionId,
+					content: [{ type: "text", text: "Unlinked task" }],
+				});
 				emitUpdate(childSessionId, {
 					sessionUpdate: "agent_message_chunk",
 					messageId: "child-drawing",

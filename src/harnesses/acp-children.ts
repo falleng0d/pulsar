@@ -187,6 +187,7 @@ export class AcpChildren {
 			this.sessionMessage(
 				child?.messages ?? this.rootMessages,
 				child?.media ?? this.rootMedia,
+				session,
 				update,
 				child ? (event) => this.recordChild(child, event) : recordRoot,
 			);
@@ -318,6 +319,7 @@ export class AcpChildren {
 	private sessionMessage(
 		messages: Map<string, Message>,
 		media: AcpMediaWriter,
+		session: string,
 		update: Extract<
 			SessionUpdate,
 			{ sessionUpdate: "session_message" | "session_message_chunk" }
@@ -328,10 +330,15 @@ export class AcpChildren {
 		const known = messages.get(id);
 		const state: Message = known ?? { text: "", attachments: [] };
 		if (update.sessionUpdate === "session_message") {
-			for (const peer of [update.senderSessionId, update.recipientSessionId])
+			const { senderSessionId: sender, recipientSessionId: recipient } = update;
+			// A complete peer update may appear in either participant's view,
+			// but it cannot belong to a third transcript. Partial updates can
+			// leave one or both IDs out, including chunks before metadata arrives.
+			if (sender && recipient && session !== sender && session !== recipient)
+				return;
+			for (const peer of [sender, recipient])
 				if (peer && peer !== this.root && !this.children.has(peer)) return;
-			if (update.senderSessionId !== undefined) {
-				const sender = update.senderSessionId;
+			if (sender !== undefined) {
 				state.from =
 					sender === this.root
 						? "Parent session"

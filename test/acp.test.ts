@@ -938,6 +938,18 @@ test("managed ACP sends prompts, renders transcript, binds MCP tools, denies per
 		expect(childAgent.canStop).toBe(true);
 		expect(childAgent).toMatchObject({ state: "running", needsYou: true });
 		expect(grandchild.canStop).toBe(false);
+		const grandchildHistory = () =>
+			op.call<TranscriptPageResult>("transcript.read", {
+				agent: grandchild.id,
+			});
+		await until(async () =>
+			(await grandchildHistory()).events.some(
+				(e) => e.text === "Unlinked task",
+			),
+		);
+		expect(
+			(await grandchildHistory()).events.map(({ text }) => text),
+		).not.toContain("Wrong transcript");
 		expect((await current())?.capabilities?.subagents).toBe(true);
 		const childHistory = () =>
 			op.call<TranscriptPageResult>("transcript.read", {
