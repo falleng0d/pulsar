@@ -309,7 +309,7 @@ export async function antigravityImagesByEnvelope(
 interface ToolMediaMatch {
 	name: string;
 	output: string;
-	media: Array<{ data: Buffer; mediaType: MediaType }>;
+	media: Array<{ data: Buffer; mediaType: MediaType; name?: string }>;
 }
 
 /** Find exact native tool calls without reading every tool's result bytes. */
@@ -387,7 +387,8 @@ export async function antigravityToolMediaByCall(
 			matches.set(id, {
 				name,
 				output: utf8(text),
-				media: media.map(({ bytes, mediaType }) => ({
+				media: media.map(({ bytes, mediaType, name }) => ({
+					...(name && { name }),
 					data: Buffer.from(bytes),
 					mediaType,
 				})),

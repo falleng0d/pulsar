@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
-import { isAcpPdf } from "../transcripts/acp-images.ts";
+import { acpPdfName, isAcpPdf } from "../transcripts/acp-images.ts";
 import { sniffImage } from "../transcripts/image-type.ts";
+import { obj, parseArgs } from "../transcripts/summary.ts";
 import {
 	DOCUMENT_MAX_BYTES,
 	IMAGE_MAX_BYTES,
@@ -46,22 +47,45 @@ export function antigravityImages(payload: Uint8Array | number | undefined) {
 }
 
 /** Only a successful named tool's public ToolResult (140.2.4) supplies media. */
-export function antigravityToolMedia(root: WireFields) {
+export function antigravityToolMedia(
+	root: WireFields,
+): Array<{
+	bytes: Uint8Array;
+	mediaType: MediaType;
+	ordinal: number;
+	name?: string;
+}> {
 	if (root.get(4) !== 3) return [];
 	const descriptor = message(message(root.get(5)).get(4));
 	if (!utf8(descriptor.get(1)) || !utf8(descriptor.get(2))) return [];
 	const result = message(root.get(140)).get(2);
-	return inlineMedia(result, 4, (bytes, mime) => {
+	const media = inlineMedia(result, 4, (bytes, mime) => {
 		if (mime !== "application/pdf") return rasterType(bytes);
 		if (bytes.length > DOCUMENT_MAX_BYTES) return null;
 		const data = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.length);
 		return isAcpPdf(data) ? "application/pdf" : null;
 	});
+	const args = descriptor.get(3);
+	if (
+		media.length === 1 &&
+		media[0]?.mediaType === "application/pdf" &&
+		utf8(descriptor.get(2)) === "read_file" &&
+		args instanceof Uint8Array &&
+		args.length <= 8192
+	) {
+		const path = obj(parseArgs(utf8(args)))?.Path;
+		const name =
+			typeof path === "string"
+				? acpPdfName(path.split(/[/\\]/).at(-1))
+				: undefined;
+		if (name) return [{ ...media[0], name }];
+	}
+	return media;
 }
 
 export function antigravityImageRef<T extends MediaType>(
 	eventId: string,
-	image: { bytes: Uint8Array; mediaType: T; ordinal: number },
+	image: { bytes: Uint8Array; mediaType: T; ordinal: number; name?: string },
 ) {
 	const digest = createHash("sha256").update(image.bytes).digest("hex");
 	const kind = image.mediaType === "application/pdf" ? "doc" : "img";
@@ -69,6 +93,7 @@ export function antigravityImageRef<T extends MediaType>(
 		id: `${eventId}#${kind}${image.ordinal}-${digest}`,
 		mediaType: image.mediaType,
 		bytes: image.bytes.length,
+		...(image.name && { name: image.name }),
 		url: "",
 	};
 }

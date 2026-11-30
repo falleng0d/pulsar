@@ -16,7 +16,9 @@ const nativeTimes =
 	/^Created At: [\dT:.Z+-]{20,40}\nCompleted At: [\dT:.Z+-]{20,40}\n/;
 const prefix = "Showing binary file of type ";
 
-export function confirmedToolMedia(row: ToolRow): MediaType | undefined {
+export function confirmedToolMedia(
+	row: ToolRow,
+): MediaType | "unspecified" | undefined {
 	if (
 		row.kind !== "tool_result" ||
 		row.role !== "tool" ||
@@ -24,10 +26,12 @@ export function confirmedToolMedia(row: ToolRow): MediaType | undefined {
 		row.tool.isError !== false ||
 		row.tool.truncated ||
 		row.acpImages?.length ||
-		!ANTIGRAVITY_SESSION_ID.test(row.tool.callId ?? "") ||
-		!row.text.startsWith(prefix)
+		!ANTIGRAVITY_SESSION_ID.test(row.tool.callId ?? "")
 	)
 		return;
+	// Antigravity 1.5.18 omitted the label from successful binary reads.
+	if (row.text === "") return "unspecified";
+	if (!row.text.startsWith(prefix)) return;
 	const mime = row.text.slice(prefix.length);
 	if (mime === "application/pdf") return mime;
 	return IMAGE_TYPES.find((type) => type === mime);
@@ -47,7 +51,7 @@ export async function recoverAntigravityToolMedia(
 	const refs = new Map<string, AcpMediaRef[]>();
 	if (!rows.size || rows.size > 256 || !ANTIGRAVITY_SESSION_ID.test(session))
 		return refs;
-	const candidates = new Map<string, MediaType>();
+	const candidates = new Map<string, MediaType | "unspecified">();
 	for (const [id, row] of rows) {
 		const mime = confirmedToolMedia(row);
 		if (mime && row.tool?.callId === id) candidates.set(id, mime);
@@ -60,17 +64,22 @@ export async function recoverAntigravityToolMedia(
 		new Set(candidates.keys()),
 		antigravityConversations(home),
 	);
-	for (const [id, mime] of candidates) {
+	for (const [id, declared] of candidates) {
 		const match = matches.get(id);
+		const item = match?.media[0];
 		if (
+			!item ||
 			match?.name !== "read_file" ||
-			match.output.replace(nativeTimes, "") !== prefix + mime ||
+			match.output.replace(nativeTimes, "") !== prefix + item.mediaType ||
 			match.media.length !== 1 ||
-			match.media[0]?.mediaType !== mime
+			(declared !== "unspecified" && declared !== item.mediaType)
 		)
 			continue;
-		const ref = writer.saveBytes(match.media[0].data, mime);
-		if (ref) refs.set(id, [ref]);
+		const ref = writer.saveBytes(item.data, item.mediaType);
+		if (ref) {
+			if (match.media[0].name) ref.name = match.media[0].name;
+			refs.set(id, [ref]);
+		}
 	}
 	return refs;
 }

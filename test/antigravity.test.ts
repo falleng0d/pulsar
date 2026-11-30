@@ -602,6 +602,11 @@ test("Antigravity tool attachments require the exact public result, session, and
 		...embedded(4, [
 			...embedded(1, [...Buffer.from(id)]),
 			...embedded(2, [...Buffer.from("read_file")]),
+			...embedded(3, [
+				...Buffer.from(
+					JSON.stringify({ Path: "/work/docs/Project guide.pdf" }),
+				),
+			]),
 		]),
 	];
 	const part = (mime: string, bytes: Buffer) =>
@@ -640,10 +645,19 @@ test("Antigravity tool attachments require the exact public result, session, and
 			result("ambiguous", 3, parts),
 		);
 		insert.run(7, Buffer.from(meta("ambiguous")), result("ambiguous", 3, []));
+		insert.run(
+			8,
+			Buffer.from(meta("single")),
+			result("single", 3, part("application/pdf", pdf)),
+		);
 		const source = antigravitySource(path, first);
 		const events = (await source.fetch(null)).events;
 		const read = events.find((e) => e.tool?.callId === "read")!;
 		expect(read.documents).toHaveLength(1);
+		expect(read.documents![0]?.name).toBeUndefined();
+		expect(
+			events.find((e) => e.tool?.callId === "single")?.documents?.[0]?.name,
+		).toBe("Project guide.pdf");
 		expect(read.images).toHaveLength(1);
 		expect(
 			events.find((e) => e.tool?.callId === "failed")?.documents,
