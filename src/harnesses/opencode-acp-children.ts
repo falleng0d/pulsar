@@ -29,18 +29,21 @@ export class OpenCodeAcpChildren {
 	private readonly connection: ClientConnection;
 	private readonly cwd: string;
 	private readonly servers: McpServerStdio[];
+	private readonly steering: boolean;
 	constructor(
 		root: string,
 		children: AcpChildren,
 		connection: ClientConnection,
 		cwd: string,
 		servers: McpServerStdio[],
+		steering = false,
 	) {
 		this.root = root;
 		this.children = children;
 		this.connection = connection;
 		this.cwd = cwd;
 		this.servers = servers;
+		this.steering = steering;
 	}
 	private state(parent: string, id: string, state: State, title?: string) {
 		this.children.update(
@@ -100,7 +103,7 @@ export class OpenCodeAcpChildren {
 					})
 					.then(
 						() => {
-							this.children.setPromptable(id);
+							this.children.setPromptable(id, this.steering);
 							return true;
 						},
 						() => {
@@ -219,7 +222,7 @@ export class OpenCodeAcpChildren {
 								},
 					),
 				undefined,
-				name,
+				{ command: name },
 			);
 		});
 	}
@@ -231,7 +234,7 @@ export class OpenCodeAcpChildren {
 		images: UploadedImage[] | undefined,
 		receipt: (ok: boolean, uncertain?: boolean, busy?: boolean) => void,
 		started?: () => void,
-		command?: string,
+		options?: { command?: string; urgent?: boolean },
 	) {
 		const child = this.sessions.get(id);
 		if (!child || !(await child.attached)) {
@@ -245,6 +248,7 @@ export class OpenCodeAcpChildren {
 			receipt(false);
 			return;
 		}
+		const command = options?.command;
 		if (
 			command &&
 			!this.children.commands(id).some((entry) => entry.name === command)
@@ -253,8 +257,50 @@ export class OpenCodeAcpChildren {
 			return;
 		}
 		if (child.state !== "idle" || child.active) {
-			receipt(false, false, true);
-			return;
+			if (!options?.urgent || !this.steering) {
+				receipt(false, false, true);
+				return;
+			}
+			try {
+				const pending = this.connection.agent.request<{
+					outcome?: string;
+					reason?: string;
+				}>(
+					"_session/steering",
+					{
+						sessionId: id,
+						prompt: content,
+						_meta: { steering: { idleBehavior: "promptRequired" } },
+					},
+					{
+						cancellationSignal: AbortSignal.timeout(30_000),
+						stopWaitingOnCancel: true,
+					},
+				);
+				started?.();
+				const result = await pending;
+				if (result.outcome === "injected") {
+					this.children.recordDelivery(id, messageId, text, content);
+					receipt(true);
+					return;
+				}
+				if (
+					result.outcome !== "promptRequired" ||
+					result.reason !== "noRunningTurn"
+				) {
+					receipt(false, true);
+					return;
+				}
+			} catch {
+				receipt(false, true);
+				return;
+			}
+			// The provider explicitly returned unconsumed input. If the idle
+			// update already arrived, submit the prepared content below.
+			if (child.active || child.state !== "idle") {
+				receipt(false, false, true);
+				return;
+			}
 		}
 		let acknowledged = false;
 		const ack = () => {

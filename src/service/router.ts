@@ -165,6 +165,8 @@ export class Router {
 					messageId: message.id,
 					attempt: message.attempt ?? 1,
 					sessionId: target.sessionId,
+					...(via === "acp-child" &&
+						message.priority === "urgent" && { urgent: true }),
 					text,
 					...(images?.length && { images }),
 				});
@@ -345,7 +347,11 @@ export class Router {
 		const key = JSON.stringify([target.id, message.id]);
 		const pending = this.pushing.get(key);
 		if (pending) return pending;
-		if (target.meta.acpChildPrompt === "1" && target.status === "busy")
+		if (
+			target.meta.acpChildPrompt === "1" &&
+			target.status === "busy" &&
+			(message.priority !== "urgent" || !this.registry.canSteer(target))
+		)
 			return this.receipt(
 				message.id,
 				target,

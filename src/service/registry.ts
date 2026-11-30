@@ -514,7 +514,11 @@ export class Registry {
 				? agent.meta.acpSteer === "1"
 				: this.sessions.supports(ext, "steer");
 		if (this.hasNativeHook(agent)) return true;
-		if (this.wakeRelay(agent) || this.reachOf(agent) !== "push") return false;
+		if (this.wakeRelay(agent))
+			return (
+				agent.meta.acpChildPrompt === "1" && agent.meta.acpChildSteer === "1"
+			);
+		if (this.reachOf(agent) !== "push") return false;
 		return pushFor(agent)?.canSteer?.(agent) === true;
 	}
 

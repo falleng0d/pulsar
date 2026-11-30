@@ -27,10 +27,12 @@ test("OpenCode binds only announced descendants, keeps private transcripts separ
 		const requested = Promise.withResolvers<void>(),
 			finish = Promise.withResolvers<{ stopReason: "end_turn" }>(),
 			calls: Array<{ method: string; sessionId: string }> = [];
+		let steering: () => Promise<unknown> = async () => ({});
 		const connection = {
 			agent: {
 				request: async (method: string, p: { sessionId: string }) => {
 					calls.push({ method, sessionId: p.sessionId });
+					if (method === "_session/steering") return steering();
 					if (method === "session/prompt") {
 						requested.resolve();
 						return finish.promise;
@@ -39,7 +41,14 @@ test("OpenCode binds only announced descendants, keeps private transcripts separ
 				},
 			},
 		} as unknown as ClientConnection;
-		const oc = new OpenCodeAcpChildren(root, children, connection, home, []);
+		const oc = new OpenCodeAcpChildren(
+			root,
+			children,
+			connection,
+			home,
+			[],
+			true,
+		);
 		const status = (id: string, parent: string, state: string, from = root) =>
 			oc.observe({
 				rootSessionId: from,
@@ -133,9 +142,68 @@ test("OpenCode binds only announced descendants, keeps private transcripts separ
 		const rows = await readAcpChildren("opencode", root);
 		expect(rows.find((r) => r.sessionId === child)).toMatchObject({
 			acpPrompt: true,
+			acpSteer: true,
 			state: "idle",
 			acpCancel: false,
 		});
+		// The provider can accept, return or lose a handoff. Only an explicit
+		// no-running-turn reply allows Pulsar to offer the message again.
+		const outcomes: unknown[][] = [];
+		const sendUrgent = (id: string, text: string) =>
+			oc.prompt(
+				id,
+				text,
+				text,
+				undefined,
+				(...outcome) => outcomes.push(outcome),
+				undefined,
+				{ urgent: true },
+			);
+		const beforeSteering = calls.length;
+		status(child, root, "running");
+		await sendUrgent(unknown, "unowned");
+		steering = async () => ({ outcome: "injected" });
+		await sendUrgent(child, "steered");
+		steering = async () => ({
+			outcome: "promptRequired",
+			reason: "noRunningTurn",
+		});
+		await sendUrgent(child, "return to queue");
+		steering = async () => {
+			throw Error("lost response");
+		};
+		await sendUrgent(child, "unconfirmed");
+		expect(outcomes).toEqual([
+			[false],
+			[true],
+			[false, false, true],
+			[false, true],
+		]);
+		expect(calls.slice(beforeSteering)).toEqual(
+			Array(3).fill({ method: "_session/steering", sessionId: child }),
+		);
+		await children.flush();
+		const privateLog = await readFile(
+			logFile("opencode", root, hash(child)),
+			"utf8",
+		);
+		expect(privateLog.split('"text":"steered"')).toHaveLength(2);
+		expect(privateLog).not.toContain("unconfirmed");
+		expect(
+			await readFile(logFile("opencode", root, hash(sibling)), "utf8"),
+		).not.toContain("steered");
+		steering = async () => {
+			status(child, root, "completed");
+			return { outcome: "promptRequired", reason: "noRunningTurn" };
+		};
+		const beforeBoundary = calls.length;
+		await sendUrgent(child, "turn just ended");
+		expect(outcomes.at(-1)).toEqual([true]);
+		expect(calls.slice(beforeBoundary)).toEqual([
+			{ method: "_session/steering", sessionId: child },
+			{ method: "session/prompt", sessionId: child },
+		]);
+
 		const catalog = (name: string): SessionUpdate => ({
 			sessionUpdate: "available_commands_update",
 			availableCommands: [{ name, description: "Exact-session command" }],
@@ -199,7 +267,12 @@ test("OpenCode binds only announced descendants, keeps private transcripts separ
 			(await readAcpChildren("opencode", root)).find(
 				(r) => r.sessionId === child,
 			),
-		).toMatchObject({ acpPrompt: false, state: "unknown", acpCancel: false });
+		).toMatchObject({
+			acpPrompt: false,
+			acpSteer: false,
+			state: "unknown",
+			acpCancel: false,
+		});
 	} finally {
 		restoreEnv("PULSAR_HOME", previous);
 		await rm(home, { recursive: true, force: true });

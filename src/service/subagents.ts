@@ -752,6 +752,7 @@ export class Subagents {
 							acpChildCancel: sub.acpCancel ? "1" : "0",
 							...(sub.acpPrompt && {
 								acpChildPrompt: "1",
+								...(sub.acpSteer && { acpChildSteer: "1" }),
 								...(sub.acpCommands === true && { acpChildCommands: "1" }),
 								acpImage: parent.meta.acpImage ?? "0",
 							}),

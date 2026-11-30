@@ -469,13 +469,15 @@ class Bridge {
 			});
 		});
 		this.daemon.on("wake", (data) => {
-			const { requestId, sessionId, messageId, text, images } = data as {
-				requestId: string;
-				sessionId: string;
-				messageId: string;
-				text: string;
-				images?: UploadedImage[];
-			};
+			const { requestId, sessionId, messageId, text, images, urgent } =
+				data as {
+					requestId: string;
+					sessionId: string;
+					messageId: string;
+					text: string;
+					images?: UploadedImage[];
+					urgent?: boolean;
+				};
 			const reply = (ok: boolean, uncertain = false, busy = false) =>
 				this.notify("wake_result", { requestId, ok, uncertain, busy });
 			if (
@@ -492,6 +494,7 @@ class Bridge {
 					images,
 					reply,
 					() => this.notify("wake_result", { requestId, started: true }),
+					{ urgent: urgent === true },
 				);
 			else reply(false);
 		});
@@ -720,6 +723,7 @@ class Bridge {
 				connection,
 				this.options.cwd,
 				mcpServers,
+				this.steeringProtocol === "host-owned",
 			);
 		const usageSession = {
 			harness: this.options.harness,

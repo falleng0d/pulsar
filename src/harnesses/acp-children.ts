@@ -82,6 +82,7 @@ export class AcpChildren {
 				requiresAction: false,
 				acpCancel: false,
 				acpPrompt: false,
+				acpSteer: false,
 				acpCommands: false,
 				controlsRevision: undefined,
 			});
@@ -123,10 +124,11 @@ export class AcpChildren {
 		child.lastChunk = undefined;
 	}
 
-	setPromptable(id: string) {
+	setPromptable(id: string, steer = false) {
 		const row = this.children.get(id)?.row;
 		if (row && !row.acpPrompt) {
 			row.acpPrompt = true;
+			row.acpSteer = steer;
 			row.acpCommands = !!this.children.get(id)?.commands?.length;
 			this.persist();
 		}
