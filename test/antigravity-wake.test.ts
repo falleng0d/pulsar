@@ -43,7 +43,8 @@ if (operation === "get-conversation-metadata") {
 	const metadata = process.env.EMPTY_METADATA ? null : {conversationId: recipient};
 	console.log(JSON.stringify({response: {conversationMetadata: {metadata}}}));
 } else {
-	if (text.includes("REJECT_FIXTURE")) {console.log(JSON.stringify({error: "rejected"})); process.exit(1);}
+	if (text.includes("REJECT_FIXTURE")) {console.log(JSON.stringify({error: "rpc error: code = PermissionDenied desc = fixture"})); process.exit(1);}
+	if (text.includes("LOST_REPLY")) {console.log(JSON.stringify({error: "rpc error: code = Unavailable desc = fixture"})); process.exit(1);}
 	const recipientId = text.includes("WRONG_RESPONSE") ? "different" : recipient;
 	console.log(JSON.stringify({response: {sendMessage: {recipientId, content: text}}}));
 }
@@ -421,12 +422,22 @@ if (operation === "get-conversation-metadata") {
 					.unread(id)
 					.some((m) => m.id === unconfirmed.message.id),
 			).toBe(false);
+			const lostReply = await send("LOST_REPLY");
+			expect(lostReply.receipts[0]).toMatchObject({
+				state: "nacked",
+				via: "native-wake",
+			});
+			expect(
+				daemon.service.store
+					.unread(id)
+					.some((m) => m.id === lostReply.message.id),
+			).toBe(false);
 			const sends = readFileSync(calls, "utf8")
 				.trim()
 				.split("\n")
 				.map((line) => JSON.parse(line) as string[])
 				.filter((args) => args[1] === "send-message");
-			expect(sends).toHaveLength(4);
+			expect(sends).toHaveLength(5);
 			expect(sends.every((args) => args[2] === sessionId)).toBe(true);
 			expect(sends[0]![3]).toContain("queued before bind");
 			expect(sends[1]![3]).toContain(text);

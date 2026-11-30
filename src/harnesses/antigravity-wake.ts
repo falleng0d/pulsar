@@ -114,7 +114,16 @@ async function antigravityAgentApi(args: string[]) {
 	if (!result.stdout.trim()) return unknown;
 	try {
 		const reply = JSON.parse(result.stdout);
-		if (reply?.error) return false;
+		if (reply?.error) {
+			// A lost gRPC reply can follow a successful send. Retrying such a
+			// message through the inbox can deliver it twice.
+			const refused =
+				typeof reply.error === "string" &&
+				/^rpc error: code = (?:InvalidArgument|NotFound|PermissionDenied|Unauthenticated|Unimplemented|FailedPrecondition) desc = /.test(
+					reply.error,
+				);
+			return refused ? false : unknown;
+		}
 		if (!result.ok) return unknown;
 		if (args[0] === "send-message") {
 			const sent = reply?.response?.sendMessage;
