@@ -1385,7 +1385,7 @@ describe("the / menu", () => {
 	});
 
 	test("qualified native catalogs distinguish terminal dialogs, skills and commands", () => {
-		const claude = builtinsFor("claude", "2.1.331")!;
+		const claude = builtinsFor("claude", "2.1.332")!;
 		expect(claude.commands.map((command) => command.name)).toContain(
 			"list-agents",
 		);

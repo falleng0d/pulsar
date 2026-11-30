@@ -34,7 +34,7 @@ const c = (
 ): BuiltinCommand => ({ name, description, ...extra });
 
 const CLAUDE: BuiltinList = {
-	version: "2.1.331",
+	version: "2.1.332",
 	commands: [
 		c("add-dir", "Add a working directory", { args: "<path>" }),
 		c("advisor", "Let Claude consult a stronger model at key moments"),
