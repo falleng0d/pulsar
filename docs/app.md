@@ -102,6 +102,8 @@ In managed ACP sessions, child delivery depends on the provider exposing an addr
 
 Desktop and phone lists show running subagents by default. A parent with no running subagents has no count line. Each listed subagent has a color mark, its name, its state, and a role when that differs from its name. To also list idle and recently finished ones, turn on **Show idle and finished subagents** in Settings (saved per device). A subagent that finished more than a day ago is not listed or counted even then; its parent's transcript card still opens it.
 
+A child that needs your input shows **Needs you** in its list and chat. Open the child to answer a pending request. When a child works in a separate worktree, links in its transcript open that copy of the file. **Add to chat** puts the selected lines in the child’s draft.
+
 A subagent is running only while it works, and idle only while it is alive and waiting; everything else is finished:
 
 - **Claude Code**: a task is running until it returns, or until its log has no new record for 10 minutes. A teammate is alive only while it is a member of an agent team that its parent leads (Claude Code's `teams/<team>/config.json`); a teammate that the lead shut down, or whose team is gone, is finished. Activity is the time of a log's last record, not the file's change time (Claude Code adds records to every subagent log when a session resumes).
