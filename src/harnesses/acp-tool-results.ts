@@ -3,6 +3,7 @@ import type { SessionUpdate, ToolCallContent } from "@agentclientprotocol/sdk";
 import { toolPath } from "../transcripts/describe.ts";
 import { MAX_PENDING_CALLS } from "../transcripts/summary.ts";
 import type { TranscriptEvent } from "../transcripts/types.ts";
+import { acpContentText } from "./acp-content.ts";
 import { antigravityToolInput } from "./antigravity-steps.ts";
 
 type Update = Extract<
@@ -19,14 +20,7 @@ function readableContent(items: ToolCallContent[], limit: number): string {
 				"\n",
 			);
 		} else if (item.type === "content") {
-			const block = item.content;
-			if (block.type === "text") part = block.text;
-			else if (block.type === "resource_link") part = block.uri;
-			else if (block.type === "image" || block.type === "audio")
-				part = `[${block.type}]`;
-			else if (block.type === "resource")
-				part =
-					"text" in block.resource ? block.resource.text : block.resource.uri;
+			part = acpContentText(item.content);
 		}
 		if (!part) continue;
 		text += (text ? "\n" : "") + part.slice(0, limit + 1 - text.length);

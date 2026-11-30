@@ -10,6 +10,7 @@ import { isAbsolute } from "node:path";
 import type { SessionUpdate, SubagentUpdate } from "@agentclientprotocol/sdk";
 import type { TranscriptEvent } from "../transcripts/types.ts";
 import type { Agent } from "../types.ts";
+import { acpContentText, acpMessageChunk } from "./acp-content.ts";
 import { acpReportedModel } from "./acp-controls.ts";
 import { AcpPlans, isPlanUpdate } from "./acp-plan.ts";
 import { compactionEvent, conversationTitle } from "./acp-session-info.ts";
@@ -153,7 +154,8 @@ export class AcpChildren {
 			case "agent_message_chunk":
 			case "agent_thought_chunk":
 			case "user_message_chunk": {
-				if (update.content.type !== "text" || !update.content.text) return true;
+				const content = acpMessageChunk(update.content);
+				if (!content) return true;
 				const kind = type === "agent_thought_chunk" ? "thinking" : "text";
 				const role = type === "user_message_chunk" ? "user" : "assistant";
 				const key = hash(
@@ -161,7 +163,7 @@ export class AcpChildren {
 				);
 				const piece = child.lastChunk;
 				let id = piece?.key === key ? piece.id : randomUUID();
-				let text = (piece?.key === key ? piece.text : "") + update.content.text;
+				let text = (piece?.key === key ? piece.text : "") + content;
 
 				while (text.length > MAX_TEXT) {
 					const end = /[\uD800-\uDBFF]/.test(text[MAX_TEXT - 1] ?? "")
@@ -247,15 +249,19 @@ export class AcpChildren {
 			if (update.content !== undefined) {
 				state.text = "";
 				for (const block of update.content ?? []) {
-					if (block.type !== "text") continue;
+					const content = acpContentText(block);
+					if (!content) continue;
 					state.text +=
 						(state.text ? "\n" : "") +
-						block.text.slice(0, MAX_TEXT - state.text.length);
+						content.slice(0, MAX_TEXT - state.text.length);
 					if (state.text.length >= MAX_TEXT) break;
 				}
 			}
-		} else if (update.content.type === "text") {
-			state.text = (state.text + update.content.text).slice(0, MAX_TEXT);
+		} else {
+			state.text = (state.text + acpMessageChunk(update.content)).slice(
+				0,
+				MAX_TEXT,
+			);
 		}
 		messages.set(id, state);
 		if (messages.size > MAX_MESSAGES)

@@ -189,6 +189,23 @@ for await (const line of lines) {
 						messageId,
 						content: { type: "text", text },
 					});
+				for (const content of [
+					{
+						type: "resource",
+						resource: { uri: "file:///notes", text: "Attached notes" },
+					},
+					{ type: "image", data: "cHJpdmF0ZQ==", mimeType: "image/png" },
+					{
+						type: "resource_link",
+						name: "report",
+						uri: "data:text/plain;base64,cHJpdmF0ZQ==",
+					},
+				])
+					emitUpdate(sessionId, {
+						sessionUpdate: "user_message_chunk",
+						messageId: "attachments",
+						content,
+					});
 				emitUpdate("fixture/unrelated", {
 					sessionUpdate: "agent_message_chunk",
 					content: { type: "text", text: "Wrong archive data" },

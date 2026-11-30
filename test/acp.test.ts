@@ -1219,7 +1219,14 @@ test("managed ACP sends prompts, renders transcript, binds MCP tools, denies per
 		]);
 		const savedHistory = await readFile(importedPath, "utf8");
 		const events = acpTranscript.parse(savedHistory, newParseState());
-		expect(events).toHaveLength(458);
+		expect(events).toHaveLength(459);
+		expect(events).toContainEqual(
+			expect.objectContaining({
+				role: "user",
+				text: "\n\nAttached notes\n\n\n\n[image]\n\n\n\nreport\n\n",
+			}),
+		);
+		expect(savedHistory).not.toContain("cHJpdmF0ZQ==");
 		expect(savedHistory).not.toContain("Oversized history chunk");
 		expect(savedHistory).not.toContain("Wrong archive data");
 		expect(events).toEqual(

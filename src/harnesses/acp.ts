@@ -44,6 +44,7 @@ import { AcpUsageWriter, loadAcpUsage } from "../usage/acp.ts";
 import { VERSION } from "../version.ts";
 import { AcpChildren, readAcpChildren } from "./acp-children.ts";
 import { AcpCommandCatalog } from "./acp-commands.ts";
+import { acpMessageChunk } from "./acp-content.ts";
 import { type AcpSelectorCommand, AcpSessionControls } from "./acp-controls.ts";
 import { ACP_IDENTITY_ENV } from "./acp-identity.ts";
 import { permissionArguments } from "./acp-permission.ts";
@@ -1350,7 +1351,7 @@ class Bridge {
 				(update.sessionUpdate === "user_message_chunk" &&
 					this.detachedActivity === "quiet")
 			) {
-				if (update.content.type === "text" && update.content.text)
+				if (acpMessageChunk(update.content))
 					this.update(this.detachedTurn(), update);
 			} else if (
 				this.detachedActivity === "quiet" &&
@@ -1625,7 +1626,8 @@ class Bridge {
 				(turn.replay || this.detachedActivity === "quiet"))
 		) {
 			this.confirmDelivery(turn);
-			if (update.content.type !== "text") return;
+			const text = acpMessageChunk(update.content);
+			if (!text) return;
 			const kind =
 				type === "user_message_chunk"
 					? "user"
@@ -1644,7 +1646,7 @@ class Bridge {
 			// A JSON character may need six bytes when escaped in the transcript.
 			const limit = MAX_TEXT / 2;
 			let offset = 0;
-			while (offset < update.content.text.length) {
+			while (offset < text.length) {
 				turn.block ??= {
 					id: randomUUID(),
 					kind,
@@ -1654,23 +1656,14 @@ class Bridge {
 					written: 0,
 				};
 				const block = turn.block;
-				let end = Math.min(
-					update.content.text.length,
-					offset + limit - block.text.length,
-				);
-				if (
-					end < update.content.text.length &&
-					/[\uD800-\uDBFF]/.test(update.content.text[end - 1] ?? "")
-				)
+				let end = Math.min(text.length, offset + limit - block.text.length);
+				if (end < text.length && /[\uD800-\uDBFF]/.test(text[end - 1] ?? ""))
 					end--;
-				const part = update.content.text.slice(offset, end);
+				const part = text.slice(offset, end);
 				if (kind === "text" && !turn.replay) this.print(part);
 				block.text += part;
 				offset = end;
-				if (
-					offset < update.content.text.length ||
-					block.text.length === limit
-				) {
+				if (offset < text.length || block.text.length === limit) {
 					this.writeBlock(turn);
 					turn.block = undefined;
 				} else if (
