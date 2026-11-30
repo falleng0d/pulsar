@@ -1,6 +1,6 @@
 import { diffLines } from "diff";
 import { patchFiles, patchText, toolKind, toolPath } from "./describe.ts";
-import type { TranscriptEvent } from "./types.ts";
+import type { TranscriptEvent, TranscriptTool } from "./types.ts";
 
 /** `written`: a whole-file write with no word on whether the file was new. */
 export type TurnFileStatus =
@@ -184,9 +184,13 @@ export function isFileEdit(name: string | undefined): boolean {
 export function applied(call: TranscriptEvent, result?: TranscriptEvent) {
 	const t = call.tool;
 	if (!t || (!result && !t.done)) return false;
-	if (t.isError || result?.tool?.isError) return false;
-	const d = result?.tool?.detail ?? t.detail;
+	return toolSucceeded(t) && (!result?.tool || toolSucceeded(result.tool));
+}
+
+export function toolSucceeded(tool: TranscriptTool) {
+	const d = tool.detail;
 	return (
+		!tool.isError &&
 		!d?.denied &&
 		!d?.interrupted &&
 		d?.timedOutMs === undefined &&

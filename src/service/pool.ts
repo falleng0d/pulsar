@@ -248,12 +248,14 @@ export interface RemoteChanges {
 		address: string,
 		mode: ChangesMode,
 		as?: Principal,
+		cursor?: string,
 	): Promise<ChangesSummary>;
 	file(
 		address: string,
 		mode: ChangesMode,
 		path: string,
 		as?: Principal,
+		cursor?: string,
 	): Promise<FileDiff>;
 	/** Live summaries while watched; returns the unsubscribe function. */
 	watch(

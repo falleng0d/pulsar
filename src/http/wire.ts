@@ -967,8 +967,12 @@ export interface BranchCompare {
 export interface ChangesSummary {
 	/** Local child ID when showing recorded edits, including reverted edits. */
 	recordedChild?: string;
+	/** Window of recorded child edits, when reading older history. */
+	cursor?: string;
 	/** This session has had an observed worktree or branch diff. Older peers omit it. */
 	hasChanges?: boolean;
+	/** Next older window of recorded edits. Opaque and scoped to this child. */
+	nextCursor?: string;
 	/** A bounded check could not establish the session's earlier changes. */
 	changesHistoryIncomplete?: true;
 	agent: string;
@@ -1010,6 +1014,8 @@ export interface ChangesSummary {
 export interface FileDiff {
 	/** Local child ID when showing recorded edits, including reverted edits. */
 	recordedChild?: string;
+	/** Window of recorded child edits, when reading older history. */
+	cursor?: string;
 	path: string;
 	oldPath?: string;
 	status: ChangeStatus;

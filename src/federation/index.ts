@@ -2668,6 +2668,9 @@ export class Federation implements PoolView {
 				const summary = await this.service.changes.summary(
 					agent,
 					action.mode === "base" ? "base" : "worktree",
+					undefined,
+					"user",
+					action.cursor,
 				);
 				return { ok: true, summary };
 			}
@@ -2683,6 +2686,8 @@ export class Federation implements PoolView {
 					agent,
 					action.mode === "base" ? "base" : "worktree",
 					String(action.path).slice(0, 4096),
+					undefined,
+					action.cursor,
 				);
 				return { ok: true, diff };
 			}

@@ -231,8 +231,14 @@ export type FedAction =
 	/** The agent's subagents (newer nodes; older ones answer bad_request). */
 	| { op: "subagents.list"; agent: string }
 	/** The agent's worktree changes, and one file's diff (the diff viewer). */
-	| { op: "changes.summary"; agent: string; mode: ChangesMode }
-	| { op: "changes.file"; agent: string; mode: ChangesMode; path: string }
+	| { op: "changes.summary"; cursor?: string; agent: string; mode: ChangesMode }
+	| {
+			op: "changes.file";
+			cursor?: string;
+			agent: string;
+			mode: ChangesMode;
+			path: string;
+	  }
 	/** The agent's git status, or its branch's PR (the app's git actions). */
 	| { op: "git.read"; agent: string; what: "status" | "pr" }
 	/** The issue card of the issue the agent works on (its own `issue:` tag). */

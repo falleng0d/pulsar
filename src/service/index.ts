@@ -685,7 +685,12 @@ export class PulsarService {
 							? this.subagents.agentFor(id)
 							: undefined,
 					page: (id, cursor) => this.transcripts.page(id, cursor),
-					stamp: (id) => this.transcripts.stamp(id),
+					stamp: async (id) => {
+						const s = await this.transcripts.source(id);
+						return s?.kind === "file"
+							? JSON.stringify([s.path, s.identity, s.revision])
+							: (s?.kind ?? null);
+					},
 				},
 				store: this.store,
 				...(this.scan || opts.transcripts?.resolve

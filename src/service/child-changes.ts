@@ -9,7 +9,12 @@ import type {
 	ChangesSummary,
 	FileDiff,
 } from "../http/wire.ts";
-import { applied, isFileEdit, pieces } from "../transcripts/edit-pieces.ts";
+import { RpcError } from "../rpc.ts";
+import {
+	isFileEdit,
+	pieces,
+	toolSucceeded,
+} from "../transcripts/edit-pieces.ts";
 import type { TranscriptEvent } from "../transcripts/types.ts";
 import type { Agent } from "../types.ts";
 import type { TranscriptPageResult } from "./transcripts.ts";
@@ -19,6 +24,65 @@ export type ChildPage = (
 	cursor?: string | null,
 ) => Promise<TranscriptPageResult>;
 
+/** A polling adapter exposes no file revision. Pin its newest page rather than
+ * expiring an idle transcript at an arbitrary wall-clock boundary. */
+export function pollRevision(page: TranscriptPageResult) {
+	const hash = createHash("sha256").update(String(page.cursor));
+	for (const event of page.events)
+		hash.update(JSON.stringify([event.id, event.text, event.tool]));
+	return hash.digest("base64url");
+}
+
+/** The cursor never carries operator-supplied success evidence. When a result crosses a
+ * window boundary, only the home node keeps the minimal public outcome for its call. */
+type Outcome = "failed" | "created" | "updated" | "completed";
+interface HistoryWindow {
+	revision: string;
+	page: string;
+	results: Map<string, Outcome>;
+}
+
+export class ChildHistoryWindows {
+	private windows = new Map<string, HistoryWindow>();
+	private outcomes = 0;
+
+	has(token: string) {
+		return this.windows.has(token);
+	}
+	get(token: string, revision: string) {
+		const window = this.windows.get(token);
+		if (!window || window.revision !== revision)
+			throw new RpcError(
+				"bad_cursor",
+				"Child history changed. Open the latest recorded edits.",
+			);
+		return window;
+	}
+
+	save(revision: string, page: string, results: Map<string, Outcome>) {
+		const token = createHash("sha256")
+			.update(JSON.stringify([revision, page]))
+			.digest("base64url");
+		const previous = this.windows.get(token);
+		if (previous) {
+			this.outcomes -= previous.results.size;
+			this.windows.delete(token);
+		}
+		// Under pressure retain the newest continuation so an ongoing scan can advance.
+		while (
+			this.windows.size &&
+			(this.windows.size >= 256 || this.outcomes + results.size > 8192)
+		) {
+			const key = this.windows.keys().next().value!;
+			this.outcomes -= this.windows.get(key)!.results.size;
+			this.windows.delete(key);
+		}
+		this.windows.set(token, { revision, page, results });
+		this.outcomes += results.size;
+		return token;
+	}
+}
+
 /** Read only the selected child's own successful tool records. Git establishes the worktree
  * boundary. Its current index and file contents cannot distinguish two writers of one file. */
 export async function childChanges(
@@ -26,10 +90,19 @@ export async function childChanges(
 	mode: ChangesMode,
 	lane: Lane,
 	page: ChildPage,
+	windows: ChildHistoryWindows,
+	revision: string,
+	token?: string,
 	requested?: string,
 ) {
 	const id = agent.id;
-	const base = { agent: id, recordedChild: id, hasChanges: false };
+	const start = token ? windows.get(token, revision) : null;
+	const base = {
+		agent: id,
+		recordedChild: id,
+		hasChanges: false,
+		...(token ? { cursor: token } : {}),
+	};
 	const cwd = agent.cwd;
 	const repo = cwd && mode === "worktree" ? await findRepo(cwd, lane) : null;
 	if (!cwd || !repo || repo === "failed") {
@@ -65,8 +138,10 @@ export async function childChanges(
 			: null;
 	};
 	const pages: TranscriptEvent[][] = [];
-	let cursor: string | null = null;
+	let cursor: string | null = start?.page ?? null;
+	const visited = new Set<string>();
 	for (let n = 0; n < 8; n++) {
+		if (cursor) visited.add(cursor);
 		const data = await page(id, cursor);
 		if (!data.available)
 			return {
@@ -74,8 +149,8 @@ export async function childChanges(
 				diff: null,
 			};
 		pages.unshift(data.events);
-		if (!data.cursor || data.cursor === cursor) {
-			cursor = data.cursor;
+		if (!data.cursor || visited.has(data.cursor)) {
+			cursor = null;
 			break;
 		}
 		cursor = data.cursor;
@@ -83,20 +158,39 @@ export async function childChanges(
 	const events = new Map<string, TranscriptEvent>();
 	for (const event of pages.flat())
 		if (!event.sidechain) events.set(event.id, event);
-	const results = new Map<string, TranscriptEvent>();
-	for (const event of events.values())
-		if (event.kind === "tool_result" && event.tool?.callId)
-			results.set(event.tool.callId, event);
+	const results = new Map(start?.results);
+	for (const event of Array.from(events.values()).reverse()) {
+		const tool = event.tool;
+		if (
+			event.kind !== "tool_result" ||
+			!tool?.callId ||
+			results.has(tool.callId)
+		)
+			continue;
+		results.set(
+			tool.callId,
+			!toolSucceeded(tool)
+				? "failed"
+				: /updated|overwr/i.test(event.text)
+					? "updated"
+					: /creat|new file/i.test(event.text)
+						? "created"
+						: "completed",
+		);
+	}
 	const rows = new Map<string, ChangedFile>();
 	const hashes = new Map<string, ReturnType<typeof createHash>>();
 	let patch = "";
 	let tooLarge = false;
 	for (const event of events.values()) {
 		const tool = event.tool;
-		if (event.kind !== "tool_call" || !tool || !isFileEdit(tool.name)) continue;
+		if (event.kind !== "tool_call" || !tool) continue;
 		const result = results.get(tool.callId);
-		if (!applied(event, result)) continue;
-		for (const piece of pieces(tool.name, tool.input, result?.text)) {
+		results.delete(tool.callId);
+		if (!isFileEdit(tool.name)) continue;
+		if ((!result && !tool.done) || result === "failed" || !toolSucceeded(tool))
+			continue;
+		for (const piece of pieces(tool.name, tool.input, result)) {
 			const folder = tool.cwd ?? canonical;
 			const from = pathInRepo(piece.path, folder);
 			const path = piece.moveTo ? pathInRepo(piece.moveTo, folder) : from;
@@ -154,6 +248,7 @@ export async function childChanges(
 	const diff: FileDiff | null = row
 		? {
 				recordedChild: id,
+				...(token ? { cursor: token } : {}),
 				path: row.path,
 				...(row.oldPath ? { oldPath: row.oldPath } : {}),
 				key: row.key,
@@ -163,6 +258,10 @@ export async function childChanges(
 				patch: patch || null,
 			}
 		: null;
+	// Carry only unmatched call IDs and their outcomes across windows.
+	const nextCursor = cursor
+		? windows.save(revision, cursor, results)
+		: undefined;
 	const summary: ChangesSummary = {
 		mode,
 		branch: null,
@@ -178,10 +277,14 @@ export async function childChanges(
 		total: files.length,
 		truncated: files.length > 500,
 		hasChanges: files.length > 0,
-		...(cursor ? { changesHistoryIncomplete: true as const } : {}),
+		...(nextCursor
+			? { changesHistoryIncomplete: true as const, nextCursor }
+			: {}),
 		added: files.reduce((n, r) => n + (r.added ?? 0), 0),
 		removed: files.reduce((n, r) => n + (r.removed ?? 0), 0),
-		stamp: createHash("sha256").update(JSON.stringify(files)).digest("hex"),
+		stamp: createHash("sha256")
+			.update(JSON.stringify([files, nextCursor]))
+			.digest("hex"),
 	};
 	return { summary, diff };
 }

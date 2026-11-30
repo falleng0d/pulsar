@@ -61,13 +61,14 @@ export class RemoteChangesReader implements RemoteChanges {
 		address: string,
 		mode: ChangesMode,
 		as?: Principal,
+		cursor?: string,
 	): Promise<ChangesSummary> {
 		const { localId } = this.parts(address);
 		let r: Record<string, unknown>;
 		try {
 			r = await this.fed.act(
 				address,
-				{ op: "changes.summary", agent: localId, mode },
+				{ op: "changes.summary", agent: localId, mode, cursor },
 				as,
 			);
 		} catch (e) {
@@ -78,6 +79,11 @@ export class RemoteChangesReader implements RemoteChanges {
 		const s = r.summary as ChangesSummary | undefined;
 		if (!s || !Array.isArray(s.files))
 			throw new RpcError("unreachable", "the home node sent no summary");
+		if (cursor && s.cursor !== cursor)
+			throw new RpcError(
+				"bad_cursor",
+				"The home did not return that history window",
+			);
 		if (isLocalSubagentId(localId) && s.recordedChild !== localId)
 			return unsupported(address, mode);
 		return { ...s, agent: address };
@@ -88,14 +94,20 @@ export class RemoteChangesReader implements RemoteChanges {
 		mode: ChangesMode,
 		path: string,
 		as?: Principal,
+		cursor?: string,
 	): Promise<FileDiff> {
 		const { localId } = this.parts(address);
 		const r = await this.fed.act(
 			address,
-			{ op: "changes.file", agent: localId, mode, path },
+			{ op: "changes.file", agent: localId, mode, path, cursor },
 			as,
 		);
 		const d = r.diff as FileDiff | undefined;
+		if (cursor && d?.cursor !== cursor)
+			throw new RpcError(
+				"bad_cursor",
+				"The home did not return that history window",
+			);
 		if (!d || typeof d.path !== "string")
 			throw new RpcError("unreachable", "the home node sent no diff");
 		if (

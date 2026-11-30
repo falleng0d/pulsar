@@ -307,6 +307,21 @@ describe("subagents across the pool", () => {
 			},
 		);
 		writeClaudeSub(dir, "ec", { agentType: "reader", finished: true });
+		const olderLog = writeClaudeSub(
+			dir,
+			"ed",
+			{ agentType: "worker", finished: true },
+			{
+				trailer:
+					edit("old-write", "old.ts", "early selected child edit") +
+					Array.from(
+						{ length: 1700 },
+						(_, i) =>
+							`${JSON.stringify({ type: "user", uuid: `old-${i}`, message: { role: "user", content: "Later activity" } })}\n`,
+					).join(""),
+			},
+		);
+
 		writeFileSync(join(cwd, "shared.ts"), "unrelated-worktree-bytes");
 		const child = `${parent.id}/sub:ea`;
 		for (const [node, prefix] of [
@@ -351,6 +366,51 @@ describe("subagents across the pool", () => {
 				),
 			).rejects.toMatchObject({ code: "unsupported" });
 		}
+		const historyId = `${parent.id}/sub:ed`;
+		const olderUrl = `/agents/${enc(`${home.service.machineId}/${historyId}`)}/changes`;
+		const newest = await api<ChangesSummary>("viewer", olderUrl);
+		expect(newest.body).toMatchObject({
+			files: [],
+			changesHistoryIncomplete: true,
+		});
+		const cursor = newest.body.nextCursor!;
+		expect(cursor).toBeTruthy();
+		const older = await api<ChangesSummary>(
+			"viewer",
+			`${olderUrl}?cursor=${cursor}`,
+		);
+		expect(older.body.cursor).toBe(cursor);
+		expect(older.body.nextCursor).toBeUndefined();
+		expect(older.body.files.map((f) => f.path)).toEqual(["old.ts"]);
+		const oldPatch = await api<FileDiff>(
+			"viewer",
+			`${olderUrl}/file?path=old.ts&cursor=${cursor}`,
+		);
+		expect(oldPatch.body.patch).toContain("+early selected child edit");
+		expect(oldPatch.body.cursor).toBe(cursor);
+		await expect(
+			home.service.changes.summary(
+				child,
+				"worktree",
+				undefined,
+				"user",
+				cursor,
+			),
+		).rejects.toMatchObject({ code: "bad_cursor" });
+		appendFileSync(
+			olderLog,
+			`${JSON.stringify({ type: "user", uuid: "changed", message: { role: "user", content: "Updated" } })}\n`,
+		);
+		await expect(
+			home.service.changes.file(
+				historyId,
+				"worktree",
+				"old.ts",
+				undefined,
+				cursor,
+			),
+		).rejects.toMatchObject({ code: "bad_cursor" });
+
 		const watched = await new Promise<ChangesSummary>((resolve, reject) => {
 			const timer = setTimeout(() => {
 				off();

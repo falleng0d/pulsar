@@ -258,9 +258,11 @@ const Q = {
 		stream: optionalText(100),
 	}),
 	changes: z.object({
+		cursor: optionalText(128),
 		mode: z.enum(["worktree", "base"]).default("worktree"),
 	}),
 	changeFile: z.object({
+		cursor: optionalText(128),
 		mode: z.enum(["worktree", "base"]).default("worktree"),
 		path: z.string().min(1).max(4096),
 	}),
@@ -1341,7 +1343,15 @@ export class HttpTransport {
 			const q = parse(Q.changes, c.req.query());
 			const id = c.req.param("id");
 			this.service.authorize(who(c), "transcript.read", id);
-			return c.json(await this.service.changes.summary(id, q.mode, who(c)));
+			return c.json(
+				await this.service.changes.summary(
+					id,
+					q.mode,
+					who(c),
+					"user",
+					q.cursor,
+				),
+			);
 		});
 		// One changed file's unified diff; only paths the summary lists.
 		api.get("/agents/:id/changes/file", async (c) => {
@@ -1349,7 +1359,7 @@ export class HttpTransport {
 			const id = c.req.param("id");
 			this.service.authorize(who(c), "transcript.read", id);
 			return c.json(
-				await this.service.changes.file(id, q.mode, q.path, who(c)),
+				await this.service.changes.file(id, q.mode, q.path, who(c), q.cursor),
 			);
 		});
 		// Git actions on the agent's worktree (src/service/git.ts). Reads

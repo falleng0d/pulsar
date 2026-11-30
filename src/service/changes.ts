@@ -7,7 +7,7 @@ import type { ResolvedTranscript } from "../transcripts/tailer.ts";
 import type { Agent } from "../types.ts";
 import type { Principal } from "./caller.ts";
 import { hasHistoricalEdits } from "./changes-history.ts";
-import type { ChildPage } from "./child-changes.ts";
+import type { ChildHistoryWindows, ChildPage } from "./child-changes.ts";
 import type { RemoteChanges } from "./pool.ts";
 import { isLocalSubagentId, splitAddress } from "./pool.ts";
 
@@ -52,6 +52,7 @@ export class Changes {
 	private readonly activity: ChangesOptions["activity"];
 	private readonly transcript: ChangesOptions["transcript"];
 	private readonly machineId: string | undefined;
+	private windows?: ChildHistoryWindows;
 	private readonly child: ChangesOptions["child"];
 	/** Only summary metadata is cached. A file request checks the current transcript. */
 	private readonly childSummaries = new Map<
@@ -124,29 +125,54 @@ export class Changes {
 		mode: ChangesMode,
 		lane: Lane,
 		path?: string,
+		cursor?: string,
 	) {
 		const agent = await this.child?.resolve(id);
 		if (!agent || !this.child)
 			throw new RpcError("not_found", `no child ${id}`);
-		const { childChanges } = await import("./child-changes.ts");
-		const stamp =
-			path === undefined && mode === "worktree"
-				? await this.child.stamp(id)
-				: null;
+		const { childChanges, ChildHistoryWindows, pollRevision } = await import(
+			"./child-changes.ts"
+		);
+		const stamp = mode === "worktree" ? await this.child.stamp(id) : null;
+		const pollHead = stamp === "poll" ? await this.child.page(id, null) : null;
 		const revision = JSON.stringify([
-			stamp,
+			id,
+			pollHead ? pollRevision(pollHead) : stamp,
 			agent.cwd,
 			agent.sessionId,
 			agent.createdAt,
 		]);
 		const now = Date.now();
 		const cached = this.childSummaries.get(id);
-		if (stamp && cached?.revision === revision && cached.until > now)
+		if (
+			path === undefined &&
+			!cursor &&
+			stamp &&
+			cached?.revision === revision &&
+			cached.until > now &&
+			(!cached.summary.nextCursor ||
+				this.windows?.has(cached.summary.nextCursor))
+		)
 			return { summary: cached.summary, diff: null };
-		const output = await childChanges(agent, mode, lane, this.child.page, path);
+		this.windows ??= new ChildHistoryWindows();
+		const output = await childChanges(
+			agent,
+			mode,
+			lane,
+			(child, page) =>
+				!page && pollHead
+					? Promise.resolve(pollHead)
+					: this.child!.page(child, page),
+			this.windows,
+			revision,
+			cursor,
+			path,
+		);
 		if (output.summary.available) {
 			const key = `changes.seen.child:${JSON.stringify([id, agent.sessionId, agent.createdAt, agent.cwd])}`;
 			if (output.summary.hasChanges) {
+				if (cursor && cached?.revision === revision)
+					cached.summary.hasChanges = true;
 				if (this.store.metaGet(key) === null) this.store.metaSet(key, "1");
 			} else if (
 				output.summary.changesHistoryIncomplete &&
@@ -154,7 +180,7 @@ export class Changes {
 			)
 				output.summary.hasChanges = true;
 		}
-		if (stamp && output.summary.available) {
+		if (path === undefined && !cursor && stamp && output.summary.available) {
 			this.childSummaries.delete(id);
 			if (this.childSummaries.size >= 64)
 				this.childSummaries.delete(this.childSummaries.keys().next().value!);
@@ -178,13 +204,21 @@ export class Changes {
 		mode: ChangesMode,
 		as?: Principal,
 		lane: Lane = "user",
+		cursor?: string,
 	): Promise<ChangesSummary> {
 		const child = this.homeChild(agentId);
 		if (child)
-			return { ...(await this.summary(child, mode, as, lane)), agent: agentId };
-		if (this.remoteId(agentId)) return this.remote!.summary(agentId, mode, as);
+			return {
+				...(await this.summary(child, mode, as, lane, cursor)),
+				agent: agentId,
+			};
+		if (this.remoteId(agentId))
+			return this.remote!.summary(agentId, mode, as, cursor);
 		if (isLocalSubagentId(agentId))
-			return (await this.childRead(agentId, mode, lane)).summary;
+			return (await this.childRead(agentId, mode, lane, undefined, cursor))
+				.summary;
+		if (cursor)
+			throw new RpcError("bad_cursor", "Only child changes have older windows");
 		const agent = this.agent(agentId);
 		if (!agent.cwd)
 			return {
@@ -245,17 +279,26 @@ export class Changes {
 		mode: ChangesMode,
 		path: string,
 		as?: Principal,
+		cursor?: string,
 	): Promise<FileDiff> {
 		const child = this.homeChild(agentId);
-		if (child) return this.file(child, mode, path, as);
+		if (child) return this.file(child, mode, path, as, cursor);
 		if (this.remoteId(agentId))
-			return this.remote!.file(agentId, mode, path, as);
+			return this.remote!.file(agentId, mode, path, as, cursor);
 		if (isLocalSubagentId(agentId)) {
-			const { diff } = await this.childRead(agentId, mode, "user", path);
+			const { diff } = await this.childRead(
+				agentId,
+				mode,
+				"user",
+				path,
+				cursor,
+			);
 			if (!diff)
 				throw new RpcError("not_found", `no recorded child edit to ${path}`);
 			return diff;
 		}
+		if (cursor)
+			throw new RpcError("bad_cursor", "Only child changes have older windows");
 		const agent = this.agent(agentId);
 		const diff = agent.cwd
 			? await readFileDiff(agent.cwd, mode, path, "user")
