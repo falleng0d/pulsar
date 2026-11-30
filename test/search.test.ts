@@ -1133,3 +1133,53 @@ test("scoped child search caches redaction per transcript revision and rejects e
 		store.db.close();
 	}
 });
+
+test("Find in a live poll-backed chat reaches checkpoints beyond its indexed newest page", async () => {
+	const store = new Store(join(tempDir("native-older-pages"), "pulsar.db"));
+	const search = new MessageSearch({
+		store,
+		registry: { find: () => ({ status: "idle" }) } as never,
+		views: {} as never,
+		transcripts: {
+			source: async () => ({ kind: "poll" }),
+			page: async (_id: string, cursor: string | null) => {
+				const at = Number(cursor ?? 0);
+				return {
+					available: true,
+					cursor: at < 8 ? String(at + 1) : null,
+					events:
+						at === 8
+							? [
+									{
+										id: "old",
+										ts: Date.now(),
+										kind: "system",
+										role: "system",
+										subtype: "compacted",
+										text: "Conversation compacted",
+									},
+								]
+							: [],
+				};
+			},
+		} as never,
+	});
+	try {
+		const first = await search.scopedLocal(
+			"summarized",
+			"antigravity:root",
+			200,
+		);
+		expect(first.hits).toEqual([]);
+		expect(first.nextCursor).toBeDefined();
+		const second = await search.scopedLocal(
+			"summarized",
+			"antigravity:root",
+			200,
+			first.nextCursor,
+		);
+		expect(second.hits.map((h) => h.eventId)).toEqual(["old"]);
+	} finally {
+		store.db.close();
+	}
+});

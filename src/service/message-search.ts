@@ -266,18 +266,22 @@ export class MessageSearch {
 		const now = this.now();
 		limit = clamp(limit, AGENT_HITS);
 		let sourceId = agentId;
-		if (!isLocalSubagentId(agentId)) {
-			const known = this.registry.find(agentId);
-			if (known && known.status !== "gone") {
-				if (continuation)
-					throw new RpcError("bad_cursor", "Invalid live search cursor");
-				return this.local(q, { agentId, limit });
-			}
+		const child = isLocalSubagentId(agentId);
+		const known = child ? undefined : this.registry.find(agentId);
+		const live = !!known && known.status !== "gone";
+		if (!child && !live) {
 			const archived = await this.archivedId?.(agentId);
 			if (!archived) return { hits: [] };
 			sourceId = archived;
 		}
 		const source = await this.transcripts.source(sourceId, true);
+		// Poll-backed agents only contribute their newest page to the global
+		// index. Find in this chat must also read their older native pages.
+		if (live && source?.kind !== "poll") {
+			if (continuation)
+				throw new RpcError("bad_cursor", "Invalid live search cursor");
+			return this.local(q, { agentId, limit });
+		}
 		if (!source) return { hits: [] };
 		const scope = createHash("sha256")
 			.update(
