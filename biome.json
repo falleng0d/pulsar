@@ -6,6 +6,7 @@
 			"!dist",
 			"!node_modules",
 			"!.cache",
+			"!!.claude/worktrees",
 			"!**/*.md",
 			"!web/.astro",
 			"!web/test-results",
