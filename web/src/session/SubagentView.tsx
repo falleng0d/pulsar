@@ -1,5 +1,5 @@
 import { ChevronRightIcon } from "lucide-react";
-import { type ReactNode, useEffect, useId, useRef } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { ApiError } from "../api/client.ts";
 import type { AgentRow, SubagentRow } from "../api/types.ts";
 import { focusPrompt } from "../approval/focus.ts";
@@ -82,7 +82,15 @@ export function SubagentView({
 		q.error instanceof ApiError && q.error.code === "not_found" && !sub;
 	const messaging = sub?.messaging;
 	const directFinished = messaging?.mode === "direct" && sub?.state === "done";
-	const viaParent = sub ? messagesViaParent(sub) : false;
+	const [forwardFor, setForwardFor] = useState<string | null>(null);
+	const canChooseRoute =
+		!!sub?.parentMessageRecipient &&
+		messaging?.mode === "direct" &&
+		sub.state !== "done" &&
+		!!parent &&
+		parent.status !== "gone";
+	const forward = canChooseRoute && forwardFor === id;
+	const viaParent = forward || (sub ? messagesViaParent(sub) : false);
 
 	const variant = mobile ? "phone" : "desktop";
 
@@ -177,14 +185,28 @@ export function SubagentView({
 					className="sub-note"
 					data-messaging={viaParent ? "parent" : "direct"}
 				>
-					{directFinished
-						? `${sub.name} has finished. This message goes to the parent agent, ${parentName}.`
-						: messaging.note}
+					{canChooseRoute && (
+						<select
+							aria-label="Message route"
+							value={forward ? "parent" : "direct"}
+							onChange={(event) =>
+								setForwardFor(event.target.value === "parent" ? id : null)
+							}
+						>
+							<option value="direct">Send directly</option>
+							<option value="parent">Send via parent</option>
+						</select>
+					)}
+					{forward
+						? `Delivery is confirmed when ${parentName} receives the forwarding request.`
+						: directFinished
+							? `${sub.name} has finished. This message goes to the parent agent, ${parentName}.`
+							: messaging.note}
 				</p>
 			)}
 			{sub && messaging && (
 				<Composer
-					key={sub.id}
+					key={`${sub.id}:${viaParent}`}
 					target={{
 						kind: "ids",
 						ids: [sub.id],

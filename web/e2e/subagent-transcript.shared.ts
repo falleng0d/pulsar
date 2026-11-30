@@ -1,6 +1,48 @@
 import { agentId, expect, test } from "./fixtures.ts";
 
 export function subagentTranscriptTests() {
+	test("a child with two delivery routes keeps drafts and sends separate", async ({
+		page,
+		request,
+	}) => {
+		const parent = await agentId(request, "name=apparish-auth");
+		const id = `${parent}/sub:a1explore`;
+		const child = encodeURIComponent(id);
+		const path = `/api/v1/subagents/${child}`;
+		const res = await request.get(path, { headers: { "X-Pulsar": "1" } });
+		const row = await res.json();
+		await page.route(`**${path}`, (r) =>
+			r.fulfill({
+				json: {
+					...row,
+					parentMessageRecipient: "provider-child",
+					messaging: { mode: "direct", note: "Goes to the child inbox." },
+				},
+			}),
+		);
+		await page.goto(`/#/s/${child}`);
+		const chat = page.locator(`[data-subagent-page="${id}"]:visible`);
+		const route = chat.getByRole("combobox", { name: "Message route" });
+		const input = chat.locator(".composer-input:visible");
+		await expect(route).toHaveValue("direct");
+		await input.fill("Private draft");
+		await route.selectOption("parent");
+		await expect(input).toHaveValue("");
+		await input.fill("Forwarded draft");
+		await route.selectOption("direct");
+		await expect(input).toHaveValue("Private draft");
+		await route.selectOption("parent");
+		await expect(input).toHaveValue("Forwarded draft");
+		const sent = page.waitForRequest(
+			(r) => r.url().endsWith("/api/v1/send") && r.method() === "POST",
+		);
+		await input.press("ControlOrMeta+Enter");
+		expect((await sent).postDataJSON()).toMatchObject({
+			ids: [id],
+			viaParent: true,
+			body: "Forwarded draft",
+		});
+	});
 	test("Retry restores a subagent after its detail and transcript reads fail", async ({
 		page,
 		request,
