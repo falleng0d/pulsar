@@ -107,7 +107,6 @@ import {
 import { OPENCODE_SESSION_ID } from "./opencode-ident.ts";
 
 export interface AcpBridgeOptions {
-	kimiKap?: boolean;
 	command: string[];
 	env?: Readonly<Record<string, string>>;
 	harness: string;
@@ -3009,11 +3008,15 @@ export async function runAcpBridge(options: AcpBridgeOptions): Promise<void> {
 	const [binary, ...args] = options.command;
 	if (!binary) throw new Error("An ACP command is required");
 	const cwd = resolve(options.cwd);
-	const savedKap =
+	const useKap =
 		options.harness === "kimi" &&
-		options.sessionId &&
-		(await import("./kimi-kap-owner.ts").then((module) =>
-			module.isKimiKapOwner(options.sessionId!),
+		(await import("./kimi-kap-owner.ts").then((owner) =>
+			options.sessionId
+				? owner.isKimiKapOwner(options.sessionId)
+				: owner.newKimiKapOwner(options.command, cwd, {
+						...process.env,
+						...options.env,
+					}),
 		));
 	const identityDir = await mkdtemp(join(tmpdir(), "pulsar-acp-"));
 	const identityPath = join(identityDir, "session.json");
@@ -3040,10 +3043,7 @@ export async function runAcpBridge(options: AcpBridgeOptions): Promise<void> {
 			options.harness === "dirac" ? ACP_UNSCOPED_SHELL : identityPath,
 	};
 
-	if (
-		options.harness === "kimi" &&
-		(savedKap || (options.kimiKap && !options.sessionId))
-	) {
+	if (useKap) {
 		const controller = new AbortController();
 		const stop = () => controller.abort();
 		process.once("SIGTERM", stop);

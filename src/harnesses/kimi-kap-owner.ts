@@ -1,8 +1,34 @@
+import { execFile } from "node:child_process";
 import { constants } from "node:fs";
 import { mkdir, open, writeFile } from "node:fs/promises";
-import { dirname } from "node:path";
+import { basename, dirname } from "node:path";
 import { acpTranscriptPath } from "./acp-transcript.ts";
 import { KIMI_SESSION } from "./kimi-state.ts";
+
+/** Only the stock Kimi invocations qualified against the KAP owner can switch.
+ * A supplied ACP command or any already-opened session retains its owner. */
+export async function newKimiKapOwner(
+	command: readonly string[],
+	cwd: string,
+	env: NodeJS.ProcessEnv,
+) {
+	const [binary, arg] = command;
+	if (
+		!binary ||
+		basename(binary) !== "kimi" ||
+		command.length !== 2 ||
+		arg !== "acp"
+	)
+		return false;
+	return new Promise<boolean>((resolve) =>
+		execFile(
+			binary,
+			["--version"],
+			{ cwd, env, encoding: "utf8", timeout: 3000, maxBuffer: 4096 },
+			(error, stdout) => resolve(!error && stdout.trim() === "2.8.1"),
+		),
+	);
+}
 
 const path = (id: string) => `${acpTranscriptPath("kimi", id)}.kap`;
 export async function markKimiKapOwner(id: string) {
