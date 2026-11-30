@@ -1,7 +1,8 @@
 import { exec } from "../exec.ts";
 import { antigravitySkillPrompt } from "../harnesses/antigravity-commands.ts";
 import { ANTIGRAVITY_SESSION_ID } from "../harnesses/antigravity-ident.ts";
-import type { ControlResult } from "../http/wire.ts";
+import { recordedAntigravitySettings } from "../harnesses/antigravity-mode.ts";
+import type { CommandEntry, ControlResult } from "../http/wire.ts";
 import type { Agent } from "../types.ts";
 import type { VerifiedUser } from "./acting.ts";
 import type { Catalogs } from "./catalog.ts";
@@ -11,6 +12,53 @@ export type InvokeSkill = (
 	prompt: string,
 	user: VerifiedUser,
 ) => Promise<Omit<ControlResult, "agentId">>;
+
+function skillUnavailable(agent: Agent): string | null {
+	if (
+		!agent.sessionId ||
+		!ANTIGRAVITY_SESSION_ID.test(agent.sessionId) ||
+		agent.id !== `antigravity:${agent.sessionId}` ||
+		agent.status === "gone"
+	) {
+		return "Antigravity has not confirmed the active conversation ID.";
+	}
+	return !agent.registered && agent.reach !== "push"
+		? "This Antigravity session has no connected Pulsar inbox or wake relay."
+		: null;
+}
+
+type Settings = Awaited<ReturnType<typeof recordedAntigravitySettings>>;
+
+function selection(name: "model" | "effort", settings: Settings, agent: Agent) {
+	if (name === "effort")
+		return settings?.effort
+			? `Selected reasoning effort: ${settings.effort}`
+			: null;
+	if (settings?.model) return `Selected model: ${settings.model}`;
+	return agent.model ? `Last recorded model: ${agent.model}` : null;
+}
+
+export async function antigravityControlEntries(
+	agent: Agent,
+	commands: CommandEntry[],
+	pane: boolean,
+): Promise<CommandEntry[]> {
+	const unavailable = skillUnavailable(agent);
+	const settings = pane ? null : await recordedAntigravitySettings(agent);
+	return commands.map((entry) => {
+		if (entry.skill && unavailable) return { ...entry, terminalOnly: true };
+		if (pane) {
+			const { terminalOnly: _, ...runnable } = entry;
+			return runnable;
+		}
+		if (entry.name === "model" || entry.name === "effort") {
+			const description = selection(entry.name, settings, agent);
+			if (!description) return entry;
+			return { name: entry.name, source: entry.source, description };
+		}
+		return entry;
+	});
+}
 
 export async function runAntigravityCommand(
 	agent: Agent,
@@ -26,6 +74,25 @@ export async function runAntigravityCommand(
 	const via = "antigravity";
 	const { commands } = await catalogs.list(agent);
 	const entry = commands.find((item) => item.name === cmd.name);
+	if (
+		entry?.source === "builtin" &&
+		(cmd.name === "model" || cmd.name === "effort")
+	) {
+		if (cmd.args)
+			return done({
+				result: "unsupported",
+				via,
+				detail: `Change the ${cmd.name} in the Antigravity terminal.`,
+			});
+		const settings = await recordedAntigravitySettings(agent);
+		const detail = selection(cmd.name, settings, agent);
+		if (detail) return done({ result: "ok", via, detail });
+		return done({
+			result: "unsupported",
+			via,
+			detail: `Antigravity has not reported the selected ${cmd.name} for this conversation.`,
+		});
+	}
 	if (!entry || entry.terminalOnly)
 		return done({
 			result: "unsupported",
@@ -83,24 +150,9 @@ export async function runAntigravityCommand(
 			via,
 			detail: "Prove Human to invoke a skill in this conversation.",
 		});
-	if (
-		!agent.sessionId ||
-		!ANTIGRAVITY_SESSION_ID.test(agent.sessionId) ||
-		agent.id !== `antigravity:${agent.sessionId}` ||
-		agent.status === "gone"
-	)
-		return done({
-			result: "unsupported",
-			via,
-			detail: "Antigravity has not confirmed the active conversation ID.",
-		});
-	if (!agent.registered && agent.reach !== "push")
-		return done({
-			result: "unsupported",
-			via,
-			detail:
-				"This Antigravity session has no connected Pulsar inbox or wake relay.",
-		});
+	const unavailable = skillUnavailable(agent);
+	if (unavailable)
+		return done({ result: "unsupported", via, detail: unavailable });
 	const skill = (await catalogs.antigravitySkills(agent)).find(
 		(s) => s.name === cmd.name,
 	);

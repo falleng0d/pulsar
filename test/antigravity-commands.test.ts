@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { antigravityCommands } from "../src/harnesses/antigravity-commands.ts";
+import { antigravityControlEntries } from "../src/service/antigravity-controls.ts";
 import { Controls } from "../src/service/controls.ts";
 import { agentRecord } from "./subagent-fixtures.ts";
 
@@ -117,6 +118,29 @@ test("native slash requests target the exact skill, verified user and session; t
 		},
 	});
 	const catalog = await controls.commands(target.id);
+	const noInbox = await antigravityControlEntries(
+		{ ...target, registered: false, model: "recorded-model" },
+		catalog.commands,
+		false,
+	);
+	expect(noInbox.find((e) => e.name === "my-skill")?.terminalOnly).toBe(true);
+	expect(noInbox.find((e) => e.name === "model")).toMatchObject({
+		description: "Last recorded model: recorded-model",
+	});
+	expect(noInbox.find((e) => e.name === "model")?.terminalOnly).toBeUndefined();
+	expect(noInbox.find((e) => e.name === "effort")?.terminalOnly).toBe(true);
+	expect(
+		await controls.run({ ...target, model: "recorded-model" }, "/model", user),
+	).toMatchObject({
+		result: "ok",
+		detail: "Last recorded model: recorded-model",
+	});
+	expect(await controls.run(target, "/model other", user)).toMatchObject({
+		result: "unsupported",
+	});
+	expect(await controls.run(target, "/effort high", user)).toMatchObject({
+		result: "unsupported",
+	});
 	expect(catalog.commands.find((c) => c.name === "plugin")?.terminalOnly).toBe(
 		true,
 	);

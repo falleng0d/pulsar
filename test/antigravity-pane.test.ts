@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { antigravityModeFromLog } from "../src/harnesses/antigravity-mode.ts";
+import { appendFile, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+	antigravitySettingsFromLog,
+	readAntigravitySettings,
+} from "../src/harnesses/antigravity-mode.ts";
 import {
 	hasAntigravityPane,
 	matchesAntigravityDraft,
@@ -113,7 +119,8 @@ test("native mode fallback requires one process and the selected active session"
 		source("server", `Starting conversation update stream for ${id}`);
 	const set = (mode: string) =>
 		source("manager", `SetCycleMode called: ${mode}`);
-	const parse = (value: string) => antigravityModeFromLog(value, a, pid);
+	const parse = (value: string) =>
+		antigravitySettingsFromLog(value, a, pid)?.mode ?? null;
 	expect(parse(start + set("plan") + select(a))).toBe("plan");
 	expect(
 		parse(
@@ -132,4 +139,73 @@ test("native mode fallback requires one process and the selected active session"
 	expect(parse(start + select(a) + set("future"))).toBeNull();
 	expect(parse(`${start + select(a)}SetCycleMode called: plan\n`)).toBeNull();
 	expect(parse(select(a) + set("plan"))).toBeNull();
+});
+
+test("native model and effort follow the exact selected conversation and provider label", () => {
+	const stamp = "I1129 22:01:02.345678      49 ";
+	const start = `${stamp}server.go:101] Starting language server process with pid 123\n`;
+	const select = (id: string) =>
+		stamp +
+		"server.go:119] Starting conversation update stream for " +
+		id +
+		"\n";
+	const model = (label: string) =>
+		stamp +
+		'model_config_manager.go:375] Propagating selected model override to backend: label="' +
+		label +
+		'"\n';
+	const log =
+		start +
+		model("Gemini 3.1 Pro (Low)") +
+		select("a") +
+		model("Gemini 3.1 Pro (High)");
+	expect(antigravitySettingsFromLog(log, "a", 123)).toMatchObject({
+		model: "Gemini 3.1 Pro (High)",
+		effort: "high",
+	});
+	expect(antigravitySettingsFromLog(log + select("b"), "b", 123)).toMatchObject(
+		{ model: null, effort: null },
+	);
+	expect(
+		antigravitySettingsFromLog(log + model("Orchestrator (Neon)"), "a", 123)
+			?.effort,
+	).toBeNull();
+	expect(antigravitySettingsFromLog(log, "b", 123)).toBeNull();
+});
+
+test("long native logs resume at a complete record and discard a previous conversation's settings", async () => {
+	const directory = await mkdtemp(join(tmpdir(), "pulsar-log-"));
+	const file = join(directory, "cli.log");
+	const stamp = "I1129 22:01:02.345678      49";
+	const start = `${stamp} server.go:12] Starting language server process with pid 42\n`;
+	const select = (id: string) =>
+		`${stamp} server.go:15] Starting conversation update stream for ${id}\n`;
+	const model = (label: string) =>
+		`${stamp} model_config_manager.go:12] Propagating selected model override to backend: label="${label}"`;
+	try {
+		await writeFile(
+			file,
+			start +
+				select("first") +
+				model("First (Low)") +
+				"\n" +
+				"ignored log line\n".repeat(60000) +
+				model("Second (High)"),
+		);
+		expect((await readAntigravitySettings(file, "first", 42))?.effort).toBe(
+			"low",
+		);
+		await appendFile(file, "\n");
+		expect((await readAntigravitySettings(file, "first", 42))?.effort).toBe(
+			"high",
+		);
+		await appendFile(file, select("second"));
+		expect(await readAntigravitySettings(file, "first", 42)).toBeNull();
+		expect(
+			(await readAntigravitySettings(file, "second", 42))?.model,
+		).toBeNull();
+		expect(await readAntigravitySettings(file, "second", 77)).toBeNull();
+	} finally {
+		await rm(directory, { recursive: true, force: true });
+	}
 });

@@ -38,6 +38,7 @@ import { type Agent, isFolderGuess } from "../types.ts";
 import { tailAsync } from "../util.ts";
 import type { Acting, VerifiedUser } from "./acting.ts";
 import {
+	antigravityControlEntries,
 	type InvokeSkill,
 	runAntigravityCommand,
 } from "./antigravity-controls.ts";
@@ -433,13 +434,16 @@ export class Controls {
 				...(!runnable && { reason: NOT_IN_TMUX }),
 			};
 		}
-		if (agent.harness === "antigravity" && (await this.ports.pane(agent))) {
+		if (agent.harness === "antigravity") {
+			const pane = await this.ports.pane(agent);
 			return {
 				agentId: agent.id,
 				harness: agent.harness,
 				runnable: true,
-				commands: commands.commands.map(
-					({ terminalOnly: _, ...entry }) => entry,
+				commands: await antigravityControlEntries(
+					agent,
+					commands.commands,
+					!!pane,
 				),
 				...(commands.stale ? { stale: true } : {}),
 			};
