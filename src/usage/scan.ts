@@ -1,4 +1,4 @@
-import { open, readdir, stat } from "node:fs/promises";
+import { lstat, open, readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import {
 	ANTIGRAVITY_SESSION_ID,
@@ -7,13 +7,18 @@ import {
 import { savedAntigravitySummary } from "../harnesses/antigravity-status.ts";
 import { antigravityUsage } from "../harnesses/antigravity-usage.ts";
 import { usageHarnesses } from "../harnesses/catalog.ts";
+import {
+	KIMI_CHILD,
+	KIMI_SESSION,
+	readKimiAgents,
+} from "../harnesses/kimi-state.ts";
 import type { LimitState } from "../http/wire.ts";
 import { lazyCrypto } from "../lazy.ts";
 import type { Store } from "../store.ts";
 import { headAsync } from "../util.ts";
 import { replaceAntigravityUsage } from "./antigravity.ts";
 import { gooseUsagePath, scanGooseUsage } from "./goose.ts";
-import { KIMI_USAGE_SESSION, kimiUsageDir, kimiUsageLine } from "./kimi.ts";
+import { kimiUsageDir, kimiUsageLine } from "./kimi.ts";
 import {
 	askOpencodeUsage,
 	claudeStatePath,
@@ -114,6 +119,7 @@ interface Found {
 	size: number;
 	mtime: number;
 	fileId?: string;
+	kimiAgent?: string;
 }
 
 interface FileRow {
@@ -224,8 +230,9 @@ export class UsageScanner {
 			path: string,
 			harness: "qwen" | "kimi",
 			session: string,
+			kimiAgent?: string,
 		) {
-			const info = await stat(path).catch(() => null);
+			const info = await lstat(path).catch(() => null);
 			if (info?.isFile() && info.mtimeMs >= since)
 				found.push({
 					path,
@@ -233,6 +240,7 @@ export class UsageScanner {
 					session,
 					size: info.size,
 					mtime: info.mtimeMs,
+					...(kimiAgent && { kimiAgent }),
 					fileId: `${info.dev}:${info.ino}:${info.birthtimeMs}`,
 				});
 		}
@@ -251,12 +259,35 @@ export class UsageScanner {
 					continue;
 				const directory = join(roots.kimiSessions, workspace.name);
 				for (const session of await dir(directory)) {
-					if (session.isDirectory() && KIMI_USAGE_SESSION.test(session.name))
+					if (!session.isDirectory() || !KIMI_SESSION.test(session.name))
+						continue;
+					const home = join(directory, session.name),
+						agents = join(home, "agents");
+					if (!(await lstat(agents).catch(() => null))?.isDirectory()) continue;
+					const entries = await dir(agents);
+					if (
+						entries.some(
+							(entry) => entry.name === "main" && entry.isDirectory(),
+						)
+					)
 						await addLedger(
-							join(directory, session.name, "agents", "main", "wire.jsonl"),
+							join(agents, "main", "wire.jsonl"),
 							"kimi",
 							session.name,
 						);
+					const children = entries.filter(
+						(entry) => entry.isDirectory() && KIMI_CHILD.test(entry.name),
+					);
+					if (!children.length) continue;
+					const owned = await readKimiAgents(home, session.name);
+					for (const { name } of children)
+						if (owned.has(name))
+							await addLedger(
+								join(agents, name, "wire.jsonl"),
+								"kimi",
+								`${session.name}/sub:${name}`,
+								name,
+							);
 				}
 			}
 		}
@@ -624,7 +655,7 @@ ON CONFLICT (hour, harness, model, project, session) DO UPDATE SET
 						: f.harness === "qwen"
 							? qwenUsageLine(line)
 							: f.harness === "kimi"
-								? kimiUsageLine(line, state)
+								? kimiUsageLine(line, state, f.kimiAgent)
 								: parseLine(
 										f.harness,
 										line,

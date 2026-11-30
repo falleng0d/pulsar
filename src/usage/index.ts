@@ -1,4 +1,5 @@
 import { basename } from "node:path";
+import { KIMI_SESSION } from "../harnesses/kimi-state.ts";
 import { locatePiStyle } from "../harnesses/pi-sessions.ts";
 import type {
 	AgentUsage,
@@ -406,7 +407,8 @@ FROM usage_hourly WHERE hour >= ? GROUP BY 1, harness, model ORDER BY 1`,
 		const context = contextTotals(this.store, t, "hour >= ?", [from]);
 		const sessions = this.store.db
 			.prepare(
-				`SELECT harness, COUNT(DISTINCT session) AS count FROM usage_hourly
+				`SELECT harness, COUNT(DISTINCT CASE WHEN harness = 'kimi' AND instr(session, '/sub:') > 0
+THEN substr(session, 1, instr(session, '/sub:') - 1) ELSE session END) AS count FROM usage_hourly
 WHERE hour >= ? GROUP BY harness`,
 			)
 			.all(from) as Row[];
@@ -486,15 +488,21 @@ WHERE hour >= ? GROUP BY harness`,
 			}
 		}
 		if (!sessionId) return none;
+		// Each Kimi child has its own hourly rows; global totals already include them.
+		const family = harness === "kimi" && KIMI_SESSION.test(sessionId);
 		const rows = this.store.db
 			.prepare(
 				`SELECT model, MIN(hour) AS firstHour, MAX(hour) AS lastHour, SUM(input) AS input, SUM(input_unspecified) AS input_unspecified, SUM(cache_read) AS cache_read,
 	SUM(cache_write_5m) AS cache_write_5m, SUM(cache_write_1h) AS cache_write_1h,
 	SUM(cache_write_unspecified) AS cache_write_unspecified,
 	SUM(output) AS output, SUM(records) AS records
-FROM usage_hourly WHERE harness = ? AND session = ? GROUP BY model`,
+FROM usage_hourly WHERE harness = ? AND ${family ? "(session = ? OR session GLOB ?)" : "session = ?"} GROUP BY model`,
 			)
-			.all(harness, sessionId) as Row[];
+			.all(
+				harness,
+				sessionId,
+				...(family ? [`${sessionId}/sub:agent-*`] : []),
+			) as Row[];
 		const context = contextTotals(
 			this.store,
 			"0",

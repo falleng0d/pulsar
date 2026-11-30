@@ -17,6 +17,7 @@ import {
 } from "../harnesses/acp-session-info.ts";
 import { codexThreadIdentity } from "../harnesses/codex-child-ident.ts";
 import { DRIVERS, driverFor } from "../harnesses/index.ts";
+import { KIMI_CHILD, KIMI_SESSION } from "../harnesses/kimi-state.ts";
 import { opencodeSessionIdentity } from "../harnesses/opencode-ident.ts";
 import { activeOmpKey } from "../harnesses/pi-sessions.ts";
 import type { LocalAnswerCheck, PromptRef } from "../harnesses/types.ts";
@@ -922,6 +923,18 @@ export class PulsarService {
 	async localAgentUsage(id: string, as: Principal) {
 		authorize(as, "usage");
 		if (splitAddress(id)) throw new RpcError("not_found", `no agent ${id}`);
+		const child = splitSubagentId(id);
+		if (
+			child?.parentId.startsWith("kimi:") &&
+			KIMI_SESSION.test(child.parentId.slice(5)) &&
+			KIMI_CHILD.test(child.key)
+		) {
+			const row = await this.subagents.readRow(id);
+			const agent = row && this.subagents.transcriptAgent(id);
+			if (agent?.harness !== "kimi")
+				throw new RpcError("not_found", `no agent ${id}`);
+			return this.usage.localAgent({ ...agent, sessionId: id.slice(5) });
+		}
 		const current = this.registry.find(id);
 		const agent =
 			current?.status === "gone"

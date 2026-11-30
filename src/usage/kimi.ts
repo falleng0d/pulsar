@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { FileState, UsageRecord } from "./parse.ts";
 
 const UUID = "[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}";
-export const KIMI_USAGE_SESSION = new RegExp(`^session_${UUID}$`, "i");
+
 const STEP_ID = new RegExp(`^${UUID}$`, "i");
 
 export function kimiUsageDir() {
@@ -35,6 +35,7 @@ function counts(v: unknown) {
 export function kimiUsageLine(
 	line: string,
 	state: FileState,
+	agentId = "main",
 ): UsageRecord | null {
 	if (
 		!line.includes('"usage.record"') &&
@@ -47,7 +48,7 @@ export function kimiUsageLine(
 	} catch {
 		return null;
 	}
-	if (row?.agentId !== "main") return null;
+	if (row?.agentId !== agentId) return null;
 	if (row.type === "usage.record") {
 		delete state.kimiUsage;
 		const { model, time } = row;
