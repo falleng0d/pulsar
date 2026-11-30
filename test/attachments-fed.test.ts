@@ -792,7 +792,7 @@ describe("attachments for an agent on another machine", () => {
 		expect(r).toMatchObject({
 			agent: address(),
 			available: false,
-			reason: "not_git",
+			reason: "workspace_missing",
 		});
 	});
 });
