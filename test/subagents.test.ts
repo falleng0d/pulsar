@@ -830,6 +830,7 @@ process.stdout.write(JSON.stringify(r[key] ?? {}));
 							id: "ses_kid1",
 							parentID: "ses_lead",
 							title: "explore the repo",
+							location: { directory: "/worktree/child" },
 							agent: "explore",
 							time: { created: 1_790_000_000_000, updated: 1_790_000_005_000 },
 						},
@@ -887,6 +888,7 @@ process.stdout.write(JSON.stringify(r[key] ?? {}));
 		]);
 		expect(found.find((f) => f.key === "ses_kid1")).toMatchObject({
 			name: "explore the repo",
+			cwd: "/worktree/child",
 			kind: "session",
 			agentType: "explore",
 			state: "running",

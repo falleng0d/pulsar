@@ -767,6 +767,83 @@ describe("OpenCode", () => {
 			return { ok: true, body: null };
 		};
 
+	test("native child catalog and operations use the verified session directory, never the parent pane", async () => {
+		const child = oc({
+			id: "opencode:ses_root/sub:ses_kid",
+			sessionId: "ses_kid",
+			cwd: "/workspace/child",
+			meta: {
+				subagentOf: "opencode:ses_root",
+				openCodeChildParent: "ses_root",
+			},
+		});
+		let session = {
+			id: "ses_kid",
+			parentID: "ses_root",
+			location: { directory: "/workspace/child" },
+		};
+		const posted: Array<[string, unknown]> = [];
+		const controls = new Controls({
+			lookup: () => undefined,
+			commandChild: async (id) => (id === child.id ? child : undefined),
+			sessions: { extensionFor: () => undefined },
+			ports: {
+				pane: async () => {
+					throw Error("must never try parent terminal");
+				},
+				opencode: async (method, path, body) => {
+					if (method === "POST") {
+						posted.push([path, body]);
+						return { ok: true, body: null };
+					}
+					if (path === "/api/session/ses_kid")
+						return { ok: true, body: { data: session } };
+					if (
+						path === "/api/command?location%5Bdirectory%5D=%2Fworkspace%2Fchild"
+					)
+						return { ok: true, body: [{ name: "review" }] };
+					if (
+						path === "/api/skill?location%5Bdirectory%5D=%2Fworkspace%2Fchild"
+					)
+						return { ok: true, body: [{ name: "Check", id: "check" }] };
+					throw Error(path);
+				},
+			},
+		});
+		expect(
+			(await controls.commands(child.id)).commands.map((c) => c.name),
+		).toEqual(["review", "Check", "status"]);
+		expect((await controls.run(child, "/review this")).result).toBe("ok");
+		expect((await controls.run(child, "/Check selected")).result).toBe("ok");
+		expect(posted).toEqual([
+			["/api/session/ses_kid/command", { name: "review", text: "this" }],
+			[
+				"/api/session/ses_kid/prompt",
+				{
+					text: 'Use the OpenCode skill tool with id "check".\n\nselected',
+					delivery: "queue",
+					resume: true,
+				},
+			],
+		]);
+		expect((await controls.run(child, "/undo")).result).toBe("unsupported");
+		for (const bad of [
+			{ id: "ses_other" },
+			{ parentID: "ses_other" },
+			{ location: { directory: "/wrong" } },
+		]) {
+			const original = session;
+			session = { ...session, ...bad };
+			expect(await controls.commands(child.id)).toMatchObject({
+				commands: [],
+				runnable: false,
+			});
+			expect((await controls.run(child, "/review")).result).toBe("unsupported");
+			session = original;
+		}
+		expect(posted).toHaveLength(2);
+	});
+
 	test("headless status confirms the exact native session and reads only service activity", async () => {
 		const target = oc();
 		let active: unknown = {
@@ -998,7 +1075,7 @@ describe("pi and omp through the extension", () => {
 	}
 	test("an unavailable native catalog stays distinct from an empty session catalog", async () => {
 		for (const harness of ["pi", "omp"]) {
-			const a = agent({ id: harness + ":1", harness });
+			const a = agent({ id: `${harness}:1`, harness });
 			let available = false;
 			const { controls } = rig({
 				agents: [a],

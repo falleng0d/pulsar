@@ -402,6 +402,31 @@ export class Controls {
 						}),
 			};
 		}
+		if (agent.harness === "opencode" && agent.meta.subagentOf) {
+			const exact = await this.opencodeSession(agent);
+			if (!exact)
+				return {
+					agentId: agent.id,
+					harness: agent.harness,
+					commands: [],
+					runnable: false,
+					reason: "OpenCode did not confirm this child session.",
+				};
+			const catalog = await this.catalogs.list(agent);
+			const entries = catalog.commands;
+			if (!catalog.openCodeActions?.has("status"))
+				entries.push({
+					name: "status",
+					source: "builtin",
+					description: "Show this child session’s OpenCode service status",
+				});
+			return {
+				agentId: agent.id,
+				harness: agent.harness,
+				commands: entries,
+				runnable: entries.length > 0,
+			};
+		}
 		const commands = await this.catalogs.list(agent);
 		if (agent.status === "gone")
 			return {
@@ -1125,6 +1150,15 @@ export class Controls {
 		if (agent.harness === "opencode" && agent.sessionId) {
 			const api = await this.opencodeCommand(agent, cmd);
 			if (api) return done(api);
+			if (agent.meta.subagentOf) {
+				if (cmd.name === "status" && !cmd.args)
+					return done(await this.opencodeStatus(agent));
+				return done({
+					result: "unsupported",
+					via: "opencode-api",
+					detail: "OpenCode does not offer this child command.",
+				});
+			}
 		}
 
 		const pane = SCREENS.has(agent.harness)
@@ -1241,7 +1275,16 @@ export class Controls {
 			`/api/session/${encodeURIComponent(agent.sessionId)}`,
 		);
 		const session = response.ok ? opencodeObject(response.body) : null;
-		return session?.id === agent.sessionId ? session : null;
+		if (session?.id !== agent.sessionId) return null;
+		if (
+			agent.meta.subagentOf &&
+			(!agent.meta.openCodeChildParent ||
+				session.parentID !== agent.meta.openCodeChildParent ||
+				(opencodeObject(session.location)?.directory ?? session.directory) !==
+					agent.cwd)
+		)
+			return null;
+		return session;
 	}
 
 	private async opencodeStatus(
@@ -1287,6 +1330,12 @@ export class Controls {
 		const catalog = await this.catalogs.list(agent);
 		const action = catalog.openCodeActions?.get(cmd.name);
 		if (!action) return null;
+		if (agent.meta.subagentOf && !(await this.opencodeSession(agent)))
+			return {
+				result: "unsupported",
+				via,
+				detail: "OpenCode did not confirm this child session.",
+			};
 		const session = `/api/session/${encodeURIComponent(agent.sessionId!)}`;
 		const r =
 			action.kind === "command"
@@ -1295,13 +1344,29 @@ export class Controls {
 						text: cmd.args,
 					})
 				: await this.ports.opencode("POST", `${session}/prompt`, {
-						text: cmd.args || `Use the ${cmd.name} skill.`,
-						skills: [{ id: action.id }],
+						...(agent.meta.subagentOf
+							? {
+									// Explicit native skill attachments expand immediately. Let the
+									// child's own tool enforce its agent and session permissions.
+									text: `Use the OpenCode skill tool with id ${JSON.stringify(action.id)}.${cmd.args ? `\n\n${cmd.args}` : ""}`,
+								}
+							: {
+									text: cmd.args || `Use the ${cmd.name} skill.`,
+									skills: [{ id: action.id }],
+								}),
 						delivery: "queue",
 						resume: true,
 					});
 		return r.ok
-			? { result: "ok", via }
+			? {
+					result: "ok",
+					via,
+					...(agent.meta.subagentOf &&
+						action.kind === "skill" && {
+							detail:
+								"Skill request sent to the child. OpenCode checks its permissions when it loads the skill.",
+						}),
+				}
 			: { result: "failed", via, detail: r.error };
 	}
 

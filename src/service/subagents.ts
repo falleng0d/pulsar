@@ -486,7 +486,8 @@ export class Subagents {
 			const child = found[index]!;
 			if (
 				(child.acpCommands === true ||
-					this.registry.hasNativeChildCommands(connected)) &&
+					this.registry.hasNativeChildCommands(connected) ||
+					!!e.direct.get(row.id)?.meta.openCodeChildParent) &&
 				row.messaging.mode === "direct" &&
 				row.state !== "done"
 			) {
@@ -841,6 +842,12 @@ export class Subagents {
 			meta: {
 				subagentOf: parent.id,
 				subagentKey: sub.key,
+				...(parent.harness === "opencode" &&
+					parent.meta.acp !== "1" &&
+					sub.sessionId === sub.key &&
+					sub.cwd && {
+						openCodeChildParent: sub.parentKey ?? parent.sessionId ?? "",
+					}),
 				...(parent.meta.acp === "1"
 					? {
 							acpChild: "1",
@@ -982,6 +989,24 @@ export class Subagents {
 		else if (!entry || this.now() - entry.listedAt >= FRESH_MS)
 			await this.refresh(parentId);
 		return this.localTarget(id);
+	}
+
+	async resolveCommandTarget(id: string): Promise<Agent | undefined> {
+		const target = await this.resolveLocalTarget(id);
+		if (!target) return;
+		// OpenCode's child tree supplies the native session and its immediate
+		// parent. A separate MCP or extension connection cannot replace them.
+		const native = this.agentFor(id);
+		if (
+			native?.harness === "opencode" &&
+			native.status !== "gone" &&
+			native.meta.openCodeChildParent
+		)
+			return native;
+		return target.meta.acpChildCommands === "1" ||
+			this.registry.hasNativeChildCommands(target)
+			? target
+			: undefined;
 	}
 
 	/**

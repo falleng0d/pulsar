@@ -205,7 +205,17 @@ export class Catalogs {
 	async list(agent: Agent, fresh = false): Promise<Listed> {
 		const nativeExtension = agent.harness === "pi" || agent.harness === "omp";
 		// The OpenCode service can return an empty catalog while it loads a workspace.
-		if (agent.harness === "opencode") return this.build(agent);
+		if (agent.harness === "opencode") {
+			if (agent.meta.subagentOf) {
+				const native = await this.opencode(agent);
+				return {
+					commands: unique(native.entries),
+					openCodeActions: native.actions,
+					stale: false,
+				};
+			}
+			return this.build(agent);
+		}
 		if (!nativeExtension) return this.cached(agent, fresh);
 		if (agent.meta.subagentOf) {
 			const commands = await this.fromExtension(agent).catch(() => null);

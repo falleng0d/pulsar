@@ -366,6 +366,8 @@ export async function listCodexSubagents(
 interface OpencodeSession {
 	id?: string;
 	parentID?: string | null;
+	location?: { directory?: string };
+	directory?: string;
 	title?: string | null;
 	agent?: string | null;
 	time?: { created?: number; updated?: number };
@@ -429,6 +431,7 @@ export async function listOpencodeSubagents(
 	const out: FoundSubagent[] = [];
 	for (const s of sessions) {
 		const updatedAt = ms(s.time?.updated) || ms(s.time?.created);
+		const cwd = s.location?.directory ?? s.directory;
 		const state =
 			agent.status === "gone"
 				? "done"
@@ -439,6 +442,7 @@ export async function listOpencodeSubagents(
 						: "done";
 		out.push({
 			key: s.id,
+			...(typeof cwd === "string" && isAbsolute(cwd) && { cwd }),
 			name: text(s.title, 80) ?? "Subagent",
 			kind: "session",
 			agentType: text(s.agent, 80),
