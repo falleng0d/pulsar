@@ -5,7 +5,11 @@
  */
 import { isLocalModel, priceFor } from "../../../src/usage/prices.ts";
 
-export { isLocalModel, modelName } from "../../../src/usage/prices.ts";
+export {
+	isLocalModel,
+	modelName,
+	normalizeModel,
+} from "../../../src/usage/prices.ts";
 
 /** A local model's cost in the breakdown: why it is $0. */
 export const LOCAL_LABEL = "Local · $0";

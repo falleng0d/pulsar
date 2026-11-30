@@ -146,6 +146,12 @@ test.describe("usage page", () => {
 		await expect(sheet).toHaveCount(0);
 		await expect(page).toHaveURL(/#\/usage$/);
 		await expect(row).toContainText(/^acme-coder-9\$[\d,.]+$/);
+		await row.click();
+		await sheet.getByRole("button", { name: "Use default" }).click();
+		await expect(sheet.getByLabel("Input", { exact: true })).toHaveValue("");
+		await expect(
+			sheet.getByRole("button", { name: "Set price" }),
+		).toBeDisabled();
 	});
 
 	test("a local model reads Local · $0 and has no price form", async ({

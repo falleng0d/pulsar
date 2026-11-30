@@ -19,6 +19,7 @@ import {
 	type Metric,
 	modelName,
 	money,
+	normalizeModel,
 	percent,
 	priceOf,
 	processed,
@@ -109,17 +110,19 @@ const FIELDS: { key: keyof PriceFields; label: string }[] = [
 function PriceForm({
 	model,
 	current,
+	harness,
 	onSaved,
 }: {
 	model: string;
 	current: UsagePrice | null;
+	harness?: string;
 	onSaved?: () => void;
 }) {
-	const init = () =>
+	const fieldsFor = (price: UsagePrice | null) =>
 		Object.fromEntries(
-			FIELDS.map((f) => [f.key, current ? String(current[f.key]) : ""]),
+			FIELDS.map((f) => [f.key, price ? String(price[f.key]) : ""]),
 		) as Record<keyof PriceFields, string>;
-	const [v, setV] = useState(init);
+	const [v, setV] = useState(() => fieldsFor(current));
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const [saved, setSaved] = useState(false);
@@ -132,7 +135,9 @@ function PriceForm({
 		setError(null);
 		setSaved(false);
 		try {
-			await api.setUsagePrice(model, price);
+			const updated = await api.setUsagePrice(model, price);
+			if (price === null)
+				setV(fieldsFor(priceOf(model, updated.prices, harness)));
 			await invalidateUsage();
 			setSaved(true);
 			onSaved?.();
@@ -191,15 +196,17 @@ function PriceForm({
 						Set price
 					</button>
 				)}
-				{current?.source === "custom" && !busy && (
-					<button
-						type="button"
-						className="usage-link"
-						onClick={() => void save(null)}
-					>
-						Use default
-					</button>
-				)}
+				{current?.source === "custom" &&
+					current.model === normalizeModel(model) &&
+					!busy && (
+						<button
+							type="button"
+							className="usage-link"
+							onClick={() => void save(null)}
+						>
+							Use default
+						</button>
+					)}
 				{saved && !busy && (
 					<span className="usage-muted" role="status">
 						Saved.
@@ -237,13 +244,10 @@ export function ModelSheet({
 	const all = processed(tokens);
 	const chart = series(report, mine, metric, () => model);
 	const fmt = metric === "cost" ? money : compact;
-	const price = priceOf(
-		model,
-		report.prices,
-		mine.every((r) => r.harness === mine[0]?.harness)
-			? mine[0]?.harness
-			: undefined,
-	);
+	const harness = mine.every((r) => r.harness === mine[0]?.harness)
+		? mine[0]?.harness
+		: undefined;
+	const price = priced ? priceOf(model, report.prices, harness) : null;
 	const local = isLocalModel(model);
 	const name = modelName(model);
 	return (
@@ -281,7 +285,7 @@ export function ModelSheet({
 					Local · $0. A model on your own hardware costs nothing.
 				</p>
 			) : (
-				<PriceForm model={model} current={price} />
+				<PriceForm model={model} current={price} harness={harness} />
 			)}
 		</Frame>
 	);
