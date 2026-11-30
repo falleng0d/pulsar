@@ -6,6 +6,7 @@ import type { Agent } from "../types.ts";
 import { headAsync, tailAsync } from "../util.ts";
 import { codexControlReady, codexRpc } from "./codex-rpc.ts";
 import { opencodeGet, opencodeServiceRunning } from "./opencode-api.ts";
+import { lastPiModel } from "./pi-session-metadata.ts";
 import { hostSessionId, locatePiStyle } from "./pi-sessions.ts";
 import { parsePi } from "./pi-transcript.ts";
 import type { FoundSubagent, SubagentTranscript } from "./types.ts";
@@ -49,6 +50,8 @@ const KEY = /^[A-Za-z0-9._-]{1,100}$/;
  * result in `<Name>.md`.
  */
 interface OmpCached {
+	ino: number;
+	model: string | null;
 	size: number;
 	mtimeMs: number;
 	startedAt: number;
@@ -143,47 +146,51 @@ export async function listOmpSubagents(
 		const st = await lstat(file).catch(() => null);
 		if (!st?.isFile()) continue;
 		let hit = ompCache.get(file);
+		if (hit && (hit.ino !== st.ino || st.size < hit.size)) hit = undefined;
 		if (!hit || hit.size !== st.size || hit.mtimeMs !== st.mtimeMs) {
-			let startedAt = hit?.startedAt;
-			let sessionId = hit?.sessionId ?? null;
-			if (!sessionId) {
-				const head = await headAsync(file, 8192);
-				ompSubagentReads.bytes += head.length;
-				const header = jsonLines(head).find((row) => row.type === "session");
-				const owner = header?.parentSession;
-				let belongs = owner === parentId || owner === parentPath;
-				if (
-					!belongs &&
-					typeof owner === "string" &&
-					owner.length <= 4096 &&
-					isAbsolute(owner)
-				) {
-					realParent ??= realpath(parentPath).catch(() => null);
-					const canonical = await realParent;
-					belongs =
-						canonical !== null &&
-						canonical === (await realpath(owner).catch(() => null));
-				}
-				if (
-					header &&
-					typeof header.id === "string" &&
-					KEY.test(header.id) &&
-					belongs
-				)
-					sessionId = header.id;
-				const t =
-					typeof header?.timestamp === "string"
-						? Date.parse(header.timestamp)
-						: Number.NaN;
-				startedAt = Number.isFinite(t) ? t : st.birthtimeMs || st.mtimeMs;
+			// OMP can reuse a task name for a different child in the same folder.
+			let sessionId: string | null = null;
+			const head = await headAsync(file, 8192);
+			ompSubagentReads.bytes += head.length;
+			const header = jsonLines(head).find((row) => row.type === "session");
+			const owner = header?.parentSession;
+			let belongs = owner === parentId || owner === parentPath;
+			if (
+				!belongs &&
+				typeof owner === "string" &&
+				owner.length <= 4096 &&
+				isAbsolute(owner)
+			) {
+				realParent ??= realpath(parentPath).catch(() => null);
+				const canonical = await realParent;
+				belongs =
+					canonical !== null &&
+					canonical === (await realpath(owner).catch(() => null));
 			}
+			if (
+				header &&
+				typeof header.id === "string" &&
+				KEY.test(header.id) &&
+				belongs
+			) {
+				sessionId = header.id;
+			}
+			const t =
+				typeof header?.timestamp === "string"
+					? Date.parse(header.timestamp)
+					: Number.NaN;
+			const startedAt = Number.isFinite(t) ? t : st.birthtimeMs || st.mtimeMs;
+			const model =
+				(hit?.sessionId === sessionId ? hit?.model : null) ?? lastPiModel(head);
 			const tail = sessionId ? await tailAsync(file, 4096) : "";
 			const last = jsonLines(tail).at(-1);
 			ompSubagentReads.bytes += tail.length;
 			hit = {
+				ino: st.ino,
+				model: lastPiModel(tail) ?? model,
 				size: st.size,
 				mtimeMs: st.mtimeMs,
-				startedAt: startedAt ?? st.birthtimeMs,
+				startedAt,
 				sessionId,
 				exited: last?.type === "custom" && last.customType === "session_exit",
 			};
@@ -208,6 +215,7 @@ export async function listOmpSubagents(
 			callId: null,
 			parentKey: null,
 			sessionId: hit.sessionId,
+			model: hit.model,
 			file,
 		});
 	}

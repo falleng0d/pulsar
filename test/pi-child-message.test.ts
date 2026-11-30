@@ -62,6 +62,30 @@ test("a native pi host steers and stops only the addressed child", async () => {
 					row.id === id && row.messaging.mode === "direct" && row.canStop,
 			),
 		);
+		bus.emit("subagents:usage", { id: "pi-review", model: "fixture/alpha" });
+		await until(
+			async () =>
+				(await daemon.service.subagents.list(parent.agent.id)).items.find(
+					(row) => row.id === id,
+				)?.model === "fixture/alpha",
+		);
+		bus.emit("subagents:usage", {
+			id: "pi-review",
+			model: "wrong-nested",
+			parentAgentId: "pi-other",
+		});
+		bus.emit("subagents:usage", { id: "pi-review", model: "fixture/beta" });
+		await until(
+			async () =>
+				(await daemon.service.subagents.list(parent.agent.id)).items.find(
+					(row) => row.id === id,
+				)?.model === "fixture/beta",
+		);
+		expect(
+			(await daemon.service.subagents.list(parent.agent.id)).items.find(
+				(row) => row.name === "critic",
+			)?.model,
+		).toBeUndefined();
 		await expect(
 			sender.client.call("pi.child", { action: "finished", key: "pi-review" }),
 		).rejects.toMatchObject({ code: "forbidden" });
@@ -89,6 +113,11 @@ test("a native pi host steers and stops only the addressed child", async () => {
 					(row) => row.id === id,
 				)?.state === "done",
 		);
+		expect(
+			(await daemon.service.subagents.list(parent.agent.id)).items.find(
+				(row) => row.id === id,
+			)?.model,
+		).toBe("fixture/beta");
 		expect(
 			(await daemon.service.subagents.list(parent.agent.id)).items.find(
 				(row) => row.name === "critic",

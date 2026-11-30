@@ -474,7 +474,10 @@ export class PulsarService {
 		});
 		const commandChild = async (id: string) => {
 			const agent = await this.subagents.resolveLocalTarget(id);
-			return agent?.meta.acpChildCommands === "1" ? agent : undefined;
+			return agent?.meta.acpChildCommands === "1" ||
+				this.registry.hasNativeChildCommands(agent)
+				? agent
+				: undefined;
 		};
 		this.acting = new Acting({
 			registry: this.registry,

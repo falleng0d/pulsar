@@ -5,7 +5,12 @@ interface Bus {
 	on(channel: string, callback: (data: unknown) => void): () => void;
 	emit(channel: string, data: unknown): void;
 }
-type Info = { name: string; description: string; stopped?: boolean };
+type Info = {
+	name: string;
+	description: string;
+	model?: string;
+	stopped?: boolean;
+};
 const object = (data: unknown) => (data ?? {}) as Record<string, unknown>;
 
 /** pi-subagents protocol v2 exposes steer/stop on exact, first-level child IDs. */
@@ -66,6 +71,23 @@ export function piChildMessaging(
 			if (bound) announce(id, info);
 		}),
 	);
+	unsubscribe.push(
+		events.on("subagents:usage", (data) => {
+			const { id, model, parentAgentId, workflowId } = object(data);
+			if (
+				typeof id !== "string" ||
+				typeof model !== "string" ||
+				parentAgentId ||
+				workflowId
+			)
+				return;
+			const child = live.get(id);
+			const value = model.trim().slice(0, 200);
+			if (!child || !value || child.model === value) return;
+			child.model = value;
+			if (bound) announce(id, child);
+		}),
+	);
 	for (const event of ["completed", "failed"])
 		unsubscribe.push(
 			events.on(`subagents:${event}`, (data) => {
@@ -75,7 +97,7 @@ export function piChildMessaging(
 				if (!child) return;
 				child.stopped = status === "stopped";
 				live.delete(id);
-				if (bound) void report(id, "finished");
+				if (bound) void report(id, "finished", { model: child.model });
 			}),
 		);
 	client.on("pi.child", async (frame) => {

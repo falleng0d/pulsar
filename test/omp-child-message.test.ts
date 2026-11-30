@@ -80,6 +80,8 @@ test("a live OMP child has its own socket, selector, mailbox, and reply identity
 			expect(child.agent.id).toBe(`${parent.agent.id}/sub:Review`);
 			expect(child.agent.capabilities).toMatchObject({
 				inbox: true,
+				commands: false,
+				skills: false,
 				wake: true,
 				stop: true,
 				steer: true,

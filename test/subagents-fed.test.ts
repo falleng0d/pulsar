@@ -610,7 +610,7 @@ describe("subagents across the pool", () => {
 		}
 	});
 
-	test("OMP child addresses support peer messages and signed remote Stop on the child extension", async () => {
+	test("OMP child addresses support peer messages, signed commands and Stop on the child extension", async () => {
 		const oldHome = process.env.HOME;
 		process.env.HOME = root;
 		const closing = new AbortController();
@@ -618,17 +618,47 @@ describe("subagents across the pool", () => {
 		let childBusy = true;
 		let childStops = 0;
 		let parentStops = 0;
+		const childCommands: string[] = [];
+		let parentCommands = 0;
 		const parentCaller: Caller = {
 			principal: { kind: "terminal" },
 			closed: closing.signal,
 			emit(event) {
 				if (event === "interrupt") parentStops++;
+				if (event === "control") parentCommands++;
 			},
 		};
 		const childCaller: Caller = {
 			principal: { kind: "terminal" },
 			closed: closing.signal,
 			emit(event, data) {
+				if (event === "control") {
+					const req = data as {
+						requestId: string;
+						kind: string;
+						line?: string;
+					};
+					if (req.line) childCommands.push(req.line);
+					queueMicrotask(() => {
+						void home.service.handle(childCaller, "control_result", {
+							requestId: req.requestId,
+							result: "ok",
+							commands: [
+								{
+									name: "model",
+									source: "agent",
+									argumentChoices: [{ value: "fixture/a", label: "Fixture" }],
+								},
+								{
+									name: "skill:review",
+									source: "skill",
+									path: "/work/skills/review/SKILL.md",
+								},
+								{ name: "parent-terminal-only", source: "extension" },
+							],
+						});
+					});
+				}
 				if (event === "interrupt") {
 					childStops++;
 					queueMicrotask(() => {
@@ -679,6 +709,7 @@ describe("subagents across the pool", () => {
 			home.service.setRole(childCaller, "extension");
 			const child = await home.service.registerOmpChild(childCaller, {
 				...reg,
+				capabilities: ["stop", "commands"],
 				subagent: { file: childLog, key: "Review" },
 			});
 			const sender = viewer.service.registry.upsert({
@@ -748,6 +779,42 @@ describe("subagents across the pool", () => {
 				auth.register(registrationOptions),
 			);
 			const operator = { kind: "human" as const, login: OWNER, node: "phone" };
+			const catalog = await viewer.service.controls.commands(
+				remoteChild,
+				operator,
+			);
+			expect(catalog.runnable).toBe(true);
+			expect(catalog.commands.map((c) => c.name)).toEqual([
+				"model",
+				"skill:review",
+			]);
+			expect(
+				(await viewer.service.subagents.get(remoteChild, operator)).canCommands,
+			).toBe(true);
+			const target = { agent: remoteChild };
+			for (const line of ["/model fixture/a", "/skill:review src"]) {
+				const params = { line };
+				const options = (await viewer.service.acting.options(
+					operator,
+					"agents.command",
+					target,
+					params,
+				)) as { challenge: string };
+				const assertion = auth.assert(options, {
+					origin: "https://viewer.tail-fake.ts.net:7337",
+				});
+				expect(
+					await viewer.service.acting.run(
+						operator,
+						"agents.command",
+						target,
+						params,
+						assertion,
+					),
+				).toMatchObject({ agentId: child.id, result: "ok" });
+			}
+			expect(childCommands).toEqual(["/model fixture/a", "/skill:review src"]);
+			expect(parentCommands).toBe(0);
 			const quiet = await home.service.mailbox.send(parent, {
 				to: child.id,
 				body: "waiting for the child",

@@ -76,7 +76,7 @@ async function readSessionMetadata(
 			? previous.label
 			: null);
 	const model =
-		lastModel(tail) ??
+		lastPiModel(tail) ??
 		(previous?.path === source.path && info.size >= previous.size
 			? previous.model
 			: null);
@@ -130,7 +130,7 @@ async function sessionMetadata(
 	return next ?? null;
 }
 
-function lastModel(tail: string): string | null {
+export function lastPiModel(tail: string): string | null {
 	const lines = tail.split("\n");
 	for (let i = lines.length - 2; i >= 0; i--) {
 		const row = jsonLines(lines[i]!)[0];

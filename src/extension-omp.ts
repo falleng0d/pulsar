@@ -4,6 +4,7 @@ import { DaemonClient } from "./client.ts";
 import {
 	type ControlApi,
 	type ControlContext,
+	extensionCommands,
 	registerExtensionControls,
 } from "./extension-controls.ts";
 import {
@@ -244,6 +245,18 @@ export function ompChildMessaging(
 			unsupported = true;
 			return client.close();
 		}
+		let hasSkill = false;
+		let hasSetting = false;
+		try {
+			for (const entry of extensionCommands(api, current, "omp")) {
+				if ("path" in entry && entry.source === "skill" && entry.path)
+					hasSkill = true;
+				if ("argumentChoices" in entry && entry.argumentChoices.length)
+					hasSetting = true;
+			}
+		} catch {
+			// A host can still accept messages when it cannot enumerate its commands.
+		}
 		const registration: Registration = {
 			harness: "omp",
 			pid: process.pid,
@@ -253,10 +266,13 @@ export function ompChildMessaging(
 			branch: null,
 			tags: [],
 			role: "extension",
-			capabilities:
-				api.registerTool && api.typebox?.Type
-					? ["steer", "stop", "acks"]
-					: ["steer", "stop"],
+			capabilities: [
+				"steer",
+				"stop",
+				...(api.registerTool && api.typebox?.Type ? ["acks"] : []),
+				...(hasSkill || hasSetting ? ["commands"] : []),
+				...(hasSkill ? ["skills"] : []),
+			],
 			subagent: target,
 		};
 		const reply = await client.call<{ agent?: PublicAgent }>("hello", {

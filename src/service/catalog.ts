@@ -206,8 +206,18 @@ export class Catalogs {
 		const nativeExtension = agent.harness === "pi" || agent.harness === "omp";
 		// The OpenCode service can return an empty catalog while it loads a workspace.
 		if (agent.harness === "opencode") return this.build(agent);
+		if (!nativeExtension) return this.cached(agent, fresh);
+		if (agent.meta.subagentOf) {
+			const commands = await this.fromExtension(agent).catch(() => null);
+			return {
+				commands: unique(
+					(commands ?? []).filter((c) => c.skill || c.argumentChoices?.length),
+				),
+				stale: false,
+				extensionCatalogAvailable: commands !== null,
+			};
+		}
 		const base = await this.cached(agent, fresh);
-		if (!nativeExtension) return base;
 		const live = await this.fromExtension(agent).catch(() => null);
 		return {
 			...base,

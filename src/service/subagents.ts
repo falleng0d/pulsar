@@ -406,7 +406,8 @@ export class Subagents {
 			}
 			const child = found[index]!;
 			if (
-				child.acpCommands === true &&
+				(child.acpCommands === true ||
+					this.registry.hasNativeChildCommands(connected)) &&
 				row.messaging.mode === "direct" &&
 				row.state !== "done"
 			) {

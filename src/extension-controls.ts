@@ -73,6 +73,63 @@ function effortChoices(model: SessionModel, harness: string): string[] {
 	);
 }
 
+export function extensionCommands(
+	pi: ControlApi,
+	ctx: ControlContext | undefined,
+	harness: string,
+) {
+	const list = pi.getCommands?.() ?? [];
+	const settings = [];
+	if (pi.setModel && ctx?.modelRegistry) {
+		const current = ctx.model && modelKey(ctx.model);
+		const choices = ctx.modelRegistry.getAvailable().map((m) => ({
+			value: modelKey(m),
+			label: `${m.name ?? m.id} (${m.provider})`,
+		}));
+		if (choices.length)
+			settings.push({
+				name: "model",
+				description: "Select the session model",
+				source: "agent",
+				...(current && { currentArgument: current }),
+				argumentChoices: boundedArgumentChoices(choices, current),
+			});
+	}
+	if (pi.getThinkingLevel && pi.setThinkingLevel && ctx?.model) {
+		const choices = effortChoices(ctx.model, harness);
+		if (choices.length > 1)
+			settings.push({
+				name: "effort",
+				description: "Select the session reasoning effort",
+				source: "agent",
+				currentArgument: pi.getThinkingLevel() ?? "off",
+				argumentChoices: choices.map((value) => ({ value, label: value })),
+			});
+	}
+	return [
+		...settings,
+		...boundedCommands(
+			list
+				.filter(
+					(c) =>
+						typeof c.name === "string" &&
+						/^[A-Za-z0-9][A-Za-z0-9:_.-]{0,127}$/.test(c.name),
+				)
+				.map((c) => ({
+					name: c.name,
+					description: c.description?.slice(0, 300),
+					source:
+						c.source === "skill" &&
+						harness === "omp" &&
+						(!pi.sendUserMessage || !(c.path || c.sourceInfo?.path))
+							? "extension"
+							: c.source,
+					path: c.sourceInfo?.path ?? c.path,
+				})),
+		),
+	];
+}
+
 /**
  * The extension's answer to a `control` request from the daemon
  * (src/service/controls.ts): its commands, omp's session modes, or a command
@@ -88,54 +145,7 @@ export async function answerControl(
 ): Promise<Record<string, unknown>> {
 	const { pi, ctx, harness } = host;
 	if (req.kind === "commands") {
-		const list = pi.getCommands?.() ?? [];
-		const settings = [];
-		if (pi.setModel && ctx?.modelRegistry) {
-			const current = ctx.model && modelKey(ctx.model);
-			const choices = ctx.modelRegistry.getAvailable().map((m) => ({
-				value: modelKey(m),
-				label: `${m.name ?? m.id} (${m.provider})`,
-			}));
-			if (choices.length)
-				settings.push({
-					name: "model",
-					description: "Select the session model",
-					source: "agent",
-					...(current && { currentArgument: current }),
-					argumentChoices: boundedArgumentChoices(choices, current),
-				});
-		}
-		if (pi.getThinkingLevel && pi.setThinkingLevel && ctx?.model) {
-			const choices = effortChoices(ctx.model, harness);
-			if (choices.length > 1)
-				settings.push({
-					name: "effort",
-					description: "Select the session reasoning effort",
-					source: "agent",
-					currentArgument: pi.getThinkingLevel() ?? "off",
-					argumentChoices: choices.map((value) => ({ value, label: value })),
-				});
-		}
-		return {
-			result: "ok",
-			commands: [
-				...settings,
-				...boundedCommands(
-					list
-						.filter(
-							(c) =>
-								typeof c.name === "string" &&
-								/^[A-Za-z0-9][A-Za-z0-9:_.-]{0,127}$/.test(c.name),
-						)
-						.map((c) => ({
-							name: c.name,
-							description: c.description?.slice(0, 300),
-							source: c.source,
-							path: c.sourceInfo?.path ?? c.path,
-						})),
-				),
-			],
-		};
+		return { result: "ok", commands: extensionCommands(pi, ctx, harness) };
 	}
 	if (
 		req.kind === "mode.get" ||
@@ -288,13 +298,14 @@ export async function answerControl(
 			const entry = pi
 				.getCommands?.()
 				.find((c) => c.name === name && c.source === "skill");
-			if (!entry?.path)
+			const path = entry?.sourceInfo?.path ?? entry?.path;
+			if (!path)
 				return {
 					result: "unsupported",
 					detail: "This command needs the OMP terminal",
 				};
 			submission = pi.sendUserMessage(
-				`Read the installed skill at ${JSON.stringify(entry.path)} and follow its instructions.${args ? `\n\nUser request: ${args}` : ""}`,
+				`Read the installed skill at ${JSON.stringify(path)} and follow its instructions.${args ? `\n\nUser request: ${args}` : ""}`,
 			);
 		} else {
 			submission = pi.sendUserMessage(req.line, {

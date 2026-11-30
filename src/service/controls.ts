@@ -1073,7 +1073,9 @@ export class Controls {
 		}
 
 		if (agent.harness === "pi" || agent.harness === "omp") {
-			if (agent.status === "busy")
+			// A native child can stay listed as running between host turns.
+			// Its exact extension checks isIdle immediately before the action.
+			if (!agent.meta.subagentOf && agent.status === "busy")
 				return done({
 					result: "busy",
 					via: "pulsar",

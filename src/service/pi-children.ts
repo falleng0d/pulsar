@@ -73,6 +73,18 @@ export class PiChildren {
 		}
 		const children = host.children;
 		const child = children.get(key);
+		const model =
+			typeof p.model === "string" ? p.model.trim().slice(0, 200) || null : null;
+		if (
+			child &&
+			model &&
+			(p.action === "started" || p.action === "finished") &&
+			model !== child.row.model
+		) {
+			child.row.model = model;
+			child.agent.model = model;
+			if (p.action === "started") void subagents.refresh(parent.id);
+		}
 		if (p.action === "started") {
 			if (child?.row.state === "running") return { ok: true };
 			if (children.size >= 200 && !child) {
@@ -97,6 +109,7 @@ export class PiChildren {
 				kind: "task",
 				state: "running",
 				waitStatus: "busy",
+				model,
 				startedAt: at,
 				updatedAt: at,
 				finishedAt: null,
@@ -145,7 +158,7 @@ export class PiChildren {
 				lastSeen: at,
 				meta: { subagentOf: parent.id, subagentKey: key },
 				tags: [],
-				model: null,
+				model,
 			};
 			registry.registerSubagent(agent);
 			sessions.bind(caller, ["steer", "stop"]);

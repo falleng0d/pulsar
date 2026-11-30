@@ -470,7 +470,7 @@ describe("omp subagents", () => {
 		writeFileSync(join(folder, "Scout.md"), "result");
 		writeFileSync(
 			join(folder, "Builder.jsonl"),
-			`${head("Builder")}${rec({ type: "message", message: { role: "assistant" } })}`,
+			`${head("Builder")}${rec({ type: "model_change", modelId: "fixture-alpha" })}${rec({ type: "message", message: { role: "toolResult", content: "x".repeat(12000) } })}`,
 		);
 		writeFileSync(join(folder, "1.bash.log"), "not a subagent");
 		writeFileSync(
@@ -507,12 +507,41 @@ describe("omp subagents", () => {
 		});
 		expect(by.get("Scout")?.waitStatus).toBe("gone");
 		expect(by.get("Builder")?.state).toBe("running");
+		expect(by.get("Builder")?.model).toBe("fixture-alpha");
+		expect(by.get("Scout")?.model).toBeNull();
 		expect(by.get("Builder")?.startedAt).toBe(
 			Date.parse("2026-11-10T10:05:00.000Z"),
 		);
 		const before = ompSubagentReads.bytes;
 		await listOmpSubagents(parent);
 		expect(ompSubagentReads.bytes).toBe(before);
+		appendFileSync(
+			join(folder, "Builder.jsonl"),
+			rec({
+				type: "message",
+				message: { role: "assistant", model: "fixture-beta" },
+			}),
+		);
+		expect(
+			(await listOmpSubagents(parent)).find((row) => row.key === "Builder")
+				?.model,
+		).toBe("fixture-beta");
+		// An in-place replacement with a longer foreign task must lose the old identity.
+		writeFileSync(
+			join(folder, "Builder.jsonl"),
+			rec({ type: "session", id: "replacement", parentSession: "other" }) +
+				rec({
+					type: "message",
+					message: {
+						role: "assistant",
+						model: "foreign",
+						content: "x".repeat(14000),
+					},
+				}),
+		);
+		expect(
+			(await listOmpSubagents(parent)).find((row) => row.key === "Builder"),
+		).toBeUndefined();
 	});
 });
 

@@ -579,6 +579,18 @@ export class Registry {
 		return parent;
 	}
 
+	/** A native OMP child's own extension has a session-bound control handler. */
+	hasNativeChildCommands(agent: Agent | undefined): boolean {
+		if (
+			agent?.harness !== "omp" ||
+			!agent.meta.subagentOf ||
+			agent.status === "gone"
+		)
+			return false;
+		const ext = this.sessions.extensionFor(agent.id);
+		return !!ext && this.sessions.supports(ext, "commands");
+	}
+
 	canStop(agent: Agent): boolean {
 		if (agent.status === "gone" || isRemote(agent)) return false;
 		if (this.nativeStopRoot(agent) || this.claudeTurnStops.can(agent))
@@ -696,6 +708,14 @@ export class Registry {
 						}
 					: {}),
 			};
+			if (child && !acp && agent.harness === "omp") {
+				pub.capabilities.commands = this.hasNativeChildCommands(agent);
+				pub.capabilities.skills = !!(
+					pub.capabilities.commands &&
+					ext &&
+					this.sessions.supports(ext, "skills")
+				);
+			}
 			if (!acp && agent.harness === "antigravity" && !child) {
 				const exact =
 					active && ANTIGRAVITY_SESSION_ID.test(agent.sessionId ?? "");

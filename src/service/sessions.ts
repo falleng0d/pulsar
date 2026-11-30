@@ -98,7 +98,13 @@ export class Sessions {
 
 	supports(
 		caller: Caller,
-		capability: "steer" | "stop" | "wake-children" | "inbox",
+		capability:
+			| "steer"
+			| "stop"
+			| "wake-children"
+			| "inbox"
+			| "commands"
+			| "skills",
 	) {
 		return this.capabilities.get(caller)?.includes(capability) === true;
 	}
