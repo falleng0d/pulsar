@@ -1571,7 +1571,7 @@ export interface UsageTokens {
 	cacheWrite5m: number;
 	cacheWrite1h: number;
 	output: number;
-	/** Model responses counted. */
+	/** Model responses or ACP prompt totals counted, depending on the source. */
 	records: number;
 }
 

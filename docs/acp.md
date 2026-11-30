@@ -58,6 +58,8 @@ When an ACP agent or adapter reports its context window or a cumulative amount i
 
 To check a local installation from this checkout, use `bun scripts/live/acp-smoke.ts <provider> --session-only`. Omit `--session-only` to send a normal Pulsar message to the idle session and verify its reply.
 
+Managed OpenCode reports token totals after a prompt. Pulsar adds these to **Usage** as **Unattributed ACP usage**, including cache reads that the provider reports separately. OpenCode does not name the models for these totals, so Pulsar leaves those rows unpriced. The chat can still show the session amount OpenCode reports. Native usage sources such as Claude and Antigravity continue to supply their own token history.
+
 ## Provider commands
 
 <!-- acp-catalog:start -->

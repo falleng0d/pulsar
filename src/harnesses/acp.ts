@@ -51,6 +51,7 @@ import {
 } from "../types.ts";
 import type { UploadedImage } from "../upload-images.ts";
 import { AcpUsageWriter, loadAcpUsage } from "../usage/acp.ts";
+import { acpTurnUsage } from "../usage/acp-turn.ts";
 import { VERSION } from "../version.ts";
 import { readAcpChildren } from "./acp-child-index.ts";
 import { AcpChildren } from "./acp-children.ts";
@@ -291,6 +292,14 @@ class Bridge {
 	private readingRootReplay = false;
 	private switchingConfig = false;
 	private usageObserved = false;
+	private openCodeTurnUsage = false;
+	private readonly usageTurns: Array<{
+		id: string;
+		at: number;
+		usage: NonNullable<ReturnType<typeof acpTurnUsage>>;
+	}> = [];
+	private sendingUsage?: Promise<void>;
+	private usageConnectionReady = false;
 	private conversationTitle: string | undefined;
 	private usageWriter?: AcpUsageWriter;
 	private readonly options: AcpBridgeOptions;
@@ -562,7 +571,10 @@ class Bridge {
 					}),
 			);
 		});
-		this.daemon.onClose(() => this.reconnectLater());
+		this.daemon.onClose(() => {
+			this.usageConnectionReady = false;
+			this.reconnectLater();
+		});
 	}
 
 	async start(
@@ -774,6 +786,9 @@ class Bridge {
 				mcpServers,
 				this.steeringProtocol === "host-owned",
 			);
+		this.openCodeTurnUsage =
+			this.options.harness === "opencode" &&
+			initialized.agentInfo?.name === "OpenCode";
 		const usageSession = {
 			harness: this.options.harness,
 			sessionId: this.sessionId,
@@ -1035,6 +1050,9 @@ class Bridge {
 			await this.daemon.call("set_status", {
 				status: this.turn || this.steering ? "busy" : "idle",
 			});
+			await this.sendingUsage;
+			this.usageConnectionReady = true;
+			this.flushTurnUsage();
 			await Promise.all(
 				[...this.receipts.keys()].map((id) => this.flushReceipt(id)),
 			);
@@ -1062,6 +1080,38 @@ class Bridge {
 	private notify(method: string, params: unknown) {
 		if (this.daemon.connected)
 			void this.daemon.call(method, params).catch(() => {});
+	}
+
+	private recordTurnUsage(value: unknown) {
+		if (!this.openCodeTurnUsage) return;
+		const usage = acpTurnUsage(this.options.harness, value);
+		if (!usage) return;
+		// Keep a bounded backlog across a daemon reconnect. Delivery is
+		// idempotent if the daemon committed before its reply was lost.
+		if (this.usageTurns.length >= 256) return;
+		this.usageTurns.push({ id: randomUUID(), at: Date.now(), usage });
+		this.flushTurnUsage();
+	}
+
+	private flushTurnUsage() {
+		if (this.sendingUsage || !this.daemon.connected || !this.usageTurns.length)
+			return;
+		this.sendingUsage = (async () => {
+			while (this.usageConnectionReady) {
+				const next = this.usageTurns[0];
+				if (!next) break;
+				await this.daemon.call("acp.usage.turn", next, 4000);
+				this.usageTurns.shift();
+				if (!this.usageObserved) {
+					this.usageObserved = true;
+					this.refreshCapabilities();
+				}
+			}
+		})()
+			.catch(() => {})
+			.finally(() => {
+				this.sendingUsage = undefined;
+			});
 	}
 
 	private receipt(
@@ -1656,6 +1706,7 @@ class Bridge {
 				)
 					this.drainQueue();
 				const result = await response;
+				this.recordTurnUsage((result as { usage?: unknown }).usage);
 				turn.stop?.ended(result.stopReason);
 				this.confirmDelivery(turn);
 				if (prompt.messageId && !turn.confirmLaunch)
@@ -2847,6 +2898,7 @@ class Bridge {
 		await this.children?.flush();
 		await this.steering;
 		await this.usageWriter?.finish();
+		await this.sendingUsage;
 		await this.flushNativeToolMedia();
 		this.daemon.close();
 		if (this.transcript !== undefined) closeSync(this.transcript);

@@ -10,6 +10,7 @@ import { api } from "../api/client.ts";
 import type { UsagePrice, UsageReport, UsageRow } from "../api/types.ts";
 import { invalidateUsage } from "./data.ts";
 import {
+	ACP_UNATTRIBUTED_MODEL,
 	addTokens,
 	bucketLabel,
 	cacheHitRate,
@@ -280,7 +281,11 @@ export function ModelSheet({
 				color={() => "var(--ds-primary)"}
 			/>
 			<h3 className="usage-h2">Price</h3>
-			{local ? (
+			{model === ACP_UNATTRIBUTED_MODEL ? (
+				<p className="usage-muted">
+					The provider did not report which model used these tokens.
+				</p>
+			) : local ? (
 				<p className="usage-muted">
 					Local · $0. A model on your own hardware costs nothing.
 				</p>
@@ -303,7 +308,11 @@ export function PricesSheet({
 	const [editing, setEditing] = useState<string | null>(null);
 	const [adding, setAdding] = useState("");
 	const unpriced = [
-		...new Set(report.rows.filter((r) => r.cost === null).map((r) => r.model)),
+		...new Set(
+			report.rows
+				.filter((r) => r.cost === null && r.model !== ACP_UNATTRIBUTED_MODEL)
+				.map((r) => r.model),
+		),
 	].sort();
 	return (
 		<Frame title="Model prices" onClose={onClose}>

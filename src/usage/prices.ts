@@ -4,6 +4,8 @@
  * history and a model with no price counts as unpriced instead of free.
  */
 
+export const ACP_UNATTRIBUTED_MODEL = "Unattributed ACP usage";
+
 export interface Price {
 	/** Uncached input. */
 	input: number;
@@ -264,6 +266,7 @@ export function priceFor(
 	table: ReadonlyMap<string, Price | null>,
 	harness?: string,
 ): Price | null {
+	if (model === ACP_UNATTRIBUTED_MODEL) return null;
 	if (isLocalModel(model)) return LOCAL_PRICE;
 	const m = normalizeModel(model);
 	const exact = table.get(m);

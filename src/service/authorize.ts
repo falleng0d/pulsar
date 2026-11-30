@@ -49,6 +49,7 @@ export const OPS = [
 	"acp.children",
 	"pi.child",
 	"acp.notice",
+	"acp.usage.turn",
 	"acp.pi.steer",
 	"acp.steer",
 	/**
@@ -159,6 +160,7 @@ const AGENT_ONLY: ReadonlySet<Op> = new Set<Op>([
 	"acp.children",
 	"pi.child",
 	"acp.notice",
+	"acp.usage.turn",
 	"acp.pi.steer",
 	"acp.steer",
 	"whoami",

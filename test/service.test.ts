@@ -68,6 +68,7 @@ describe("authorize matrix", () => {
 		"acp.children",
 		"pi.child",
 		"acp.notice",
+		"acp.usage.turn",
 		"acp.pi.steer",
 		"acp.steer",
 		"claude.subagent.bind",

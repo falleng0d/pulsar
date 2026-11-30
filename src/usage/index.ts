@@ -397,7 +397,8 @@ WHERE hour >= ? GROUP BY harness`,
 			...(acp?.context ? { context: acp.context } : {}),
 			...(acp?.cost ? { reportedCost: acp.cost } : {}),
 		};
-		if (!USAGE_HARNESSES.has(agent.harness)) return { ...none, ...acpFields };
+		if (!USAGE_HARNESSES.has(agent.harness) && agent.harness !== "opencode")
+			return { ...none, ...acpFields };
 		let sessionId = agent.sessionId;
 		let harness = agent.harness;
 		if (

@@ -6,6 +6,7 @@
 import { isLocalModel, priceFor } from "../../../src/usage/prices.ts";
 
 export {
+	ACP_UNATTRIBUTED_MODEL,
 	isLocalModel,
 	modelName,
 	normalizeModel,

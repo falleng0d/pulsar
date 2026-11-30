@@ -60,6 +60,7 @@ import {
 	type Registration,
 } from "../types.ts";
 import { usesInlineImagePrompt } from "../upload-images.ts";
+import { storeAcpTurnUsage } from "../usage/acp-turn.ts";
 import { Usage, type UsageOptions } from "../usage/index.ts";
 import { VERSION } from "../version.ts";
 import { Acting } from "./acting.ts";
@@ -2239,6 +2240,31 @@ export class PulsarService {
 						"Invalid managed ACP steering phase",
 					);
 				this.deliveries.finishAcpSteer(me, messageId, p.phase);
+				return { ok: true };
+			}
+			case "acp.usage.turn": {
+				const me = registry.self(caller);
+				if (
+					!me.sessionId ||
+					me.meta.acp !== "1" ||
+					caller !== this.sessions.extensionFor(me.id)
+				)
+					throw new RpcError(
+						"forbidden",
+						"Only the owning ACP connection can report turn usage.",
+					);
+				if (
+					storeAcpTurnUsage(
+						this.store,
+						{ ...me, sessionId: me.sessionId },
+						{
+							id: p.id,
+							at: p.at,
+							usage: p.usage,
+						},
+					)
+				)
+					this.events.emit("usage", { at: Date.now() });
 				return { ok: true };
 			}
 			case "acp.notice": {
