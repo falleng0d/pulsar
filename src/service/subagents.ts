@@ -132,6 +132,7 @@ export class Subagents {
 	/** Set by the service when the node joins a pool. */
 	pool: PoolView | null = null;
 	/** A verified Claude hook can collect mail for this exact child. */
+	managedInbox: (parent: Agent, key: string) => boolean = () => false;
 	hookCanDeliver: (parent: Agent, key: string) => boolean = () => false;
 	onObserved: (child: Agent) => void = () => {};
 	onNativeHookIdle: (child: Agent) => void = () => {};
@@ -280,7 +281,11 @@ export class Subagents {
 					this.registry.agentId(agent.harness, sub.sessionId, null),
 				);
 			if (sub.state === "done") continue;
-			if (!relay && nativeHook) {
+			if (agent.meta.acp === "1" && this.managedInbox(agent, sub.key)) {
+				target = this.hookIdentity(target);
+				target.meta.subagentPull = "inbox";
+				target.reach = "pull";
+			} else if (!relay && nativeHook) {
 				target.meta.subagentPull = "native-hook";
 				target.reach = "pull";
 			} else if (this.hookCanDeliver(agent, sub.key)) {
@@ -322,14 +327,16 @@ export class Subagents {
 				f,
 				f.state === "done"
 					? "parent"
-					: e.direct.get(idOf(f.key))?.meta.subagentPull
-						? "pull"
-						: e.direct.has(idOf(f.key)) ||
-								this.registry.connectedSubagent(idOf(f.key))
-							? "native"
-							: this.registry.verifiedChildInbox(idOf(f.key))
-								? "inbox"
-								: "parent",
+					: e.direct.get(idOf(f.key))?.meta.subagentPull === "inbox"
+						? "inbox"
+						: e.direct.get(idOf(f.key))?.meta.subagentPull
+							? "pull"
+							: e.direct.has(idOf(f.key)) ||
+									this.registry.connectedSubagent(idOf(f.key))
+								? "native"
+								: this.registry.verifiedChildInbox(idOf(f.key))
+									? "inbox"
+									: "parent",
 			),
 		}));
 		// Resolve native child targets only after publishing their current rows.
@@ -762,6 +769,8 @@ export class Subagents {
 	}
 
 	private canAddress(parent: Agent, child: Agent): boolean {
+		if (child.meta.subagentPull === "inbox")
+			return this.managedInbox(parent, child.meta.subagentKey!);
 		if (child.meta.subagentPull === "native-hook") {
 			return this.registry.hasNativeHook(parent);
 		}

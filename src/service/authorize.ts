@@ -37,6 +37,7 @@ export const OPS = [
 	/** A harness hook asks the user about a permission prompt (blocks until decided). */
 	"approval.request",
 	"claude.subagent.bind",
+	"acp.tool.bind",
 	"native.hook.collect",
 	"native.hook.continue",
 	"claude.subagent.collect",
@@ -143,6 +144,7 @@ const FED: ReadonlySet<Op> = new Set<Op>(FED_OPS);
 const AGENT_ONLY: ReadonlySet<Op> = new Set<Op>([
 	"approval.request",
 	"claude.subagent.bind",
+	"acp.tool.bind",
 	"native.hook.collect",
 	"native.hook.continue",
 	"claude.subagent.collect",

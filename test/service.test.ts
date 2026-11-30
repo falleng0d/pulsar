@@ -68,6 +68,7 @@ describe("authorize matrix", () => {
 		"acp.children",
 		"acp.notice",
 		"claude.subagent.bind",
+		"acp.tool.bind",
 		"claude.subagent.collect",
 		"claude.subagent.confirm",
 		"approval.request",

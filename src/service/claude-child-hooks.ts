@@ -49,6 +49,7 @@ interface SourceProof {
 }
 
 interface BoundSource {
+	managedActive?: () => boolean;
 	proof: SourceProof;
 	child: Agent;
 	wrote: boolean;
@@ -70,6 +71,7 @@ export class ClaudeChildHooks {
 	private readonly claims = new Map<string, Claim>();
 	private readonly sourceProofs = new Map<string, SourceProof>();
 	private readonly sourceCalls = new Map<string, number>();
+	private readonly managedInboxes = new WeakMap<Caller, Set<string>>();
 	private readonly bound = new WeakMap<Caller, BoundSource>();
 	private readonly byCaller = new Map<Caller, Claim>();
 	readonly registry: Registry;
@@ -277,6 +279,57 @@ export class ClaudeChildHooks {
 		return child;
 	}
 
+	managedInbox(owner: Caller | undefined, key: string): boolean {
+		return !!owner && this.managedInboxes.get(owner)?.has(key) === true;
+	}
+
+	/** An authenticated managed tool call can act only through its declared MCP tool. */
+	bindManaged(
+		caller: Caller,
+		owner: Caller,
+		managedActive: () => boolean,
+		parent: Agent,
+		child: Agent,
+		tool: unknown,
+	) {
+		if (
+			!parent.pid ||
+			!child.meta.subagentKey ||
+			child.meta.subagentOf !== parent.id ||
+			typeof tool !== "string" ||
+			!Object.hasOwn(PULSAR_TOOLS, tool) ||
+			this.bound.has(caller)
+		)
+			throw new RpcError("forbidden", "Invalid managed child tool call.");
+		const proof: SourceProof = {
+			parentId: parent.id,
+			key: child.meta.subagentKey,
+			pid: parent.pid,
+			tool,
+			operations: PULSAR_TOOLS[tool as keyof typeof PULSAR_TOOLS],
+			until: Date.now() + LIVE_MS,
+		};
+		const known = this.managedInboxes.get(owner) ?? new Set<string>();
+		if (!known.has(proof.key) && known.size < MAX_CHILDREN) {
+			known.add(proof.key);
+			this.managedInboxes.set(owner, known);
+			void this.refresh(parent.id);
+		}
+		const scoped = this.applyIdentity({
+			...child,
+			reach: "pull",
+			meta: { ...child.meta, subagentPull: "inbox" },
+		});
+		caller.principal = { kind: "agent", agentId: scoped.id };
+		this.bound.set(caller, {
+			managedActive,
+			proof,
+			child: scoped,
+			wrote: false,
+		});
+		return scoped;
+	}
+
 	source(caller: Caller, method: string): Agent | undefined {
 		const bound = this.bound.get(caller);
 		if (!bound) return;
@@ -285,7 +338,9 @@ export class ClaudeChildHooks {
 			agentIdOf(caller.principal) !== bound.child.id ||
 			!parent ||
 			parent.pid !== bound.proof.pid ||
-			!this.isActive(parent, bound.proof.key) ||
+			(bound.managedActive
+				? !bound.managedActive() || bound.proof.until <= Date.now()
+				: !this.isActive(parent, bound.proof.key)) ||
 			!bound.proof.operations.includes(method)
 		)
 			throw new RpcError(

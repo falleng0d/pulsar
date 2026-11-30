@@ -58,6 +58,7 @@ import { antigravityQuestion, elicitationQuestions } from "./acp-questions.ts";
 import { compactionEvent, conversationTitle } from "./acp-session-info.ts";
 import { normalizeAcpToolMedia } from "./acp-tool-media.ts";
 import { AcpToolResults, acpToolMedia } from "./acp-tool-results.ts";
+import { ACP_TOOL_KEY, AcpToolScopes } from "./acp-tool-scope.ts";
 import {
 	acpChildrenIndexPath,
 	acpTranscriptPath,
@@ -233,8 +234,15 @@ class Bridge {
 	private registration?: Registration;
 	private ownsSession = false;
 
-	constructor(options: AcpBridgeOptions, identityPath: string) {
+	private readonly toolScopes?: AcpToolScopes;
+
+	constructor(
+		options: AcpBridgeOptions,
+		identityPath: string,
+		toolScopes?: AcpToolScopes,
+	) {
 		this.options = options;
+		this.toolScopes = toolScopes;
 		this.identityPath = identityPath;
 		this.commands = new AcpCommandCatalog({
 			harness: options.harness,
@@ -265,6 +273,11 @@ class Bridge {
 						this.bufferSetupUpdate(sessionId, update);
 						return;
 					}
+					if (
+						sessionId === this.sessionId ||
+						this.children?.announced(sessionId)
+					)
+						this.toolScopes?.observe(sessionId, update);
 					if (this.childUpdate(sessionId, update)) return;
 					if (sessionId === this.sessionId) this.sessionUpdate(update);
 				},
@@ -534,6 +547,10 @@ class Bridge {
 			meta: {
 				acp: "1",
 				acpResume: canResume || canLoad ? "1" : "0",
+				...(this.toolScopes &&
+				initialized.agentInfo?.name === "@agentclientprotocol/claude-agent-acp"
+					? { acpToolScope: "1" }
+					: {}),
 				acpQuestions: "1",
 				acpImage: this.capabilities?.promptCapabilities?.image ? "1" : "0",
 				acpSteer: this.canSteer ? "1" : "0",
@@ -1613,6 +1630,9 @@ class Bridge {
 	}
 
 	private async control(request: {
+		callId?: unknown;
+		proof?: unknown;
+		tool?: unknown;
 		kind?: string;
 		line?: string;
 		mode?: string;
@@ -1629,6 +1649,20 @@ class Bridge {
 				result: "unsupported",
 				detail: "The ACP session is unavailable.",
 			};
+		if (request.kind === "acp.tool.scope") {
+			const sessionId = this.toolScopes?.consume(
+				request.callId,
+				request.proof,
+				request.tool,
+			);
+			if (sessionId && sessionId === this.sessionId)
+				return { result: "ok", sessionId };
+			if (sessionId && this.children?.announced(sessionId)) {
+				await this.children.flush();
+				return { result: "ok", sessionId };
+			}
+			return { result: "unsupported" };
+		}
 		const line =
 			request.kind === "command" && typeof request.line === "string"
 				? request.line
@@ -2089,12 +2123,14 @@ export async function runAcpBridge(options: AcpBridgeOptions): Promise<void> {
 	const cwd = resolve(options.cwd);
 	const identityDir = await mkdtemp(join(tmpdir(), "pulsar-acp-"));
 	const identityPath = join(identityDir, "session.json");
+	const toolKey = options.harness === "claude" ? randomUUID() : undefined;
 	const mcp: McpServerStdio = {
 		name: "pulsar",
 		command: process.execPath,
 		args: [resolve(process.argv[1] ?? "pulsar"), "mcp"],
 		env: [
 			{ name: ACP_IDENTITY_ENV, value: identityPath },
+			...(toolKey ? [{ name: ACP_TOOL_KEY, value: toolKey }] : []),
 			{ name: "PULSAR_HOME", value: resolve(stateDir()) },
 		],
 	};
@@ -2128,7 +2164,11 @@ export async function runAcpBridge(options: AcpBridgeOptions): Promise<void> {
 		code: number | null;
 		signal: NodeJS.Signals | null;
 	}>((done) => child.once("exit", (code, signal) => done({ code, signal })));
-	const bridge = new Bridge({ ...options, cwd }, identityPath);
+	const bridge = new Bridge(
+		{ ...options, cwd },
+		identityPath,
+		toolKey ? new AcpToolScopes(toolKey) : undefined,
+	);
 	const stopController = new AbortController();
 	let stopInput: (() => void) | undefined;
 	const stopOutput = () => bridge.stopTerminalOutput();

@@ -380,6 +380,13 @@ export class PulsarService {
 			agentFor: (id) => this.subagents.agentFor(id),
 			refresh: (id) => this.subagents.refresh(id),
 		});
+		this.subagents.managedInbox = (parent, key) =>
+			parent.harness === "claude" &&
+			parent.meta.acpToolScope === "1" &&
+			this.claudeChildHooks.managedInbox(
+				this.sessions.extensionFor(parent.id),
+				key,
+			);
 		this.subagents.hookCanDeliver = (parent, key) =>
 			this.claudeChildHooks.isActive(parent, key);
 		this.subagents.hookIdentity = (child) =>
@@ -1903,6 +1910,65 @@ export class PulsarService {
 				return { ok: true };
 			case "transcript.read":
 				return await this.readTranscript(caller, p);
+			case "acp.tool.bind": {
+				const parent = registry.self(caller),
+					owner = this.sessions.extensionFor(parent.id);
+				if (
+					!owner ||
+					parent.meta.acpToolScope !== "1" ||
+					this.sessions.role(caller) !== "cli" ||
+					typeof p.proof !== "string" ||
+					!/^[a-f0-9]{64}$/.test(p.proof) ||
+					typeof p.callId !== "string" ||
+					!/^[A-Za-z0-9_-]{1,160}$/.test(p.callId) ||
+					typeof p.tool !== "string" ||
+					!/^[a-z_]{1,50}$/.test(p.tool)
+				)
+					throw new RpcError("forbidden", "No managed MCP tool scope.");
+				const resolved = await this.controls.askExtension(parent, {
+					kind: "acp.tool.scope",
+					callId: p.callId,
+					proof: p.proof,
+					tool: p.tool,
+				});
+				if (
+					resolved?.result !== "ok" ||
+					typeof resolved.sessionId !== "string" ||
+					caller.closed.aborted ||
+					owner !== this.sessions.extensionFor(parent.id)
+				)
+					throw new RpcError(
+						"forbidden",
+						"The provider did not verify the calling session.",
+					);
+				if (resolved.sessionId === parent.sessionId)
+					return { agent: this.publicAgent(parent) };
+				const target = await this.acpInteractionChild(
+					owner,
+					resolved.sessionId,
+				);
+				if (!target || caller.closed.aborted)
+					throw new RpcError("forbidden", "The managed child is unavailable.");
+				return {
+					agent: this.publicAgent(
+						this.claudeChildHooks.bindManaged(
+							caller,
+							owner,
+							() => {
+								const current = this.subagents.agentFor(target.id);
+								return (
+									owner === this.sessions.extensionFor(parent.id) &&
+									!!current &&
+									current.status !== "gone"
+								);
+							},
+							parent,
+							target,
+							p.tool,
+						),
+					),
+				};
+			}
 			case "claude.subagent.bind":
 				return {
 					agent: this.publicAgent(
@@ -2100,8 +2166,12 @@ export class PulsarService {
 				return this.router.wakeResult(caller, p);
 			case "interrupt_result":
 				return this.interrupts.answer(registry.self(caller).id, p);
-			case "control_result":
-				return this.controls.answer(registry.self(caller).id, p);
+			case "control_result": {
+				const me = registry.self(caller);
+				return caller === this.sessions.extensionFor(me.id)
+					? this.controls.answer(me.id, p)
+					: { ok: false };
+			}
 			case "shutdown":
 				if (this.serviceMode)
 					throw new RpcError(

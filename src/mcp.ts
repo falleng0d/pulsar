@@ -5,6 +5,7 @@ import { messageText } from "./format.ts";
 import { idleCompactor } from "./gc.ts";
 import { gitInfoAsync } from "./git.ts";
 import { ACP_IDENTITY_ENV, acpRegistration } from "./harnesses/acp-identity.ts";
+import { ACP_TOOL_KEY, acpToolProof } from "./harnesses/acp-tool-scope.ts";
 import { ANTIGRAVITY_SESSION_ID } from "./harnesses/antigravity-ident.ts";
 import { codexToolThreadId } from "./harnesses/codex-ident.ts";
 import { IDENTS, identFor } from "./harnesses/ident.ts";
@@ -307,17 +308,12 @@ export async function runMcp() {
 	/** Sessions being created, so concurrent first calls share one. */
 	const creating = new Map<string, Promise<Session>>();
 
-	async function claudeChild(
-		proof: unknown,
-		tool: string | undefined,
+	async function scopedTool(
+		base: Registration,
+		proof: string,
+		tool: string,
+		callId?: string,
 	): Promise<PulsarToolSession> {
-		if (
-			base?.harness !== "claude" ||
-			typeof proof !== "string" ||
-			!/^[0-9a-f]{32,64}$/.test(proof) ||
-			!tool
-		)
-			throw new Error("Invalid Claude child tool proof.");
 		const client = new DaemonClient();
 		try {
 			await client.connect(true);
@@ -328,10 +324,10 @@ export async function runMcp() {
 				registration,
 			});
 			const { agent } = await client.call<{ agent: PublicAgent }>(
-				"claude.subagent.bind",
-				{ proof, tool },
+				callId ? "acp.tool.bind" : "claude.subagent.bind",
+				{ proof, tool, ...(callId && { callId }) },
 			);
-			if (!agent?.id.includes("/sub:"))
+			if (!agent?.id || (!callId && !agent.id.includes("/sub:")))
 				throw new Error("Pulsar could not bind the Claude child.");
 			return {
 				me: agent,
@@ -357,12 +353,36 @@ export async function runMcp() {
 		args?: unknown,
 		tool?: string,
 	): Promise<PulsarToolSession> {
-		if (args && typeof args === "object" && Object.hasOwn(args, "sourceProof"))
-			return claudeChild((args as { sourceProof?: unknown }).sourceProof, tool);
+		if (
+			args &&
+			typeof args === "object" &&
+			Object.hasOwn(args, "sourceProof")
+		) {
+			const proof = (args as { sourceProof?: unknown }).sourceProof;
+			if (
+				base?.harness !== "claude" ||
+				typeof proof !== "string" ||
+				!/^[0-9a-f]{32,64}$/.test(proof) ||
+				!tool
+			)
+				throw new Error("Invalid Claude child tool proof.");
+			return scopedTool(base, proof, tool);
+		}
 		if (!base) {
 			const registration = await acpRegistration("mcp");
 			if (!registration)
 				throw new Error("The managed ACP session is unavailable");
+			if (
+				registration.harness === "claude" &&
+				(registration.meta?.acpToolScope === "1" || !!process.env[ACP_TOOL_KEY])
+			) {
+				const callId = meta?.["claudecode/toolUseId"],
+					key = process.env[ACP_TOOL_KEY];
+				const proof = key && acpToolProof(key, callId, tool, args);
+				if (!proof || !tool || typeof callId !== "string")
+					throw new Error("This call has no verified Claude tool identity.");
+				return scopedTool(registration, proof, tool, callId);
+			}
 			assertManagedAcpToolSession(registration, meta);
 			baseSession ??= new Session(registration, onMessage);
 			return baseSession;

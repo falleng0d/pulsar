@@ -20,5 +20,12 @@ export async function acpRegistration(
 		throw new Error("The managed ACP session is unavailable");
 	// A later MCP connection must preserve the bridge’s current model and name.
 	const { name: _name, model: _model, ...identity } = registration;
-	return { ...identity, role, meta: { acp: "1" } };
+	return {
+		...identity,
+		role,
+		meta: {
+			acp: "1",
+			...(registration.meta?.acpToolScope === "1" && { acpToolScope: "1" }),
+		},
+	};
 }
