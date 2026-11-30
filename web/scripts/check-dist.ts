@@ -171,7 +171,7 @@ const build = /<meta name="pulsar-build" content="([0-9a-f]+)">/.exec(
 	readFileSync(join(DIST, "index.html"), "utf8"),
 )?.[1];
 const sw = readFileSync(join(DIST, "sw.js"), "utf8");
-if (!build || !sw.includes(`const BUILD = "${build}"`))
+if (!build || !sw.includes(`const BUILD="${build}"`))
 	problems.push("sw.js and index.html do not carry the same build id");
 if (sw.includes("__PULSAR_"))
 	problems.push("sw.js still has a build placeholder");

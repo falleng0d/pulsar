@@ -521,7 +521,7 @@ test("static headers: compressed, immutable /_app/, no-cache HTML and sw.js", as
 	const html = await (await request.get("/")).text();
 	expect(html).toContain('name="apple-mobile-web-app-title" content="Pulsar"');
 	const sw = await (await request.get("/sw.js")).text();
-	expect(sw).toContain(`const BUILD = "${current().build}"`);
+	expect(sw).toContain(`const BUILD="${current().build}"`);
 	expect(sw).not.toContain("__PULSAR_");
 	expect(
 		(await request.get("/_app/missing.js")).headers()["cache-control"] ?? "",

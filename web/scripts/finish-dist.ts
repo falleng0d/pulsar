@@ -1,7 +1,7 @@
 /**
  * Post-build step for dist/web, after `astro build`, before check-dist.ts:
  *
- * 1. Build id: a hash of every built file except sw.js. Written into
+ * 1. Build id: a hash of the worker template and the other built files. Written into
  *    index.html (`<meta name="pulsar-build">`) and sw.js, whose cache is
  *    named after it, so one service worker's cache only ever holds one
  *    build's shell.
@@ -42,7 +42,10 @@ const COMPRESSIBLE = new Set([
 
 // Runs once per `astro build` output (it rewrites index.html and sw.js).
 const swPath = join(DIST, "sw.js");
-const sw = readFileSync(swPath, "utf8");
+const sw = new Bun.Transpiler({
+	loader: "js",
+	minifyWhitespace: true,
+}).transformSync(readFileSync(swPath, "utf8"));
 if (
 	!sw.includes('"__PULSAR_BUILD__"') ||
 	!sw.includes('["__PULSAR_PRECACHE__"]')
@@ -61,7 +64,7 @@ for (const name of ["boot.js", "prefs.js", "preload.js"]) {
 }
 
 const files = walk(DIST).sort();
-const hash = createHash("sha256");
+const hash = createHash("sha256").update("sw.js\0").update(sw);
 for (const f of files) {
 	if (relative(DIST, f) === "sw.js") continue;
 	hash.update(relative(DIST, f)).update("\0").update(readFileSync(f));
