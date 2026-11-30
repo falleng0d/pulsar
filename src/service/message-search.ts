@@ -7,14 +7,20 @@ import { debugLog } from "../log.ts";
 import { RpcError } from "../rpc.ts";
 import { type Doc, type DocRole, MessageIndex } from "../search/index.ts";
 import { redactSecrets } from "../search/redact.ts";
-import { parseQuery, type Query, score, snippet } from "../search/text.ts";
+import {
+	matches,
+	parseQuery,
+	type Query,
+	score,
+	snippet,
+} from "../search/text.ts";
 import type { Store } from "../store.ts";
 import type { TranscriptEvent } from "../transcripts/types.ts";
 import type { Agent } from "../types.ts";
 import type { Principal } from "./caller.ts";
-import { isAddress } from "./pool.ts";
+import { isLocalSubagentId, splitAddress } from "./pool.ts";
 import type { Registry } from "./registry.ts";
-import type { Transcripts } from "./transcripts.ts";
+import type { TranscriptPageResult, Transcripts } from "./transcripts.ts";
 import type { Views } from "./views.ts";
 
 /** How often the backfill looks for what live tails missed. */
@@ -231,6 +237,43 @@ export class MessageSearch {
 		return { hits };
 	}
 
+	/** Search one exact child on demand, without adding it to global search. */
+	async scopedLocal(
+		q: string,
+		agentId: string,
+		limit: number,
+	): Promise<LocalHits> {
+		if (!isLocalSubagentId(agentId)) return this.local(q, { agentId, limit });
+		const query = parseQuery(q);
+		if (!query || this.off) return { hits: [] };
+		const now = this.now();
+		limit = clamp(limit, AGENT_HITS);
+		const hits: MessageHit[] = [];
+		const seen = new Set<string>();
+		let cursor: string | null = null;
+		for (let i = 0; i < FIRST_PASS_PAGES; i++) {
+			const page: TranscriptPageResult | null = await this.transcripts
+				.page(agentId, cursor)
+				.catch((e: unknown) => {
+					if (e instanceof RpcError && e.code === "not_found") return null;
+					throw e;
+				});
+			if (!page?.available) break;
+			const docs = this.docsFrom(agentId, page.events, cursor);
+			for (const doc of docs.reverse()) {
+				if (seen.has(doc.eventId)) continue;
+				seen.add(doc.eventId);
+				if (matches(query, doc.text))
+					hits.push(toHit(query, doc, score(query, doc, now)));
+				if (hits.length >= limit) break;
+			}
+			if (hits.length >= limit || !page.cursor || page.cursor === cursor) break;
+			cursor = page.cursor;
+			await yieldLoop();
+		}
+		return { hits: hits.sort((a, b) => a.ts - b.ts) };
+	}
+
 	/**
 	 * Search for the app: this machine's hits and every reachable peer's
 	 * (their ids made pool addresses), merged by score. With `agent`: that
@@ -248,9 +291,16 @@ export class MessageSearch {
 		let missing: string[] = [];
 		if (agent !== undefined) {
 			const limit = clamp(opts.limit ?? AGENT_HITS, AGENT_HITS);
-			if (isAddress(agent) && pool?.get(agent)) {
+			const remote = splitAddress(agent);
+			if (
+				remote &&
+				pool &&
+				(isLocalSubagentId(remote.localId)
+					? pool.machine(remote.machineId)
+					: pool.get(agent))
+			) {
 				if (pool.searchAgentMessages && parseQuery(q)) {
-					const machineId = agent.slice(0, agent.indexOf("/"));
+					const { machineId, localId } = remote;
 					const theirs = await pool
 						.searchAgentMessages(agent, q, limit, as)
 						.catch((e: unknown) => {
@@ -263,12 +313,13 @@ export class MessageSearch {
 							throw e;
 						});
 					for (const h of theirs) {
-						const hit = cleanHit(h, machineId);
+						const hit = cleanHit(h, machineId, localId);
 						if (hit?.agentId === agent) hits.push(hit);
 					}
 					hits.sort((a, b) => a.ts - b.ts);
+					hits = hits.slice(0, limit);
 				}
-			} else hits = this.local(q, { agentId: agent, limit }).hits;
+			} else if (!remote) hits = (await this.scopedLocal(q, agent, limit)).hits;
 		} else {
 			const limit = clamp(opts.limit ?? MAX_HITS, MAX_HITS);
 			hits = this.local(q, { limit }).hits;
@@ -353,10 +404,19 @@ function toHit(
 const ROLES: ReadonlySet<string> = new Set(["user", "agent", "peer", "tool"]);
 
 /** A peer's hit, checked field by field, its agent id made a pool address. */
-function cleanHit(raw: unknown, machineId: string): MessageHit | null {
+function cleanHit(
+	raw: unknown,
+	machineId: string,
+	requested?: string,
+): MessageHit | null {
 	if (!raw || typeof raw !== "object") return null;
 	const h = raw as Record<string, unknown>;
-	if (typeof h.agentId !== "string" || h.agentId.includes("/")) return null;
+	if (
+		typeof h.agentId !== "string" ||
+		(requested !== undefined && h.agentId !== requested) ||
+		(h.agentId.includes("/") && !(requested && isLocalSubagentId(h.agentId)))
+	)
+		return null;
 	if (typeof h.eventId !== "string" || typeof h.snippet !== "string")
 		return null;
 	const role = typeof h.role === "string" && ROLES.has(h.role) ? h.role : null;

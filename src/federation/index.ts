@@ -2870,18 +2870,22 @@ export class Federation implements PoolView {
 			}
 			case "search.messages": {
 				// Transcript text: the transcript.read rule, like a page read.
-				const agent =
-					typeof action.agent === "string" ? action.agent : undefined;
+				if (action.agent !== undefined && typeof action.agent !== "string")
+					return fail("bad_request", "Expected a local conversation ID");
+				const agent = action.agent;
 				authorize(user, "transcript.read", agent);
-				if (agent !== undefined && !this.knows(agent))
+				if (
+					agent !== undefined &&
+					((agent.includes("/") && !isLocalSubagentId(agent)) ||
+						!this.knows(agent))
+				)
 					return fail("not_found", `no agent ${agent}`);
-				const found = this.service.messages.local(
-					String(action.q ?? "").slice(0, 200),
-					{
-						limit: Number(action.limit) || 20,
-						...(agent !== undefined ? { agentId: agent } : {}),
-					},
-				);
+				const q = String(action.q ?? "").slice(0, 200);
+				const limit = Number(action.limit) || 20;
+				const found =
+					agent === undefined
+						? this.service.messages.local(q, { limit })
+						: await this.service.messages.scopedLocal(q, agent, limit);
 				return { ok: true, hits: found.hits };
 			}
 			case "approval.options": {

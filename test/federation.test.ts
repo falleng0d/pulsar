@@ -8,6 +8,7 @@ import {
 } from "bun:test";
 import { createHash } from "node:crypto";
 import {
+	appendFileSync,
 	copyFileSync,
 	mkdirSync,
 	mkdtempSync,
@@ -37,6 +38,7 @@ import type {
 	AgentsPage,
 	ChangesSummary,
 	FileDiff,
+	MessageSearchResponse,
 	Page,
 	ReceiptsPage,
 	SavedSessionHit,
@@ -1478,6 +1480,112 @@ describe("pool-wide attention, idle waits and stop", () => {
 		expect(one.body.hits.map((h) => [h.agentId, h.eventId])).toEqual([
 			[address, "msg-axolotl"],
 		]);
+	});
+
+	test("message search reads only the requested local or federated child transcript", async () => {
+		const saved = process.env.CLAUDE_CONFIG_DIR;
+		process.env.CLAUDE_CONFIG_DIR = join(c.dir, "child-search-claude");
+		const parent = c.service.registry.upsert({
+			harness: "claude",
+			sessionId: "9b20c447-5747-4e95-8721-67c3d2a1b1f0",
+			pid: null,
+			cwd: c.dir,
+			project: "child-search",
+			branch: null,
+			tags: [],
+			name: "child-search-parent",
+			meta: {},
+			registered: true,
+		});
+		try {
+			const folder = claudeSessionDir(parent.cwd, parent.sessionId)!;
+			for (const key of ["aac001", "aac002"])
+				writeClaudeSub(
+					folder,
+					key,
+					{},
+					{
+						started: new Date(Date.now() - 1000).toISOString(),
+					},
+				);
+			appendFileSync(
+				join(folder, "subagents", "agent-aac001.jsonl"),
+				Array.from({ length: 225 }, (_, i) =>
+					rec({
+						type: "user",
+						uuid: `child-fill-${i}`,
+						isSidechain: true,
+						agentId: "aac001",
+						timestamp: new Date().toISOString(),
+						message: {
+							role: "user",
+							content:
+								i >= 223
+									? "childtoken PASSWORD=scratch-only-password"
+									: "filler",
+						},
+					}),
+				).join(""),
+			);
+			const child = `${parent.id}/sub:aac001`;
+			const remote = `${c.service.machineId}/${child}`;
+			for (const [node, id] of [
+				["c", child],
+				["b", remote],
+			] as const) {
+				const find = (agent: string, q = "aac001", limit = 20) =>
+					api<MessageSearchResponse>(
+						node,
+						`/search/messages?q=${q}&agent=${encodeURIComponent(agent)}&limit=${limit}`,
+					);
+				const result = await find(id);
+				expect(result.status).toBe(200);
+				expect(result.body.hits.map((h) => [h.agentId, h.snippet])).toEqual([
+					[id, "task for aac001"],
+					[id, "done by aac001"],
+				]);
+				const cursor = result.body.hits[0]?.cursor;
+				expect(cursor).toBeTruthy();
+				const page = await api<{ events: Pick<TranscriptEvent, "id">[] }>(
+					node,
+					`/agents/${encodeURIComponent(id)}/transcript?cursor=${encodeURIComponent(cursor!)}`,
+				);
+				expect(
+					page.body.events.some((e) => e.id === result.body.hits[0]?.eventId),
+				).toBe(true);
+				const limited = await find(id, "childtoken", 1);
+				expect(limited.body.hits).toHaveLength(1);
+				expect(limited.body.hits[0]?.snippet).not.toContain(
+					"scratch-only-password",
+				);
+
+				expect((await find(id, "aac002")).body.hits).toEqual([]);
+				expect((await find(id.replace("aac001", "aac003"))).body.hits).toEqual(
+					[],
+				);
+				const global = await api<MessageSearchResponse>(
+					node,
+					"/search/messages?q=aac001",
+				);
+				expect(global.body.hits.some((h) => h.agentId.includes("/sub:"))).toBe(
+					false,
+				);
+			}
+			const action = {
+				op: "search.messages" as const,
+				q: "aac001",
+				limit: 10,
+				agent: child,
+			};
+			await expect(
+				b.fed.act(remote, action, {
+					kind: "agent",
+					agentId: agents.b1!.agent.id,
+				}),
+			).rejects.toMatchObject({ code: "forbidden" });
+		} finally {
+			restoreEnv("CLAUDE_CONFIG_DIR", saved);
+		}
 	});
 
 	test("Ask answers without a slow machine and says it is partial", async () => {
