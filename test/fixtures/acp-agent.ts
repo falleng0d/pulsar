@@ -172,6 +172,9 @@ for await (const line of lines) {
 							},
 						}
 					: {}),
+				...(mode === "antigravity-overlap"
+					? { agentInfo: { name: "Antigravity ACP Server", version: "1.5.20" } }
+					: {}),
 				...(mode === "steer"
 					? {
 							agentInfo: {
@@ -492,6 +495,38 @@ for await (const line of lines) {
 			});
 			break;
 		case "session/prompt": {
+			if (mode === "antigravity-overlap") {
+				const text = params.prompt[0]?.text as string | undefined;
+				const emitText = (value: string) =>
+					emitUpdate(sessionId, {
+						sessionUpdate: "agent_message_chunk",
+						content: { type: "text", text: value },
+					});
+				if (text?.includes("fixture-initial")) {
+					if (promptId !== undefined)
+						throw new Error("Original prompt replayed");
+					promptId = id;
+					emitText("Original model request active");
+				} else if (text?.includes("fixture-urgent")) {
+					if (promptId === undefined)
+						throw new Error("Urgent prompt didn't overlap");
+					void fetch(process.env.ACP_FIXTURE_STEER_GATE!).then(() => {
+						promptId = undefined;
+						emitText("Urgent reply complete");
+						reply(id, { stopReason: "end_turn" });
+					});
+					reply(promptId, { stopReason: "end_turn" });
+					emitText("Original response settled");
+				} else {
+					if (promptId !== undefined || !text?.includes("fixture-next"))
+						throw new Error(
+							"Unexpected prompt before Antigravity steering settled",
+						);
+					emitText("Next turn complete");
+					reply(id, { stopReason: "end_turn" });
+				}
+				break;
+			}
 			promptId = id;
 			const text = params.prompt[0].text as string;
 			const attachment = /^Attached: (.+) \(text\/plain, \d+ B\)$/m.exec(

@@ -1647,3 +1647,97 @@ test("managed Vibe records unsolicited turns and permissions without treating lo
 		env.cleanup();
 	}
 }, 15_000);
+
+test("managed Antigravity overlaps urgent prompts and waits before delivering the next turn", async () => {
+	const env = await startDaemon();
+	const op = await operator();
+	const root = env.home;
+	const binary = join(root, "agy");
+	const cli = new URL("../src/cli.ts", import.meta.url).pathname;
+	const fixture = new URL("./fixtures/acp-agent.ts", import.meta.url).pathname;
+	writeFileSync(
+		binary,
+		`#!/bin/sh\nexec "${process.execPath}" "${fixture}" "$@"\n`,
+		{ mode: 0o700 },
+	);
+	const release = Promise.withResolvers<void>();
+	const gate = Bun.serve({
+		hostname: "127.0.0.1",
+		port: 0,
+		async fetch() {
+			await release.promise;
+			return new Response(null, { status: 204 });
+		},
+	});
+	const child = spawn(process.execPath, [cli, "acp", "antigravity"], {
+		cwd: root,
+		env: {
+			...process.env,
+			HOME: root,
+			PATH: `${root}:${process.env.PATH}`,
+			ACP_FIXTURE_MODE: "antigravity-overlap",
+			ACP_FIXTURE_STEER_GATE: gate.url.href,
+		},
+		stdio: ["pipe", "ignore", "ignore"],
+	});
+	const exit = new Promise((resolve) => child.once("close", resolve));
+	const id = "antigravity:fixture%2Facp";
+	const current = () => env.daemon.service.registry.get(id);
+	const receipts = (message: string) => env.daemon.store.receipt(message, id);
+	const send = (body: string, priority = "normal") =>
+		op.call<{ message: { id: string } }>("send", { to: id, body, priority });
+	const events = () => env.daemon.service.transcripts.page(id);
+	try {
+		await until(() => current()?.status === "idle");
+		expect(
+			env.daemon.service.registry.view(current()!).capabilities?.steer,
+		).toBe(true);
+		await send("fixture-initial");
+		await until(async () =>
+			(await events()).events.some((e) =>
+				e.text.includes("Original model request active"),
+			),
+		);
+		const normal = await send("fixture-next");
+		const fyi = await send("fixture-fyi", "fyi");
+		const urgent = await send("fixture-urgent", "urgent");
+		await until(async () =>
+			(await events()).events.some((e) =>
+				e.text.includes("Original response settled"),
+			),
+		);
+		expect(current()?.status).toBe("busy");
+		expect(receipts(normal.message.id)).toMatchObject({
+			state: "queued",
+			via: "pulsar-next-turn",
+		});
+		expect(receipts(urgent.message.id)?.state).toBe("sent");
+		release.resolve();
+		await until(
+			() =>
+				current()?.status === "idle" &&
+				receipts(normal.message.id)?.state === "delivered",
+		);
+		expect(receipts(urgent.message.id)).toMatchObject({
+			state: "delivered",
+			via: "acp-steer",
+		});
+		expect(receipts(fyi.message.id)?.state).toBe("queued");
+		const page = await events();
+		for (const marker of ["fixture-initial", "fixture-urgent", "fixture-next"])
+			expect(
+				page.events.filter((e) => e.role === "peer" && e.text.includes(marker)),
+			).toHaveLength(1);
+		expect(page.events.some((e) => e.text.includes("fixture-fyi"))).toBe(false);
+		expect(
+			page.events.some((e) => e.text.includes("Urgent reply complete")),
+		).toBe(true);
+	} finally {
+		gate.stop(true);
+		child.kill("SIGTERM");
+		await exit;
+		op.close();
+		await env.daemon.stop();
+		env.cleanup();
+	}
+}, 15_000);

@@ -105,6 +105,16 @@ type Prompt = {
 	urgent?: true;
 };
 
+function versionAtLeast(actual: string | undefined, minimum: number[]) {
+	const parts = actual
+		?.match(/^(\d+)\.(\d+)\.(\d+)$/)
+		?.slice(1)
+		.map(Number);
+	if (!parts) return false;
+	const difference = parts.findIndex((part, index) => part !== minimum[index]);
+	return difference === -1 || parts[difference]! > minimum[difference]!;
+}
+
 function supportsHostOwnedSteering(initialized: InitializeResponse): boolean {
 	const steering = initialized._meta?.steering as
 		| { supported?: unknown }
@@ -119,13 +129,7 @@ function supportsHostOwnedSteering(initialized: InitializeResponse): boolean {
 			: info?.name === "@agentclientprotocol/claude-agent-acp"
 				? [0, 110, 0]
 				: undefined;
-	const actual = info?.version
-		?.match(/^(\d+)\.(\d+)\.(\d+)$/)
-		?.slice(1)
-		.map(Number);
-	if (!minimum || !actual) return false;
-	const difference = actual.findIndex((part, index) => part !== minimum[index]);
-	return difference === -1 || actual[difference]! > minimum[difference]!;
+	return !!minimum && versionAtLeast(info?.version, minimum);
 }
 
 type RootReplay = {
@@ -144,6 +148,8 @@ type Turn = {
 	replay?: RootReplay;
 	confirmLaunch?: boolean;
 	prompt?: Prompt;
+	promptRecorded?: true;
+	providerPromptInFlight?: boolean;
 	childSessionId?: string;
 	cancelled: boolean;
 	delivered: boolean;
@@ -212,6 +218,7 @@ class Bridge {
 	private draining?: Promise<void>;
 	private steering?: Promise<void>;
 	private canSteer = false;
+	private antigravityPromptSteering = false;
 	private reconnect?: ReturnType<typeof setTimeout>;
 	private retryMs = 500;
 	private stopping = false;
@@ -355,7 +362,12 @@ class Bridge {
 				`Unsupported ACP protocol version ${initialized.protocolVersion}`,
 			);
 		this.capabilities = initialized.agentCapabilities;
-		this.canSteer = supportsHostOwnedSteering(initialized);
+		this.antigravityPromptSteering =
+			this.options.harness === "antigravity" &&
+			initialized.agentInfo?.name === "Antigravity ACP Server" &&
+			versionAtLeast(initialized.agentInfo.version, [1, 5, 18]);
+		this.canSteer =
+			supportsHostOwnedSteering(initialized) || this.antigravityPromptSteering;
 		if (this.options.harness === "antigravity")
 			this.detachedActivity = "usage-settled";
 		// Vibe forwards scheduled turns and their callbacks via a live ACP
@@ -858,10 +870,19 @@ class Bridge {
 			!this.queue.length
 		)
 			return;
-		if (this.turn && !this.turn.cancelled && this.canSteer) {
+		const turn = this.turn;
+		if (
+			turn &&
+			!turn.cancelled &&
+			this.canSteer &&
+			(!this.antigravityPromptSteering || turn.providerPromptInFlight)
+		) {
 			const index = this.queue.findIndex((prompt) => prompt.urgent);
 			if (index >= 0) {
-				this.steering = this.steer(index).finally(() => {
+				const delivery = this.antigravityPromptSteering
+					? this.steerAntigravity(index, turn)
+					: this.steer(index);
+				this.steering = delivery.finally(() => {
 					this.steering = undefined;
 					if (!this.turn && !this.queue.length)
 						this.notify("set_status", { status: "idle" });
@@ -938,6 +959,56 @@ class Bridge {
 		}
 	}
 
+	/** Antigravity documents concurrent prompts as steering. One request owns
+	 * the input even if the provider naturally crosses a turn boundary. */
+	private async steerAntigravity(index: number, turn: Turn) {
+		const connection = this.connection;
+		const sessionId = this.sessionId;
+		const prompt = this.queue[index];
+		if (!connection || !sessionId || !prompt?.messageId) return;
+		const { messageId } = prompt;
+		this.queue.splice(index, 1);
+		let submitted = false;
+		let deferred = false;
+		try {
+			const content = await this.preparePrompt(prompt);
+			if (this.stopping) throw new Error("ACP session is closing");
+			if (
+				this.turn !== turn ||
+				!turn.providerPromptInFlight ||
+				turn.cancelled
+			) {
+				this.queue.splice(index, 0, prompt);
+				deferred = true;
+				return;
+			}
+			this.recordTurnPrompt(turn);
+			this.writeBlock(turn);
+			turn.block = undefined;
+			const response = connection.agent.request("session/prompt", {
+				sessionId,
+				prompt: content,
+			});
+			submitted = true;
+			this.recordPrompt(prompt);
+			const result = await response;
+			if (!result.stopReason || result.stopReason === "cancelled")
+				throw new Error("ACP did not confirm completion");
+			this.receipt(messageId, true, undefined, true);
+		} catch {
+			this.receipt(
+				messageId,
+				false,
+				submitted
+					? "ACP did not confirm the Antigravity prompt"
+					: "ACP prompt was not submitted",
+				true,
+			);
+		} finally {
+			if (!deferred) this.received.delete(messageId);
+		}
+	}
+
 	private async drain() {
 		const connection = this.connection;
 		const sessionId = this.sessionId;
@@ -972,11 +1043,14 @@ class Bridge {
 			this.notify("set_status", { status: "busy" });
 			try {
 				const content = await this.preparePrompt(prompt);
-				if (!prompt.messageId) this.recordPrompt(prompt);
-				const result = await connection.agent.request("session/prompt", {
+				if (!prompt.messageId) this.recordTurnPrompt(turn);
+				turn.providerPromptInFlight = true;
+				const response = connection.agent.request("session/prompt", {
 					sessionId,
 					prompt: content,
 				});
+				if (this.antigravityPromptSteering) this.drainQueue();
+				const result = await response;
 				this.confirmDelivery(turn);
 				if (prompt.messageId && !turn.confirmLaunch)
 					this.receipt(prompt.messageId, true);
@@ -1003,6 +1077,11 @@ class Bridge {
 						turn.confirmLaunch,
 					);
 			} finally {
+				turn.providerPromptInFlight = false;
+				if (this.antigravityPromptSteering && this.steering) {
+					await this.steering;
+					this.writeBlock(turn);
+				}
 				this.finishPermissions(turn);
 				if (prompt.messageId) this.received.delete(prompt.messageId);
 				this.turn = undefined;
@@ -1669,9 +1748,15 @@ class Bridge {
 		if (turn.delivered) return;
 		turn.delivered = true;
 		if (turn.prompt?.messageId) {
-			this.recordPrompt(turn.prompt);
+			this.recordTurnPrompt(turn);
 			if (turn.confirmLaunch) this.receipt(turn.prompt.messageId, true);
 		}
+	}
+
+	private recordTurnPrompt(turn: Turn) {
+		if (!turn.prompt || turn.promptRecorded) return;
+		this.recordPrompt(turn.prompt);
+		turn.promptRecorded = true;
 	}
 
 	stopTerminalOutput() {
