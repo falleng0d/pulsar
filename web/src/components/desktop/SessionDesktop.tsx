@@ -13,12 +13,19 @@ import {
 	useChangesPanel,
 } from "../../changes/ChangesSplit.tsx";
 import { ChangesCursor } from "../../changes/data.ts";
-import { useAgent, useApprovalItem, useSubagent } from "../../data/index.ts";
+import {
+	useAgent,
+	useApprovalItem,
+	useSubagent,
+	useSubagents,
+} from "../../data/index.ts";
 import { CopyButton, type MessageAction } from "../../ds/conversation.ts";
 import { observer } from "../../lib/signals.ts";
 import { findAgent } from "../../lib/store.ts";
+import { orderSubagents, subagentsLabel } from "../../lib/subagents.ts";
 import SessionView from "../../session/SessionView.tsx";
 import { SubagentView } from "../../session/SubagentView.tsx";
+import { SubagentTreeRow } from "../SubagentRows.tsx";
 import { DesktopSessionHeader } from "./SessionHeader.tsx";
 
 /**
@@ -39,6 +46,8 @@ function SessionDesktopImpl({
 }) {
 	const agent = useAgent(id).data ?? findAgent(id);
 	const panel = useChangesPanel(id, !!changes);
+	const savedChildren =
+		agent?.archived && subagentsLabel(agent.subagents, true);
 	// `#/approval/<id>` (Needs You, a push, a badge): the conversation, with
 	// its inline prompt card in view and focused.
 	const att = useApprovalItem(id);
@@ -54,6 +63,9 @@ function SessionDesktopImpl({
 						agent={agent}
 						extra={panel.available ? <ChangesToggle {...panel} /> : null}
 					/>
+					{savedChildren && (
+						<SavedChildren key={id} id={id} label={savedChildren} />
+					)}
 					<ChangesSplit
 						id={id}
 						open={panel.open}
@@ -70,6 +82,37 @@ function SessionDesktopImpl({
 				</>
 			)}
 		</DesktopConversation>
+	);
+}
+
+function SavedChildren({ id, label }: { id: string; label: string }) {
+	const [open, setOpen] = useState(false);
+	const children = useSubagents(id, open);
+	return (
+		<details
+			className="d-saved-children"
+			data-subs-section={id}
+			onToggle={(event) => setOpen(event.currentTarget.open)}
+		>
+			<summary>{label}</summary>
+			{open &&
+				(children.data ? (
+					orderSubagents(children.data.items).map(({ sub, level }) => (
+						<SubagentTreeRow
+							key={sub.id}
+							row={{ t: "sub", sub, key: sub.id, depth: level }}
+							focused={false}
+							current={false}
+						/>
+					))
+				) : children.isError ? (
+					<button type="button" onClick={() => void children.refetch()}>
+						Retry loading subagents
+					</button>
+				) : (
+					<span role="status">Loading subagents…</span>
+				))}
+		</details>
 	);
 }
 

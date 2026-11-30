@@ -1523,6 +1523,16 @@
 .d-main .session {
 	background: var(--d-bg);
 }
+.d-saved-children {
+	flex: none;
+	max-height: 35vh;
+	overflow: auto;
+	border-bottom: 1px solid var(--ds-border);
+	padding: 6px 12px;
+}
+.d-saved-children summary {
+	cursor: pointer;
+}
 .d-session-head {
 	display: flex;
 	align-items: center;
