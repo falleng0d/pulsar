@@ -54,7 +54,7 @@ const pasteText = () => {};
 export type Target =
 	| { kind: "agent"; agent: AgentRow }
 	| { kind: "selector"; selector: string; label: string }
-	| { kind: "ids"; ids: string[]; label: string };
+	| { kind: "ids"; ids: string[]; label: string; workspaceAgent?: string };
 
 /**
  * Who a composer writes to: a change drops the dry run and errors. Callers

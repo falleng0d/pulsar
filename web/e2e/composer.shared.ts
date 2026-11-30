@@ -59,6 +59,72 @@ export async function plusMenu(page: Page, composer: Locator) {
 export function composerSuite(platform: "desktop" | "phone") {
 	const phone = platform === "phone";
 
+	test(`direct-child file actions stay separate from the parent (${platform})`, async ({
+		page,
+		request,
+	}) => {
+		await openAgent(page, request, "name=apparish-auth");
+		const fallbackParent = await agentId(request, "name=apparish-auth");
+		const response = await request.get(
+			"/api/v1/agents?selector=harness=opencode%20machine=studio&limit=50",
+			{ headers: { "X-Pulsar": "1" } },
+		);
+		const { items } = (await response.json()) as {
+			items: { id: string; subagents?: { total: number } }[];
+		};
+		const parent = items.find((row) => row.subagents?.total);
+		expect(parent).toBeDefined();
+		const child = `${parent!.id}/sub:ses_mockkid`;
+		await page.goto(`/#/s/${encodeURIComponent(child)}`);
+		const view = page.locator("[data-subagent-page]").last();
+		await expect(page.locator('[data-messaging="direct"]')).toBeVisible();
+		const composer = view.locator(".composer");
+		const field = composer.locator(".composer-input");
+		const requestTo = (suffix: string, method: string) =>
+			page.waitForRequest(
+				(r) =>
+					r.method() === method &&
+					decodeURIComponent(new URL(r.url()).pathname) ===
+						`/api/v1/agents/${child}${suffix}`,
+			);
+		const searched = requestTo("/files", "GET");
+		await field.pressSequentially("@composer");
+		await searched;
+		await page.getByRole("option", { name: /Composer.tsx/ }).click();
+		await expect(field).toHaveValue(/@web\/src\/components\/Composer.tsx /);
+		const opened = requestTo("/attachments", "POST");
+		const bytes = page.waitForRequest(
+			(r) =>
+				r.method() === "PUT" &&
+				decodeURIComponent(new URL(r.url()).pathname).startsWith(
+					`/api/v1/agents/${child}/attachments/`,
+				),
+		);
+		await composer.getByTestId("attach-files").setInputFiles({
+			name: "child-note.txt",
+			mimeType: "text/plain",
+			buffer: Buffer.from("for the exact child"),
+		});
+		await opened;
+		await bytes;
+		await expect(composer.getByTestId("attachment")).toHaveAttribute(
+			"data-state",
+			"done",
+		);
+		const send = page.waitForRequest((r) => r.url().endsWith("/api/v1/send"));
+		await composer.getByRole("button", { name: "Send", exact: true }).click();
+		expect((await send).postDataJSON()).toMatchObject({
+			ids: [child],
+			body: expect.stringContaining("child-note.txt"),
+		});
+		await page.goto(
+			`/#/s/${encodeURIComponent(`${fallbackParent}/sub:a1explore`)}`,
+		);
+		await expect(page.locator('[data-messaging="parent"]')).toBeVisible();
+		await expect(view.locator(".composer-input")).toHaveValue("");
+		await expect(view.getByTestId("attach-files")).toHaveCount(0);
+	});
+
 	test(`an inbox-only conversation has no wake notice above the input (${platform})`, async ({
 		page,
 		request,

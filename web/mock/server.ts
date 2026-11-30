@@ -1,20 +1,4 @@
 import { createHash } from "node:crypto";
-/**
- * Development and e2e mock of the pulsar HTTP API (`/api/v1`), plus a static
- * server for the built app in dist/web with the daemon's headers and CSP.
- *
- * Every response is typed with the daemon's wire contract (src/http/wire.ts)
- * and follows the daemon's behavior (src/transport/http.ts,
- * src/service/views.ts, src/service/app.ts, src/http/events.ts). What the
- * mock adds is a simulated pool: ~200 machines (some asleep or down), live
- * status churn, streaming transcripts and receipts that move on their own.
- *
- *   bun web/mock/server.ts            # http://127.0.0.1:47337
- *   PULSAR_MOCK_PORT=4000 bun web/mock/server.ts
- *   PULSAR_MOCK_FEATURES=approvals   # later-phase features, for UI work
- *   PULSAR_MOCK_POOL=small           # four machines, ~80 agents (README shots)
- *   PULSAR_MOCK_STREAM=0             # open sessions stop growing
- */
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { canonicalJson } from "../../src/canonical.ts";
@@ -51,6 +35,23 @@ import {
 	proverLabel,
 	proverMethod,
 } from "../../src/service/passkeys.ts";
+/**
+ * Development and e2e mock of the pulsar HTTP API (`/api/v1`), plus a static
+ * server for the built app in dist/web with the daemon's headers and CSP.
+ *
+ * Every response is typed with the daemon's wire contract (src/http/wire.ts)
+ * and follows the daemon's behavior (src/transport/http.ts,
+ * src/service/views.ts, src/service/app.ts, src/http/events.ts). What the
+ * mock adds is a simulated pool: ~200 machines (some asleep or down), live
+ * status churn, streaming transcripts and receipts that move on their own.
+ *
+ *   bun web/mock/server.ts            # http://127.0.0.1:47337
+ *   PULSAR_MOCK_PORT=4000 bun web/mock/server.ts
+ *   PULSAR_MOCK_FEATURES=approvals   # later-phase features, for UI work
+ *   PULSAR_MOCK_POOL=small           # four machines, ~80 agents (README shots)
+ *   PULSAR_MOCK_STREAM=0             # open sessions stop growing
+ */
+import { splitAddress } from "../../src/service/pool.ts";
 import { type TurnSummary, turnNotice } from "../../src/service/push-copy.ts";
 import { UserSessions } from "../../src/service/user-sessions.ts";
 import { isAutoTag } from "../../src/tags.ts";
@@ -2161,7 +2162,7 @@ async function requireActing(
 	params: unknown,
 	assertion: unknown,
 ) {
-	const remote = target.agent ? target.agent.includes("/") : !!target.machine;
+	const remote = target.agent ? !!splitAddress(target.agent) : !!target.machine;
 	if (!remote) return requireSession(req);
 	if (assertion === undefined)
 		throw new ApiError(
@@ -2882,7 +2883,10 @@ async function route(
 	}
 	// Attachments: the manifest is the acting op; then each file's bytes.
 	if (seg[0] === "agents" && seg[2] === "attachments") {
-		const a = agentOr404(seg[1]!);
+		const id = seg[1]!;
+		const child = subagentById(id);
+		if (child?.messaging.mode !== "direct" || child.state === "done")
+			agentOr404(id);
 		try {
 			if (POST && seg.length === 3) {
 				const b = (await jsonBody(req)) as {
@@ -2892,16 +2896,16 @@ async function route(
 				await requireActing(
 					req,
 					"attachments.upload",
-					{ agent: a.id },
+					{ agent: id },
 					b.manifest ?? null,
 					b.assertion,
 				);
-				return json(openUpload(a.id, b.manifest));
+				return json(openUpload(id, b.manifest));
 			}
 			if (req.method === "PUT" && seg.length === 5)
 				return json(
 					putFile(
-						a.id,
+						id,
 						seg[3]!,
 						Number(seg[4]),
 						new Uint8Array(await req.arrayBuffer()),
@@ -2914,9 +2918,11 @@ async function route(
 		}
 	}
 	if (GET && seg[0] === "agents" && seg[2] === "files" && seg.length === 3) {
-		const a = agentOr404(seg[1]!);
+		const id = seg[1]!;
+		const child = subagentById(id);
+		if (!child) agentOr404(id);
 		return json({
-			agent: a.id,
+			agent: id,
 			available: true,
 			items: searchFiles(q.get("q") ?? ""),
 		});
@@ -3266,7 +3272,7 @@ async function route(
 			params?: unknown;
 		};
 		if (!body.op) throw badRequest("op: required");
-		const remote = body.agent ? body.agent.includes("/") : !!body.machine;
+		const remote = body.agent ? !!splitAddress(body.agent) : !!body.machine;
 		if (!remote)
 			throw badRequest(
 				"an action on this machine uses your passkey session; no options needed",

@@ -21,7 +21,7 @@ import { sniffImage } from "../transcripts/tailer.ts";
 import type { UploadedImage } from "../upload-images.ts";
 import type { ActingHandler } from "./acting.ts";
 import type { Principal } from "./caller.ts";
-import type { RemoteAttachments } from "./pool.ts";
+import { type RemoteAttachments, splitAddress } from "./pool.ts";
 
 /**
  * Files the operator attaches to a message, saved on the agent's own
@@ -174,6 +174,7 @@ export interface AttachmentsOptions {
 	dir: () => string;
 	/** True when the id is an agent of this machine. */
 	isLocal: (agentId: string) => boolean;
+	machineId?: () => string;
 	now?: () => number;
 }
 
@@ -368,17 +369,19 @@ export class Attachments {
 	): Promise<{ received: number; file: AttachmentSaved }> {
 		if (as.kind !== "human")
 			throw new RpcError("forbidden", "only the human operator attaches files");
-		const local = this.o.isLocal(agentId);
-		if (!local && !(this.remote && agentId.includes("/")))
+		const address = splitAddress(agentId);
+		const localAddress =
+			!!address && address.machineId === this.o.machineId?.();
+		const id = localAddress && address ? address.localId : agentId;
+		// A signed grant already established exact local child ownership.
+		const local = this.uploads.has(uploadId) && (!address || localAddress);
+		const remote = address && !localAddress && this.remote;
+		if (!local && !remote && !this.o.isLocal(id))
 			throw new RpcError("not_found", `no agent ${agentId}`);
 		const send = async (offset: number, data: Uint8Array) =>
-			local
-				? this.write(as.login, agentId, uploadId, index, offset, data)
-				: this.remote!.chunk(
-						agentId,
-						{ upload: uploadId, index, offset, data },
-						as,
-					);
+			remote
+				? remote.chunk(agentId, { upload: uploadId, index, offset, data }, as)
+				: this.write(as.login, id, uploadId, index, offset, data);
 		let offset = 0;
 		let last: { received: number; file: AttachmentSaved | null } = {
 			received: 0,

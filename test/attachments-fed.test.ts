@@ -395,7 +395,7 @@ describe("attachments for an agent on another machine", () => {
 		rmSync(folder, { recursive: true, force: true });
 	});
 
-	test("file deep links resolve the exact child's workspace on its home node", async () => {
+	test("file deep links and uploads stay scoped to the exact child on its home node", async () => {
 		const previous = process.env.PULSAR_HOME;
 		process.env.PULSAR_HOME = home.dir;
 		const parentDir = join(home.dir, "parent-worktree");
@@ -421,6 +421,7 @@ describe("attachments for an agent on another machine", () => {
 			closed: controller.signal,
 			emit: () => {},
 		};
+		const managedInbox = home.service.subagents.managedInbox;
 		try {
 			home.service.attach(caller);
 			home.service.setRole(caller, "extension");
@@ -433,6 +434,8 @@ describe("attachments for an agent on another machine", () => {
 				}),
 			);
 			const childKey = (sessionId: string) => sha(Buffer.from(sessionId));
+			home.service.subagents.managedInbox = (agent, key) =>
+				agent.id === parent.id && key === childKey("child-file");
 			const child = `${parent.id}/sub:${childKey("child-file")}`;
 			const inherited = `${parent.id}/sub:${childKey("child-inherited")}`;
 			const missing = `${parent.id}/sub:missing`;
@@ -453,7 +456,7 @@ describe("attachments for an agent on another machine", () => {
 							cwd,
 							name: sessionId,
 							kind: "session",
-							state: "done",
+							state: sessionId === "child-file" ? "running" : "done",
 							startedAt: Date.now(),
 							updatedAt: Date.now(),
 						})),
@@ -544,6 +547,115 @@ describe("attachments for an agent on another machine", () => {
 			expect(
 				(await get(relay, remote(missing), "/content?path=same.txt")).status,
 			).toBe(404);
+			const attachment = (id: string) =>
+				`/api/v1/agents/${encodeURIComponent(id)}/attachments`;
+			const data = Buffer.concat([png, Buffer.from([3])]);
+			const manifest = {
+				nonce: "direct-child-scope-0001",
+				files: [
+					{
+						name: "pixel.png",
+						type: "image/png",
+						size: data.length,
+						sha256: sha(data),
+					},
+				],
+			};
+			const options = (agent: string) =>
+				tailnet.request("phone", relay.name, "/api/v1/acting/options", {
+					method: "POST",
+					headers: { "X-Pulsar": "1", "Content-Type": "application/json" },
+					body: JSON.stringify({
+						op: "attachments.upload",
+						agent,
+						params: manifest,
+					}),
+				});
+			const upload = (agent: string, assertion?: unknown) =>
+				tailnet.request("phone", relay.name, attachment(agent), {
+					method: "POST",
+					headers: { "X-Pulsar": "1", "Content-Type": "application/json" },
+					body: JSON.stringify({ manifest, assertion }),
+				});
+			const put = (
+				node: Node,
+				agent: string,
+				uploadId: string,
+				login = "phone",
+			) =>
+				tailnet.request(
+					login,
+					node.name,
+					`${attachment(agent)}/${uploadId}/0`,
+					{
+						method: "PUT",
+						headers: { "X-Pulsar": "1" },
+						body: data,
+					},
+				);
+			expect((await options(remote(missing))).status).toBe(404);
+			expect((await options(remote(inherited))).status).toBe(404);
+			expect((await upload(remote(child))).status).not.toBe(200);
+			const sign = async () => {
+				const challenge = await options(remote(child));
+				expect(challenge.status).toBe(200);
+				return phone.assert((await challenge.json()) as { challenge: string }, {
+					origin: originOf("relay"),
+				});
+			};
+			expect((await upload(remote(parent.id), await sign())).status).not.toBe(
+				200,
+			);
+			const opened = await upload(remote(child), await sign());
+			expect(opened.status).toBe(200);
+			const { upload: uploadId } = (await opened.json()) as AttachmentUpload;
+			expect((await put(relay, remote(parent.id), uploadId)).status).toBe(404);
+			expect((await put(home, inherited, uploadId)).status).toBe(404);
+			expect(
+				(await put(home, child, uploadId, "other-file-reader")).status,
+			).toBe(403);
+			const saved = await put(relay, remote(child), uploadId);
+			expect(saved.status).toBe(200);
+			const { file } = (await saved.json()) as {
+				file: { path: string; imageRef: string };
+			};
+			expect(readFileSync(file.path)).toEqual(data);
+			expect(
+				home.store.uploadedImages([file.imageRef], OWNER, child),
+			).toHaveLength(1);
+			expect(
+				home.store.uploadedImages([file.imageRef], OWNER, parent.id),
+			).toBeNull();
+
+			const direct = await relay.service.app.send(USER, {
+				ids: [remote(child)],
+				body: "for the exact child",
+				imageRefs: [file.imageRef],
+			});
+			if (direct.dryRun) throw Error("expected message");
+			await until(() => home.store.receiptsFor(direct.message.id).length === 1);
+			expect(home.store.getMessage(direct.message.id)?.imageRefs).toEqual([
+				file.imageRef,
+			]);
+			expect(
+				home.store.receiptsFor(direct.message.id).map((r) => r.agentId),
+			).toEqual([child]);
+			await expect(
+				home.service.app.send(USER, {
+					ids: [child],
+					viaParent: true,
+					body: "a child image cannot move to the parent",
+					imageRefs: [file.imageRef],
+				}),
+			).rejects.toMatchObject({ code: "bad_request" });
+
+			const local = (await home.service.acting.run(
+				{ ...USER, verified: true },
+				"attachments.upload",
+				{ agent: child },
+				manifest,
+			)) as AttachmentUpload;
+			expect((await put(home, child, local.upload)).status).toBe(200);
 			await expect(
 				relay.fed.act(
 					remote(parent.id),
@@ -556,6 +668,7 @@ describe("attachments for an agent on another machine", () => {
 				),
 			).rejects.toMatchObject({ code: "not_found" });
 		} finally {
+			home.service.subagents.managedInbox = managedInbox;
 			controller.abort();
 			if (previous === undefined) delete process.env.PULSAR_HOME;
 			else process.env.PULSAR_HOME = previous;

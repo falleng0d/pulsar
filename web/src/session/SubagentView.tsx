@@ -165,6 +165,7 @@ export function SubagentView({
 					target={{
 						kind: "ids",
 						ids: [sub.id],
+						...(!viaParent && { workspaceAgent: sub.id }),
 						label: !viaParent ? sub.name : `${parentName}, for ${sub.name}`,
 					}}
 					viaParent={viaParent}

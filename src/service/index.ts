@@ -478,6 +478,8 @@ export class PulsarService {
 			machineId: () => this.machineId,
 			machine: () => this.machine,
 			relay: () => this.registry.pool,
+			attachmentChild: async (id) =>
+				!!(await this.subagents.resolveLocalTarget(id)),
 		});
 		this.git = new GitOps({
 			registry: this.registry,
@@ -683,6 +685,7 @@ export class PulsarService {
 			rememberImage: (...args) => this.store.saveUploadedImage(...args),
 			dir: opts.attachments?.dir ?? (() => join(stateDir(), "attachments")),
 			isLocal: (id) => !!this.registry.get(id),
+			machineId: () => this.machineId,
 		});
 		this.acting.register("attachments.upload", this.attachments.handler);
 		this.files = new Files(async (id) => {

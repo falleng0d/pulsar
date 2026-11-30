@@ -2432,6 +2432,15 @@ export class Federation implements PoolView {
 		const already = store.getMessage(copy.id) !== null;
 		if (!already) {
 			if (
+				copy.imageRefs &&
+				from.kind === "user" &&
+				!store.uploadedImages(copy.imageRefs, from.login, targets[0]!)
+			)
+				return fail(
+					"bad_request",
+					"An uploaded image expired or belongs to a different session. Attach it again.",
+				);
+			if (
 				!this.checkRate(
 					`peer:${peer.machineId}`,
 					this.iv.peerSendsPerMinute,
@@ -2649,8 +2658,6 @@ export class Federation implements PoolView {
 						"forbidden",
 						"only the human operator attaches files on other machines",
 					);
-				if (!this.service.registry.get(agent))
-					return fail("not_found", `no agent ${agent}`);
 				const data = Buffer.from(String(action.data ?? ""), "base64");
 				if (data.length > ATTACH_LIMITS.chunkBytes)
 					return fail("too_large", "chunk over 1 MB");

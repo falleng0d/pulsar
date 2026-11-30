@@ -4,7 +4,7 @@ import type { Store } from "../store.ts";
 import { type ActingOp, authorize, isActingOp } from "./authorize.ts";
 import { type Principal, principalLabel } from "./caller.ts";
 import type { Passkeys, RelyingParty } from "./passkeys.ts";
-import { splitAddress, splitSubagentId } from "./pool.ts";
+import { isLocalSubagentId, splitAddress, splitSubagentId } from "./pool.ts";
 import type { Registry } from "./registry.ts";
 
 /**
@@ -107,6 +107,7 @@ interface ActingOptions {
 	machine: () => string;
 	/** Federation; null on a node with no pool links. */
 	relay: () => ActingRelay | null;
+	attachmentChild?: (id: string) => Promise<boolean>;
 }
 
 type Resolved =
@@ -168,7 +169,7 @@ export class Acting {
 		params: unknown,
 		assertion?: unknown,
 	): Promise<unknown> {
-		const where = this.resolve(principal, op, target);
+		const where = await this.resolve(principal, op, target);
 		if (!where.remote) return this.runHere(principal, op, where.agent, params);
 		if (assertion === undefined)
 			throw new RpcError(
@@ -190,7 +191,7 @@ export class Acting {
 		params: unknown,
 	): Promise<unknown> {
 		authorize(principal, "acting.options");
-		const where = this.resolve(principal, op, target);
+		const where = await this.resolve(principal, op, target);
 		if (!where.remote)
 			throw new RpcError(
 				"bad_request",
@@ -210,7 +211,7 @@ export class Acting {
 		act: RelayedAct,
 		requester: string,
 	): Promise<unknown> {
-		const login = this.homeCheck(user, act);
+		const login = await this.homeCheck(user, act);
 		return this.o.passkeys.actOptions(
 			login,
 			rp,
@@ -234,7 +235,7 @@ export class Acting {
 		act: RelayedAct & { assertion: unknown },
 		via: string,
 	): Promise<unknown> {
-		const login = this.homeCheck(user, act);
+		const login = await this.homeCheck(user, act);
 		const signer = await this.o.passkeys.verifyAct(
 			login,
 			rp,
@@ -305,7 +306,7 @@ export class Acting {
 	}
 
 	/** The home node's own checks of a relayed act, before any passkey work. */
-	private homeCheck(user: Principal, act: RelayedAct): string {
+	private async homeCheck(user: Principal, act: RelayedAct): Promise<string> {
 		if (user.kind !== "human")
 			throw new RpcError(
 				"forbidden",
@@ -324,18 +325,24 @@ export class Acting {
 		// Only this node's own agents: never relayed on to a third node.
 		if (
 			act.agent !== null &&
-			!this.o.registry.get(act.agent) &&
-			(splitAddress(act.agent) || !this.routesChildQueue(act.op, act.agent))
+			(splitAddress(act.agent) ||
+				!(await this.hasLocalTarget(act.op, act.agent)))
 		)
 			throw new RpcError("not_found", `no agent ${act.agent}`);
 		return user.login;
 	}
 
-	private resolve(
+	private async hasLocalTarget(op: ActingOp, id: string): Promise<boolean> {
+		if (op === "attachments.upload" && isLocalSubagentId(id))
+			return (await this.o.attachmentChild?.(id)) === true;
+		return !!this.o.registry.get(id) || this.routesChildQueue(op, id);
+	}
+
+	private async resolve(
 		principal: Principal,
 		op: ActingOp,
 		target: ActTarget,
-	): Resolved {
+	): Promise<Resolved> {
 		if (!isActingOp(op)) throw new RpcError("bad_request", "unknown acting op");
 		// Agents and the terminal never act through here (before any lookup).
 		if (principal.kind !== "human") authorize(principal, op);
@@ -351,16 +358,20 @@ export class Acting {
 		const localAddress = address?.machineId === this.o.machineId();
 		const id = (localAddress ? address.localId : target.agent) ?? "";
 		if (!id) throw new RpcError("bad_request", `${op}: agent required`);
-		const local = this.o.registry.get(id);
-		if (local) return { remote: false, agent: local.id };
-		const childQueue = this.routesChildQueue(op, id);
-		if ((!address || localAddress) && childQueue)
+		if ((!address || localAddress) && (await this.hasLocalTarget(op, id)))
 			return { remote: false, agent: id };
+		const child = splitSubagentId(id);
+		// The local registry may only share the parent. The home node must
+		// validate the exact child before issuing or accepting an assertion.
+		const remoteChild =
+			op === "attachments.upload" &&
+			child &&
+			!!this.o.registry.find(child.parentId);
 		if (
 			address &&
 			!localAddress &&
 			this.o.relay() &&
-			(childQueue || this.o.registry.find(id))
+			(remoteChild || this.routesChildQueue(op, id) || this.o.registry.find(id))
 		) {
 			return {
 				remote: true,

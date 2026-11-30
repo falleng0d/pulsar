@@ -707,7 +707,9 @@ export const api = {
 		/** What the Prove Human sheet says it is for. */
 		reason: ProveReason = "act",
 	): Promise<T> => {
-		const remote = target.agent ? target.agent.includes("/") : !!target.machine;
+		const remote = target.agent
+			? target.agent.split("/sub:", 1)[0]?.includes("/")
+			: !!target.machine;
 		if (!remote) return withSession(() => send(), reason);
 		let options: unknown;
 		try {

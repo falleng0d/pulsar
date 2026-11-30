@@ -33,7 +33,6 @@ import {
 	uploadAttachment,
 } from "../../api/client.ts";
 import type {
-	AgentRow,
 	AttachmentFileSpec,
 	AttachmentUpload,
 	FileHit,
@@ -59,8 +58,14 @@ const FILE_MAX = 25 * 1024 * 1024;
 const LARGE_PASTE = 32 * 1024;
 
 /** Attachments go to one agent's machine: only a composer for one agent. */
-const agentOf = (p: ComposerSlotProps): AgentRow | null =>
-	p.target.kind === "agent" && can("attachments") ? p.target.agent : null;
+const agentOf = (p: ComposerSlotProps): string | null => {
+	if (!can("attachments") || p.viaParent) return null;
+	if (p.target.kind === "agent") return p.target.agent.id;
+	if (p.target.kind !== "ids" || p.target.ids.length !== 1) return null;
+	return p.target.workspaceAgent === p.target.ids[0]
+		? (p.target.workspaceAgent ?? null)
+		: null;
+};
 
 // ------------------------------------------------------------- uploading
 
@@ -94,7 +99,7 @@ const errorText = (e: unknown) =>
 /** Adds files to the draft and uploads them (checks the limits first). */
 export async function attachFiles(
 	draft: ComposerDraft,
-	agent: AgentRow,
+	agent: string,
 	incoming: File[],
 ) {
 	const room = MAX_FILES - draft.files.value.length;
@@ -137,7 +142,7 @@ export async function attachFiles(
 
 async function uploadBatch(
 	draft: ComposerDraft,
-	agent: AgentRow,
+	agent: string,
 	batch: DraftFile[],
 ) {
 	const specs: AttachmentFileSpec[] = [];
@@ -165,9 +170,9 @@ async function uploadBatch(
 	try {
 		up = await api.acting(
 			"attachments.upload",
-			{ agent: agent.id },
+			{ agent: agent },
 			manifest,
-			(assertion) => api.attachments(agent.id, manifest, assertion),
+			(assertion) => api.attachments(agent, manifest, assertion),
 		);
 	} catch (e) {
 		// Prove Human closed: the files were never sent anywhere.
@@ -181,7 +186,7 @@ async function uploadBatch(
 	}
 	ok.forEach((f, index) =>
 		uploads.set(f.key, {
-			agent: agent.id,
+			agent: agent,
 			upload: up.upload,
 			index,
 			expiresAt: up.expiresAt,
@@ -230,7 +235,7 @@ async function putFile(draft: ComposerDraft, key: string) {
 }
 
 /** Retry: the same upload while it is open, else a new one (a new check). */
-async function retry(draft: ComposerDraft, agent: AgentRow, key: string) {
+async function retry(draft: ComposerDraft, agent: string, key: string) {
 	const u = uploads.get(key);
 	if (u && u.expiresAt > Date.now() + 10_000) return putFile(draft, key);
 	uploads.delete(key);
@@ -479,7 +484,7 @@ function Tile({
 /** Files dropped on the composer, and images or long text pasted into it. */
 function useDropAndPaste(
 	p: ComposerSlotProps,
-	agent: AgentRow | null,
+	agent: string | null,
 	setDragging: (v: boolean) => void,
 ) {
 	const latest = useRef({ draft: p.draft, agent });
@@ -551,7 +556,7 @@ function useDropAndPaste(
 			zone.removeEventListener("drop", drop);
 			ta.removeEventListener("paste", paste);
 		};
-	}, [p.textarea, agent?.id, setDragging]);
+	}, [p.textarea, agent, setDragging]);
 }
 
 // ---------------------------------------------------------------- @ menu
@@ -607,7 +612,7 @@ const MENU_ID = "composer-mentions";
  */
 function useMentions(
 	p: ComposerSlotProps,
-	agent: AgentRow | null,
+	agent: string | null,
 ): [ReactNode, string] {
 	const [open, setOpen] = useState<{ start: number; q: string } | null>(null);
 	const [text, setText] = useState("");
@@ -724,7 +729,7 @@ function useMentions(
 			ta.removeEventListener("blur", close);
 			ta.removeEventListener("keydown", key, true);
 		};
-	}, [p.textarea, agent?.id, p.draft]);
+	}, [p.textarea, agent, p.draft]);
 
 	// Search as the query changes (debounced, the last one wins).
 	const q = open?.q ?? null;
@@ -733,7 +738,7 @@ function useMentions(
 		const ac = new AbortController();
 		setLoading(true);
 		const t = setTimeout(() => {
-			api.files(agent.id, q, ac.signal).then(
+			api.files(agent, q, ac.signal).then(
 				(r) => {
 					setItems(r.items);
 					setReason(r.available ? null : (r.reason ?? null));
@@ -753,7 +758,7 @@ function useMentions(
 			clearTimeout(t);
 			ac.abort();
 		};
-	}, [q, agent?.id]);
+	}, [q, agent]);
 
 	// The field names the menu and its active row while it is open.
 	useEffect(() => {
