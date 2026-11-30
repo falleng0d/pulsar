@@ -66,7 +66,7 @@ function callPieces(call: TranscriptEvent, result?: TranscriptEvent): Piece[] {
 }
 
 function absolute(path: string, cwd: string | null | undefined): string {
-	if (path.startsWith("/") || !cwd) return path;
+	if (path.startsWith("/") || path.startsWith("~/") || !cwd) return path;
 	return `${cwd.replace(/\/$/, "")}/${path.replace(/^\.\//, "")}`;
 }
 

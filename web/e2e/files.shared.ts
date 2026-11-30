@@ -149,6 +149,38 @@ export async function expectChildFile(page: Page, shared = false) {
 					cursor: null,
 					events: [
 						{
+							id: "child-edit",
+							ts: 1,
+							role: "assistant",
+							kind: "tool_call",
+							text: "",
+							tool: {
+								name: "Edit",
+								callId: "child-edit",
+								input: {
+									file_path: `${cwd}/${path}`,
+									old_string: "before",
+									new_string: "after",
+								},
+								done: true,
+							},
+						},
+						{
+							id: "child-edit-result",
+							ts: 2,
+							role: "tool",
+							kind: "tool_result",
+							text: "Updated",
+							tool: { name: "Edit", callId: "child-edit" },
+						},
+						{
+							id: "child-next-turn",
+							ts: 3,
+							role: "user",
+							kind: "text",
+							text: "Which file?",
+						},
+						{
 							id: "child-worktree-link",
 							ts: Date.now(),
 							role: "assistant",
@@ -186,6 +218,18 @@ export async function expectChildFile(page: Page, shared = false) {
 	);
 	const chat = `#/s/${encodeURIComponent(child.id)}`;
 	await page.goto(`/${chat}`);
+	await page.getByRole("button", { name: /Changed 1 file/ }).click();
+	await page
+		.getByRole("button", { name: "Open README.md", exact: true })
+		.click();
+	await expect(page).toHaveURL(
+		(u) => u.hash === `#/file/${encodeURIComponent(child.id)}?path=README.md`,
+	);
+	await expect(
+		page.getByText("Child worktree contents", { exact: true }).first(),
+	).toBeVisible();
+	await page.getByRole("button", { name: "Close file viewer" }).click();
+	await expect(page).toHaveURL((u) => u.hash === chat);
 	await page.getByRole("button", { name: "Files", exact: true }).click();
 	await expect(page).toHaveURL(
 		(u) => u.hash === `#/file/${encodeURIComponent(child.id)}`,

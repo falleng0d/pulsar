@@ -26,7 +26,7 @@ export function TurnFileLink({
 		params: { path },
 	};
 	// The viewer opens paths inside the agent's folder only (relative ones).
-	if (path.startsWith("/") || !pageFor(r)) return null;
+	if (path.startsWith("/") || path.startsWith("~/") || !pageFor(r)) return null;
 	return (
 		<button
 			type="button"

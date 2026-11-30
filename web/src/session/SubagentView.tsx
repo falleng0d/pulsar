@@ -92,6 +92,7 @@ export function SubagentView({
 	const forward = canChooseRoute && forwardFor === id;
 	const viaParent = forward || (sub ? messagesViaParent(sub) : false);
 
+	const workspace = sub?.cwd ? sub : parent;
 	const variant = mobile ? "phone" : "desktop";
 
 	return (
@@ -166,6 +167,8 @@ export function SubagentView({
 						sub
 							? {
 									name: sub.name,
+									id: workspace?.id,
+									cwd: workspace?.cwd,
 									harness: sub.harness,
 									// A running subagent's last turn has no change summary yet.
 									state: sub.state === "running" ? "busy" : undefined,
@@ -175,7 +178,6 @@ export function SubagentView({
 					working={sub?.state === "running" && windowed.at(-1)?.role === "user"}
 					// Its siblings' names here take their colors from the parent's list.
 					subagentsOf={parentId}
-					fileWorkspace={sub?.cwd ? sub : parent}
 				/>
 				{item?.approval && <PromptInline item={item} mobile={mobile} />}
 			</ConversationView>
