@@ -20,6 +20,8 @@ import { peerFrom } from "./messages.ts";
 export interface SubagentColorScope {
 	agentId: string | null;
 	parentSubId?: string;
+	rootSessionId?: string | null;
+	rootName?: string;
 	senders: ReadonlyMap<string, AgentColor>;
 }
 
@@ -59,6 +61,53 @@ export interface DotProps {
 const ListedDot = lazy(() =>
 	import("./ListedDot.tsx").then((m) => ({ default: m.ListedDot })),
 );
+
+const ListedParticipant = lazy(() =>
+	import("./ListedDot.tsx").then((m) => ({ default: m.ListedParticipant })),
+);
+
+/** Resolve sender and recipient names within the current conversation tree. */
+export function MessageParticipant({
+	address,
+	senderName,
+}: {
+	address: string;
+	senderName?: string;
+}) {
+	const label = senderName ?? address;
+	const className = senderName ? "ds-author-name" : "ds-tool-target mono";
+	const scope = useContext(SubagentColors);
+	if (
+		scope.rootName &&
+		(address === scope.rootSessionId || address === scope.agentId)
+	)
+		return (
+			<span className={className} title={address}>
+				{scope.rootName}
+			</span>
+		);
+	const fallback = (
+		<>
+			<AgentMark color={pickColor({ name: label, knownOnly: true }, scope)} />
+			<span className={className} title={senderName ? address : undefined}>
+				{label}
+			</span>
+		</>
+	);
+	return scope.agentId ? (
+		<Suspense fallback={fallback}>
+			<ListedParticipant
+				address={address}
+				label={label}
+				className={className}
+				scope={scope}
+				agentId={scope.agentId}
+			/>
+		</Suspense>
+	) : (
+		fallback
+	);
+}
 
 /** The dot next to a subagent's name in its parent's conversation. */
 export function SubagentDot(p: DotProps) {

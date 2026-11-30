@@ -12,7 +12,10 @@
 // Activate drops older caches but the one before (an open page may still
 // run that build). A cached shell never points at assets from another build.
 const BUILD = "__PULSAR_BUILD__";
-const PRECACHE = ["__PULSAR_PRECACHE__"];
+const PRECACHE = [
+	...["__PULSAR_PRECACHE__"],
+	...["__PULSAR_APP_FILES__"].map((name) => `/_app/${name}`),
+];
 const CACHE = `pulsar-shell-${BUILD}`;
 const PRECACHED = new Set(PRECACHE);
 // How long a navigation waits for the network before the cached shell.

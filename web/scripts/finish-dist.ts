@@ -48,7 +48,8 @@ const sw = new Bun.Transpiler({
 }).transformSync(readFileSync(swPath, "utf8"));
 if (
 	!sw.includes('"__PULSAR_BUILD__"') ||
-	!sw.includes('["__PULSAR_PRECACHE__"]')
+	!sw.includes('["__PULSAR_PRECACHE__"]') ||
+	!sw.includes('["__PULSAR_APP_FILES__"]')
 )
 	throw new Error("sw.js is missing the build placeholders");
 
@@ -102,13 +103,16 @@ const precache = [
 	"/manifest.webmanifest",
 	"/icon.svg",
 	"/harness-marks.svg",
-	...shell.map((f) => `/${relative(DIST, f)}`),
 ];
 writeFileSync(
 	swPath,
 	sw
 		.replace('"__PULSAR_BUILD__"', JSON.stringify(build))
-		.replace('["__PULSAR_PRECACHE__"]', JSON.stringify(precache)),
+		.replace('["__PULSAR_PRECACHE__"]', JSON.stringify(precache))
+		.replace(
+			'["__PULSAR_APP_FILES__"]',
+			JSON.stringify(shell.map((file) => relative(join(DIST, "_app"), file))),
+		),
 );
 
 let raw = 0;

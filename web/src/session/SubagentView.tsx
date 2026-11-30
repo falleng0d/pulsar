@@ -175,7 +175,13 @@ export function SubagentView({
 					}
 					working={sub?.state === "running" && windowed.at(-1)?.role === "user"}
 					// Its siblings' names here take their colors from the parent's list.
-					subagent={sub}
+					subagent={
+						sub && {
+							...sub,
+							rootSessionId: parent?.sessionId,
+							rootName: parent?.name,
+						}
+					}
 				/>
 				{item?.approval && <PromptInline item={item} mobile={mobile} />}
 			</ConversationView>

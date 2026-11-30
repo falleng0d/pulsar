@@ -18,8 +18,14 @@ function field(id: number, content: string | number[]): number[] {
 	return [...varint(id * 8 + 2), ...varint(bytes.length), ...bytes];
 }
 const base = { id: "session#4", ts: 123 };
+const sessionId = "a0000000-0000-4000-8000-000000000001";
 function read(type: number, bytes: number[]) {
-	return antigravityStepEvents(type, fields(Uint8Array.from(bytes)), base);
+	return antigravityStepEvents(
+		type,
+		fields(Uint8Array.from(bytes)),
+		base,
+		sessionId,
+	);
 }
 function descriptor(id: string, name: string, input: unknown) {
 	return [
@@ -96,6 +102,38 @@ test("only a successful native spawn receipt identifies its child", () => {
 		["invoke_subagent", 3, receipt.replace(id, "unknown")],
 	] as const)
 		expect(detail(name, status, text)?.spawnedChildKey).toBeUndefined();
+});
+
+test("Antigravity renders the sender and body of a message addressed to this conversation", () => {
+	const sender = "b0000000-0000-4000-8000-000000000002";
+	const notice = (recipient: string, actor: string, title: string) =>
+		field(114, [
+			...field(1, "private transport envelope"),
+			...field(3, "agent_message"),
+			...field(4, [
+				...field(2, recipient),
+				...field(3, actor),
+				...field(4, "Review complete"),
+				...field(10, field(1, title)),
+			]),
+		]);
+	expect(read(101, notice(sessionId, sender, "Message from Reviewer"))).toEqual(
+		[
+			{
+				...base,
+				role: "peer",
+				kind: "peer",
+				from: "Reviewer",
+				senderAddress: sender,
+				text: "Review complete",
+			},
+		],
+	);
+	expect(read(101, notice(sessionId, sender, ""))[0]?.from).toBe(sender);
+	expect(read(101, notice(sender, sender, "Message from Reviewer"))).toEqual(
+		[],
+	);
+	expect(read(101, notice(sessionId, "unknown", ""))).toEqual([]);
 });
 
 test("native Antigravity shows task notifications and user-facing errors and skips internal reminders", () => {

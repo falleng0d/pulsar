@@ -211,6 +211,8 @@ export interface TranscriptEvent {
 	 * operator's name on a message they sent through Pulsar.
 	 */
 	from?: string;
+	/** Native sender address or a verified child key within this conversation tree. */
+	senderAddress?: string;
 	/** Verified child of this conversation, announced or addressed by the provider. */
 	relatedChildKey?: string;
 	/**

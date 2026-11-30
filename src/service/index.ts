@@ -2151,6 +2151,7 @@ export class PulsarService {
 					throw new RpcError("forbidden", "No managed MCP tool scope.");
 				const resolved = await this.controls.askExtension(parent, {
 					kind: "acp.tool.scope",
+					...(parent.harness === "kilo" && { lineage: p.lineage }),
 					callId: p.callId,
 					proof: p.proof,
 					tool: p.tool,

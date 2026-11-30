@@ -100,6 +100,8 @@ import {
 } from "./antigravity-tool-media.ts";
 import { codewhaleMcpConfig } from "./codewhale-mcp.ts";
 import type { KimiKapAgent } from "./kimi-kap-agent.ts";
+import { prepareKiloPlugin } from "./kilo-plugin.ts";
+import { kiloLineage } from "./kilo-tool-scope.ts";
 import {
 	OPENCODE_CHILD_UPDATES,
 	OpenCodeAcpChildren,
@@ -862,6 +864,14 @@ class Bridge {
 			this.refreshCapabilities();
 		});
 		if (requestedId) this.checkLaunchSettings();
+		// A disabled or unrecognized Kilo plugin cannot retain a bootstrap secret once models can run.
+		const kiloScoped =
+			this.options.harness === "kilo" &&
+			!!this.toolScopes &&
+			(await rm(join(dirname(this.identityPath), "plugin-key")).then(
+				() => false,
+				(e: NodeJS.ErrnoException) => e.code === "ENOENT",
+			));
 		this.registration = {
 			harness: this.options.harness,
 			sessionId: this.sessionId,
@@ -885,6 +895,7 @@ class Bridge {
 				(initialized.agentInfo?.name ===
 					"@agentclientprotocol/claude-agent-acp" ||
 					this.antigravityPromptSteering ||
+					(kiloScoped && initialized.agentInfo?.name === "Kilo") ||
 					!!this.openCodeChildren)
 					? { acpToolScope: "1" }
 					: {}),
@@ -2445,6 +2456,7 @@ class Bridge {
 	}
 
 	private async control(request: {
+		lineage?: unknown;
 		callId?: unknown;
 		proof?: unknown;
 		tool?: unknown;
@@ -2497,6 +2509,40 @@ class Bridge {
 		}
 
 		if (request.kind === "acp.tool.scope") {
+			if (this.options.harness === "kilo") {
+				const path = request.lineage;
+				if (
+					!kiloLineage(path) ||
+					path[0] !== this.sessionId ||
+					!this.children ||
+					this.toolScopes?.consumeHostClaim(
+						JSON.stringify(path),
+						request.callId,
+						request.proof,
+						request.tool,
+						OPENCODE_SESSION_ID,
+					) !== path.at(-1)
+				)
+					return { result: "unsupported" };
+				for (let i = 1; i < path.length; i++) {
+					const parent = path[i - 1]!,
+						id = path[i]!;
+					if (!this.children.announced(id))
+						this.children.update(
+							parent,
+							{
+								sessionUpdate: "subagent_update",
+								sessionId: id,
+								title: "Kilo task",
+							},
+							() => {},
+						);
+					if (!this.children.ownedBy(id, parent))
+						return { result: "unsupported" };
+				}
+				if (path.length > 1) await this.children.flush();
+				return { result: "ok", sessionId: path.at(-1) };
+			}
 			if (this.options.harness === "antigravity" || this.openCodeChildren) {
 				const sessionId = this.toolScopes?.consumeHostClaim(
 					this.sessionId,
@@ -3026,7 +3072,7 @@ export async function runAcpBridge(options: AcpBridgeOptions): Promise<void> {
 		));
 	const identityDir = await mkdtemp(join(tmpdir(), "pulsar-acp-"));
 	const identityPath = join(identityDir, "session.json");
-	const toolKey = ["claude", "antigravity", "opencode"].includes(
+	const toolKey = ["claude", "antigravity", "opencode", "kilo"].includes(
 		options.harness,
 	)
 		? randomUUID()
@@ -3044,9 +3090,10 @@ export async function runAcpBridge(options: AcpBridgeOptions): Promise<void> {
 	const env: NodeJS.ProcessEnv = {
 		...process.env,
 		...options.env,
-		// Dirac root and tasklet shells share the same environment.
-		[ACP_IDENTITY_ENV]:
-			options.harness === "dirac" ? ACP_UNSCOPED_SHELL : identityPath,
+		// These providers share their root shell environment with their children.
+		[ACP_IDENTITY_ENV]: ["dirac", "kimi", "kilo"].includes(options.harness)
+			? ACP_UNSCOPED_SHELL
+			: identityPath,
 	};
 
 	if (useKap) {
@@ -3127,7 +3174,18 @@ export async function runAcpBridge(options: AcpBridgeOptions): Promise<void> {
 		}
 		if (!fallback) return;
 	}
-	let mcpServers = [mcp];
+		// Both providers multiplex an unscoped MCP connection. Kilo can attest its calls via a host plugin.
+	let mcpServers = ["kimi", "kilo"].includes(options.harness) ? [] : [mcp];
+	let scopedKilo = false;
+	if (options.harness === "kilo" && toolKey) {
+		try {
+			scopedKilo = await prepareKiloPlugin(env, identityDir, toolKey);
+		} catch (error) {
+			await rm(identityDir, { recursive: true, force: true });
+			throw error;
+		}
+		if (scopedKilo) mcpServers = [mcp];
+	}
 	if (options.harness === "codewhale") {
 		try {
 			env.CODEWHALE_MCP_CONFIG = await codewhaleMcpConfig(
@@ -3203,7 +3261,9 @@ export async function runAcpBridge(options: AcpBridgeOptions): Promise<void> {
 	const bridge = new Bridge(
 		{ ...options, cwd },
 		identityPath,
-		toolKey ? new AcpToolScopes(toolKey) : undefined,
+		toolKey && (options.harness !== "kilo" || scopedKilo)
+			? new AcpToolScopes(toolKey)
+			: undefined,
 		piSteering,
 	);
 	const stopController = new AbortController();

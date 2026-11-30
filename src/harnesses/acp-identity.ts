@@ -26,6 +26,14 @@ export async function acpRegistration(
 		!pidAlive(registration.pid)
 	)
 		throw new Error("The managed ACP session is unavailable");
+	// Older bridges shared the root file with these providers’ child shells.
+	if (
+		registration.harness === "kilo" &&
+		(registration.meta?.acpToolScope !== "1" || role !== "mcp")
+	)
+		throw new Error("Kilo did not identify the invoking conversation.");
+	if (registration.harness === "kimi")
+		throw new Error("Kimi Code did not identify the invoking conversation.");
 	// A later MCP connection must preserve the bridge’s current model and name.
 	const { name: _name, model: _model, ...identity } = registration;
 	return {

@@ -141,6 +141,29 @@ test("native Antigravity lists only explicit descendants, including nested child
 			)
 			.run(child);
 		expect(antigravityChildOf(conversations, root, late)).toBeFalse();
+		summary.exec(
+			"ALTER TABLE conversation_summaries ADD COLUMN raw_summary BLOB",
+		);
+		const bytes = (key: number, value: Buffer | string) => {
+			const data = Buffer.from(value);
+			return Buffer.concat([
+				Buffer.from(
+					key === 17 ? [138, 1, data.length] : [key * 8 + 2, data.length],
+				),
+				data,
+			]);
+		};
+		const profile = Buffer.concat([
+			bytes(1, "Reviewer"),
+			bytes(2, "Database review"),
+		]);
+		const update = summary.prepare(
+			"UPDATE conversation_summaries SET title='', raw_summary=? WHERE conversation_id=?",
+		);
+		update.run(bytes(17, bytes(8, profile)), child);
+		expect((await support.list(agent))[0]?.name).toBe("Database review");
+		update.run(Buffer.from([255]), child);
+		expect((await support.list(agent))[0]?.name).toBe("Reviewer");
 		expect(support.direct).toBeUndefined();
 		expect(support.interruptBySession).toBeUndefined();
 	} finally {

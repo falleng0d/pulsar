@@ -6,6 +6,7 @@ import {
 	ANTIGRAVITY_SESSION_ID,
 	antigravityConversations,
 } from "./antigravity-ident.ts";
+import { fields, message, utf8 } from "./antigravity-proto.ts";
 import type {
 	FoundSubagent,
 	HarnessDriver,
@@ -33,7 +34,24 @@ function state(row: Record<string, unknown>): FoundSubagent["state"] {
 	}
 }
 
-function rows(directory: string, root: string): Record<string, unknown>[] {
+/** Antigravity stores the display name next to the agent type in the row's native summary. */
+function childDisplayName(raw: unknown, agentType: string | null) {
+	if (!(raw instanceof Uint8Array) || !agentType) return null;
+	try {
+		const profile = message(message(fields(raw).get(17)).get(8));
+		if (utf8(profile.get(1)) !== agentType) return null;
+		const name = utf8(profile.get(2)).trim();
+		return name.length <= 120 && !/\p{C}/u.test(name) ? name || null : null;
+	} catch {
+		return null;
+	}
+}
+
+function rows(
+	directory: string,
+	root: string,
+	includeNames = false,
+): Record<string, unknown>[] {
 	const { DatabaseSync } = createRequire(import.meta.url)(
 		"node:sqlite",
 	) as typeof import("node:sqlite");
@@ -52,6 +70,10 @@ function rows(directory: string, root: string): Record<string, unknown>[] {
 				.map((row) => row.name),
 		);
 		if (!columns.has("parent_conversation_id")) return [];
+		const summary =
+			includeNames && columns.has("raw_summary")
+				? "CASE WHEN length(s.raw_summary) <= 16384 THEN s.raw_summary END"
+				: "NULL";
 		const agentName = columns.has("agent_name")
 			? "s.agent_name"
 			: "NULL AS agent_name";
@@ -75,7 +97,7 @@ function rows(directory: string, root: string): Record<string, unknown>[] {
 				LIMIT ${MAX_CHILDREN}
 			)
 			SELECT
-				s.conversation_id, s.parent_conversation_id, s.title,
+				s.conversation_id, s.parent_conversation_id, s.title, ${summary} AS raw_summary,
 				${agentName}, s.last_modified_time, s.status,
 				${active}, ${killed}
 			FROM children
@@ -90,9 +112,9 @@ function rows(directory: string, root: string): Record<string, unknown>[] {
 	}
 }
 
-function* descendants(directory: string, root: string) {
+function* descendants(directory: string, root: string, includeNames = false) {
 	const eligible = new Set([root]);
-	for (const row of rows(directory, root)) {
+	for (const row of rows(directory, root, includeNames)) {
 		const key = row.conversation_id;
 		const parent = row.parent_conversation_id;
 		if (
@@ -194,7 +216,7 @@ export function antigravityChildSupport(
 			if (!root || !ANTIGRAVITY_SESSION_ID.test(root)) return [];
 			const directory = conversations();
 			const result: FoundSubagent[] = [];
-			for (const { row, key, parent } of descendants(directory, root)) {
+			for (const { row, key, parent } of descendants(directory, root, true)) {
 				const path = join(directory, `${key}.db`);
 				const file = await lstat(path).catch(() => null);
 				const modified =
@@ -212,7 +234,11 @@ export function antigravityChildSupport(
 					sessionId: key,
 					file: file?.isFile() ? path : null,
 					fileAvailable: file?.isFile() === true,
-					name: string(row.title, 120) ?? name ?? "Antigravity child",
+					name:
+						string(row.title, 120) ??
+						childDisplayName(row.raw_summary, name) ??
+						name ??
+						"Antigravity child",
 					kind: "session",
 					agentType: name,
 					description: null,
