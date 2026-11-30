@@ -3,8 +3,11 @@ import { cachedGitInfo, gitInfoAsync } from "../git.ts";
 import { managedAcpSubagentDriver } from "../harnesses/acp-child-index.ts";
 import { acpTranscriptPath } from "../harnesses/acp-transcript.ts";
 import { nativeChildEdits } from "../harnesses/antigravity-child-edits.ts";
-import { antigravityChildRecipient } from "../harnesses/antigravity-child-message.ts";
 import { attachedDriver, driverFor, pushFor } from "../harnesses/index.ts";
+import {
+	parentMessageInstruction,
+	parentMessageRecipient,
+} from "../harnesses/parent-message.ts";
 import { piResumeSession } from "../harnesses/pi-child-resume.ts";
 import type { FoundSubagent, HarnessDriver } from "../harnesses/types.ts";
 import type {
@@ -205,17 +208,13 @@ export function forParentBody(
 		};
 		return `Use your native Agent tool to resume the completed pi child. Its full Agent ID is ${key} and its pi session ID is ${piSession}. Pass these tool arguments unchanged. If the child cannot be resumed, report that to the sender. Do not start another agent.\n\n${JSON.stringify(args)}`;
 	}
-	const recipient = antigravityChildRecipient(
+	const instruction = parentMessageInstruction(
 		sub.parentId,
 		key,
 		sub.parentMessageRecipient,
+		forwardAttachments,
 	);
-	if (recipient) {
-		const note = forwardAttachments
-			? " Forward each Attached line as text. Leave file reads to the child."
-			: "";
-		return `Use Antigravity send_message with Recipient "${recipient}" to forward the following message to your subagent.${note}\n\n${body}`;
-	}
+	if (instruction) return `${instruction}\n\n${body}`;
 	return `For your subagent "${sub.name}" (${key}): ${body}`;
 }
 
@@ -401,8 +400,9 @@ export class Subagents {
 		}
 		e.rows = found.map((f) => ({
 			id: idOf(f.key),
-			...(agent.harness === "antigravity" && {
-				parentMessageRecipient: antigravityChildRecipient(
+			...((agent.harness === "antigravity" ||
+				(agent.harness === "claude" && agent.meta.acp === "1")) && {
+				parentMessageRecipient: parentMessageRecipient(
 					agent.id,
 					f.key,
 					f.sessionId,
@@ -457,7 +457,11 @@ export class Subagents {
 		// Resolve native child targets only after publishing their current rows.
 		// Stop and the UI must use the same verified child connection or session.
 		for (const [index, row] of e.rows.entries()) {
-			if (row.parentMessageRecipient && row.state !== "done")
+			if (
+				agent.harness === "antigravity" &&
+				row.parentMessageRecipient &&
+				row.state !== "done"
+			)
 				row.canForwardAttachments = true;
 			row.canStop = false;
 			if (row.piResumeSessionId)

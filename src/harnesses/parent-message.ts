@@ -1,0 +1,50 @@
+import { createHash } from "node:crypto";
+import { antigravityChildRecipient } from "./antigravity-child-message.ts";
+
+function harnessOf(parentId: string) {
+	return parentId.slice(parentId.lastIndexOf("/") + 1).split(":", 1)[0];
+}
+
+/** Validate the provider recipient against the exact child key, including over federation. */
+export function parentMessageRecipient(
+	parentId: string,
+	key: string,
+	recipient: unknown,
+) {
+	switch (harnessOf(parentId)) {
+		case "antigravity":
+			return antigravityChildRecipient(parentId, key, recipient);
+		case "claude":
+			// Managed Claude's ACP ID is the provider's agent ID; the public
+			// child key is its hash. Native teammate keys use a different route.
+			if (
+				typeof recipient === "string" &&
+				/^[a-f0-9]{17}$/.test(recipient) &&
+				key === createHash("sha256").update(recipient).digest("hex")
+			)
+				return recipient;
+	}
+}
+
+export function parentMessageInstruction(
+	parentId: string,
+	key: string,
+	raw: unknown,
+	forwardAttachments = false,
+): string | undefined {
+	const recipient = parentMessageRecipient(parentId, key, raw);
+	if (!recipient) return;
+	switch (harnessOf(parentId)) {
+		case "antigravity": {
+			const note = forwardAttachments
+				? " Forward each Attached line as text. Leave file reads to the child."
+				: "";
+			return `Use Antigravity send_message with Recipient "${recipient}" to forward the following message to your subagent.${note}`;
+		}
+		case "claude":
+			return (
+				`Use SendMessage with the target Claude agent ID "${recipient}" as ` +
+				"`to` to forward the following message to your subagent. Use the existing agent ID even if it has finished."
+			);
+	}
+}
