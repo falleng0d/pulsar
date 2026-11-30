@@ -363,6 +363,15 @@ test.describe("subagents (desktop)", () => {
 				});
 			},
 		);
+		await page.route(`**/api/v1/agents/${remoteId}/queue`, async (route) => {
+			const response = await route.fetch({
+				url: route.request().url().replace(remoteId, localId),
+			});
+			await route.fulfill({
+				response,
+				json: { ...(await response.json()), agentId: remote },
+			});
+		});
 		await page.route("**/api/v1/send", async (route) => {
 			const send = route.request().postDataJSON();
 			expect(send.ids).toEqual([remote]);
