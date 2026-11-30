@@ -21,7 +21,9 @@ function watchKilo(client, socketPath, key) {
     }
   }
   socket.on("error",()=>{});
-  createInterface({input:socket}).on("line",line=>{
+  const frames = createInterface({input:socket});
+  frames.on("error",()=>frames.close());
+  frames.on("line",line=>{
     try {
       const frame = JSON.parse(line);
       if(frame.event==="challenge" && typeof frame.data==="string"){

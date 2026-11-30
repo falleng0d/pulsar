@@ -240,3 +240,29 @@ test("restored Kilo host pages exact descendants and suppresses saved native par
 		await rm(dir, { recursive: true, force: true });
 	}
 });
+
+test("a missing Pulsar event socket lets the native Kilo process exit normally", async () => {
+	const { execFileSync } = await import("node:child_process");
+	const { prepareKiloPlugin } = await import("../src/harnesses/kilo-plugin.ts");
+	const dir = await mkdtemp(join(tmpdir(), "pulsar-kilo-offline-"));
+	try {
+		const env: NodeJS.ProcessEnv = {};
+		await prepareKiloPlugin(env, dir, "test", {
+			path: join(dir, "missing"),
+			key: "events",
+		});
+		const url = JSON.parse(env.KILO_CONFIG_CONTENT!).plugin[0];
+		execFileSync(
+			"node",
+			[
+				"--input-type=module",
+				"-e",
+				"const host = (await import(process.argv[1])).default; await host({client:{}});",
+				url,
+			],
+			{ timeout: 5000, stdio: "pipe" },
+		);
+	} finally {
+		await rm(dir, { recursive: true, force: true });
+	}
+});
