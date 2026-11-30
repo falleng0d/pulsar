@@ -401,7 +401,8 @@ export class Subagents {
 		e.rows = found.map((f) => ({
 			id: idOf(f.key),
 			...((agent.harness === "antigravity" ||
-				(agent.harness === "claude" && agent.meta.acp === "1")) && {
+				((agent.harness === "claude" || agent.harness === "codex") &&
+					agent.meta.acp === "1")) && {
 				parentMessageRecipient: parentMessageRecipient(
 					agent.id,
 					f.key,

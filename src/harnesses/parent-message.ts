@@ -1,5 +1,9 @@
 import { createHash } from "node:crypto";
 import { antigravityChildRecipient } from "./antigravity-child-message.ts";
+import {
+	codexChildRecipient,
+	codexParentMessage,
+} from "./codex-child-message.ts";
 
 function harnessOf(parentId: string) {
 	return parentId.slice(parentId.lastIndexOf("/") + 1).split(":", 1)[0];
@@ -14,6 +18,8 @@ export function parentMessageRecipient(
 	switch (harnessOf(parentId)) {
 		case "antigravity":
 			return antigravityChildRecipient(parentId, key, recipient);
+		case "codex":
+			return codexChildRecipient(parentId, key, recipient);
 		case "claude":
 			// Managed Claude's ACP ID is the provider's agent ID; the public
 			// child key is its hash. Native teammate keys use a different route.
@@ -41,6 +47,8 @@ export function parentMessageInstruction(
 				: "";
 			return `Use Antigravity send_message with Recipient "${recipient}" to forward the following message to your subagent.${note}`;
 		}
+		case "codex":
+			return codexParentMessage(recipient);
 		case "claude":
 			return (
 				`Use SendMessage with the target Claude agent ID "${recipient}" as ` +
