@@ -101,8 +101,26 @@ describe("results", () => {
 		expect(t.timedOut).toBe(true);
 		expect(t.receipts).toHaveLength(1);
 		expect(
-			parseSend("m_1 was declined: - reviewer: nacked (busy)").declined,
+			parseSend("m_1 was declined: - reviewer: nacked (busy)").terminal,
 		).toBe("declined");
+		expect(
+			parseSend("m_1 was withdrawn by the operator: - reviewer: withdrawn")
+				.terminal,
+		).toBe("withdrawn");
+		expect(
+			parseSend(
+				"m_1 was declined: - reviewer: nacked (declined: Delivery unknown: no)",
+			).terminal,
+		).toBe("declined");
+		for (const result of [
+			"was declined: - reviewer: nacked (Delivery unknown: no receipt)",
+			"was declined: - reviewer: nacked (Pi could no longer confirm the message; delivery is unknown)",
+			"has unconfirmed delivery: - reviewer: unconfirmed",
+		]) {
+			const outcome = parseSend(`m_1 ${result}`);
+			expect(outcome.terminal).toBe("unconfirmed");
+			expect(outcome.receipts[0]?.state).toBe("unconfirmed");
+		}
 	});
 
 	test("messages, including a cut last one", () => {

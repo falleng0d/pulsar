@@ -8,6 +8,7 @@ import {
 } from "./format.ts";
 import type { AskResponse } from "./http/wire.ts";
 import { schema as $, type Tool } from "./mcp-server.ts";
+import { receiptLabel } from "./receipt-label.ts";
 import { RpcError } from "./rpc.ts";
 import type {
 	DeliveredMessage,
@@ -186,10 +187,18 @@ export function registerPulsarTools(
 			expectReply: true,
 		});
 		const r = await waitReply(s, sent.message.id, timeout);
-		if (r.event === "dead" || r.event === "nacked" || r.event === "withdrawn")
-			return text(
-				`${sent.message.id} ${r.event === "nacked" ? "was declined" : r.event === "withdrawn" ? "was withdrawn by the operator" : "was given up on"}: ${receiptsText(r.receipt ? [r.receipt] : sent.receipts)}`,
-			);
+		if (r.event === "dead" || r.event === "nacked" || r.event === "withdrawn") {
+			const receipts = r.receipt ? [r.receipt] : sent.receipts;
+			let outcome = "was given up on";
+			if (r.event === "withdrawn") outcome = "was withdrawn by the operator";
+			if (r.event === "nacked")
+				outcome = receipts.some(
+					(receipt) => receiptLabel(receipt) === "unconfirmed",
+				)
+					? "has unconfirmed delivery"
+					: "was declined";
+			return text(`${sent.message.id} ${outcome}: ${receiptsText(receipts)}`);
+		}
 		if (r.event !== "reply" || !r.message) {
 			return text(
 				`No reply to ${sent.message.id} within ${timeout}s. Delivery:\n${receiptsText(sent.receipts)}\nA later reply will reach you as a normal message.`,

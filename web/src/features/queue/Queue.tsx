@@ -11,6 +11,7 @@ import {
 	LoaderCircleIcon,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { receiptLabel } from "../../../../src/receipt-label.ts";
 import { ApiError, api, ProveCancelled } from "../../api/client.ts";
 import type {
 	QueueActResult,
@@ -157,10 +158,15 @@ function Row({ item }: { item: QueueItem }) {
 				r.receipt &&
 				["queued", "refused", "failed", "nacked"].includes(r.receipt.state)
 			)
-				toast("Couldn't send it now", {
-					tone: "warning",
-					description: r.receipt.detail ?? undefined,
-				});
+				toast(
+					receiptLabel(r.receipt) === "unconfirmed"
+						? "Delivery unconfirmed"
+						: "Couldn't send it now",
+					{
+						tone: "warning",
+						description: r.receipt.detail ?? undefined,
+					},
+				);
 			else if (r.receipt?.via === "codex-queue")
 				toast("Queued for the next turn");
 			else toast("Sent with urgent priority");

@@ -5,6 +5,8 @@
  * bespoke Pulsar card and its tests.
  */
 
+import { receiptLabel } from "../receipt-label.ts";
+
 /** Every tool the Pulsar MCP server answers, hidden aliases included. */
 export const PULSAR_TOOLS = [
 	"list_agents",
@@ -174,7 +176,7 @@ function parseReceipts(text: string): Receipt[] {
 		if (m)
 			out.push({
 				name: m[1]!,
-				state: m[2]!,
+				state: receiptLabel({ state: m[2]!, detail: m[3] }),
 				...(m[3] ? { detail: m[3] } : {}),
 			});
 	}
@@ -346,7 +348,7 @@ export interface SendOutcome {
 	/** await_reply ran out of time. */
 	timedOut?: boolean;
 	/** The recipient declined, or Pulsar gave up delivering. */
-	declined?: "declined" | "given up";
+	terminal?: "declined" | "given up" | "withdrawn" | "unconfirmed";
 }
 
 export function parseSend(text: string): SendOutcome {
@@ -373,13 +375,26 @@ export function parseSend(text: string): SendOutcome {
 			receipts: parseReceipts(none[2]!),
 			timedOut: true,
 		};
-	const nack = /^(\S+) (was declined|was given up on): ([\s\S]*)$/.exec(t);
-	if (nack)
+	const nack =
+		/^(\S+) (was declined|was given up on|was withdrawn by the operator|has unconfirmed delivery): ([\s\S]*)$/.exec(
+			t,
+		);
+	if (nack) {
+		const receipts = parseReceipts(nack[3]!);
 		return {
 			messageId: nack[1]!,
-			receipts: parseReceipts(nack[3]!),
-			declined: nack[2] === "was declined" ? "declined" : "given up",
+			receipts,
+			terminal:
+				nack[2] === "was withdrawn by the operator"
+					? "withdrawn"
+					: nack[2] === "was given up on"
+						? "given up"
+						: nack[2] === "has unconfirmed delivery" ||
+								receipts.some((r) => r.state === "unconfirmed")
+							? "unconfirmed"
+							: "declined",
 		};
+	}
 	const sent =
 		/^(?:Sent|Replied with) (\S+?)(?: to \d+ agents?)?:\n([\s\S]*)$/.exec(t);
 	if (sent) return { messageId: sent[1]!, receipts: parseReceipts(sent[2]!) };
@@ -405,7 +420,14 @@ export function parseWait(text: string): WaitOutcome {
 	if (ev) {
 		const message = parseMessages(ev[2]!)[0];
 		if (message) return { event: ev[1]!, message };
-		return { event: ev[1]!, receipts: parseReceipts(ev[2]!) };
+		const receipts = parseReceipts(ev[2]!);
+		return {
+			event:
+				ev[1] === "nacked" && receipts.some((r) => r.state === "unconfirmed")
+					? "unconfirmed"
+					: ev[1]!,
+			receipts,
+		};
 	}
 	return { event: t.split("\n")[0] };
 }
@@ -570,7 +592,7 @@ export function describePulsar(
 					facts.push(
 						`no reply in ${spanText((Number(a.timeout_seconds) || 120) * 1000)}`,
 					);
-				else if (r.declined) facts.push(r.declined);
+				else if (r.terminal) facts.push(r.terminal);
 				else facts.push(...receiptSummary(r.receipts));
 			}
 			return {

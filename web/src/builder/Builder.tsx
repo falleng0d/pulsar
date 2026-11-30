@@ -13,8 +13,10 @@
  * at send, the confirmation for big sends (one click), Prove Human through
  * the send path. Lazy-loaded (route chunk).
  */
+
 import { PlusIcon, SearchIcon, SendIcon, XIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { receiptLabel } from "../../../src/receipt-label.ts";
 import { ApiError, api, ProveCancelled } from "../api/client.ts";
 import type {
 	AgentRow,
@@ -1019,7 +1021,7 @@ function ResultsBoardImpl({
 								<span
 									key={it.agentId}
 									className="bc-face"
-									title={`${it.agentName} · ${RECEIPT_WORDS[it.state]}`}
+									title={`${it.agentName} · ${receiptLabel(it) === "unconfirmed" ? "Delivery unconfirmed" : RECEIPT_WORDS[it.state]}`}
 									data-state={it.state}
 								>
 									<AgentAvatar

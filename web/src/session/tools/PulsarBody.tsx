@@ -192,11 +192,16 @@ function SendView(p: BodyProps & { tool: PulsarTool }) {
 					No reply in time. A later reply reaches the agent as a normal message.
 				</p>
 			)}
-			{out?.declined && (
+			{out?.terminal && (
 				<p className="ds-tool-note">
-					{out.declined === "declined"
-						? "The recipient declined it."
-						: "Pulsar gave up delivering it."}
+					{
+						{
+							declined: "The recipient declined it.",
+							withdrawn: "The operator withdrew it.",
+							unconfirmed: "Pulsar could not confirm delivery.",
+							"given up": "Pulsar gave up delivering it.",
+						}[out.terminal]
+					}
 				</p>
 			)}
 			{out && <Receipts receipts={out.receipts} />}

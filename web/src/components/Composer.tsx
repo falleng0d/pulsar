@@ -1,5 +1,6 @@
 import { ArrowUpIcon, PlusIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { receiptLabel } from "../../../src/receipt-label.ts";
 import { ApiError, api, ProveCancelled } from "../api/client.ts";
 import type {
 	AgentRow,
@@ -907,6 +908,12 @@ function ReceiptsImpl({
 
 	if (n === 1 && !full && failuresOnly) {
 		const one = items[0];
+		if (one && receiptLabel(one) === "unconfirmed")
+			return (
+				<p className="send-failed" role="alert">
+					Pulsar could not confirm delivery to {one.agentName}.
+				</p>
+			);
 		if (one?.state !== "failed" && one?.state !== "refused") return null;
 		return (
 			<p className="send-failed" role="alert">
@@ -945,12 +952,26 @@ function ReceiptsImpl({
 	const delivered =
 		(counts.delivered ?? 0) + (counts.read ?? 0) + (counts.replied ?? 0);
 	const cantWake = (counts.held ?? 0) + (counts.refused ?? 0);
+	const nacked = items.filter((item) => item.state === "nacked");
+	const unconfirmed = nacked.filter(
+		(item) => receiptLabel(item) === "unconfirmed",
+	).length;
+	const declined = nacked.length - unconfirmed;
+	const otherClosed = Math.max(0, (counts.nacked ?? 0) - nacked.length);
 	const summary = [
 		delivered && `${num(delivered)} delivered`,
 		counts.sent && `${num(counts.sent)} handed over`,
 		counts.queued && `${num(counts.queued)} waiting`,
 		cantWake && `${num(cantWake)} can't be woken`,
 		counts.failed && `${num(counts.failed)} failed`,
+		unconfirmed && `${num(unconfirmed)} unconfirmed`,
+		declined && `${num(declined)} declined`,
+		otherClosed && `${num(otherClosed)} closed`,
+		counts.withdrawn && `${num(counts.withdrawn)} withdrawn`,
+		counts.expired && `${num(counts.expired)} expired`,
+		counts.dead && `${num(counts.dead)} undeliverable`,
+		counts.done && `${num(counts.done)} done`,
+		counts.acked && `${num(counts.acked)} working`,
 		expectReply && `${num(counts.replied ?? 0)} replied`,
 	].filter(Boolean);
 	return (

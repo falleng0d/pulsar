@@ -1,5 +1,6 @@
 import type { AskResponse } from "./http/wire.ts";
 import { neutralizeHumanTag } from "./human-tag.ts";
+import { receiptLabel } from "./receipt-label.ts";
 import type {
 	DeliveredMessage,
 	Message,
@@ -66,7 +67,7 @@ export function receiptsText(receipts: Receipt[]): string {
 	return receipts
 		.map(
 			(r) =>
-				`- ${r.agentName}: ${r.state}${r.attempt && r.attempt > 1 ? ` · attempt ${r.attempt}` : ""}${r.via ? ` via ${r.via}` : ""}${r.detail ? ` (${r.detail})` : ""}`,
+				`- ${r.agentName}: ${receiptLabel(r)}${r.attempt && r.attempt > 1 ? ` · attempt ${r.attempt}` : ""}${r.via ? ` via ${r.via}` : ""}${r.detail ? ` (${r.detail})` : ""}`,
 		)
 		.join("\n");
 }
@@ -95,7 +96,7 @@ export type WaitAnswer = {
 export function waitText(r: WaitAnswer, timeout: number): string {
 	if (r.event === "timeout") return `Nothing happened within ${timeout}s.`;
 	if (["dead", "nacked", "withdrawn"].includes(r.event) && r.receipt)
-		return `${r.event}:\n${receiptsText([r.receipt])}`;
+		return `${r.event === "nacked" ? receiptLabel(r.receipt) : r.event}:\n${receiptsText([r.receipt])}`;
 	if (r.message) return `${r.event}:\n${messageText(r.message)}`;
 	if (r.agent)
 		return r.event === "gone"

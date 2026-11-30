@@ -291,6 +291,34 @@ describe("send await_reply, list_agents question, inbox history, set_identity", 
 		expect(got.text).toContain("main");
 	});
 
+	test("a lost confirmation ends a waiting send without reporting a decline", async () => {
+		const b = await agentClient(registration({ sessionId: "unconfirmed-b" }));
+		peers.push(b.client);
+		const a = await mcp("unconfirmed-a");
+		const pending = a.call("send", {
+			to: b.agent.id,
+			body: "test",
+			await_reply: true,
+			timeout_seconds: 20,
+		});
+		await until(() => b.pushes.length > 0, 10_000);
+		const id = b.pushes[0]!.message.id;
+		const receipt: Receipt = {
+			...daemon.store.receipt(id, b.agent.id)!,
+			state: "nacked",
+			detail: "Delivery unknown: the terminal closed before confirming.",
+		};
+		daemon.store.setReceipt(receipt);
+		daemon.service.deliveries.settle(id, receipt);
+		expect((await pending).text).toContain(`${id} has unconfirmed delivery:`);
+		const repeated = await a.call("wait", {
+			for: `reply:${id}`,
+			timeout_seconds: 1,
+		});
+		expect(repeated.text).toContain("unconfirmed:");
+		expect(b.pushes).toHaveLength(1);
+	});
+
 	test("send await_reply times out with the delivery", async () => {
 		const silent = await agentClient(registration({ sessionId: "silent" }));
 		peers.push(silent.client);
