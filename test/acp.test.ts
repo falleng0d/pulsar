@@ -1428,6 +1428,7 @@ test("managed ACP sends prompts, renders transcript, binds MCP tools, denies per
 				await until(() =>
 					Boolean(bridge?.output().includes("Fixture image blocks []")),
 				);
+				await until(async () => (await control().modes(agentId)).canSwitch);
 			}
 			await selectPlan();
 			if (mode === "load") {
