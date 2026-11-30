@@ -62,6 +62,7 @@ export function cleanSubagentList(
 		if (!id?.startsWith(prefix) || id.slice(prefix.length).includes("/"))
 			continue;
 		const parentSub = text(x.parentSubId, 400);
+		const model = text(x.model, 200);
 		const mode = (x.messaging as Record<string, unknown> | undefined)?.mode;
 		items.push({
 			id: `${machineId}/${id}`,
@@ -73,6 +74,7 @@ export function cleanSubagentList(
 				: "task",
 			color: NOTICE_COLORS.find((c) => c === x.color) ?? null,
 			agentType: text(x.agentType, 80),
+			...(model ? { model } : {}),
 			description: text(x.description, 300),
 			...(typeof x.conversationTitle === "string"
 				? { conversationTitle: conversationTitle(x.conversationTitle) }

@@ -217,6 +217,7 @@ export function SubagentHeader({
 				<div className="sub-meta">
 					{[
 						sub.agentType,
+						sub.model,
 						kindWord(sub),
 						`started ${age(sub.startedAt, now)} ago`,
 						sub.conversationTitle,

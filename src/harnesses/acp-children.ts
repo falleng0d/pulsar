@@ -10,6 +10,7 @@ import { isAbsolute } from "node:path";
 import type { SessionUpdate, SubagentUpdate } from "@agentclientprotocol/sdk";
 import type { TranscriptEvent } from "../transcripts/types.ts";
 import type { Agent } from "../types.ts";
+import { acpReportedModel } from "./acp-controls.ts";
 import { AcpPlans, isPlanUpdate } from "./acp-plan.ts";
 import { compactionEvent, conversationTitle } from "./acp-session-info.ts";
 import { AcpToolResults } from "./acp-tool-results.ts";
@@ -131,6 +132,14 @@ export class AcpChildren {
 					this.persist();
 				}
 				break;
+			case "config_option_update": {
+				const model = acpReportedModel(update.configOptions);
+				if (child.row.model !== model) {
+					child.row.model = model;
+					this.persist();
+				}
+				break;
+			}
 			case "compaction_update": {
 				const event = compactionEvent(update);
 				if (event) record(event);

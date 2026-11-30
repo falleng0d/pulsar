@@ -301,6 +301,7 @@ export class Subagents {
 			kind: f.kind,
 			color: f.color ?? null,
 			agentType: f.agentType,
+			...(f.model ? { model: f.model } : {}),
 			description: f.description,
 			...(f.conversationTitle
 				? { conversationTitle: f.conversationTitle }

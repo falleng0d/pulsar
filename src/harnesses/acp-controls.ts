@@ -52,14 +52,27 @@ function commandEntry(command: AvailableCommand): CommandEntry[] {
 export type AcpSelectorCommand = "model" | "effort";
 type Selection = { current: string; modes: ModeOption[]; configId?: string };
 
+function selectOption(
+	options: SessionConfigOption[],
+	category: "mode" | "model" | "thought_level",
+) {
+	const option = options.find(
+		(item) => item.category === category && item.type === "select",
+	);
+	return option?.type === "select" && validAcpModeId(option.id) ? option : null;
+}
+
+export function acpReportedModel(options: SessionConfigOption[]) {
+	const current = selectOption(options, "model")?.currentValue;
+	return validAcpModeId(current) ? current : null;
+}
+
 function configSelection(
 	options: SessionConfigOption[],
 	category: "mode" | "model" | "thought_level",
 ): Selection | null {
-	const option = options.find(
-		(item) => item.category === category && item.type === "select",
-	);
-	if (option?.type !== "select" || !validAcpModeId(option.id)) return null;
+	const option = selectOption(options, category);
+	if (!option) return null;
 	const values = option.options.flatMap((item) =>
 		"options" in item ? item.options : [item],
 	);
@@ -156,8 +169,7 @@ export class AcpSessionControls {
 	private config(options: SessionConfigOption[]) {
 		this.selectors.model = configSelection(options, "model");
 		this.selectors.effort = configSelection(options, "thought_level");
-		const current = this.selectors.model?.current;
-		this.model = validAcpModeId(current) ? current : null;
+		this.model = acpReportedModel(options);
 		this.configured = configSelection(options, "mode");
 	}
 

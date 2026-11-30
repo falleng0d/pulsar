@@ -672,6 +672,8 @@ test("managed ACP sends prompts, renders transcript, binds MCP tools, denies per
 			}),
 		).toEqual([]);
 		expect(childAgent.conversationTitle).toBe("Child subject");
+		expect(childAgent.model).toBe("fixture-plan");
+		expect(grandchild.model).toBeUndefined();
 		const archived = new SessionHistory(daemon.service.store, "fixture");
 		archived.remember(daemon.service.registry.find(agentId)!);
 		expect(archived.get(agentId)).toMatchObject({

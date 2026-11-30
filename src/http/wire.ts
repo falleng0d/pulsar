@@ -133,6 +133,8 @@ export interface SubagentMessaging {
  * broadcasts. Only their own id reaches them.
  */
 export interface SubagentRow {
+	/** Model explicitly reported for this child session. */
+	model?: string;
 	/** Conversation subject from the provider, independent of the agent name. */
 	conversationTitle?: string;
 	/** `<parent id>/sub:<key>`; a remote one carries its parent's pool address. */

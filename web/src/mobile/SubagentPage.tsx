@@ -29,6 +29,7 @@ function SubagentPageImpl({ id }: { id: string }) {
 						<>
 							{STATE_WORD[sub.state]}
 							{sub.agentType ? ` · ${sub.agentType}` : ""}
+							{sub.model ? ` · ${sub.model}` : ""}
 						</>
 					)
 				}

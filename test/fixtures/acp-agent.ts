@@ -421,6 +421,10 @@ for await (const line of lines) {
 					sessionUpdate: "session_info_update",
 					title: "Child subject",
 				});
+				emitUpdate(childSessionId, {
+					sessionUpdate: "config_option_update",
+					configOptions: [{ ...modelOption(), currentValue: "fixture-plan" }],
+				});
 				for (const [target, label] of [
 					[sessionId, "Root step"],
 					[childSessionId, "Child step"],

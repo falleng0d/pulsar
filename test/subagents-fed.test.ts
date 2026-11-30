@@ -424,6 +424,7 @@ describe("subagents across the pool", () => {
 					{
 						id: "claude:x/sub:k1",
 						name: "o\u202ek\u0007",
+						model: "child\u202e-model",
 						state: "running",
 						kind: "task",
 						color: "cyan",
@@ -449,6 +450,8 @@ describe("subagents across the pool", () => {
 		]);
 		// Peer strings are cleaned like every other: no control or bidi characters.
 		expect(list.items[0]!.name).toBe("ok");
+		expect(list.items[0]!.model).toBe("child-model");
+		expect(list.items[1]!.model).toBeUndefined();
 		expect(list.items[1]!.name.length).toBe(80);
 		expect(list.items[1]!.state).toBe("done");
 		expect(list.items[1]!.kind).toBe("task");
