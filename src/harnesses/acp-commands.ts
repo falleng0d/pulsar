@@ -27,7 +27,7 @@ export class AcpCommandCatalog {
 
 	async refresh(force = false): Promise<void> {
 		const { harness } = this.options;
-		if (harness !== "antigravity" && harness !== "kilo") return;
+		if (!["antigravity", "kilo", "dirac"].includes(harness)) return;
 		if (force && this.refreshing) await this.refreshing;
 		if (!force && Date.now() - this.checkedAt < SKILL_REFRESH_MS) return;
 		this.refreshing ??= this.installedSkills()
@@ -55,14 +55,20 @@ export class AcpCommandCatalog {
 	private async installedSkills(): Promise<LocalSkill[]> {
 		const { harness, cwd, home = homedir() } = this.options;
 		if (harness === "antigravity") return antigravityCommands(cwd, home);
-		const directories = await projectDirs(cwd, home);
+		// Dirac advertises enabled skills as ordinary slash commands and strips
+		// their section. Match only skills from its supported discovery roots.
+		const dirac = harness === "dirac";
+		const directories = dirac ? [cwd] : await projectDirs(cwd, home);
+		const prefixes = dirac
+			? [".dirac", ".agents", ".claude", ".ai"]
+			: [".kilo", ".agents"];
 		const inventory = await Promise.all([
 			...directories.flatMap((dir) =>
-				[".kilo", ".agents"].map((prefix) =>
+				(dirac ? [".diracrules", ...prefixes] : prefixes).map((prefix) =>
 					skillFilesIn(join(dir, prefix, "skills"), "project"),
 				),
 			),
-			...[".kilo", ".agents"].map((prefix) =>
+			...prefixes.map((prefix) =>
 				skillFilesIn(join(home, prefix, "skills"), "user"),
 			),
 		]);
@@ -100,19 +106,19 @@ export class AcpCommandCatalog {
 			const skill =
 				(this.options.harness === "mistral-vibe" &&
 					entry.args === "instructions for the skill") ||
-				(this.options.harness === "kilo" &&
-					(entry.name.endsWith(":skill") ||
-						this.skills.some(
-							(candidate) =>
-								candidate.name === entry.name &&
-								candidate.description === entry.description,
-						)));
+				(this.options.harness === "kilo" && entry.name.endsWith(":skill")) ||
+				((this.options.harness === "kilo" ||
+					this.options.harness === "dirac") &&
+					this.skills.some(
+						(candidate) =>
+							candidate.name === entry.name &&
+							candidate.description === entry.description,
+					));
 			entries.set(entry.name, {
 				entry: skill ? { ...entry, skill: true } : entry,
 			});
 		}
-		// Local records only annotate Kilo's advertised names. Its own ACP
-		// catalog decides which names can be invoked.
+		// Other providers decide which installed skills can be invoked.
 		if (this.options.harness !== "antigravity") return entries;
 		for (const { path, ...skill } of this.skills) {
 			const qualified = `skill:${skill.name}`;

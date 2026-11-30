@@ -60,3 +60,43 @@ test("managed skills retain provider authority and qualify verified native synta
 		await rm(home, { recursive: true, force: true });
 	}
 });
+
+test("Dirac annotates only provider-advertised skills matching its native roots", async () => {
+	const home = await mkdtemp(join(tmpdir(), "dirac-skills-"));
+	try {
+		const cwd = join(home, "work");
+		for (const [root, prefix, name] of [
+			[cwd, ".diracrules", "review"],
+			[home, ".agents", "shared"],
+			[cwd, ".claude", "disabled"],
+			[cwd, ".kilo", "wrong"],
+		] as const) {
+			const path = join(root, prefix, "skills", name, "SKILL.md");
+			await mkdir(dirname(path), { recursive: true });
+			await writeFile(
+				path,
+				`---\nname: ${name}\ndescription: A workspace skill\n---\nInspect.\n`,
+			);
+		}
+		const catalog = new AcpCommandCatalog({ harness: "dirac", cwd, home });
+		await catalog.refresh();
+		const entries = catalog.list(
+			["review", "shared", "wrong", "config:skill"].map((name) =>
+				advertised(name),
+			),
+		);
+		expect(
+			[...entries.values()]
+				.filter((c) => c.entry.skill)
+				.map((c) => c.entry.name),
+		).toEqual(["review", "shared"]);
+		expect(entries.has("disabled")).toBeFalse();
+		expect(
+			catalog
+				.list([advertised("review", "Command with the same name")])
+				.get("review")?.entry.skill,
+		).toBeUndefined();
+	} finally {
+		await rm(home, { recursive: true, force: true });
+	}
+});
