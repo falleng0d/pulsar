@@ -52,6 +52,7 @@ import { type AcpSelectorCommand, AcpSessionControls } from "./acp-controls.ts";
 import { ACP_IDENTITY_ENV } from "./acp-identity.ts";
 import { type AcpMediaRef, AcpMediaWriter } from "./acp-media.ts";
 import { permissionArguments } from "./acp-permission.ts";
+import { PI_ACP_STEERING, PiAcpSteering } from "./acp-pi-steering.ts";
 import { AcpPlans, isPlanUpdate, planKey } from "./acp-plan.ts";
 import { acpPrompt } from "./acp-prompt.ts";
 import { antigravityQuestion, elicitationQuestions } from "./acp-questions.ts";
@@ -100,6 +101,11 @@ const MAX_PERMISSION_REQUESTS = 16;
 const MAX_TEXT = 64 * 1024;
 const TRANSCRIPT_UPDATE_MS = 250;
 const DETACHED_QUIET_MS = 30_000;
+
+type ReceiptUpdate = {
+	method: "ack" | "nack" | "msg.nack" | "acp.pi.steer";
+	params: unknown;
+};
 
 type Prompt = {
 	text: string;
@@ -227,10 +233,7 @@ class Bridge {
 	private readonly identityPath: string;
 	private readonly queue: Prompt[] = [];
 	private readonly received = new Set<string>();
-	private readonly receipts = new Map<
-		string,
-		{ method: "ack" | "nack" | "msg.nack"; params: unknown }
-	>();
+	private readonly receipts = new Map<string, ReceiptUpdate>();
 	private readonly app: ClientApp;
 	private readonly flushingReceipts = new Set<string>();
 	private terminalOutput = true;
@@ -267,12 +270,22 @@ class Bridge {
 	private ownsSession = false;
 
 	private readonly toolScopes?: AcpToolScopes;
+	private readonly piSteering?: PiAcpSteering;
+	private readonly piOwner?: string;
 
 	constructor(
 		options: AcpBridgeOptions,
 		identityPath: string,
 		toolScopes?: AcpToolScopes,
+		piSteering?: PiAcpSteering,
 	) {
+		this.piSteering = piSteering;
+		if (piSteering) this.piOwner = `${process.pid}.${randomUUID()}`;
+		if (piSteering)
+			piSteering.onChange = () => {
+				this.refreshCapabilities();
+				this.drainQueue();
+			};
 		this.options = options;
 		this.toolScopes = toolScopes;
 		this.identityPath = identityPath;
@@ -559,6 +572,8 @@ class Bridge {
 				sessionId,
 			);
 		this.sessionId = sessionId;
+		if (initialized.agentInfo?.name === "pi-acp")
+			this.piSteering?.bind(sessionId);
 
 		this.controls.install(state);
 		await this.configureStartup(
@@ -629,6 +644,7 @@ class Bridge {
 			model: this.controls.model,
 			meta: {
 				acp: "1",
+				...(this.piOwner && { acpPiOwner: this.piOwner }),
 				acpResume: canResume || canLoad ? "1" : "0",
 				...(this.toolScopes &&
 				(initialized.agentInfo?.name ===
@@ -639,8 +655,6 @@ class Bridge {
 					: {}),
 				acpQuestions: "1",
 				acpImage: this.capabilities?.promptCapabilities?.image ? "1" : "0",
-				acpSteer:
-					this.steeringProtocol || this.antigravityPromptSteering ? "1" : "0",
 				...this.runtimeMeta(),
 			},
 		};
@@ -897,11 +911,7 @@ class Bridge {
 		steer = false,
 		rejected = steer,
 	) {
-		if (this.receipts.size >= MAX_RECEIPTS) {
-			const oldest = this.receipts.keys().next().value;
-			if (oldest) this.receipts.delete(oldest);
-		}
-		this.receipts.set(
+		this.saveReceipt(
 			messageId,
 			accepted
 				? {
@@ -913,6 +923,14 @@ class Bridge {
 						params: { messageId, reason },
 					},
 		);
+	}
+
+	private saveReceipt(messageId: string, receipt: ReceiptUpdate) {
+		if (this.receipts.size >= MAX_RECEIPTS) {
+			const oldest = this.receipts.keys().next().value;
+			if (oldest) this.receipts.delete(oldest);
+		}
+		this.receipts.set(messageId, receipt);
 		void this.flushReceipt(messageId);
 	}
 
@@ -978,15 +996,21 @@ class Bridge {
 		if (
 			turn &&
 			!turn.cancelled &&
-			(this.steeringProtocol || this.antigravityPromptSteering) &&
-			(!this.antigravityPromptSteering || turn.providerPromptInFlight) &&
+			(this.steeringProtocol ||
+				((this.antigravityPromptSteering || this.piSteering?.canSubmit) &&
+					turn.providerPromptInFlight)) &&
 			(this.steeringProtocol !== "goose" || turn.gooseRunId)
 		) {
-			const index = this.queue.findIndex((prompt) => prompt.urgent);
+			const index = this.queue.findIndex(
+				(prompt) =>
+					prompt.urgent && !(this.piSteering?.ready && prompt.images?.length),
+			);
 			if (index >= 0) {
 				const delivery = this.antigravityPromptSteering
 					? this.steerAntigravity(index, turn)
-					: this.steer(index);
+					: this.piSteering?.canSubmit
+						? this.steerPi(index, turn, this.piSteering)
+						: this.steer(index);
 				this.steering = delivery.finally(() => {
 					this.steering = undefined;
 					if (!this.turn && !this.queue.length)
@@ -1000,6 +1024,72 @@ class Bridge {
 			this.draining = undefined;
 			this.drainQueue();
 		});
+	}
+
+	/** Reserve the receipt before Pi sees an input that could outlive this turn. */
+	private async steerPi(index: number, turn: Turn, host: PiAcpSteering) {
+		const prompt = this.queue[index];
+		if (!prompt?.messageId) return;
+		const { messageId } = prompt;
+		this.queue.splice(index, 1);
+		const resumeRegular = () => {
+			if (this.stopping) {
+				this.received.delete(messageId);
+				this.receipt(messageId, false, "ACP session closed before delivery");
+				return;
+			}
+			prompt.urgent = undefined;
+			this.queue.splice(index, 0, prompt);
+		};
+		try {
+			const reserved = await this.daemon.call<{ ok: boolean }>(
+				"acp.pi.steer",
+				{ messageId, phase: "reserve" },
+				4000,
+			);
+			if (!reserved.ok) {
+				this.received.delete(messageId);
+				return;
+			}
+			if (
+				this.turn !== turn ||
+				turn.cancelled ||
+				this.stopping ||
+				!host.canSubmit
+			) {
+				resumeRegular();
+				return;
+			}
+		} catch {
+			// No native submission was attempted. Even if the reservation
+			// reply was lost, this bridge still owns the regular fallback.
+			resumeRegular();
+			return;
+		}
+		const finish = (phase: "injected" | "later" | "uncertain") => {
+			if (phase !== "uncertain") {
+				if (this.turn) {
+					this.confirmDelivery(this.turn);
+					this.writeBlock(this.turn);
+					this.turn.block = undefined;
+				}
+				this.recordPrompt(prompt);
+			}
+			this.received.delete(messageId);
+			this.saveReceipt(messageId, {
+				method: "acp.pi.steer",
+				params: { messageId, phase },
+			});
+		};
+		const result = await host.steer(
+			prompt.providerText ?? prompt.text,
+			(result) => {
+				finish(result === "injected" ? "later" : "uncertain");
+				this.drainQueue();
+			},
+		);
+		if (result === "idle") resumeRegular();
+		else if (result !== "retained") finish(result);
 	}
 
 	private async steer(index: number) {
@@ -1204,6 +1294,7 @@ class Bridge {
 					);
 			} finally {
 				turn.providerPromptInFlight = false;
+				this.piSteering?.turnSettled();
 				if (this.antigravityPromptSteering && this.steering) {
 					await this.steering;
 					this.writeBlock(turn);
@@ -1573,6 +1664,12 @@ class Bridge {
 				? "1"
 				: "0",
 			acpUsage: this.usageObserved ? "1" : "0",
+			acpSteer:
+				this.steeringProtocol ||
+				this.antigravityPromptSteering ||
+				this.piSteering?.ready
+					? "1"
+					: "0",
 		};
 	}
 
@@ -2205,6 +2302,7 @@ class Bridge {
 
 	async close() {
 		this.stopping = true;
+		this.piSteering?.close();
 		this.finishStartup();
 		for (const id of this.childInteractions.keys())
 			this.cancelChildInteractions(id);
@@ -2299,6 +2397,18 @@ export async function runAcpBridge(options: AcpBridgeOptions): Promise<void> {
 			throw error;
 		}
 	}
+	let piSteering: PiAcpSteering | undefined;
+	if (options.harness === "pi") {
+		const path = join(identityDir, "pi");
+		const candidate = new PiAcpSteering(path);
+		try {
+			await candidate.listen();
+			env[PI_ACP_STEERING] = path;
+			piSteering = candidate;
+		} catch {
+			candidate.close();
+		}
+	}
 	const child = spawn(binary, args, {
 		cwd,
 		env,
@@ -2312,6 +2422,7 @@ export async function runAcpBridge(options: AcpBridgeOptions): Promise<void> {
 		{ ...options, cwd },
 		identityPath,
 		toolKey ? new AcpToolScopes(toolKey) : undefined,
+		piSteering,
 	);
 	const stopController = new AbortController();
 	let stopInput: (() => void) | undefined;
@@ -2337,6 +2448,7 @@ export async function runAcpBridge(options: AcpBridgeOptions): Promise<void> {
 		]);
 		stopController.signal.throwIfAborted();
 		if (!child.pid) throw new Error("ACP agent did not start");
+		await piSteering?.own(child.pid);
 		const { connection, sessionId } = await bridge.start(
 			ndJsonStream(
 				Writable.toWeb(child.stdin),

@@ -4,6 +4,9 @@
  * right state changes, receipts and authority.
  */
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { Caller, Principal } from "../src/service/caller.ts";
 import { PulsarService } from "../src/service/index.ts";
 import { Store } from "../src/store.ts";
@@ -16,8 +19,8 @@ const USER: Principal = { kind: "human", login: LOGIN, node: "iphone" };
 /** The operator with a passkey session (Prove Human). */
 const VERIFIED: Principal = { ...USER, verified: true };
 
-function setup() {
-	const store = new Store(":memory:");
+function setup(path = ":memory:") {
+	const store = new Store(path);
 	const service = new PulsarService({ store, scan: false, machine: "studio" });
 	const connect = (
 		role: "extension" | "mcp",
@@ -200,6 +203,81 @@ describe("what the queue lists", () => {
 			}
 		} finally {
 			t.done();
+		}
+	});
+
+	test("a Pi-owned steer survives a daemon restart and is never offered for a second delivery", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "pulsar-steer-receipt-"));
+		const path = join(dir, "test.db");
+		const reg = (owner: string): Partial<Registration> => ({
+			harness: "pi",
+			sessionId: "steering-session",
+			meta: { acp: "1", acpSteer: "1", acpPiOwner: `${process.pid}.${owner}` },
+			capabilities: ["acks"],
+		});
+		let t = setup(path);
+		try {
+			let ext = t.connect("extension", reg("original"));
+			const id = ext.agent.id;
+			const step = (messageId: string, phase: string) =>
+				t.service.handle(ext.caller, "acp.pi.steer", { messageId, phase });
+			const sent = (await t.service.app.send(USER, {
+				ids: [id],
+				body: "held by Pi",
+				priority: "urgent",
+				expectReply: true,
+			})) as { message: Message };
+			const message = sent.message.id;
+			expect(await step(message, "reserve")).toEqual({ ok: true });
+			expect(await step(message, "reserve")).toEqual({ ok: true });
+			expect(t.store.unread(id)).toEqual([]);
+			expect(await t.list(id)).toMatchObject([
+				{
+					messageId: message,
+					state: "steering",
+					canEdit: false,
+					canPromote: false,
+					canWithdraw: false,
+				},
+			]);
+			for (const action of ["edit", "withdraw", "promote"] as const)
+				await expect(
+					t.service.queue.apply(VERIFIED, id, message, action, {
+						body: "changed",
+						verified: true,
+					}),
+				).rejects.toMatchObject({ code: "conflict" });
+
+			t.done();
+			t = setup(path);
+			await t.service.deliveries.tick(Date.now() + 6_000);
+			expect(t.store.receipt(message, id)?.state).toBe("sent");
+			ext = t.connect("extension", reg("original"));
+			await t.service.deliveries.tick(Date.now() + 12_000);
+			expect(ext.pushes).toEqual([]);
+			await step(message, "later");
+			expect(t.store.receipt(message, id)).toMatchObject({
+				state: "delivered",
+				via: "acp",
+				detail: "Pi consumed the message in a later turn",
+			});
+
+			const lost = await t.userSend(id, "bridge exited", USER, "urgent");
+			expect(await step(lost.id, "reserve")).toEqual({ ok: true });
+			ext.close();
+			ext = t.connect("extension", reg("replacement"));
+			await step(lost.id, "later");
+			expect(t.store.receipt(lost.id, id)?.state).toBe("sent");
+			await t.service.deliveries.tick(Date.now() + 6_000);
+			expect(t.store.receipt(lost.id, id)).toMatchObject({
+				state: "nacked",
+				detail: expect.stringContaining("delivery is unknown"),
+			});
+			expect(ext.pushes).toEqual([]);
+			expect(t.store.unread(id)).toEqual([]);
+		} finally {
+			t.done();
+			rmSync(dir, { recursive: true, force: true });
 		}
 	});
 

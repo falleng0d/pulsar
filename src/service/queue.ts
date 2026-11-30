@@ -1,3 +1,4 @@
+import { PI_STEER_OWNED } from "../harnesses/acp-pi-receipt.ts";
 import type {
 	QueueActResult,
 	QueueItem,
@@ -37,6 +38,8 @@ const WAITING = new Set(["queued", "held"]);
 const WHY = {
 	handed:
 		"It's with the session already and lands when the current turn ends. Stop the turn to have it land now.",
+	piOwns:
+		"Pi already has this message. It cannot be edited, withdrawn, or sent again from Pulsar.",
 	notMine: "Only your own messages can be edited",
 	noPush: "This agent can't take it now; it reads its inbox at its next turn",
 	gone: "The agent is offline",
@@ -274,15 +277,17 @@ export class Queue {
 			const mine = isMine(p, message);
 			let state: QueueState;
 			if (receipt.state === "sent") {
-				if (!this.waitsForIdle(agent, message, receipt)) continue;
+				const piOwns = receipt.via === PI_STEER_OWNED;
+				if (!piOwns && !this.waitsForIdle(agent, message, receipt)) continue;
+				const reason = piOwns ? WHY.piOwns : WHY.handed;
 				items.push(
 					this.item(agent.id, message, receipt, mine, {
-						state: "idle",
+						state: piOwns ? "steering" : "idle",
 						where: "home",
 						dueAt: null,
-						withdraw: WHY.handed,
-						promote: WHY.handed,
-						edit: mine ? WHY.handed : WHY.notMine,
+						withdraw: reason,
+						promote: reason,
+						edit: mine ? reason : WHY.notMine,
 					}),
 				);
 				continue;
@@ -369,7 +374,9 @@ export class Queue {
 			throw new RpcError(
 				"conflict",
 				current?.state === "sent"
-					? WHY.handed
+					? current.via === PI_STEER_OWNED
+						? WHY.piOwns
+						: WHY.handed
 					: "It is no longer waiting for this agent",
 			);
 		this.audit(user, `queue.${action}`, agent.id, messageId);

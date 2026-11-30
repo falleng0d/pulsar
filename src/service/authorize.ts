@@ -48,6 +48,7 @@ export const OPS = [
 	"acp.children",
 	"pi.child",
 	"acp.notice",
+	"acp.pi.steer",
 	/**
 	 * Passkeys: list, and remove (from the socket after a presence check; from
 	 * the app with a passkey session).
@@ -155,6 +156,7 @@ const AGENT_ONLY: ReadonlySet<Op> = new Set<Op>([
 	"acp.children",
 	"pi.child",
 	"acp.notice",
+	"acp.pi.steer",
 	"whoami",
 	"set_identity",
 	"set_status",

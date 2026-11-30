@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { chmod } from "node:fs/promises";
 import { createRequire } from "node:module";
 import type { DatabaseSync as DatabaseSyncType } from "node:sqlite";
+import { PI_STEER_OWNED } from "./harnesses/acp-pi-receipt.ts";
 import { daemonLog } from "./log.ts";
 import type { Agent, Message, Receipt, ReceiptState } from "./types.ts";
 import { retainedImageRefs, type UploadedImage } from "./upload-images.ts";
@@ -864,6 +865,51 @@ export class Store {
 			.prepare("SELECT * FROM receipts WHERE message_id = ? AND agent_id = ?")
 			.get(messageId, agentId) as Row | undefined;
 		return row ? toReceipt(row) : null;
+	}
+
+	/** Reserves this already-dispatched attempt before the bridge calls Pi. */
+	reservePiSteer(message: string, agent: string, owner: string): boolean {
+		const result = this.db
+			.prepare(
+				`UPDATE receipts SET via = ?, delivered_gen = ?, due_at = ?, detail = ?, updated_at = ?
+			 WHERE message_id = ? AND agent_id = ? AND state = 'sent'
+			   AND (via = 'extension' OR (via = ? AND delivered_gen = ?))`,
+			)
+			.run(
+				PI_STEER_OWNED,
+				owner,
+				Date.now() + 5_000,
+				"Waiting for Pi to consume the message",
+				Date.now(),
+				message,
+				agent,
+				PI_STEER_OWNED,
+				owner,
+			);
+		if (result.changes) this.writes++;
+		return !!result.changes;
+	}
+
+	piSteerOwner(message: string, agent: string): string | null {
+		const row = this.db
+			.prepare(
+				"SELECT delivered_gen FROM receipts WHERE message_id = ? AND agent_id = ? AND state = 'sent' AND via = ?",
+			)
+			.get(message, agent, PI_STEER_OWNED) as Row | undefined;
+		return (row?.delivered_gen as string | null | undefined) ?? null;
+	}
+
+	pendingPiSteers(now: number): { receipt: Receipt; owner: string }[] {
+		return (
+			this.db
+				.prepare(
+					"SELECT * FROM receipts WHERE due_at <= ? AND state = 'sent' AND via = ? ORDER BY due_at LIMIT 200",
+				)
+				.all(now, PI_STEER_OWNED) as Row[]
+		).map((row) => ({
+			receipt: toReceipt(row),
+			owner: String(row.delivered_gen ?? ""),
+		}));
 	}
 
 	/** Tracked receipts not yet final for one agent. */

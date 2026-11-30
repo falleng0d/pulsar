@@ -199,7 +199,7 @@ export default function pulsarExtension(
 			processOwners[ownership] ??= instance;
 		});
 		pi.on("tool_call", (event) => {
-			if (!boundChild && !nestedPi()) return;
+			if (managedRoot || (!boundChild && !nestedPi())) return;
 			const call = (event ?? {}) as {
 				toolName?: string;
 				input?: { server?: string; uri?: string; path?: string };
@@ -218,6 +218,7 @@ export default function pulsarExtension(
 		});
 	}
 	let boundChild = false;
+	let managedRoot = false;
 	let boundParent = false;
 	if (child)
 		pi.on("tool_call", (event, c) =>
@@ -578,6 +579,15 @@ export default function pulsarExtension(
 			return;
 		}
 		if (boundChild) return;
+		const managedPi = process.env.PULSAR_PI_ACP_STEERING;
+		if (harness === "pi" && managedPi) {
+			const { bindPiAcpHost } = await import("./harnesses/acp-pi-steering.ts");
+			if (await bindPiAcpHost(pi, managedPi, c)) {
+				managedRoot = true;
+				boundChild = true;
+				return;
+			}
+		}
 		boundParent = true;
 		if (
 			harness === "omp" &&

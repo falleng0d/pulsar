@@ -2121,6 +2121,35 @@ export class PulsarService {
 						await this.acpInteractionChild(caller, p.childSessionId),
 					),
 				};
+			case "acp.pi.steer": {
+				const me = registry.self(caller);
+				if (
+					me.harness !== "pi" ||
+					me.meta.acp !== "1" ||
+					this.sessions.extensionFor(me.id) !== caller ||
+					!me.meta.acpPiOwner
+				)
+					throw new RpcError(
+						"forbidden",
+						"This connection does not own managed Pi steering",
+					);
+				const messageId = String(p.messageId ?? "");
+				if (p.phase === "reserve")
+					return {
+						ok: this.store.reservePiSteer(messageId, me.id, me.meta.acpPiOwner),
+					};
+				if (
+					p.phase !== "injected" &&
+					p.phase !== "later" &&
+					p.phase !== "uncertain"
+				)
+					throw new RpcError(
+						"bad_request",
+						"Invalid managed Pi steering phase",
+					);
+				this.deliveries.finishPiSteer(me, messageId, p.phase);
+				return { ok: true };
+			}
 			case "acp.notice": {
 				const me = registry.self(caller);
 				if (me.meta.acp !== "1" || caller !== this.sessions.extensionFor(me.id))
