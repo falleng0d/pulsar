@@ -308,6 +308,11 @@ export default defineConfig({
 												id,
 											),
 									},
+									// Layouts and file/history navigation share these four tiny icons.
+									{
+										name: "chevrons",
+										test: /node_modules\/lucide-react\/dist\/esm\/icons\/chevron-(down|left|right|up)\.mjs$/,
+									},
 									// DOMPurify (Mermaid's only) under a stable name: the e2e
 									// fixture names it among Mermaid's sources of WebKit CSP
 									// reports (e2e/fixtures.ts). Loaded with Mermaid only.
