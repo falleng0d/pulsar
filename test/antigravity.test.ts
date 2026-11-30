@@ -12,6 +12,7 @@ import { join } from "node:path";
 import {
 	antigravityImagesByEnvelope,
 	antigravitySource,
+	antigravityToolMediaByCall,
 	readAntigravitySession,
 } from "../src/harnesses/antigravity.ts";
 import {
@@ -28,6 +29,8 @@ import {
 } from "../src/harnesses/antigravity-ident.ts";
 import { processStart } from "../src/processes.ts";
 import { TranscriptTailer } from "../src/transcripts/tailer.ts";
+import { PNG_BASE64 } from "./fixtures/acp-image-samples.ts";
+import { SAMPLE_PDF } from "./fixtures/sample-pdf.ts";
 import { agentClient, operator, registration, startDaemon } from "./helpers.ts";
 
 const first = "11111111-1111-4111-8111-111111111111";
@@ -582,5 +585,109 @@ test("Antigravity scan adopts a proved MCP process and leaves managed ACP regist
 		managed.client.close();
 		await daemon.stop();
 		cleanup();
+	}
+});
+
+test("Antigravity tool attachments require the exact public result, session, and unchanged digest", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "pulsar-agy-tool-media-"));
+	const path = join(dir, `${first}.db`);
+	const { DatabaseSync } = createRequire(import.meta.url)(
+		"node:sqlite",
+	) as typeof import("node:sqlite");
+	const db = new DatabaseSync(path);
+	const pdf = Buffer.from(SAMPLE_PDF),
+		png = Buffer.from(PNG_BASE64, "base64");
+	const meta = (id: string) => [
+		...embedded(1, [8, ...variable(1_700_000_000)]),
+		...embedded(4, [
+			...embedded(1, [...Buffer.from(id)]),
+			...embedded(2, [...Buffer.from("read_file")]),
+		]),
+	];
+	const part = (mime: string, bytes: Buffer) =>
+		embedded(4, [
+			...embedded(1, [...Buffer.from(mime)]),
+			...embedded(2, [...bytes]),
+		]);
+	const result = (id: string, status: number, data: number[]) =>
+		Buffer.from([
+			32,
+			status,
+			...embedded(5, meta(id)),
+			...embedded(
+				140,
+				embedded(2, [...embedded(1, [...Buffer.from("Read result")]), ...data]),
+			),
+		]);
+	try {
+		db.exec(
+			"CREATE TABLE trajectory_meta(cascade_id TEXT); CREATE TABLE steps(idx INTEGER PRIMARY KEY, step_type INTEGER, step_format INTEGER, metadata BLOB, step_payload BLOB)",
+		);
+		db.prepare("INSERT INTO trajectory_meta VALUES (?)").run(first);
+		const insert = db.prepare("INSERT INTO steps VALUES (?, 132, 0, ?, ?)");
+		const parts = [
+			...part("application/pdf", pdf),
+			...part("image/png", png),
+			...part("image/png", pdf),
+			...part("application/pdf", Buffer.from("%PDF-1.7\ntruncated")),
+			...embedded(6, part("application/pdf", pdf)),
+		];
+		insert.run(4, Buffer.from(meta("read")), result("read", 3, parts));
+		insert.run(5, Buffer.from(meta("failed")), result("failed", 7, parts));
+		insert.run(
+			6,
+			Buffer.from(meta("ambiguous")),
+			result("ambiguous", 3, parts),
+		);
+		insert.run(7, Buffer.from(meta("ambiguous")), result("ambiguous", 3, []));
+		const source = antigravitySource(path, first);
+		const events = (await source.fetch(null)).events;
+		const read = events.find((e) => e.tool?.callId === "read")!;
+		expect(read.documents).toHaveLength(1);
+		expect(read.images).toHaveLength(1);
+		expect(
+			events.find((e) => e.tool?.callId === "failed")?.documents,
+		).toBeUndefined();
+		const id = read.documents![0]!.id;
+		expect(await source.image(id)).toEqual({
+			ok: true,
+			data: pdf,
+			mediaType: "application/pdf",
+		});
+		expect(await source.image(read.images![0]!.id)).toEqual({
+			ok: true,
+			data: png,
+			mediaType: "image/png",
+		});
+		const other = antigravitySource(path, second);
+		expect(await other.image(id.replace(first, second))).toEqual({
+			ok: false,
+			reason: "not_found",
+		});
+		const selected = await antigravityToolMediaByCall(
+			first,
+			new Set(["read", "failed", "ambiguous"]),
+			dir,
+		);
+		expect([...selected.keys()]).toEqual(["read"]);
+		expect(selected.get("read")?.media.map((m) => m.data)).toEqual([pdf, png]);
+		db.prepare("UPDATE steps SET step_payload = ? WHERE idx = 4").run(
+			result("read", 3, [
+				...part("application/pdf", Buffer.from("%PDF-1.7\nchanged\n%%EOF")),
+				...part("image/png", png),
+			]),
+		);
+		expect(await source.image(id)).toEqual({ ok: false, reason: "not_found" });
+		db.prepare("INSERT INTO trajectory_meta VALUES (?)").run(second);
+		expect(await source.image(read.images![0]!.id)).toEqual({
+			ok: false,
+			reason: "not_found",
+		});
+		expect(
+			(await antigravityToolMediaByCall(first, new Set(["read"]), dir)).size,
+		).toBe(0);
+	} finally {
+		db.close();
+		rmSync(dir, { recursive: true, force: true });
 	}
 });
