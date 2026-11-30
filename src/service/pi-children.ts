@@ -1,3 +1,8 @@
+import {
+	readPiChildArchives,
+	verifyPiChildTranscript,
+} from "../harnesses/pi-child-transcript.ts";
+import { hostSessionId } from "../harnesses/pi-sessions.ts";
 import type { FoundSubagent } from "../harnesses/types.ts";
 import { RpcError } from "../rpc.ts";
 import type { Agent } from "../types.ts";
@@ -10,6 +15,8 @@ interface Child {
 	caller: Caller;
 	agent: Agent;
 	pending: Set<string>;
+	rootSessionId?: string;
+	proving?: Promise<void>;
 	close(): void;
 }
 
@@ -29,10 +36,47 @@ export class PiChildren {
 		return this.hosts.has(parent.id);
 	}
 
-	list(parent: Agent) {
-		return [...(this.hosts.get(parent.id)?.children.values() ?? [])].map(
-			({ row }) => row,
-		);
+	async list(parent: Agent) {
+		const root = hostSessionId(parent);
+		const saved = await readPiChildArchives(parent);
+		if (hostSessionId(parent) !== root) return [];
+		const live = [...(this.hosts.get(parent.id)?.children.values() ?? [])]
+			.filter((child) => !child.rootSessionId || child.rootSessionId === root)
+			.map(({ row }) => row);
+		const liveKeys = new Set(live.map((row) => row.key));
+		return [...live, ...saved.filter((row) => !liveKeys.has(row.key))];
+	}
+
+	private async bindTranscript(
+		parent: Agent,
+		child: Child,
+		p: Record<string, unknown>,
+	) {
+		if (child.row.file || child.proving || !p.sessionId || !p.sessionFile)
+			return;
+		const root = hostSessionId(parent);
+		child.proving = (async () => {
+			const path = await verifyPiChildTranscript(
+				parent,
+				p.sessionId,
+				p.sessionFile,
+			);
+			if (
+				!path ||
+				!root ||
+				root !== hostSessionId(parent) ||
+				this.hosts.get(parent.id)?.children.get(child.row.key) !== child
+			)
+				return;
+			child.row.file = path;
+			child.row.sessionId = p.sessionId as string;
+			child.agent.sessionId = child.row.sessionId;
+			child.rootSessionId = root;
+			await this.service.subagents.refresh(parent.id);
+		})().finally(() => {
+			child.proving = undefined;
+		});
+		await child.proving;
 	}
 
 	handle(owner: Caller, p: Record<string, unknown>) {
@@ -86,6 +130,16 @@ export class PiChildren {
 			child.agent.model = model;
 			if (p.action === "started") void subagents.refresh(parent.id);
 		}
+		const inlineImages = p.inlineImages === true;
+		if (
+			child?.row.state === "running" &&
+			p.action === "started" &&
+			(child.agent.meta.acpImage === "1") !== inlineImages
+		) {
+			if (inlineImages) child.agent.meta.acpImage = "1";
+			else delete child.agent.meta.acpImage;
+			void subagents.refresh(parent.id);
+		}
 		if (p.action === "started") {
 			const caps =
 				p.controls === true
@@ -99,6 +153,7 @@ export class PiChildren {
 					sessions.bind(child.caller, caps);
 					void subagents.refresh(parent.id);
 				}
+				void this.bindTranscript(parent, child, p).catch(() => {});
 				return { ok: true };
 			}
 			if (children.size >= 200 && !child) {
@@ -170,23 +225,34 @@ export class PiChildren {
 				activity: description,
 				createdAt: at,
 				lastSeen: at,
-				meta: { subagentOf: parent.id, subagentKey: key },
+				meta: {
+					subagentOf: parent.id,
+					subagentKey: key,
+					...(inlineImages && { acpImage: "1" }),
+				},
 				tags: [],
 				model,
 			};
 			registry.registerSubagent(agent);
 			sessions.bind(caller, caps);
-			children.set(key, {
+			const next: Child = {
 				caller,
 				row,
 				agent,
 				pending,
 				close: () => controller.abort(),
-			});
+				rootSessionId: hostSessionId(parent) ?? undefined,
+			};
+			children.set(key, next);
+			void this.bindTranscript(parent, next, p).catch(() => {});
 			void subagents.refresh(parent.id);
 			return { ok: true };
 		}
-		if (!child) throw new RpcError("not_found", "Unknown pi child.");
+		if (
+			!child ||
+			(child.rootSessionId && child.rootSessionId !== hostSessionId(parent))
+		)
+			throw new RpcError("not_found", "Unknown pi child.");
 		if (p.action === "tool") {
 			if (child.caller.closed.aborted || child.row.state !== "running")
 				throw new RpcError("not_found", "Pi child session ended.");

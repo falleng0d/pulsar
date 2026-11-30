@@ -6,15 +6,20 @@ import {
 } from "./extension-controls.ts";
 import { lazyCrypto } from "./lazy.ts";
 import type { PulsarToolSession } from "./mcp-tools.ts";
+import type { UploadedImageContent } from "./read-upload-image.ts";
 import type { PublicAgent } from "./types.ts";
+import type { UploadedImage } from "./upload-images.ts";
 
-type Manager = { getSessionId?(): string | undefined };
+type Manager = {
+	getSessionId?(): string | undefined;
+	getSessionFile?(): string | undefined;
+};
 type NativeSession = {
 	sessionManager?: Manager;
 	isStreaming?: boolean;
-	model?: { provider: string; id: string };
+	model?: { provider: string; id: string; input?: readonly string[] };
 	prompt?(line: string): Promise<void>;
-	steer?(line: string): Promise<void>;
+	steer?(line: string, images?: UploadedImageContent[]): Promise<void>;
 };
 type Relay = (manager: Manager) => PulsarToolSession | null;
 const controlSlot = Symbol.for("pulsar.pi.childControls");
@@ -33,6 +38,8 @@ const runtime = globalThis as typeof globalThis & {
 			| {
 					id: string;
 					status: string;
+					parentAgentId?: string;
+					workflowId?: string;
 					session?: NativeSession;
 			  }
 			| undefined;
@@ -101,6 +108,9 @@ type Info = {
 	model?: string;
 	stopped?: boolean;
 	controls?: boolean;
+	inlineImages?: boolean;
+	sessionId?: string;
+	sessionFile?: string;
 };
 const object = (data: unknown) => (data ?? {}) as Record<string, unknown>;
 
@@ -114,6 +124,54 @@ export function piChildMessaging(
 	const unsubscribe: Array<() => void> = [];
 	let bound = false;
 	let protocol: Promise<boolean> | undefined;
+	let imageProbe: ReturnType<typeof setInterval> | undefined;
+	function nativeSession(key: string) {
+		const record = runtime[pluginSlot]?.getRecord(key);
+		if (
+			record?.id === key &&
+			record.status === "running" &&
+			!record.parentAgentId &&
+			!record.workflowId
+		)
+			return record.session;
+	}
+	function canReadImages(native: NativeSession | undefined) {
+		return (
+			!!native?.sessionManager?.getSessionId?.() &&
+			native.model?.input?.includes("image") === true &&
+			typeof native.steer === "function"
+		);
+	}
+	function checkProviderSessions() {
+		for (const [key, info] of live) {
+			const native = nativeSession(key);
+			const available = canReadImages(native);
+			const sessionId = native?.sessionManager?.getSessionId?.();
+			const sessionFile = native?.sessionManager?.getSessionFile?.();
+			if (
+				available === !!info.inlineImages &&
+				sessionId === info.sessionId &&
+				sessionFile === info.sessionFile
+			)
+				continue;
+			info.inlineImages = available;
+			info.sessionId = sessionId;
+			info.sessionFile = sessionFile;
+			announce(key, info);
+		}
+	}
+	function refreshImageProbe() {
+		if (bound && live.size) {
+			checkProviderSessions();
+			if (!imageProbe) {
+				imageProbe = setInterval(checkProviderSessions, 250);
+				imageProbe.unref?.();
+			}
+		} else if (imageProbe) {
+			clearInterval(imageProbe);
+			imageProbe = undefined;
+		}
+	}
 	const report = (
 		key: string,
 		action: string,
@@ -166,7 +224,10 @@ export function piChildMessaging(
 				description: typeof description === "string" ? description : "",
 			};
 			live.set(id, info);
-			if (bound) announce(id, info);
+			if (bound) {
+				refreshImageProbe();
+				announce(id, info);
+			}
 		}),
 	);
 	unsubscribe.push(
@@ -181,11 +242,15 @@ export function piChildMessaging(
 				return;
 			const child = live.get(id);
 			// The plugin usage row can retain its spawn model after a child selector change.
-			const selected = runtime[pluginSlot]?.getRecord?.(id)?.session?.model;
-			const value = (selected ? `${selected.provider}/${selected.id}` : model)
+			const selected = nativeSession(id)?.model;
+			const value = (
+				selected?.provider && selected.id
+					? `${selected.provider}/${selected.id}`
+					: model
+			)
 				.trim()
 				.slice(0, 200);
-			if (!child || !value || child.model === value) return;
+			if (!child || !value) return;
 			child.model = value;
 			if (bound) announce(id, child);
 		}),
@@ -199,6 +264,7 @@ export function piChildMessaging(
 				if (!child) return;
 				child.stopped = status === "stopped";
 				live.delete(id);
+				refreshImageProbe();
 				if (bound) void report(id, "finished", { model: child.model });
 			}),
 		);
@@ -257,10 +323,33 @@ export function piChildMessaging(
 			typeof payload.text === "string" &&
 			typeof object(payload.message).id === "string"
 		) {
-			const result = await rpc("steer", {
-				agentId: key,
-				message: payload.text,
-			});
+			let result: { success?: boolean; error?: string };
+			if (Array.isArray(payload.images) && payload.images.length) {
+				try {
+					const native = nativeSession(key);
+					if (!native?.steer || !canReadImages(native))
+						throw new Error("This pi child can no longer take inline images.");
+					const { readUploadedImage } = await import("./read-upload-image.ts");
+					const images: UploadedImageContent[] = [];
+					for (const image of payload.images as UploadedImage[])
+						images.push(await readUploadedImage(image));
+					if (
+						!bound ||
+						live.get(key) !== child ||
+						nativeSession(key) !== native ||
+						!canReadImages(native)
+					)
+						throw new Error(
+							"The pi child changed before the images could be sent.",
+						);
+					await native.steer(payload.text, images);
+					result = { success: true };
+				} catch (e) {
+					result = { success: false, error: (e as Error).message };
+				}
+			} else {
+				result = await rpc("steer", { agentId: key, message: payload.text });
+			}
 			// A lost reply can follow successful delivery. Keep its receipt sent.
 			if (typeof result.success !== "boolean") return;
 			await report(key, result.success ? "ack" : "nack", {
@@ -322,10 +411,12 @@ export function piChildMessaging(
 			controls.announce = attachControls;
 			runtime[relaySlot] = sessionFor;
 			bound = true;
+			refreshImageProbe();
 			for (const [key, info] of live) announce(key, info);
 		},
 		disconnected() {
 			bound = false;
+			refreshImageProbe();
 		},
 		close() {
 			if (runtime[relaySlot] === sessionFor) delete runtime[relaySlot];
@@ -333,6 +424,7 @@ export function piChildMessaging(
 			if (controls?.announce === attachControls) delete controls.announce;
 			bound = false;
 			live.clear();
+			refreshImageProbe();
 			for (const off of unsubscribe) off();
 		},
 	};

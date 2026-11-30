@@ -209,7 +209,7 @@ export class Subagents {
 	private readonly registry: Registry;
 	private readonly events: EventBus;
 	private entries = new Map<string, Entry>();
-	piHostRows: (parent: Agent) => FoundSubagent[] = () => [];
+	piHostRows: (parent: Agent) => Promise<FoundSubagent[]> = async () => [];
 	/** Set by the service when the node joins a pool. */
 	pool: PoolView | null = null;
 	/** A verified Claude hook can collect mail for this exact child. */
@@ -291,7 +291,7 @@ export class Subagents {
 				try {
 					found =
 						agent.harness === "pi" && agent.meta.acp !== "1"
-							? this.piHostRows(agent)
+							? await this.piHostRows(agent)
 							: await driver.subagents!.list(agent);
 				} catch {
 					fresh = false;
@@ -1005,6 +1005,8 @@ export class Subagents {
 				parse: own.parse,
 				cwd: sub.cwd ?? parent.cwd,
 			};
+		// A native pi child may use only its verified SDK session file.
+		if (parent.harness === "pi" && parent.meta.acp !== "1") return null;
 		// Codex threads, OpenCode sessions: the harness's own transcript of that session.
 		if (!sub.sessionId || !driver?.transcript) return null;
 		const source = await driver.transcript.locate({

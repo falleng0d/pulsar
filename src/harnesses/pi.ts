@@ -10,6 +10,7 @@ import {
 	which,
 } from "../setup/files.ts";
 import { piTurnFailed } from "../transcripts/turn-outcome.ts";
+import { verifyPiChildTranscript } from "./pi-child-transcript.ts";
 import { piAgentDir } from "./pi-paths.ts";
 import { piStyleActivity, piStyleModel } from "./pi-session-metadata.ts";
 import { locatePiStyle, piSessionLog, piStyleResume } from "./pi-sessions.ts";
@@ -23,7 +24,17 @@ export const pi: HarnessDriver = {
 	activity: piStyleActivity,
 	model: piStyleModel,
 	// Native children are reported by the owning extension when pi-subagents runs.
-	subagents: { list: async () => [] },
+	subagents: {
+		list: async () => [],
+		async transcript(parent, child) {
+			const path = await verifyPiChildTranscript(
+				parent,
+				child.sessionId,
+				child.file,
+			);
+			return path ? { source: { kind: "file", path }, parse: parsePi } : null;
+		},
+	},
 
 	transcript: {
 		locate: (agent) => locatePiStyle("pi", agent),
