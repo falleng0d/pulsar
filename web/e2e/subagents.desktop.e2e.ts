@@ -2,7 +2,8 @@ import type { Page } from "@playwright/test";
 import { agentId, expect, ready, test } from "./fixtures.ts";
 import { subagentAttentionTest } from "./subagent-attention.shared.ts";
 import { openChildFromCard } from "./subagent-card.shared.ts";
-import { subagentRetryTest } from "./subagent-retry.shared.ts";
+import { subagentStopTest } from "./subagent-stop.shared.ts";
+import { subagentTranscriptTests } from "./subagent-transcript.shared.ts";
 
 /**
  * Subagents in the desktop app (web/mock/subagents.ts): apparish-auth runs
@@ -26,7 +27,8 @@ async function openApparish(page: Page) {
 		await apparish.locator(".chev").click();
 }
 
-subagentRetryTest();
+subagentTranscriptTests();
+subagentStopTest(false);
 subagentAttentionTest(false);
 
 test.describe("subagents (desktop)", () => {

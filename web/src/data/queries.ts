@@ -328,14 +328,15 @@ export async function fetchMoreTree(
 export async function fetchEarlierTranscript(
 	client: QueryClient,
 	agentId: string,
+	signal?: AbortSignal,
 ): Promise<number> {
 	const key = keys.transcript(agentId);
 	const held = client.getQueryData<TranscriptData>(key);
 	if (!held?.cursor) return 0;
-	const p = await api.transcript(agentId, held.cursor);
+	const p = await api.transcript(agentId, held.cursor, undefined, signal);
 	const before = client.getQueryData<TranscriptData>(key)?.events.length ?? 0;
 	client.setQueryData<TranscriptData>(key, (d) =>
-		applyTranscriptPage(d, p, true),
+		d?.cursor === held.cursor ? applyTranscriptPage(d, p, true) : d,
 	);
 	return (
 		(client.getQueryData<TranscriptData>(key)?.events.length ?? 0) - before

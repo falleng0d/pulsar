@@ -25,6 +25,7 @@ import {
 } from "../../src/service/message-search.ts";
 import type { TranscriptEvent } from "../../src/transcripts/types.ts";
 import type { MockAgent } from "./data.ts";
+import { subagentById, subagentTranscript } from "./subagents.ts";
 import { logFor } from "./transcript.ts";
 
 /** Events on the newest page of a mock transcript (`page()`'s default). */
@@ -86,14 +87,18 @@ export function searchMessages(
 	const now = Date.now();
 	const missing = new Set<string>();
 	const found: { hit: MessageHit; agent: MockAgent }[] = [];
+	const child = opts.agent ? subagentById(opts.agent) : undefined;
 	for (const a of agents) {
-		if (!a.hasTranscript) continue;
-		if (opts.agent !== undefined && a.id !== opts.agent) continue;
+		if (!(child ? child.hasTranscript : a.hasTranscript)) continue;
+		if (opts.agent !== undefined && a.id !== (child?.parentId ?? opts.agent))
+			continue;
 		if (opts.unreachable(a)) {
 			missing.add(a.machine);
 			continue;
 		}
-		const events = logFor(a).events;
+		const events = child
+			? (subagentTranscript(child.id)?.events ?? [])
+			: logFor(a).events;
 		const mine: { hit: MessageHit; agent: MockAgent }[] = [];
 		events.forEach((e, i) => {
 			const picked = indexed(e);
@@ -103,7 +108,7 @@ export function searchMessages(
 			mine.push({
 				agent: a,
 				hit: {
-					agentId: a.id,
+					agentId: child?.id ?? a.id,
 					eventId: e.id,
 					ts: e.ts,
 					role: picked.role,
@@ -118,7 +123,7 @@ export function searchMessages(
 		});
 		if (opts.agent !== undefined) {
 			const hits = mine.map((m) => m.hit).slice(-AGENT_HITS);
-			return { q, hits, agents: hits.length ? [opts.row(a)] : [] };
+			return { q, hits, agents: !child && hits.length ? [opts.row(a)] : [] };
 		}
 		mine.sort((x, y) => y.hit.score - x.hit.score || y.hit.ts - x.hit.ts);
 		found.push(...mine.slice(0, PER_AGENT));

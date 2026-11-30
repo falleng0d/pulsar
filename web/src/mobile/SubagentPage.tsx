@@ -7,9 +7,11 @@ import { useRef } from "react";
 import { useSubagent } from "../data/index.ts";
 import { AgentMark } from "../ds/index.ts";
 import { agentColor } from "../lib/agent-color.ts";
+import { Slot } from "../lib/registry.tsx";
 import { observer } from "../lib/signals.ts";
 import { subagentStateWord } from "../lib/subagents.ts";
-import { SubagentStop, SubagentView } from "../session/SubagentView.tsx";
+import { SubagentStop } from "../session/SubagentStop.tsx";
+import { SubagentView } from "../session/SubagentView.tsx";
 import { AgentBar, useUnderGlass } from "./AgentBar.tsx";
 import { IonContent } from "./ionic.ts";
 import { isMaterial } from "./platform.ts";
@@ -33,7 +35,14 @@ function SubagentPageImpl({ id }: { id: string }) {
 						</>
 					)
 				}
-				end={sub?.canStop && <SubagentStop sub={sub} />}
+				end={
+					sub && (
+						<>
+							<Slot name="subagent.header" agent={sub} mobile />
+							{sub.canStop && <SubagentStop sub={sub} mobile />}
+						</>
+					)
+				}
 				compactBack={false}
 				className="p-sub-header"
 			/>

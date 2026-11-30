@@ -18,6 +18,7 @@ import type {
 	SendRequest,
 	SendResult,
 	StopResult,
+	SubagentRow,
 	TranscriptEvent,
 	UserSessionInfo,
 } from "../api/types.ts";
@@ -269,14 +270,14 @@ export function useSend() {
  */
 export async function stopConfirmed(
 	client: QueryClient,
-	agent: AgentRow,
+	agent: AgentRow | SubagentRow,
 	stop: (id: string) => Promise<StopResult> = (id) => api.stop(id),
 	now = () => Date.now(),
 ): Promise<StopResult> {
 	setStopping(agent.id, true);
 	try {
 		const r = await stop(agent.id);
-		if (r.result === "interrupted") {
+		if (r.result === "interrupted" && !("parentId" in agent)) {
 			const cur = client.getQueryData<AgentRow>(keys.agent(agent.id)) ?? agent;
 			// The stream can publish the next turn or a new approval before the
 			// Stop response arrives. Only update the turn the operator selected.
@@ -299,12 +300,17 @@ export async function stopConfirmed(
 		return r;
 	} finally {
 		setStopping(agent.id, false);
-		void client.invalidateQueries({ queryKey: keys.agent(agent.id) });
+		if ("parentId" in agent) {
+			void client.invalidateQueries({ queryKey: keys.subagent(agent.id) });
+			void client.invalidateQueries({
+				queryKey: keys.subagents(agent.parentId),
+			});
+		} else void client.invalidateQueries({ queryKey: keys.agent(agent.id) });
 	}
 }
 
 /** Stop with the app's client (for components outside React Query hooks). */
-export const stopAgentTurn = (agent: AgentRow) =>
+export const stopAgentTurn = (agent: AgentRow | SubagentRow) =>
 	stopConfirmed(queryClient, agent);
 
 export function useStop() {

@@ -10,9 +10,6 @@ import type { TranscriptData } from "../../data/patch.ts";
 import { fetchEarlierTranscript } from "../../data/queries.ts";
 import { queryClient } from "../../data/runtime.ts";
 
-/** Older pages loaded at most to find one event (about 200 events each). */
-const MAX_PAGES = 60;
-
 function held(agentId: string): TranscriptData | undefined {
 	return queryClient.getQueryData<TranscriptData>(keys.transcript(agentId));
 }
@@ -90,9 +87,12 @@ export async function reveal(
 		held(agentId)?.events.some((e) => e.id === eventId) ?? false;
 	if (!(await whenCache(() => held(agentId) !== undefined, 10_000)))
 		return null;
-	for (let i = 0; !has() && i < MAX_PAGES; i++) {
-		if (signal.aborted || !held(agentId)?.cursor) break;
-		await fetchEarlierTranscript(queryClient, agentId);
+	const visited = new Set<string>();
+	while (!has() && !signal.aborted) {
+		const cursor = held(agentId)?.cursor;
+		if (!cursor || visited.has(cursor)) break;
+		visited.add(cursor);
+		await fetchEarlierTranscript(queryClient, agentId, signal);
 	}
 	if (signal.aborted || !has()) return null;
 	dispatchEvent(

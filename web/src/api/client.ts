@@ -487,9 +487,11 @@ export const api = {
 		agentId: string,
 		cursor?: string | null,
 		stream?: string | null,
+		signal?: AbortSignal,
 	) =>
 		request<TranscriptPage>(
 			`/agents/${enc(agentId)}/transcript${query({ cursor, stream })}`,
+			{ signal },
 		),
 	/** What the agent's git worktree has dirty (the diff viewer). */
 	changes: (agentId: string, mode: ChangesMode) =>

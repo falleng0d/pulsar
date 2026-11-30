@@ -2,7 +2,7 @@
  * Row and agent actions shared by swipe actions, long-press menus and page
  * toolbars. Menus are Ionic action sheets (loaded lazily).
  */
-import type { AgentRow, TreeNode } from "../api/types.ts";
+import type { AgentRow, SubagentRow, TreeNode } from "../api/types.ts";
 import { issueOf, showIssue } from "../features/issues/open.ts";
 import { fileRoute } from "../lib/file-links.ts";
 import { stopResultText, tagValue } from "../lib/format.ts";
@@ -20,13 +20,17 @@ export {
 	openNeeds,
 } from "./nav-actions.ts";
 
-import { type ActionButton, showActions } from "./ui/actions.ts";
+import {
+	type ActionButton,
+	actionsRequest,
+	showActions,
+} from "./ui/actions.ts";
 
 /**
  * Stop is not optimistic (the turn may be over, Face ID may be cancelled):
  * a toast says "Stopping…" at once, then what the daemon answered.
  */
-export async function stopAgent(a: AgentRow) {
+export async function stopAgent(a: AgentRow | SubagentRow) {
 	// Stays up until the answer replaces it (a slow daemon, a passkey prompt).
 	showToast(`Stopping ${a.name}'s turn…`, "ok", 0);
 	try {
@@ -42,8 +46,12 @@ export async function stopAgent(a: AgentRow) {
 }
 
 /** Ask before stopping: an action sheet with a destructive button. */
-export async function confirmStop(a: AgentRow) {
-	await showActions({
+export async function confirmStop(
+	a: AgentRow | SubagentRow,
+	signal?: AbortSignal,
+) {
+	if (signal?.aborted) return;
+	const closed = showActions({
 		header: `Stop ${a.name}'s turn?`,
 		subHeader:
 			"Ask the agent to stop its current turn. Its session stays open.",
@@ -51,11 +59,20 @@ export async function confirmStop(a: AgentRow) {
 			{
 				text: "Stop Turn",
 				role: "destructive",
-				handler: () => void stopAgent(a),
+				handler: () => {
+					if (!signal?.aborted) void stopAgent(a);
+				},
 			},
 			{ text: "Cancel", role: "cancel" as const },
 		],
 	});
+	const dismiss = actionsRequest.peek()?.done;
+	if (dismiss) signal?.addEventListener("abort", dismiss, { once: true });
+	try {
+		await closed;
+	} finally {
+		if (dismiss) signal?.removeEventListener("abort", dismiss);
+	}
 }
 
 async function copy(text: string, what: string) {

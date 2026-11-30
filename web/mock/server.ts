@@ -3467,8 +3467,8 @@ async function route(
 			throw new ApiError(400, "bad_request", "q: too long");
 		const one = q.get("agent");
 		if (one) {
-			// Like the daemon: one agent's search runs on its home machine.
-			const a = agentOr404(one);
+			// Scoped searches run on the parent or child session’s home machine.
+			const a = agentOr404(subagentById(one)?.parentId ?? one);
 			const link = machineByName.get(a.machineId)?.link;
 			if (link === "asleep" || link === "daemon-down")
 				throw new ApiError(504, "unreachable", `${a.machine} is unreachable`, {

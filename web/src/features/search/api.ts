@@ -30,16 +30,49 @@ export function queryWords(q: string): { terms: string[]; prefix: boolean } {
 
 export function searchMessages(
 	q: string,
-	opts: { agent?: string; signal?: AbortSignal } = {},
+	opts: { agent?: string; cursor?: string; signal?: AbortSignal } = {},
 ): Promise<MessageSearchResponse> {
 	const params = new URLSearchParams({ q });
 	if (opts.agent) {
 		params.set("agent", opts.agent);
 		params.set("limit", "200");
+		if (opts.cursor) params.set("cursor", opts.cursor);
 	}
 	return request<MessageSearchResponse>(`/search/messages?${params}`, {
 		...(opts.signal ? { signal: opts.signal } : {}),
 	});
+}
+
+/** Scoped child searches can return earlier pages. Keep the newest 200 unique hits. */
+export async function findSessionMessages(
+	q: string,
+	agent: string,
+	signal: AbortSignal,
+) {
+	const hits = new Map<string, MessageHit>();
+	const visited = new Set<string>();
+	let cursor: string | undefined;
+	let partial = false;
+	do {
+		signal.throwIfAborted();
+		const page: MessageSearchResponse = await searchMessages(q, {
+			agent,
+			cursor,
+			signal,
+		});
+		partial ||= !!page.partial;
+		for (const hit of page.hits) {
+			if (hit.agentId === agent) hits.set(hit.eventId, hit);
+		}
+		cursor = page.nextCursor;
+		if (cursor && visited.has(cursor))
+			throw new Error("Search returned a repeated cursor");
+		if (cursor) visited.add(cursor);
+	} while (cursor && hits.size < 200);
+	return {
+		hits: [...hits.values()].sort((a, b) => a.ts - b.ts).slice(-200),
+		partial: partial || !!cursor,
+	};
 }
 
 import type { SavedScope } from "./scopes.ts";

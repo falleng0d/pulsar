@@ -17,7 +17,7 @@
  * the first-load budget), and import nothing that reads the route at load.
  */
 import type { ComponentType, ReactNode, RefObject } from "react";
-import type { AgentRow } from "../api/types.ts";
+import type { AgentRow, SubagentRow } from "../api/types.ts";
 import type { Target } from "../components/Composer.tsx";
 import type { ComposerDraft } from "./composer-draft.ts";
 import { type Route, registerPageName } from "./hash.ts";
@@ -79,6 +79,7 @@ export interface SlotProps {
 	"sidebar.header": { mobile: boolean };
 	/** Actions in a session's header, next to Stop. */
 	"session.header": { agent: AgentRow; mobile: boolean };
+	"subagent.header": { agent: SubagentRow; mobile: boolean };
 	"session.archive": { agent: AgentRow };
 	/** The composer toolbar's left end (attach). */
 	"composer.left": ComposerSlotProps;
@@ -106,6 +107,7 @@ export interface SlotEntry<K extends SlotName> extends Entry {
 const slots: { [K in SlotName]: Registry<SlotEntry<K>> } = {
 	"sidebar.header": new Registry(),
 	"session.header": new Registry(),
+	"subagent.header": new Registry(),
 	"session.archive": new Registry(),
 	"composer.left": new Registry(),
 	"composer.right": new Registry(),

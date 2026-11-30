@@ -1,0 +1,57 @@
+import type { AgentRow, SubagentRow } from "../../api/types.ts";
+import { stopAgentTurn, useStopping } from "../../data/index.ts";
+import { stopResultText } from "../../lib/format.ts";
+import { showToast } from "../../lib/store.ts";
+import { Layer } from "./Layer.tsx";
+
+export function StopConfirm({
+	agent,
+	onClose,
+}: {
+	agent: AgentRow | SubagentRow;
+	onClose: () => void;
+}) {
+	const stopping = useStopping(agent.id);
+	const stop = async () => {
+		try {
+			const r = await stopAgentTurn(agent);
+			showToast(
+				stopResultText(agent.name, r),
+				r.result === "unsupported" ? "warn" : "ok",
+			);
+		} catch (e) {
+			showToast(`Couldn't stop ${agent.name}: ${(e as Error).message}`, "warn");
+		}
+		onClose();
+	};
+	return (
+		<Layer
+			title="Confirm stop"
+			hideTitle
+			role="alertdialog"
+			onClose={onClose}
+			dismissable={!stopping}
+			className="d-confirm stop-confirm"
+			// Cancel takes focus: Enter never stops by accident.
+			initialFocus={() => {}}
+		>
+			<div className="d-confirm-body">
+				<h2>Stop {agent.name}?</h2>
+				<p>Ask the agent to stop its current turn. Its session stays open.</p>
+			</div>
+			<div className="d-pop-foot">
+				<button type="button" className="d-btn" onClick={onClose}>
+					Cancel
+				</button>
+				<button
+					type="button"
+					className="d-btn danger-fill"
+					disabled={stopping}
+					onClick={stop}
+				>
+					{stopping ? "Stopping…" : "Stop this turn"}
+				</button>
+			</div>
+		</Layer>
+	);
+}

@@ -1,13 +1,4 @@
-import {
-	lazy,
-	Suspense,
-	useEffect,
-	useLayoutEffect,
-	useMemo,
-	useRef,
-	useState,
-} from "react";
-import { useStickToBottomContext } from "use-stick-to-bottom";
+import { lazy, Suspense, useEffect, useMemo } from "react";
 import type { AgentRow } from "../api/types.ts";
 import { PromptInline, promptCallId } from "../approval/PromptInline.tsx";
 import { Composer } from "../components/Composer.tsx";
@@ -21,24 +12,16 @@ import {
 	rememberAgent,
 	terminalItem,
 } from "../lib/store.ts";
-import {
-	ConversationView,
-	JumpToLatest,
-	TranscriptSkeleton,
-} from "./ConversationView.tsx";
+import { ConversationView, TranscriptSkeleton } from "./ConversationView.tsx";
 import { Transcript, type TranscriptProps } from "./Transcript.tsx";
 import {
 	ConversationLoadError,
 	TranscriptMissingNotice,
 } from "./TranscriptMissing.tsx";
 import { useSessionNotice } from "./use-session-notice.ts";
+import { useTranscriptWindow } from "./use-transcript-window.tsx";
 
 const TerminalCard = lazy(() => import("../approval/TerminalCard.tsx"));
-
-const NONE: ReadonlySet<string> = new Set();
-
-/** At most this many events in the DOM; older ones behind "load earlier". */
-const WINDOW = 300;
 
 function SessionViewImpl({
 	id,
@@ -78,120 +61,11 @@ function SessionViewImpl({
 	// too old to say `missing: unsupported`.
 	const missing =
 		t.missing && row?.hasTranscript === false ? "unsupported" : t.missing;
-	const cursor = t.cursor;
-	const [start, setStart] = useState(() => Math.max(0, events.length - WINDOW));
-	// Text a live event replaced in place is still streaming; it settles
-	// once no update has come for a moment.
-	const [streaming, setStreaming] = useState<ReadonlySet<string>>(NONE);
-	const settle = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-	const atEnd = useRef(true);
-	/** Ids shown at the last render: a live event with one of them grew. */
-	const known = useRef<ReadonlySet<string>>(NONE);
-	known.current = useMemo(() => new Set(events.map((e) => e.id)), [events]);
-
 	useEffect(() => {
 		if (row) rememberAgent(row);
 	}, [row]);
-	useEffect(() => {
-		atEnd.current = true;
-		setStart(Math.max(0, events.length - WINDOW));
-		setStreaming(NONE);
-		// An image 404 means the daemon dropped the id: refetch, at most every 10 s.
-		let lastStale = 0;
-		const stale = () => {
-			if (Date.now() - lastStale < 10_000) return;
-			lastStale = Date.now();
-			void t.refetch();
-		};
-		addEventListener("pulsar:transcript-stale", stale);
-		return () => {
-			removeEventListener("pulsar:transcript-stale", stale);
-			clearTimeout(settle.current);
-		};
-	}, [id]);
-	// Following the end: the window moves with new events.
-	useEffect(() => {
-		if (atEnd.current) setStart(Math.max(0, events.length - WINDOW));
-	}, [events.length]);
-	// Find in messages (features/search) asks to show one event: move the
-	// window to it once the transcript holds it.
-	const [show, setShow] = useState<string | null>(null);
-	useEffect(() => {
-		const on = (e: Event) => {
-			const d = (e as CustomEvent<{ agentId: string; eventId: string }>).detail;
-			if (d?.agentId === id) setShow(d.eventId);
-		};
-		addEventListener("pulsar:show-event", on);
-		return () => removeEventListener("pulsar:show-event", on);
-	}, [id]);
-	useEffect(() => {
-		if (!show) return;
-		const i = events.findIndex((e) => e.id === show);
-		if (i < 0) return;
-		setShow(null);
-		atEnd.current = false;
-		setStart(
-			Math.max(0, Math.min(i - Math.floor(WINDOW / 2), events.length - WINDOW)),
-		);
-	}, [show, events]);
-	useLiveEvent("transcript", ({ agentId, events: batch }) => {
-		if (agentId !== id) return;
-		const grew = batch
-			.filter(
-				(e) =>
-					known.current.has(e.id) &&
-					(e.kind === "text" || e.kind === "thinking"),
-			)
-			.map((e) => e.id);
-		if (!grew.length) return;
-		setStreaming(new Set(grew));
-		clearTimeout(settle.current);
-		settle.current = setTimeout(() => setStreaming(NONE), 1500);
-	});
-
-	// "Load earlier" keeps the operator's place: the message at the top of
-	// the screen stays where it was while earlier ones land above it. (Scroll
-	// anchoring can't: the button sits at scroll offset 0, where none applies.)
-	const keep = useRef<{
-		marks: { el: Element; top: number }[];
-		sc: HTMLElement;
-	} | null>(null);
-	const loadEarlier = async (e: React.MouseEvent<HTMLButtonElement>) => {
-		atEnd.current = false;
-		const sc = e.currentTarget.closest<HTMLElement>(".ds-scroller > div");
-		if (sc) {
-			// The turns whose top is on screen. The first turn may be replaced
-			// (earlier events can join it, which changes its key); others stay.
-			const box = sc.getBoundingClientRect();
-			const marks = Array.from(sc.querySelectorAll(".ds-conv > *"))
-				.map((el) => ({ el, top: el.getBoundingClientRect().top }))
-				.filter((m) => m.top >= box.top && m.top < box.bottom)
-				.slice(0, 6);
-			keep.current = marks.length ? { marks, sc } : null;
-		}
-		try {
-			if (begin > 0) setStart(Math.max(0, begin - 100));
-			else if (cursor) setStart(Math.max(0, (await t.loadEarlier()) - 100));
-		} finally {
-			// Content above settles over a few frames (code, images): hold the
-			// place until then.
-			setTimeout(() => {
-				keep.current = null;
-			}, 1000);
-		}
-	};
-
-	const begin = atEnd.current ? Math.max(0, events.length - WINDOW) : start;
-	useLayoutEffect(() => {
-		const m = keep.current?.marks.find((m) => m.el.isConnected);
-		if (!m) return;
-		const moved = m.el.getBoundingClientRect().top - m.top;
-		if (Math.abs(moved) >= 1) keep.current!.sc.scrollTop += moved;
-	});
-	const windowed = useMemo(
-		() => events.slice(begin, begin + WINDOW),
-		[events, begin],
-	);
+	const { windowed, streaming, loadEarlier, hasEarlier, pill } =
+		useTranscriptWindow(id, t);
 	const att = approvalItem(id);
 	// The prompt card: at the call that raised it, else after the last turn.
 	const ap = att?.approval;
@@ -206,7 +80,6 @@ function SessionViewImpl({
 		() => (callId && prompt ? { callId, node: prompt } : null),
 		[callId, att, ap?.state, ap?.outcome, mobile],
 	);
-	const behind = begin + WINDOW < events.length;
 	const last = windowed[windowed.length - 1];
 	const working = agent?.state === "busy" && last?.role === "user";
 
@@ -221,15 +94,9 @@ function SessionViewImpl({
 			<ConversationView
 				variant={mobile ? "phone" : "desktop"}
 				label={`Conversation with ${agent?.name ?? "agent"}`}
-				pill={
-					<FollowTracker
-						atEnd={atEnd}
-						behind={behind}
-						onLatest={() => setStart(Math.max(0, events.length - WINDOW))}
-					/>
-				}
+				pill={pill}
 			>
-				{(begin > 0 || cursor) && (
+				{hasEarlier && (
 					<button
 						type="button"
 						className="ds-load-earlier load-earlier"
@@ -313,36 +180,6 @@ function ArchivedSession({ agent }: { agent: AgentRow }) {
 				</Suspense>
 			)}
 		</div>
-	);
-}
-
-/**
- * stick-to-bottom follows new events while the reader is at the bottom. When
- * they have scrolled up (or loaded earlier events), keep the render window
- * where it is and offer a way back.
- */
-function FollowTracker({
-	atEnd,
-	behind,
-	onLatest,
-}: {
-	atEnd: { current: boolean };
-	behind: boolean;
-	onLatest: () => void;
-}) {
-	const { isAtBottom } = useStickToBottomContext();
-	useEffect(() => {
-		if (isAtBottom && !behind) atEnd.current = true;
-		else if (!isAtBottom) atEnd.current = false;
-	}, [isAtBottom, behind]);
-	return (
-		<JumpToLatest
-			force={behind}
-			onClick={() => {
-				atEnd.current = true;
-				if (behind) onLatest();
-			}}
-		/>
 	);
 }
 

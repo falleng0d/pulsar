@@ -8,7 +8,7 @@ import {
 import { useEffect, useState } from "react";
 import type { AgentRow } from "../../api/types.ts";
 import { useChangesPeek } from "../../changes/data.ts";
-import { stopAgentTurn, takeStopAsk, useStopping } from "../../data/index.ts";
+import { takeStopAsk, useStopping } from "../../data/index.ts";
 import {
 	AgentAvatar,
 	harnessName,
@@ -19,18 +19,17 @@ import {
 	fullDate,
 	shortModel,
 	stateLabel,
-	stopResultText,
 	tagValue,
 	timer,
 } from "../../lib/format.ts";
 import { branchLink, prLink, repoLink } from "../../lib/links.ts";
 import { Slot } from "../../lib/registry.tsx";
 import { observer } from "../../lib/signals.ts";
-import { can, showToast } from "../../lib/store.ts";
+import { can } from "../../lib/store.ts";
 
 import { ExtLink } from "../ExtLink.tsx";
 import { withKeys } from "../ui/kbd.tsx";
-import { Layer } from "./Layer.tsx";
+import { StopConfirm } from "./StopConfirm.tsx";
 import { SessionHeaderSkeleton } from "./skeletons.tsx";
 
 /** Live status with its timer: "Working 04:12", "Idle 40m", "Approval 01:03". */
@@ -92,7 +91,6 @@ function DesktopSessionHeaderImpl({
 }) {
 	const inRepo = useChangesPeek(agent?.id ?? "").data?.available;
 	const [confirmId, setConfirmId] = useState<string | null>(null);
-	const stopping = useStopping(agent?.id ?? "");
 	const agentId = agent?.id;
 	const canStop = !!agent?.canStop && can("stop");
 	useEffect(() => {
@@ -110,18 +108,6 @@ function DesktopSessionHeaderImpl({
 		return () => removeEventListener("pulsar:stop", ask);
 	}, [agentId, canStop]);
 	if (!agent) return <SessionHeaderSkeleton />;
-	const stop = async () => {
-		try {
-			const r = await stopAgentTurn(agent);
-			showToast(
-				stopResultText(agent.name, r),
-				r.result === "unsupported" ? "warn" : "ok",
-			);
-		} catch (e) {
-			showToast(`Couldn't stop ${agent.name}: ${(e as Error).message}`, "warn");
-		}
-		setConfirmId(null);
-	};
 	const pr = tagValue(agent.tags, "pr");
 	const worktree = tagValue(agent.tags, "worktree");
 	const model = shortModel(agent.model);
@@ -206,40 +192,7 @@ function DesktopSessionHeaderImpl({
 				)}
 			</div>
 			{confirmId === agent.id && canStop && (
-				<Layer
-					title="Confirm stop"
-					hideTitle
-					role="alertdialog"
-					onClose={() => setConfirmId(null)}
-					dismissable={!stopping}
-					className="d-confirm stop-confirm"
-					// Cancel takes focus: Enter never stops by accident.
-					initialFocus={() => {}}
-				>
-					<div className="d-confirm-body">
-						<h2>Stop {agent.name}?</h2>
-						<p>
-							Ask the agent to stop its current turn. Its session stays open.
-						</p>
-					</div>
-					<div className="d-pop-foot">
-						<button
-							type="button"
-							className="d-btn"
-							onClick={() => setConfirmId(null)}
-						>
-							Cancel
-						</button>
-						<button
-							type="button"
-							className="d-btn danger-fill"
-							disabled={stopping}
-							onClick={stop}
-						>
-							{stopping ? "Stopping…" : "Stop this turn"}
-						</button>
-					</div>
-				</Layer>
+				<StopConfirm agent={agent} onClose={() => setConfirmId(null)} />
 			)}
 		</header>
 	);

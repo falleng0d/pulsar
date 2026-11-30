@@ -4,7 +4,7 @@
  * (home.search slot) and its search page (`#/search`, "See all" there). Metadata and lazy chunks only.
  */
 import { SearchIcon } from "lucide-react";
-import { type ComponentType, createElement, lazy, Suspense } from "react";
+import { createElement, lazy, Suspense } from "react";
 import {
 	registerPage,
 	registerPaletteProvider,
@@ -65,12 +65,15 @@ function FindPlaceholder({ mobile }: { mobile: boolean }) {
 	);
 }
 
-const Find: ComponentType<SlotProps["session.header"]> = (props) => (
+const Find = (
+	props: SlotProps["session.header"] | SlotProps["subagent.header"],
+) => (
 	<Suspense fallback={<FindPlaceholder mobile={props.mobile} />}>
 		<LazyFind {...props} />
 	</Suspense>
 );
 registerSlot("session.header", { id: "search.find", component: Find });
+registerSlot("subagent.header", { id: "search.find", component: Find });
 
 // The phone searches messages from Home's search field (its "In messages"
 // section); the desktop has Cmd-K.

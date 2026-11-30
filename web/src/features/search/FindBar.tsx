@@ -13,15 +13,14 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import type { AgentRow } from "../../api/types.ts";
 import { observer } from "../../lib/signals.ts";
 import { can } from "../../lib/store.ts";
 import { IonButton } from "../../mobile/ionic.ts";
 import {
+	findSessionMessages,
 	type MessageHit,
 	queryWords,
 	searchable,
-	searchMessages,
 } from "./api.ts";
 import { clearHighlight, highlight, reveal } from "./reveal.ts";
 import { closeFind, type FindState, find, openFind } from "./state.ts";
@@ -33,7 +32,7 @@ function FindButtonImpl({
 	agent,
 	mobile,
 }: {
-	agent: AgentRow;
+	agent: { id: string; hasTranscript?: boolean };
 	mobile: boolean;
 }) {
 	const ref = useRef<HTMLElement | null>(null);
@@ -51,7 +50,11 @@ function FindButtonImpl({
 		if (!open) return;
 		// The session this header belongs to (a phone keeps earlier pages in the DOM).
 		const shell = ref.current?.closest(".d-session, .ion-page");
-		setRoot(shell?.querySelector("section.session") ?? null);
+		setRoot(
+			ref.current?.closest("section.session") ??
+				shell?.querySelector("section.session") ??
+				null,
+		);
 	}, [open, agent.id]);
 	const toggle = () => (open ? closeFind() : openFind(agent.id));
 	const off = !can("search");
@@ -124,6 +127,7 @@ function Bar({
 	mobile: boolean;
 }) {
 	const [q, setQ] = useState(state.q);
+	const [partial, setPartial] = useState(false);
 	const [hits, setHits] = useState<MessageHit[]>([]);
 	const [status, setStatus] = useState<Status>("idle");
 	const [idx, setIdx] = useState(-1);
@@ -172,15 +176,16 @@ function Bar({
 		setStatus("loading");
 		const t = setTimeout(
 			() => {
-				searchMessages(q, { agent: state.agentId, signal: ctrl.signal })
-					.then((r) => {
+				findSessionMessages(q, state.agentId, ctrl.signal)
+					.then(({ hits, partial }) => {
 						if (ctrl.signal.aborted) return;
 						const at = target.current
-							? r.hits.findIndex((h) => h.eventId === target.current)
+							? hits.findIndex((h) => h.eventId === target.current)
 							: -1;
 						target.current = null;
-						setHits(r.hits);
-						setIdx(at >= 0 ? at : r.hits.length - 1);
+						setPartial(partial);
+						setHits(hits);
+						setIdx(at >= 0 ? at : hits.length - 1);
 						setStatus("ready");
 					})
 					.catch(() => {
@@ -230,15 +235,17 @@ function Bar({
 				: status === "error"
 					? "Couldn't search"
 					: n === 0
-						? "No matches"
-						: `${idx + 1} of ${n}`;
+						? partial
+							? "Search incomplete"
+							: "No matches"
+						: `${idx + 1} of ${n}${partial ? "+" : ""}`;
 	const spoken =
-		status === "error"
-			? "Couldn't search messages"
-			: status === "ready"
-				? n === 0
-					? "No matches"
-					: `Match ${idx + 1} of ${n}`
+		status === "ready"
+			? partial && n
+				? `${label}, search incomplete`
+				: label
+			: status === "error"
+				? "Couldn't search messages"
 				: "";
 	const navOff = n === 0 || busy;
 	return (
@@ -278,6 +285,7 @@ function Bar({
 			</span>
 			<span
 				className={`msr-count${n === 0 && status === "ready" ? " is-none" : ""}`}
+				title={status === "ready" && partial ? "Search incomplete" : undefined}
 				aria-hidden="true"
 			>
 				{label}

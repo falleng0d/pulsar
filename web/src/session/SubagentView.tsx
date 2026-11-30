@@ -1,6 +1,6 @@
-import { ChevronRightIcon, SquareIcon } from "lucide-react";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { ApiError, api, ProveCancelled } from "../api/client.ts";
+import { ChevronRightIcon } from "lucide-react";
+import { useEffect, useId, useRef } from "react";
+import { ApiError } from "../api/client.ts";
 import type { AgentRow, SubagentRow } from "../api/types.ts";
 import { focusPrompt } from "../approval/focus.ts";
 import { PromptInline } from "../approval/PromptInline.tsx";
@@ -15,20 +15,20 @@ import {
 } from "../data/index.ts";
 import { AgentMark } from "../ds/index.ts";
 import { agentColor } from "../lib/agent-color.ts";
-import { age, stopResultText } from "../lib/format.ts";
+import { age } from "../lib/format.ts";
+import { Slot } from "../lib/registry.tsx";
 import { navigate, route } from "../lib/router.ts";
-import { findAgent, showToast } from "../lib/store.ts";
+import { findAgent } from "../lib/store.ts";
 import { messagesViaParent } from "../lib/subagents.ts";
 import { ConversationView, TranscriptSkeleton } from "./ConversationView.tsx";
+import { SubagentStop } from "./SubagentStop.tsx";
 import { Transcript } from "./Transcript.tsx";
 import {
 	ConversationLoadError,
 	TranscriptMissingNotice,
 } from "./TranscriptMissing.tsx";
 import { useSessionNotice } from "./use-session-notice.ts";
-
-/** At most this many events in the DOM; older ones behind "load earlier". */
-const WINDOW = 300;
+import { useTranscriptWindow } from "./use-transcript-window.tsx";
 
 /**
  * A subagent's page (`#/s/<id>`): a breadcrumb back to its parent agent,
@@ -74,11 +74,8 @@ export function SubagentView({
 			focusPrompt(id);
 	}, [id, pending]);
 	const missing = t.missing && settled ? ("unsupported" as const) : t.missing;
-	const [shown, setShown] = useState(WINDOW);
-	const windowed = useMemo(
-		() => t.events.slice(Math.max(0, t.events.length - shown)),
-		[t.events, shown],
-	);
+	const { windowed, streaming, loadEarlier, hasEarlier, pill } =
+		useTranscriptWindow(id, t);
 	const gone =
 		q.error instanceof ApiError && q.error.code === "not_found" && !sub;
 	const messaging = sub?.messaging;
@@ -86,11 +83,6 @@ export function SubagentView({
 	const viaParent = sub ? messagesViaParent(sub) : false;
 
 	const variant = mobile ? "phone" : "desktop";
-
-	const loadEarlier = async () => {
-		if (t.events.length > shown) setShown(shown + 100);
-		else if (await t.loadEarlier()) setShown(shown + 100);
-	};
 
 	return (
 		<section
@@ -104,9 +96,10 @@ export function SubagentView({
 			)}
 			<ConversationView
 				variant={variant}
+				pill={pill}
 				label={`Transcript of subagent ${sub?.name ?? ""}`}
 			>
-				{(t.events.length > shown || t.cursor) && (
+				{hasEarlier && (
 					<button
 						type="button"
 						className="ds-load-earlier load-earlier"
@@ -150,6 +143,7 @@ export function SubagentView({
 				)}
 				<Transcript
 					events={windowed}
+					streamingIds={streaming}
 					variant={variant}
 					agent={
 						sub
@@ -256,6 +250,7 @@ export function SubagentHeader({
 				<AgentMark color={sub ? agentColor(sub) : null} />
 				<h1>{sub?.name ?? "Subagent"}</h1>
 				{sub && <SubagentStateWord sub={sub} now={now} />}
+				{sub && <Slot name="subagent.header" agent={sub} mobile={false} />}
 				{sub?.canStop && <SubagentStop sub={sub} />}
 			</div>
 			{sub && (
@@ -274,40 +269,6 @@ export function SubagentHeader({
 			)}
 			{!sub && <span className="sr-only">{id}</span>}
 		</header>
-	);
-}
-
-export function SubagentStop({ sub }: { sub: SubagentRow }) {
-	const [pending, setPending] = useState(false);
-	const label = `Stop ${sub.name}`;
-	return (
-		<button
-			type="button"
-			className="sub-stop"
-			title={label}
-			aria-label={label}
-			disabled={pending}
-			onClick={async () => {
-				setPending(true);
-				try {
-					const result = await api.stop(sub.id);
-					showToast(
-						stopResultText(sub.name, result),
-						result.result === "unsupported" ? "warn" : "ok",
-					);
-				} catch (error) {
-					if (!(error instanceof ProveCancelled))
-						showToast(
-							error instanceof Error ? error.message : String(error),
-							"warn",
-						);
-				} finally {
-					setPending(false);
-				}
-			}}
-		>
-			<SquareIcon size={15} aria-hidden="true" />
-		</button>
 	);
 }
 
