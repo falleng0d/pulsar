@@ -229,6 +229,45 @@ export function slashSuite(platform: "desktop" | "phone") {
 		}
 	});
 
+	test(`an open menu follows a provider command replacement at idle (${platform})`, async ({
+		page,
+		request,
+	}) => {
+		const id = await agentId(request, "name=apparish-auth");
+		const publish = async (revision?: string) => {
+			const result = await request.post("/api/v1/__mock/realtime", {
+				headers: { "X-Pulsar": "1" },
+				data: { action: "controls", id, revision },
+			});
+			expect(result.ok()).toBe(true);
+		};
+		let name = "first-provider-command";
+		await publish("1111111111111111");
+		try {
+			await page.route("**/api/v1/agents/*/commands", async (route) => {
+				const response = await route.fetch();
+				await route.fulfill({
+					response,
+					json: {
+						...(await response.json()),
+						runnable: true,
+						commands: [{ name, description: name, source: "agent" }],
+					},
+				});
+			});
+			const composer = await openAgent(page, request, "name=apparish-auth");
+			await composer.locator(".composer-input").fill("/");
+			const menu = page.getByRole("listbox", { name: "Commands" });
+			await expect(menu).toContainText("/first-provider-command");
+			name = "second-provider-command";
+			await publish("2222222222222222");
+			await expect(menu).toContainText("/second-provider-command");
+			await expect(menu).not.toContainText("/first-provider-command");
+		} finally {
+			await publish();
+		}
+	});
+
 	test(`reopening the picker loads commands advertised after startup (${platform})`, async ({
 		page,
 		request,

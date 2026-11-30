@@ -36,6 +36,7 @@ export interface MockMachine {
  * machine's name (real ids are UUIDs; names keep node ids readable).
  */
 export interface MockAgent {
+	controlsRevision?: string;
 	id: string;
 	machineId: string;
 	name: string;

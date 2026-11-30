@@ -285,6 +285,19 @@ function row(a: MockAgent): AgentRow {
 		id: a.id,
 		name: a.name,
 		conversationTitle: conversationTitles.get(a.id) ?? undefined,
+		...(a.controlsRevision && {
+			capabilities: {
+				surface: "managed-acp" as const,
+				inbox: true,
+				wake: true,
+				stop: true,
+				status: true,
+				transcript: true,
+				subagents: false,
+				commands: true,
+				controlsRevision: a.controlsRevision,
+			},
+		}),
 		harness: a.harness,
 		sessionId: pid === null ? a.id.slice(a.id.indexOf(":") + 1) : null,
 		pid,
@@ -1772,6 +1785,7 @@ type RealtimeChange =
 			reply?: string;
 			messageId?: string;
 	  }
+	| { action: "controls"; id: string; revision?: string }
 	| { action: "session-title"; id: string; title: string | null }
 	| { action: "session-rekey"; from: string; to: string }
 	| { action: "session-notice"; notice: ServerEvents["sessionNotice"] }
@@ -1802,6 +1816,10 @@ function realtime(raw: unknown) {
 	const now = Date.now();
 	let out: Record<string, unknown> = { ok: true };
 	switch (c.action) {
+		case "controls": {
+			rtTouch(agentOr404(c.id)).controlsRevision = c.revision;
+			break;
+		}
 		case "status": {
 			const a = rtTouch(agentOr404(c.id));
 			a.status = c.status;
