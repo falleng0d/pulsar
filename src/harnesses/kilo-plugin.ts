@@ -1,6 +1,7 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { KILO_HOST_EVENTS } from "./kilo-host-events.ts";
 
 /** Kilo imports this private plugin before the model can invoke any tool.
  * Only the provider's plugin holds the signing key. Its shell inherits no key. */
@@ -8,6 +9,7 @@ export async function prepareKiloPlugin(
 	env: NodeJS.ProcessEnv,
 	dir: string,
 	key: string,
+	events?: { path: string; key: string },
 ) {
 	if (env.KILO_PURE === "1" || env.KILO_PURE === "true") return false;
 	let config: Record<string, unknown>;
@@ -25,16 +27,21 @@ export async function prepareKiloPlugin(
 		return false;
 	const plugin = join(dir, "scope.mjs");
 	const path = join(dir, "plugin-key");
-	await writeFile(path, key, { mode: 0o600, flag: "wx" });
+	await writeFile(path, JSON.stringify({ tool: key, events: events?.key }), {
+		mode: 0o600,
+		flag: "wx",
+	});
 	await writeFile(
 		plugin,
 		`
 import {readFile,unlink} from "node:fs/promises";
 import {createHmac,randomUUID} from "node:crypto";
 const keyPath=${JSON.stringify(path)};
-const secret=await readFile(keyPath,"utf8");
+const {tool:secret,events:eventKey}=JSON.parse(await readFile(keyPath,"utf8"));
 await unlink(keyPath);
+${KILO_HOST_EVENTS}
 export default async ({client}) => ({
+  ...(eventKey && {event:watchKilo(client,${JSON.stringify(events?.path ?? "")},eventKey)}),
   "tool.execute.before": async(input,output) => {
     const tool=/^pulsar_([a-z_]+)$/.exec(input.tool)?.[1];
     if (!tool) return;

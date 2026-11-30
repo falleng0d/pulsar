@@ -99,6 +99,7 @@ import {
 	recoverAntigravityToolMedia,
 } from "./antigravity-tool-media.ts";
 import { codewhaleMcpConfig } from "./codewhale-mcp.ts";
+import { KiloEvents } from "./kilo-events.ts";
 import { prepareKiloPlugin } from "./kilo-plugin.ts";
 import { kiloLineage } from "./kilo-tool-scope.ts";
 import type { KimiKapAgent } from "./kimi-kap-agent.ts";
@@ -361,6 +362,7 @@ class Bridge {
 	private ownsSession = false;
 
 	private readonly toolScopes?: AcpToolScopes;
+	private readonly kiloEvents?: KiloEvents;
 	private readonly piSteering?: PiAcpSteering;
 	private readonly kap?: KimiKapAgent;
 	private readonly steerOwner?: string;
@@ -371,6 +373,7 @@ class Bridge {
 		toolScopes?: AcpToolScopes,
 		piSteering?: PiAcpSteering,
 		kap?: KimiKapAgent,
+		kiloEvents?: KiloEvents,
 	) {
 		this.kap = kap;
 		if (kap) {
@@ -379,6 +382,7 @@ class Bridge {
 				if (this.turn && !this.turn.prompt) this.settleDetached(this.turn);
 			};
 		}
+		this.kiloEvents = kiloEvents;
 		this.piSteering = piSteering;
 		if (piSteering || options.harness === "dirac")
 			this.steerOwner = `${process.pid}.${randomUUID()}`;
@@ -916,6 +920,7 @@ class Bridge {
 		});
 		await rename(pendingPath, this.identityPath);
 		this.ready = true;
+		this.kiloEvents?.bind(this.sessionId, this.children);
 		this.children.persist();
 		this.applySetupUpdates(this.sessionId);
 		this.finishStartup();
@@ -3000,6 +3005,7 @@ class Bridge {
 	async close() {
 		this.stopping = true;
 		this.piSteering?.close();
+		this.kiloEvents?.close();
 		await this.checkDiracWhisper();
 		this.finishDiracWhisper("uncertain");
 		void this.qwenInput?.item.finish();
@@ -3177,9 +3183,19 @@ export async function runAcpBridge(options: AcpBridgeOptions): Promise<void> {
 	// Both providers multiplex an unscoped MCP connection. Kilo can attest its calls via a host plugin.
 	let mcpServers = ["kimi", "kilo"].includes(options.harness) ? [] : [mcp];
 	let scopedKilo = false;
+	let kiloEvents: KiloEvents | undefined;
 	if (options.harness === "kilo" && toolKey) {
 		try {
-			scopedKilo = await prepareKiloPlugin(env, identityDir, toolKey);
+			const eventsKey = randomUUID(),
+				eventsPath = join(identityDir, "kilo.sock");
+			scopedKilo = await prepareKiloPlugin(env, identityDir, toolKey, {
+				path: eventsPath,
+				key: eventsKey,
+			});
+			if (scopedKilo) {
+				kiloEvents = new KiloEvents(eventsPath, eventsKey);
+				await kiloEvents.listen();
+			}
 		} catch (error) {
 			await rm(identityDir, { recursive: true, force: true });
 			throw error;
@@ -3265,6 +3281,8 @@ export async function runAcpBridge(options: AcpBridgeOptions): Promise<void> {
 			? new AcpToolScopes(toolKey)
 			: undefined,
 		piSteering,
+		undefined,
+		kiloEvents,
 	);
 	const stopController = new AbortController();
 	let stopInput: (() => void) | undefined;

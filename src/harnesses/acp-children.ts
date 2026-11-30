@@ -107,6 +107,22 @@ export class AcpChildren {
 		return this.children.get(id)?.parent === parent;
 	}
 
+	recordNativeText(
+		session: string,
+		part: string,
+		role: "user" | "assistant",
+		text: string,
+	) {
+		const child = this.children.get(session);
+		if (!child || !text) return;
+		const base = { id: `acp:native:${hash(part)}`, ts: Date.now() };
+		const pushed = role === "user" ? parsePush(text) : null;
+		this.recordChild(
+			child,
+			pushed ? pushEvent(base, pushed) : { ...base, role, kind: "text", text },
+		);
+	}
+
 	recordDelivery(
 		id: string,
 		messageId: string,
