@@ -383,6 +383,11 @@ class Bridge {
 			};
 		}
 		this.kiloEvents = kiloEvents;
+		if (kiloEvents) {
+			kiloEvents.onStatus = (parent, id, status, title) =>
+				this.kiloChildStatus(parent, id, status, title);
+			kiloEvents.deliveryEcho = (id, text) => this.kiloDeliveryEcho(id, text);
+		}
 		this.piSteering = piSteering;
 		if (piSteering || options.harness === "dirac")
 			this.steerOwner = `${process.pid}.${randomUUID()}`;
