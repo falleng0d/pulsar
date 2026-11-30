@@ -20,6 +20,21 @@ import { VERSION } from "../version.ts";
 /** Open connections in all; past it, new ones are refused with `too_many_connections`. */
 export const MAX_CONNECTIONS = 1024;
 
+// Published pi/OMP extensions that dispatch urgent pushes with deliverAs: "steer"
+// but predate capability negotiation. Their session-local inbox tools varied.
+const LEGACY_STEERING_VERSIONS = new Set([
+	"1.0.0",
+	"1.0.1",
+	"1.1.0",
+	"1.2.0",
+	"1.3.0",
+	"1.4.0",
+	"2.0.0",
+	"2.0.1",
+	"2.1.0",
+	"2.1.1",
+]);
+
 /**
  * The local Unix-socket RPC (newline-delimited JSON): the MCP server, the
  * extension and the CLI. Each connection is one Caller. It starts as the
@@ -184,6 +199,18 @@ export class SocketTransport {
 			);
 		}
 		let reg = p.registration as Registration | undefined;
+		if (
+			reg?.role === "extension" &&
+			(reg.harness === "omp" || reg.harness === "pi") &&
+			reg.capabilities === undefined &&
+			!reg.subagent &&
+			!reg.meta?.acp &&
+			!reg.sessionId &&
+			reg.pid &&
+			typeof p.version === "string" &&
+			LEGACY_STEERING_VERSIONS.has(p.version)
+		)
+			reg = { ...reg, capabilities: ["steer"] };
 		if (reg?.meta?.processStart !== undefined) {
 			const meta = { ...reg.meta };
 			delete meta.processStart;

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { DaemonClient } from "../src/client.ts";
 import type { Daemon } from "../src/daemon.ts";
 import { LIMITS } from "../src/daemon.ts";
 import type {
@@ -74,6 +75,34 @@ describe("client connection lifecycle", () => {
 });
 
 describe("presence (goal 1)", () => {
+	test("published pi and omp extensions retain steering when they reconnect without capability flags", async () => {
+		for (const [index, [harness, version, capabilities, expected]] of (
+			[
+				["omp", "2.0.1", undefined, true],
+				["pi", "1.0.1", undefined, true],
+				["omp", "2.1.1", [], false],
+				["pi", "9.0.0", undefined, false],
+			] as const
+		).entries()) {
+			const client = new DaemonClient();
+			clients.push(client);
+			await client.connect(false);
+			const { agent } = await client.call<{ agent: PublicAgent }>("hello", {
+				version,
+				registration: registration({
+					harness,
+					pid: 80000 + index,
+					sessionId: null,
+					...(capabilities && { capabilities: [...capabilities] }),
+				}),
+			});
+			const [row] = await client.call<PublicAgent[]>("list", {
+				selector: agent.id,
+			});
+			expect(row?.capabilities?.steer).toBe(expected);
+			expect(row?.capabilities?.inbox).toBe(false);
+		}
+	});
 	test("one list across harnesses", async () => {
 		await spawnAgent({ harness: "pi", project: "apparish" });
 		await spawnAgent({ harness: "omp", project: "apparish" });
