@@ -4,7 +4,7 @@
  *
  *   bun scripts/live/verify-agents.ts [base-url] [--json] [--scanned-only]
  *
- * `base-url` defaults to $PULSAR_URL, else https://<this machine>:7337. It
+ * `base-url` defaults to $PULSAR_URL, else the local Pulsar app URL. It
  * only reads: `ps`, `lsof` (working folders), session files and logs, the
  * OpenCode service's HTTP API (GETs, only when the service already runs),
  * and the daemon's `GET /api/v1/agents`. It never runs `opencode api` (that
@@ -28,7 +28,7 @@
  */
 import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync, statSync } from "node:fs";
-import { homedir, hostname } from "node:os";
+import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import {
 	antigravityProcess,
@@ -38,15 +38,17 @@ import { isOpenCodeTui } from "../../src/harnesses/opencode.ts";
 import { locatePiStyle } from "../../src/harnesses/pi-sessions.ts";
 import { ompWorkerKind } from "../../src/harnesses/simple-ident.ts";
 
+import { appUrlOrReason } from "../../src/http/config.ts";
+
 const args = process.argv.slice(2);
 const asJson = args.includes("--json");
 /** Only harnesses the daemon scans itself (a scratch daemon nobody connects to). */
 const scannedOnly = args.includes("--scanned-only");
-const base = (
-	args.find((a) => !a.startsWith("--")) ??
-	process.env.PULSAR_URL ??
-	`https://${hostname().replace(/\.local$/, "")}.taile9c930.ts.net:7337`
-).replace(/\/$/, "");
+const explicitUrl =
+	args.find((a) => !a.startsWith("--")) ?? process.env.PULSAR_URL;
+const endpoint = explicitUrl ? { url: explicitUrl } : await appUrlOrReason();
+if ("reason" in endpoint) throw new Error(endpoint.reason);
+const base = endpoint.url.replace(/\/$/, "");
 const HOME = homedir();
 const NOW = Date.now();
 const QUIET_MS = 10 * 60_000;
@@ -493,7 +495,7 @@ async function main() {
 			if (a && r.reported) {
 				const rec = r.reported.split(" ")[0];
 				const want =
-					rec === "busy"
+					rec === "busy" || rec === "shell"
 						? "busy"
 						: rec === "waiting"
 							? // Blocked on a dialog: needs-you (relayed, or in the terminal).
