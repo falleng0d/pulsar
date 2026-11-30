@@ -182,6 +182,8 @@ export interface SubagentRow {
 	parentMessageRecipient?: string;
 	/** This home supports exact, path-only attachments through the parent. */
 	canForwardAttachments?: true;
+	/** Exact saved SDK conversation for an explicit native pi Agent(resume) request. */
+	piResumeSessionId?: string;
 	messaging: SubagentMessaging;
 }
 

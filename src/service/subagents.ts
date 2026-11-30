@@ -5,6 +5,7 @@ import { acpTranscriptPath } from "../harnesses/acp-transcript.ts";
 import { nativeChildEdits } from "../harnesses/antigravity-child-edits.ts";
 import { antigravityChildRecipient } from "../harnesses/antigravity-child-message.ts";
 import { attachedDriver, driverFor, pushFor } from "../harnesses/index.ts";
+import { piResumeSession } from "../harnesses/pi-child-resume.ts";
 import type { FoundSubagent, HarnessDriver } from "../harnesses/types.ts";
 import type {
 	SubagentCounts,
@@ -191,6 +192,19 @@ export function forParentBody(
 	forwardAttachments = false,
 ): string {
 	const key = sub.id.slice(sub.id.lastIndexOf(SUB_MARK) + SUB_MARK.length);
+	const piSession =
+		sub.state === "done" &&
+		sub.harness === "pi" &&
+		piResumeSession(sub.parentId, key, sub.piResumeSessionId);
+	if (piSession) {
+		const args = {
+			resume: key,
+			subagent_type: "general-purpose",
+			description: "Continue the existing task",
+			prompt: body,
+		};
+		return `Use your native Agent tool to resume the completed pi child. Its full Agent ID is ${key} and its pi session ID is ${piSession}. Pass these tool arguments unchanged. If the child cannot be resumed, report that to the sender. Do not start another agent.\n\n${JSON.stringify(args)}`;
+	}
 	const recipient = antigravityChildRecipient(
 		sub.parentId,
 		key,
@@ -394,6 +408,13 @@ export class Subagents {
 					f.sessionId,
 				),
 			}),
+			...(agent.harness === "pi" &&
+				agent.meta.acp !== "1" &&
+				f.state === "done" &&
+				!f.parentKey &&
+				f.file && {
+					piResumeSessionId: piResumeSession(agent.id, f.key, f.sessionId),
+				}),
 			parentId: agent.id,
 			cwd: f.cwd ?? agent.cwd,
 			name: e.direct.get(idOf(f.key))?.name ?? f.name,
@@ -439,6 +460,11 @@ export class Subagents {
 			if (row.parentMessageRecipient && row.state !== "done")
 				row.canForwardAttachments = true;
 			row.canStop = false;
+			if (row.piResumeSessionId)
+				row.messaging = {
+					mode: "parent",
+					note: `Send via parent asks ${agent.name} to resume this exact pi child. The delivery receipt is for the parent.`,
+				};
 			if (row.cwd && row.hasTranscript) row.canReadChanges = true;
 			const connected = this.registry.connectedSubagent(row.id);
 			if (

@@ -1,6 +1,7 @@
 import { posix, win32 } from "node:path";
 import { conversationTitle } from "../harnesses/acp-session-info.ts";
 import { antigravityChildRecipient } from "../harnesses/antigravity-child-message.ts";
+import { piResumeSession } from "../harnesses/pi-child-resume.ts";
 import type {
 	SubagentCounts,
 	SubagentKind,
@@ -130,6 +131,15 @@ export function cleanSubagentList(
 						canForwardAttachments: true as const,
 					}),
 			}),
+			...(x.harness === "pi" &&
+				state === "done" &&
+				!x.parentSubId && {
+					piResumeSessionId: piResumeSession(
+						localParent,
+						id.slice(prefix.length),
+						x.piResumeSessionId,
+					),
+				}),
 			messaging: {
 				mode: mode === "direct" ? "direct" : "parent",
 				note:
