@@ -355,6 +355,11 @@ function ComposerTopImpl(p: ComposerSlotProps) {
 							onZoom={() => setZoom(f)}
 						/>
 					))}
+					{files.some((file) => file.saved?.imageDelivery === "path") && (
+						<small className="att-path-note">
+							The agent opens attached images from their file paths.
+						</small>
+					)}
 					{shownMentions.map((m) => (
 						<span key={m} className="mention-chip" title={m}>
 							{m.endsWith("/") ? (

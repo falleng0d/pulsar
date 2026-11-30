@@ -1701,6 +1701,8 @@ export interface AttachmentUpload {
 
 /** A file saved on the agent's machine. */
 export interface AttachmentSaved {
+	/** Available image delivery method when this upload completed. Older peers omit it. */
+	imageDelivery?: "inline" | "path";
 	/** Opaque reference for a verified uploaded image. */
 	imageRef?: string;
 	name: string;

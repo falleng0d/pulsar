@@ -164,6 +164,7 @@ interface Upload {
 }
 
 export interface AttachmentsOptions {
+	imageDelivery?: (agent: string) => AttachmentSaved["imageDelivery"];
 	rememberImage?: (
 		id: string,
 		login: string,
@@ -341,7 +342,10 @@ export class Attachments {
 				throw error;
 			}
 			f.saved = {
-				...(imageRef && { imageRef }),
+				...(imageRef && {
+					imageRef,
+					imageDelivery: this.o.imageDelivery?.(agent),
+				}),
 				name: safeName(f.spec.name),
 				type: savedType(f.spec.type, f.image),
 				size: f.spec.size,

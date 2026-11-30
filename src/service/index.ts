@@ -59,6 +59,7 @@ import {
 	type PublicAgent,
 	type Registration,
 } from "../types.ts";
+import { usesInlineImagePrompt } from "../upload-images.ts";
 import { Usage, type UsageOptions } from "../usage/index.ts";
 import { VERSION } from "../version.ts";
 import { Acting } from "./acting.ts";
@@ -687,6 +688,16 @@ export class PulsarService {
 			return agent && !agent.id.includes("/") ? agent : undefined;
 		};
 		this.attachments = new Attachments({
+			imageDelivery: (id) => {
+				const target = this.registry.find(id);
+				if (!target) return undefined;
+				return usesInlineImagePrompt(
+					target.meta,
+					!!this.sessions.extensionFor(id),
+				)
+					? "inline"
+					: "path";
+			},
 			rememberImage: (...args) => this.store.saveUploadedImage(...args),
 			dir: opts.attachments?.dir ?? (() => join(stateDir(), "attachments")),
 			isLocal: (id) => !!this.registry.get(id),

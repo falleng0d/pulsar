@@ -252,6 +252,9 @@ function savedFile(v: unknown): AttachmentSaved | null {
 		...(typeof f.imageRef === "string" && UPLOAD_IMAGE_ID.test(f.imageRef)
 			? { imageRef: f.imageRef }
 			: {}),
+		...(f.imageDelivery === "inline" || f.imageDelivery === "path"
+			? { imageDelivery: f.imageDelivery }
+			: {}),
 		name: f.name.slice(0, 200),
 		type: f.type.slice(0, 130),
 		size: f.size,

@@ -14,6 +14,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { splitAttached } from "../src/attached-text.ts";
 import type { runGit } from "../src/git-write.ts";
 import { acpPrompt } from "../src/harnesses/acp-prompt.ts";
 import { StaticIdentity } from "../src/http/identity.ts";
@@ -32,6 +33,7 @@ import { Files, MAX_PATHS, rankFiles } from "../src/service/files.ts";
 import { PulsarService } from "../src/service/index.ts";
 import { Store } from "../src/store.ts";
 import { HttpTransport } from "../src/transport/http.ts";
+import { withUploadedImagePaths } from "../src/upload-images.ts";
 import { cleanupRepos, g, gitRepo, tmpFolder } from "./git-repo.ts";
 
 /**
@@ -153,6 +155,7 @@ test("image references survive retries and a reopened store, bound to the signed
 		2,
 		PNG.subarray(2),
 	);
+	expect(done.file?.imageDelivery).toBe("path");
 	const ref = done.file!.imageRef!;
 	expect(ref).toMatch(/^[A-Za-z0-9_-]{24}$/);
 	expect(
@@ -189,6 +192,29 @@ test("image references survive retries and a reopened store, bound to the signed
 				imageRefs: ["A".repeat(24)],
 			}),
 		).rejects.toThrow("Attach it again");
+		const extra = { ...images[0]!, path: "/another-upload/pic.png" };
+		const firstLine = `Attached: ${images[0]!.path} (image/png, ${PNG.length} B)`;
+		expect(
+			splitAttached(
+				withUploadedImagePaths(`caption\n\n${firstLine}`, [images[0]!, extra]),
+			).files.map((file) => file.path),
+		).toEqual([images[0]!.path, extra.path]);
+		for (const body of [
+			"image via reference",
+			`image and path\n\nAttached: ${images[0]!.path} (image/png, ${PNG.length} B)`,
+		]) {
+			const sent = await service.app.send(USER, {
+				ids: [agentId],
+				body,
+				imageRefs: [ref],
+				priority: "fyi",
+			});
+			if (sent.dryRun) throw Error("expected send");
+			expect(sent.message.body.split(images[0]!.path)).toHaveLength(2);
+			expect(sent.message.body).toContain(
+				`Attached: ${images[0]!.path} (image/png,`,
+			);
+		}
 		const text = `Attached: ${images[0]!.path} (image/png, 208 B)`;
 		expect(await acpPrompt(text)).toEqual([{ type: "text", text }]);
 		writeFileSync(images[0]!.path, Buffer.alloc(PNG.length, 0));

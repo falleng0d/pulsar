@@ -189,6 +189,11 @@ export function composerSuite(platform: "desktop" | "phone") {
 		await expect(tiles.nth(0)).toHaveAttribute("data-state", "done");
 		await expect(tiles.nth(1)).toHaveAttribute("data-state", "done");
 		await expect(tiles.nth(1).locator("img")).toBeVisible();
+		await expect(
+			composer.getByText(
+				"The agent opens attached images from their file paths.",
+			),
+		).toBeVisible();
 		// Files alone are a message.
 		const send = composer.getByRole("button", { name: "Send", exact: true });
 		await expect(send).toBeEnabled();

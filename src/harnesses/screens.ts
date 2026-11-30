@@ -205,6 +205,11 @@ function readAntigravity(ansi: string): Screen {
 		)
 	)
 		return UNRECOGNIZED;
+	// A pasted image can leave the text box empty. The summary or expanded
+	// attachment panel sits immediately above its top border.
+	const panel = plain[top - 1]?.trim() ?? "";
+	const hasMedia =
+		/^[▸▾]\s*📎/.test(panel) || /^\(ctrl\+o to collapse\)$/i.test(panel);
 	const busy = !popup && footer.startsWith("esc to cancel");
 	if (busy && !/^[⠀-⣿]\s+Generating\.{3}\s*$/.test(plain[top - 1] ?? ""))
 		return UNRECOGNIZED;
@@ -216,8 +221,8 @@ function readAntigravity(ansi: string): Screen {
 	return {
 		recognized: true,
 		mode,
-		input: !text || hint ? "empty" : "draft",
-		...(text && !hint ? { draft: text } : {}),
+		input: !hasMedia && (!text || hint) ? "empty" : "draft",
+		...(!hasMedia && text && !hint ? { draft: text } : {}),
 		...(busy ? { busy: true as const } : {}),
 	};
 }

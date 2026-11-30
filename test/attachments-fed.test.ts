@@ -265,10 +265,10 @@ describe("attachments for an agent on another machine", () => {
 			0,
 			streamOf(bytes),
 		);
+		expect(saved.file.imageDelivery).toBe("inline");
 		const imageRefs = [saved.file.imageRef!];
 		const sent = await relay.service.app.send(USER, {
 			ids: [address()],
-			body: "send the verified image",
 			imageRefs,
 		});
 		if (sent.dryRun) throw Error("expected message");
@@ -290,6 +290,9 @@ describe("attachments for an agent on another machine", () => {
 					},
 				],
 			}),
+		);
+		expect(home.store.getMessage(sent.message.id)?.body).toContain(
+			`Attached: ${saved.file.path} (image/png,`,
 		);
 		expect(home.store.getMessage(sent.message.id)?.imageRefs).toEqual(
 			imageRefs,
@@ -617,9 +620,10 @@ describe("attachments for an agent on another machine", () => {
 			const saved = await put(relay, remote(child), uploadId);
 			expect(saved.status).toBe(200);
 			const { file } = (await saved.json()) as {
-				file: { path: string; imageRef: string };
+				file: { path: string; imageRef: string; imageDelivery?: string };
 			};
 			expect(readFileSync(file.path)).toEqual(data);
+			expect(file.imageDelivery).toBe("path");
 			expect(
 				home.store.uploadedImages([file.imageRef], OWNER, child),
 			).toHaveLength(1);
@@ -634,6 +638,9 @@ describe("attachments for an agent on another machine", () => {
 			});
 			if (direct.dryRun) throw Error("expected message");
 			await until(() => home.store.receiptsFor(direct.message.id).length === 1);
+			expect(home.store.getMessage(direct.message.id)?.body).toContain(
+				`Attached: ${file.path} (image/png,`,
+			);
 			expect(home.store.getMessage(direct.message.id)?.imageRefs).toEqual([
 				file.imageRef,
 			]);

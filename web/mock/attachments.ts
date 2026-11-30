@@ -67,7 +67,7 @@ export function putFile(
 	return {
 		received: bytes.length,
 		file: {
-			...(image && { imageRef: id }),
+			...(image && { imageRef: id, imageDelivery: "path" as const }),
 			name,
 			type:
 				image ??

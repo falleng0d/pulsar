@@ -26,7 +26,7 @@ import {
 	type Receipt,
 	type ReceiptState,
 } from "../types.ts";
-import { validImageRefs } from "../upload-images.ts";
+import { validImageRefs, withUploadedImagePaths } from "../upload-images.ts";
 import { VERSION } from "../version.ts";
 import type { VerifiedUser } from "./acting.ts";
 import { authorize } from "./authorize.ts";
@@ -444,18 +444,24 @@ export class AppApi {
 				"no_recipients",
 				ids ? "none of those agents is live" : `no live agent matches "${to}"`,
 			);
-		if (
-			input.imageRefs &&
-			targets.some(
-				(target) =>
-					!isRemote(target) &&
-					!this.store.uploadedImages(input.imageRefs!, p.login, target.id),
-			)
-		)
-			throw new RpcError(
-				"bad_request",
-				"An uploaded image expired or belongs to a different session. Attach it again.",
+		const target = targets[0]!;
+		if (input.imageRefs && !isRemote(target)) {
+			const images = this.store.uploadedImages(
+				input.imageRefs,
+				p.login,
+				target.id,
 			);
+			if (!images)
+				throw new RpcError(
+					"bad_request",
+					"An uploaded image expired or belongs to a different session. Attach it again.",
+				);
+			body = withUploadedImagePaths(body, images);
+		} else if (input.imageRefs && !body.trim()) {
+			// The receiving node owns the upload and adds its local paths.
+			body =
+				input.imageRefs.length === 1 ? "Attached image." : "Attached images.";
+		}
 		this.onOperatorSend(targets.map((t) => t.id));
 		if (input.resolveToken) {
 			const token = this.takeToken(input.resolveToken);

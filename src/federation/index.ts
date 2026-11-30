@@ -33,7 +33,7 @@ import {
 import { delivered, writeReceipt } from "../service/util.ts";
 import type { Agent, Message, Receipt, ReceiptState } from "../types.ts";
 import { RECEIPT_STATES as ALL_RECEIPT_STATES } from "../types.ts";
-import { validImageRefs } from "../upload-images.ts";
+import { validImageRefs, withUploadedImagePaths } from "../upload-images.ts";
 import { USAGE_PERIODS } from "../usage/index.ts";
 import { VERSION } from "../version.ts";
 import { RemoteAttachmentsRelay } from "./attachments.ts";
@@ -2431,15 +2431,21 @@ export class Federation implements PoolView {
 		const now = Date.now();
 		const already = store.getMessage(copy.id) !== null;
 		if (!already) {
-			if (
-				copy.imageRefs &&
-				from.kind === "user" &&
-				!store.uploadedImages(copy.imageRefs, from.login, targets[0]!)
-			)
-				return fail(
-					"bad_request",
-					"An uploaded image expired or belongs to a different session. Attach it again.",
+			if (copy.imageRefs && from.kind === "user") {
+				const images = store.uploadedImages(
+					copy.imageRefs,
+					from.login,
+					targets[0]!,
 				);
+				if (!images)
+					return fail(
+						"bad_request",
+						"An uploaded image expired or belongs to a different session. Attach it again.",
+					);
+				copy.body = withUploadedImagePaths(copy.body, images);
+				if (copy.body.length > LIMITS.maxBody)
+					return fail("too_large", "body with attachments is too large");
+			}
 			if (
 				!this.checkRate(
 					`peer:${peer.machineId}`,

@@ -36,6 +36,10 @@
 .m-composer .att-strip {
 	padding: 2px 0 8px;
 }
+.att-path-note {
+	flex-basis: 100%;
+	color: var(--ds-text-3);
+}
 .att-tile {
 	position: relative;
 	width: 64px;

@@ -5,7 +5,7 @@ import { daemonLog } from "../log.ts";
 import { RpcError } from "../rpc.ts";
 import type { Store } from "../store.ts";
 import type { Agent, Message, Receipt } from "../types.ts";
-import type { UploadedImage } from "../upload-images.ts";
+import { type UploadedImage, usesInlineImagePrompt } from "../upload-images.ts";
 import type { Caller } from "./caller.ts";
 import { LIMITS } from "./limits.ts";
 import { isLocalSubagentId, isRemote } from "./pool.ts";
@@ -610,9 +610,7 @@ export class Router {
 		const ext = this.sessions.extensionFor(target.id);
 		const refs = message.imageRefs;
 		const images =
-			refs?.length &&
-			(ext || target.meta.acpChildPrompt === "1") &&
-			target.meta.acpImage === "1"
+			refs?.length && usesInlineImagePrompt(target.meta, !!ext)
 				? this.store.uploadedImages(
 						refs,
 						sender.harness === "user"

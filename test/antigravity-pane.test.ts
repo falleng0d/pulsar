@@ -45,6 +45,26 @@ describe("native Antigravity terminal", () => {
 		).toMatchObject({ mode: "auto", input: "empty" });
 		expect(read("Approve this command?")).toMatchObject({ recognized: false });
 	});
+	test("a staged native attachment keeps an empty composer occupied", () => {
+		for (const panel of [
+			"  ▸ 📎 1 media attached (file, 73 B, image/png)  (ctrl+o to expand)\n",
+			"  ▸ 📎 1 med\n",
+			"  ▾ 📎 1 Media(s) attached\n    1. file · 73 B · image/png\n  (ctrl+o to collapse)\n",
+		]) {
+			expect(read(">", idle, panel)).toMatchObject({
+				recognized: true,
+				input: "draft",
+			});
+			expect(read("> /compact", idle, panel).draft).toBeUndefined();
+			expect(
+				matchesAntigravityDraft(
+					read("> Check this", idle, panel).draft,
+					"Check this",
+				),
+			).toBe(false);
+		}
+	});
+
 	test("matches a word-wrapped paste without dropping characters or real line breaks", () => {
 		expect(
 			matchesAntigravityDraft(

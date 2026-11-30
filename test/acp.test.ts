@@ -1169,7 +1169,7 @@ test("managed ACP sends prompts, renders transcript, binds MCP tools, denies per
 			}),
 		);
 		for (const body of [
-			"fixture-steer",
+			`fixture-steer\n\nAttached: ${savedImage.path} (image/png, ${imageBytes.length} B)`,
 			"fixture-next-turn",
 			"fixture-normal-while-busy",
 		]) {
