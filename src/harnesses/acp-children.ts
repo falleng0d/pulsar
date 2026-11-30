@@ -13,19 +13,19 @@ import {
 } from "./acp-child-index.ts";
 import { acpContentText, acpMessageChunk } from "./acp-content.ts";
 import { acpReportedModel } from "./acp-controls.ts";
-import { type AcpImageRef, AcpMediaWriter } from "./acp-media.ts";
+import { type AcpMediaRef, AcpMediaWriter } from "./acp-media.ts";
 import { AcpPlans, isPlanUpdate } from "./acp-plan.ts";
 import { compactionEvent, conversationTitle } from "./acp-session-info.ts";
-import { AcpToolResults, acpToolImages } from "./acp-tool-results.ts";
+import { AcpToolResults, acpToolMedia } from "./acp-tool-results.ts";
 import { acpTranscriptPath } from "./acp-transcript.ts";
 
 const MAX_TEXT = 16 * 1024;
 const MAX_MESSAGES = 12;
-const MAX_EVENT_IMAGES = 32;
+const MAX_EVENT_MEDIA = 32;
 const MAX_PENDING_TOOLS = 8;
 const MAX_QUEUED_TRANSCRIPT_BYTES = 2 * 1024 * 1024;
-type ChildEvent = Omit<TranscriptEvent, "ts"> & { acpImages?: AcpImageRef[] };
-type Message = { text: string; from?: string; images: AcpImageRef[] };
+type ChildEvent = Omit<TranscriptEvent, "ts"> & { acpImages?: AcpMediaRef[] };
+type Message = { text: string; from?: string; attachments: AcpMediaRef[] };
 type Child = {
 	parent: string;
 	row: Metadata;
@@ -33,7 +33,12 @@ type Child = {
 	canCancel: boolean;
 	tools: AcpToolResults;
 	messages: Map<string, Message>;
-	lastChunk?: { key: string; id: string; text: string; images?: AcpImageRef[] };
+	lastChunk?: {
+		key: string;
+		id: string;
+		text: string;
+		attachments?: AcpMediaRef[];
+	};
 };
 
 export class AcpChildren {
@@ -150,21 +155,21 @@ export class AcpChildren {
 				if (!content) return true;
 				const kind = type === "agent_thought_chunk" ? "thinking" : "text";
 				const role = type === "user_message_chunk" ? "user" : "assistant";
-				const image = child.media.save(update.content);
+				const attachment = child.media.save(update.content);
 				const key = hash(
 					JSON.stringify([role, kind, update.messageId ?? null]),
 				);
 				const previous = child.lastChunk;
 				const piece =
 					previous?.key === key &&
-					(!image ||
-						((previous.images?.length ?? 0) < MAX_EVENT_IMAGES &&
+					(!attachment ||
+						((previous.attachments?.length ?? 0) < MAX_EVENT_MEDIA &&
 							previous.text.length + content.length <= MAX_TEXT))
 						? previous
 						: undefined;
 				let id = piece?.id ?? randomUUID();
-				let images = piece?.images;
-				if (image) images = [...(images ?? []), image];
+				let attachments = piece?.attachments;
+				if (attachment) attachments = [...(attachments ?? []), attachment];
 				let text = (piece?.text ?? "") + content;
 				const emitChunk = (value: string) =>
 					record({
@@ -172,7 +177,7 @@ export class AcpChildren {
 						role,
 						kind,
 						text: value,
-						...(images?.length ? { acpImages: images } : {}),
+						...(attachments?.length ? { acpImages: attachments } : {}),
 					});
 				while (text.length > MAX_TEXT) {
 					const end = /[\uD800-\uDBFF]/.test(text[MAX_TEXT - 1] ?? "")
@@ -181,9 +186,9 @@ export class AcpChildren {
 					emitChunk(text.slice(0, end));
 					text = text.slice(end);
 					id = randomUUID();
-					images = undefined;
+					attachments = undefined;
 				}
-				child.lastChunk = { key, id, text, images };
+				child.lastChunk = { key, id, text, attachments };
 				emitChunk(text);
 				break;
 			}
@@ -195,7 +200,7 @@ export class AcpChildren {
 					this.harness,
 					true,
 					undefined,
-					acpToolImages(update, child.media),
+					acpToolMedia(update, child.media),
 				))
 					record(event);
 				break;
@@ -245,7 +250,7 @@ export class AcpChildren {
 	) {
 		const id = `acp:child-message:${hash(update.messageId)}`;
 		const known = messages.get(id);
-		const state: Message = known ?? { text: "", images: [] };
+		const state: Message = known ?? { text: "", attachments: [] };
 		if (update.sessionUpdate === "session_message") {
 			for (const peer of [update.senderSessionId, update.recipientSessionId])
 				if (peer && peer !== this.root && !this.children.has(peer)) return;
@@ -260,15 +265,12 @@ export class AcpChildren {
 			}
 			if (update.content !== undefined) {
 				state.text = "";
-				state.images = [];
+				state.attachments = [];
 				for (const block of update.content ?? []) {
-					if (
-						block.type === "image" &&
-						state.images.length < MAX_EVENT_IMAGES
-					) {
-						const image = media.save(block);
-						if (image) {
-							state.images.push(image);
+					if (state.attachments.length < MAX_EVENT_MEDIA) {
+						const attachment = media.save(block);
+						if (attachment) {
+							state.attachments.push(attachment);
 							continue;
 						}
 					}
@@ -281,17 +283,17 @@ export class AcpChildren {
 						);
 					if (
 						state.text.length >= MAX_TEXT &&
-						state.images.length >= MAX_EVENT_IMAGES
+						state.attachments.length >= MAX_EVENT_MEDIA
 					)
 						break;
 				}
 			}
 		} else {
-			const image =
-				state.images.length < MAX_EVENT_IMAGES
+			const attachment =
+				state.attachments.length < MAX_EVENT_MEDIA
 					? media.save(update.content)
 					: null;
-			if (image) state.images.push(image);
+			if (attachment) state.attachments.push(attachment);
 			else
 				state.text = (state.text + acpMessageChunk(update.content)).slice(
 					0,
@@ -301,14 +303,14 @@ export class AcpChildren {
 		messages.set(id, state);
 		if (messages.size > MAX_MESSAGES)
 			messages.delete(messages.keys().next().value!);
-		if (known || state.text || state.images.length)
+		if (known || state.text || state.attachments.length)
 			record({
 				id,
 				role: "peer",
 				kind: "peer",
 				text: state.text.slice(0, MAX_TEXT),
 				from: state.from,
-				...(state.images.length ? { acpImages: state.images } : {}),
+				...(state.attachments.length ? { acpImages: state.attachments } : {}),
 			});
 	}
 

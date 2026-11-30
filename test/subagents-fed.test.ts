@@ -24,6 +24,7 @@ import {
 import { PoolMembers } from "../src/federation/members.ts";
 import { cleanSubagentList } from "../src/federation/subagents.ts";
 import { AcpChildren } from "../src/harnesses/acp-children.ts";
+import { acpTranscriptUpdate } from "../src/harnesses/acp-content.ts";
 import { acpTranscriptPath } from "../src/harnesses/acp-transcript.ts";
 import { claudeSessionDir } from "../src/harnesses/claude-subagents.ts";
 import { driverFor } from "../src/harnesses/index.ts";
@@ -37,6 +38,7 @@ import { HttpTransport } from "../src/transport/http.ts";
 import type { Agent, Message } from "../src/types.ts";
 import { FakeTailnet } from "./fake-tailnet.ts";
 import { PNG_BASE64 } from "./fixtures/acp-image-samples.ts";
+import { SAMPLE_PDF } from "./fixtures/sample-pdf.ts";
 import { registration, restoreEnv, until } from "./helpers.ts";
 import { writeClaudeSub } from "./subagent-fixtures.ts";
 import { SoftAuthenticator } from "./webauthn.ts";
@@ -220,7 +222,7 @@ describe("subagents across the pool", () => {
 		expect(missing.status).toBe(404);
 	});
 
-	test("ACP child message images use the exact child's protected URL on both machines", async () => {
+	test("ACP child images and PDFs use the exact child's protected URL on both machines", async () => {
 		const previous = process.env.PULSAR_HOME;
 		process.env.PULSAR_HOME = home.dir;
 		try {
@@ -247,6 +249,14 @@ describe("subagents across the pool", () => {
 				mimeType: "image/png",
 				data: PNG_BASE64,
 			} as const;
+			const pdf = {
+				type: "resource",
+				resource: {
+					uri: "file:///private/report.pdf",
+					mimeType: "application/pdf",
+					blob: Buffer.from(SAMPLE_PDF).toString("base64"),
+				},
+			} as const;
 			for (const sessionId of ["draw", "sibling"]) {
 				update(rootSession, {
 					sessionUpdate: "subagent_update",
@@ -264,6 +274,7 @@ describe("subagents across the pool", () => {
 			for (const content of [
 				{ type: "text", text: "Diagram" } as const,
 				block,
+				pdf,
 				{ type: "text", text: "complete" } as const,
 			])
 				update("draw", {
@@ -276,7 +287,7 @@ describe("subagents across the pool", () => {
 				messageId: "incoming",
 				senderSessionId: rootSession,
 				recipientSessionId: "draw",
-				content: [block],
+				content: [block, pdf],
 			});
 			update("draw", {
 				sessionUpdate: "session_message_chunk",
@@ -293,13 +304,22 @@ describe("subagents across the pool", () => {
 				sessionUpdate: "user_message_chunk",
 				content: { type: "image", mimeType: "image/svg+xml", data: PNG_BASE64 },
 			});
-			update("draw", {
-				sessionUpdate: "tool_call",
-				toolCallId: "draw-map",
-				title: "Draw map",
-				status: "in_progress",
-				content: [{ type: "content", content: block }],
-			});
+			update(
+				"draw",
+				acpTranscriptUpdate(
+					{
+						sessionUpdate: "tool_call",
+						toolCallId: "draw-map",
+						title: "Draw map",
+						status: "in_progress",
+						content: [
+							{ type: "content", content: block },
+							{ type: "content", content: pdf },
+						],
+					},
+					() => true,
+				),
+			);
 			update("draw", {
 				sessionUpdate: "tool_call_update",
 				toolCallId: "draw-map",
@@ -342,6 +362,7 @@ describe("subagents across the pool", () => {
 				expect(page.status).toBe(200);
 				expect(JSON.stringify(page.body)).not.toContain("acpImages");
 				expect(JSON.stringify(page.body)).not.toContain(PNG_BASE64);
+				expect(JSON.stringify(page.body)).not.toContain(pdf.resource.blob);
 				expect(
 					page.body.events.find(
 						(e) => e.kind === "peer" && e.text === "progress",
@@ -362,7 +383,11 @@ describe("subagents across the pool", () => {
 						(e) => e.text.includes("[image]") && !e.images?.length,
 					),
 				).toBe(true);
-				for (const image of images) {
+				const documents = page.body.events.flatMap(
+					(event) => event.documents ?? [],
+				);
+				expect(documents).toHaveLength(3);
+				for (const image of [...images, ...documents]) {
 					expect(image.url).toBe(
 						`/api/v1/agents/${enc(target)}/transcript/images/${enc(image.id)}`,
 					);
@@ -373,9 +398,11 @@ describe("subagents across the pool", () => {
 					expect((await get(image.url, {})).status).toBe(403);
 					const file = await get(image.url);
 					expect(file.status).toBe(200);
-					expect(file.headers.get("content-type")).toBe("image/png");
+					expect(file.headers.get("content-type")).toBe(image.mediaType);
 					expect(Buffer.from(await file.arrayBuffer()).toString("base64")).toBe(
-						PNG_BASE64,
+						image.mediaType === "application/pdf"
+							? pdf.resource.blob
+							: PNG_BASE64,
 					);
 					for (const different of [parent.id, sibling.id])
 						expect(

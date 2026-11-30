@@ -50,13 +50,13 @@ import { AcpCommandCatalog } from "./acp-commands.ts";
 import { acpMessageChunk, acpTranscriptUpdate } from "./acp-content.ts";
 import { type AcpSelectorCommand, AcpSessionControls } from "./acp-controls.ts";
 import { ACP_IDENTITY_ENV } from "./acp-identity.ts";
-import { type AcpImageRef, AcpMediaWriter } from "./acp-media.ts";
+import { type AcpMediaRef, AcpMediaWriter } from "./acp-media.ts";
 import { permissionArguments } from "./acp-permission.ts";
 import { AcpPlans, isPlanUpdate, planKey } from "./acp-plan.ts";
 import { acpPrompt } from "./acp-prompt.ts";
 import { antigravityQuestion, elicitationQuestions } from "./acp-questions.ts";
 import { compactionEvent, conversationTitle } from "./acp-session-info.ts";
-import { AcpToolResults, acpToolImages } from "./acp-tool-results.ts";
+import { AcpToolResults, acpToolMedia } from "./acp-tool-results.ts";
 import {
 	acpChildrenIndexPath,
 	acpTranscriptPath,
@@ -152,7 +152,7 @@ type Turn = {
 		text: string;
 		lastWrite: number;
 		written: number;
-		images?: AcpImageRef[];
+		attachments?: AcpMediaRef[];
 	};
 };
 
@@ -197,7 +197,7 @@ class Bridge {
 	private turn?: Turn;
 	private children?: AcpChildren;
 	private media?: AcpMediaWriter;
-	private bufferedImageBytes = 0;
+	private bufferedMediaBytes = 0;
 	private readonly childInteractions = new Map<string, Turn>();
 	private detachedActivity?: "usage-settled" | "quiet";
 	private detachedTimeout?: ReturnType<typeof setTimeout>;
@@ -1173,20 +1173,19 @@ class Bridge {
 	}
 
 	private bufferSetupUpdate(sessionId: string, raw: SessionUpdate) {
-		const update = acpTranscriptUpdate(raw, (block) => {
-			// Keep small pending child/peer images until lineage has been checked.
-			// The root replay writes its image directly to private staged storage.
+		let pendingMediaBytes = 0;
+		const update = acpTranscriptUpdate(raw, (encoded) => {
+			// Only bounded child and peer payloads wait in memory for ownership checks.
+			// Root replay stages media directly beside the verified transcript.
 			if (
-				block.type !== "image" ||
-				typeof block.data !== "string" ||
 				(sessionId === this.options.sessionId &&
 					raw.sessionUpdate !== "session_message" &&
 					raw.sessionUpdate !== "session_message_chunk") ||
-				block.data.length + this.bufferedImageBytes >
+				encoded.length + pendingMediaBytes + this.bufferedMediaBytes >
 					MAX_SETUP_NOTIFICATION_BYTES / 2
 			)
 				return false;
-			this.bufferedImageBytes += block.data.length;
+			pendingMediaBytes += encoded.length;
 			return true;
 		});
 		let budget = this.setupBudget.history;
@@ -1218,19 +1217,19 @@ class Bridge {
 							turn.block = undefined;
 							replay.partial = true;
 						} else {
-							const image =
+							const attachment =
 								"content" in raw &&
 								(raw.sessionUpdate === "user_message_chunk" ||
 									raw.sessionUpdate === "agent_thought_chunk" ||
 									raw.sessionUpdate === "agent_message_chunk")
 									? replay.media.save(raw.content)
 									: null;
-							const toolImages =
+							const toolMedia =
 								raw.sessionUpdate === "tool_call" ||
 								raw.sessionUpdate === "tool_call_update"
-									? acpToolImages(raw, replay.media)
+									? acpToolMedia(raw, replay.media)
 									: undefined;
-							this.update(turn, update, image, toolImages);
+							this.update(turn, update, attachment, toolMedia);
 						}
 					} catch (error) {
 						replay.error = new Error("ACP history replay write failed", {
@@ -1269,6 +1268,7 @@ class Bridge {
 		if (budget.bytes + bytes > MAX_SETUP_NOTIFICATION_BYTES) return;
 		budget.count++;
 		budget.bytes += bytes;
+		this.bufferedMediaBytes += pendingMediaBytes;
 		this.setupUpdates.push({
 			sessionId,
 			update,
@@ -1713,8 +1713,8 @@ class Bridge {
 	private update(
 		turn: Turn,
 		update: SessionUpdate,
-		preparedImage?: AcpImageRef | null,
-		replayToolImages?: AcpImageRef[],
+		preparedMedia?: AcpMediaRef | null,
+		replayToolMedia?: AcpMediaRef[],
 	) {
 		const type = update.sessionUpdate;
 		if (
@@ -1726,8 +1726,8 @@ class Bridge {
 		) {
 			this.confirmDelivery(turn);
 			const text = acpMessageChunk(update.content);
-			const image = turn.replay
-				? preparedImage
+			const attachment = turn.replay
+				? preparedMedia
 				: this.media?.save(update.content);
 			if (!text) return;
 			const kind =
@@ -1740,7 +1740,7 @@ class Bridge {
 			if (
 				turn.block?.kind !== kind ||
 				turn.block.messageId !== update.messageId ||
-				(image && (turn.block.images?.length ?? 0) >= 32)
+				(attachment && (turn.block.attachments?.length ?? 0) >= 32)
 			) {
 				this.writeBlock(turn);
 				turn.block = undefined;
@@ -1759,9 +1759,9 @@ class Bridge {
 					written: 0,
 				};
 				const block = turn.block;
-				if (image && offset === 0) {
-					block.images ??= [];
-					block.images.push(image);
+				if (attachment && offset === 0) {
+					block.attachments ??= [];
+					block.attachments.push(attachment);
 				}
 				let end = Math.min(text.length, offset + limit - block.text.length);
 				if (end < text.length && /[\uD800-\uDBFF]/.test(text[end - 1] ?? ""))
@@ -1794,7 +1794,7 @@ class Bridge {
 				this.options.harness,
 				false,
 				undefined,
-				replayToolImages,
+				replayToolMedia,
 			))
 				this.record(event, turn.replay);
 			return;
@@ -1816,7 +1816,7 @@ class Bridge {
 			this.options.harness,
 			false,
 			permissionScope,
-			this.media ? acpToolImages(update, this.media) : undefined,
+			this.media ? acpToolMedia(update, this.media) : undefined,
 		))
 			this.record(event);
 	}
@@ -1830,7 +1830,7 @@ class Bridge {
 				kind: block.kind === "user" ? "text" : block.kind,
 				text: block.text,
 				id: block.id,
-				...(block.images?.length && { acpImages: block.images }),
+				...(block.attachments?.length && { acpImages: block.attachments }),
 			},
 			turn.replay,
 		);
@@ -1841,7 +1841,7 @@ class Bridge {
 	private record(
 		event: Omit<TranscriptEvent, "id" | "ts"> & {
 			id?: string;
-			acpImages?: AcpImageRef[];
+			acpImages?: AcpMediaRef[];
 		},
 		replay?: RootReplay,
 		notice = false,

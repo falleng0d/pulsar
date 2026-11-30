@@ -1,5 +1,19 @@
 import type { ContentBlock, SessionUpdate } from "@agentclientprotocol/sdk";
 
+/** Only inline bytes are eligible. A resource link or URI never supplies file content. */
+export function acpMediaPayload(block: ContentBlock): string | undefined {
+	if (block.type === "image" && typeof block.data === "string")
+		return block.data;
+	if (
+		block.type === "resource" &&
+		block.resource.mimeType === "application/pdf" &&
+		"blob" in block.resource &&
+		typeof block.resource.blob === "string"
+	)
+		return block.resource.blob;
+	return undefined;
+}
+
 /** Text shown for ACP content in messages, peer traffic and tool results. */
 export function acpContentText(block: ContentBlock): string {
 	switch (block.type) {
@@ -9,6 +23,7 @@ export function acpContentText(block: ContentBlock): string {
 		case "audio":
 			return `[${block.type}]`;
 		case "resource":
+			if (acpMediaPayload(block) !== undefined) return "[document]";
 			if ("text" in block.resource) return block.resource.text;
 			return /^data:/i.test(block.resource.uri)
 				? "[resource]"
@@ -27,15 +42,16 @@ export function acpMessageChunk(block: ContentBlock): string {
 /** Keep the same visible content in replay without buffering encoded media. */
 export function acpTranscriptUpdate(
 	update: SessionUpdate,
-	retainImage?: (block: ContentBlock) => boolean,
+	retainMedia?: (encoded: string) => boolean,
 ): SessionUpdate {
-	const content = (block: ContentBlock, chunk = false): ContentBlock =>
-		block.type === "image" && retainImage?.(block)
-			? block
-			: {
-					type: "text",
-					text: chunk ? acpMessageChunk(block) : acpContentText(block),
-				};
+	const content = (block: ContentBlock, chunk = false): ContentBlock => {
+		const payload = acpMediaPayload(block);
+		if (payload !== undefined && retainMedia?.(payload)) return block;
+		return {
+			type: "text",
+			text: chunk ? acpMessageChunk(block) : acpContentText(block),
+		};
+	};
 	switch (update.sessionUpdate) {
 		case "agent_message_chunk":
 		case "agent_thought_chunk":
@@ -60,7 +76,7 @@ export function acpTranscriptUpdate(
 					item.type === "content"
 						? {
 								type: "content",
-								content: { type: "text", text: acpContentText(item.content) },
+								content: content(item.content),
 							}
 						: item,
 				),

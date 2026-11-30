@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { acpTranscriptUpdate } from "../src/harnesses/acp-content.ts";
 import { AcpToolResults } from "../src/harnesses/acp-tool-results.ts";
 
 for (const child of [false, true]) {
@@ -129,4 +130,64 @@ test("ACP tool screenshots follow content replacement and survive a status-only 
 		const [result] = tools.apply(completed, "omp");
 		expect(result?.acpImages).toEqual(replace ? undefined : [ref]);
 	}
+});
+
+test("setup retains only eligible tool media within its budget", () => {
+	const png = {
+		type: "image",
+		mimeType: "image/png",
+		data: "png-bytes",
+	} as const;
+	const pdf = {
+		type: "resource",
+		resource: {
+			uri: "file:///private/report.pdf",
+			mimeType: "application/pdf",
+			blob: "pdf-bytes",
+		},
+	} as const;
+	const block = acpTranscriptUpdate(
+		{
+			sessionUpdate: "tool_call_update",
+			toolCallId: "result",
+			content: [
+				{ type: "content", content: png },
+				{ type: "content", content: pdf },
+				{
+					type: "content",
+					content: {
+						type: "audio",
+						data: "audio-bytes",
+						mimeType: "audio/wav",
+					},
+				},
+				{
+					type: "content",
+					content: {
+						type: "resource_link",
+						uri: "file:///link-only.pdf",
+						name: "report.pdf",
+						mimeType: "application/pdf",
+					},
+				},
+			],
+		},
+		(encoded) => {
+			expect(["png-bytes", "pdf-bytes"]).toContain(encoded);
+			return encoded === "png-bytes";
+		},
+	);
+	expect(block).toMatchObject({
+		content: [
+			{ type: "content", content: png },
+			{ type: "content", content: { type: "text", text: "[document]" } },
+			{ type: "content", content: { type: "text", text: "[audio]" } },
+			{
+				type: "content",
+				content: { type: "text", text: "file:///link-only.pdf" },
+			},
+		],
+	});
+	expect(JSON.stringify(block)).not.toContain("pdf-bytes");
+	expect(JSON.stringify(block)).not.toContain("/private/");
 });
