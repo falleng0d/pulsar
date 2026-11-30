@@ -5,6 +5,7 @@
  */
 
 import { Segmented, SegmentedButton } from "konsta/react";
+import { useContext } from "react";
 import type { ChangesMode } from "../api/types.ts";
 import { useSubagent } from "../data/index.ts";
 import { navigate } from "../lib/router.ts";
@@ -12,14 +13,16 @@ import { observer } from "../lib/signals.ts";
 import { findAgent } from "../lib/store.ts";
 import { AgentBar } from "../mobile/AgentBar.tsx";
 import { IonContent } from "../mobile/ionic.ts";
-import { useChanges } from "./data.ts";
+import { ChangesCursor, useChanges } from "./data.ts";
 import { FileDiff } from "./FileDiff.tsx";
 import { Counts, Dir, FileList, StatusMark } from "./FileList.tsx";
+import { HistoryNav } from "./HistoryNav.tsx";
 import { MODE_LABEL, splitPath, unavailableText } from "./model.ts";
 import { changesMode, setChangesMode } from "./panel-state.ts";
 import "./changes.css";
 
 function ListPage({ id, mode }: { id: string; mode: ChangesMode }) {
+	const cursor = useContext(ChangesCursor);
 	const q = useChanges(id, mode);
 	const s = q.data?.agent === id && q.data.mode === mode ? q.data : undefined;
 	return (
@@ -65,9 +68,12 @@ function ListPage({ id, mode }: { id: string; mode: ChangesMode }) {
 					</p>
 				)}
 			</div>
+			{id.includes("/sub:") && (
+				<HistoryNav id={id} next={s?.available ? s.nextCursor : undefined} />
+			)}
 			{!s && q.isError && (
 				<p className="cv-empty" role="alert">
-					Couldn't read this agent's changes.
+					{q.errorText}
 				</p>
 			)}
 			{!s && !q.isError && (
@@ -83,7 +89,9 @@ function ListPage({ id, mode }: { id: string; mode: ChangesMode }) {
 			{s?.available && s.total === 0 && (
 				<p className="cv-empty" role="status">
 					{id.includes("/sub:")
-						? "No recorded edits."
+						? cursor || s.nextCursor
+							? "No recorded edits in this part of the history."
+							: "No recorded edits."
 						: mode === "base" && s.base
 							? `No changes on ${s.branch ?? "this branch"} since ${s.base.ref}`
 							: `No changes in ${s.branch ?? "this worktree"}`}
@@ -94,7 +102,9 @@ function ListPage({ id, mode }: { id: string; mode: ChangesMode }) {
 					<FileList
 						files={s.files}
 						label="Changed files"
-						onSelect={(f) => navigate({ view: "changes", id, file: f.path })}
+						onSelect={(f) =>
+							navigate({ view: "changes", id, file: f.path, cursor })
+						}
 					/>
 					{s.truncated && (
 						<p className="cv-more">
@@ -119,10 +129,11 @@ function FilePage({
 	const q = useChanges(id, mode);
 	const s = q.data?.agent === id && q.data.mode === mode ? q.data : undefined;
 	const file = s?.files.find((f) => f.path === path);
+	const cursor = useContext(ChangesCursor);
 	if (!s && q.isError)
 		return (
 			<p className="cv-empty" role="alert">
-				Couldn't read this agent's changes.
+				{q.errorText}
 			</p>
 		);
 	if (!s)
@@ -134,7 +145,9 @@ function FilePage({
 	if (!file)
 		return (
 			<p className="cv-empty" role="status">
-				This file has no changes any more.
+				{cursor
+					? "This file has no recorded edits in this part of the history."
+					: "This file has no changes any more."}
 			</p>
 		);
 	return (
@@ -155,12 +168,25 @@ function FilePage({
 	);
 }
 
-function ChangesPageImpl({ id, file }: { id: string; file?: string }) {
+function ChangesPageImpl({
+	id,
+	file,
+	cursor,
+}: {
+	id: string;
+	file?: string;
+	cursor?: string;
+}) {
 	const isChild = id.includes("/sub:");
 	const child = useSubagent(isChild ? id : null);
 	const mode = isChild ? "worktree" : changesMode.value;
 	const a = isChild ? child.data : findAgent(id);
-	const route = { view: "changes" as const, id, ...(file ? { file } : {}) };
+	const route = {
+		view: "changes" as const,
+		id,
+		...(file ? { file } : {}),
+		...(cursor ? { cursor } : {}),
+	};
 	return (
 		<>
 			<AgentBar
@@ -173,19 +199,24 @@ function ChangesPageImpl({ id, file }: { id: string; file?: string }) {
 				className="p-sub-header p-changes-header"
 			/>
 			<IonContent className="p-plain">
-				{isChild && !child.data?.canReadChanges ? (
-					child.isPending ? (
-						<span className="cv-loading" aria-busy="true" />
+				<ChangesCursor.Provider value={cursor}>
+					{isChild && !child.data?.canReadChanges ? (
+						child.isPending ? (
+							<span className="cv-loading" aria-busy="true" />
+						) : (
+							<p className="cv-empty" role="status">
+								Recorded edits are unavailable for this subagent.
+							</p>
+						)
+					) : file ? (
+						<>
+							{cursor && <HistoryNav id={id} />}
+							<FilePage id={id} mode={mode} path={file} />
+						</>
 					) : (
-						<p className="cv-empty" role="status">
-							Recorded edits are unavailable for this subagent.
-						</p>
-					)
-				) : file ? (
-					<FilePage id={id} mode={mode} path={file} />
-				) : (
-					<ListPage id={id} mode={mode} />
-				)}
+						<ListPage id={id} mode={mode} />
+					)}
+				</ChangesCursor.Provider>
 			</IonContent>
 		</>
 	);

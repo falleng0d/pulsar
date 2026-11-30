@@ -1,19 +1,24 @@
+import type { APIRequestContext } from "@playwright/test";
 import { agentId, expect, test } from "./fixtures.ts";
+
+async function openCodeChild(request: APIRequestContext) {
+	const list = await request.get(
+		"/api/v1/agents?selector=harness=opencode%20machine=studio&limit=50",
+		{ headers: { "X-Pulsar": "1" } },
+	);
+	const { items } = (await list.json()) as {
+		items: { id: string; subagents?: { total: number } }[];
+	};
+	const parent = items.find((agent) => agent.subagents?.total)!.id;
+	return `${parent}/sub:ses_mockkid`;
+}
 
 export function childChangesTest(phone: boolean) {
 	test("child changes use its recorded edits and return a review to its own chat", async ({
 		page,
 		request,
 	}) => {
-		const list = await request.get(
-			"/api/v1/agents?selector=harness=opencode%20machine=studio&limit=50",
-			{ headers: { "X-Pulsar": "1" } },
-		);
-		const { items } = (await list.json()) as {
-			items: { id: string; subagents?: { total: number } }[];
-		};
-		const parent = items.find((agent) => agent.subagents?.total)!.id;
-		const child = `${parent}/sub:ses_mockkid`;
+		const child = await openCodeChild(request);
 		const address = encodeURIComponent(child),
 			file = "src/auth/refresh.ts";
 		const chat = `/#/s/${address}`;
@@ -88,5 +93,124 @@ export function childChangesTest(phone: boolean) {
 		await expect(page.locator(`[data-subagent-page="${clean}"]`)).toBeVisible();
 		await expect(page.getByRole("button", { name: /^Changes/ })).toHaveCount(0);
 		await expect(page.locator(".cv-panel")).toHaveCount(0);
+	});
+	test("earlier child edits keep the selected history window across file opens, reloads and reviews", async ({
+		page,
+		request,
+		errors,
+	}) => {
+		const child = await openCodeChild(request),
+			address = encodeURIComponent(child);
+		const path = "src/auth/refresh.ts",
+			older = "first+page",
+			oldest = "second/page";
+		await page.addInitScript(() =>
+			localStorage.setItem("pulsar.changes.open", "0"),
+		);
+		const fileRequests: string[] = [];
+		await page.route(
+			(url) =>
+				decodeURIComponent(url.pathname).startsWith(
+					`/api/v1/agents/${child}/changes`,
+				),
+			async (route) => {
+				const url = new URL(route.request().url());
+				const cursor = url.searchParams.get("cursor");
+				if (cursor === "expired")
+					return route.fulfill({
+						status: 400,
+						json: { error: { code: "bad_cursor", message: "expired" } },
+					});
+				const response = await route.fetch();
+				const data = await response.json();
+				if (url.pathname.endsWith("/file")) {
+					fileRequests.push(cursor ?? "latest");
+					return route.fulfill({
+						response,
+						json: {
+							...data,
+							cursor: cursor ?? undefined,
+							patch: data.patch.replace(
+								"return childResult;",
+								`return ${cursor === older ? "firstWindow" : "secondWindow"};`,
+							),
+						},
+					});
+				}
+				const json = cursor
+					? {
+							...data,
+							cursor,
+							nextCursor: cursor === older ? oldest : undefined,
+						}
+					: {
+							...data,
+							files: [],
+							total: 0,
+							hasChanges: false,
+							changesHistoryIncomplete: true,
+							nextCursor: older,
+						};
+				await route.fulfill({ response, json });
+			},
+		);
+		await page.goto(`/#/s/${address}`);
+		await page.getByRole("button", { name: /^Changes/ }).click();
+		await expect(
+			page
+				.getByText("No recorded edits in this part of the history.", {
+					exact: true,
+				})
+				.last(),
+		).toBeVisible();
+		const earlier = page
+			.getByRole("button", { name: "Earlier edits", exact: true })
+			.filter({ visible: true })
+			.last();
+		await earlier.click();
+		const choose = page
+			.locator(".cv-file:visible")
+			.filter({ hasText: "refresh.ts" })
+			.last();
+		await choose.click();
+		await expect(page.locator(".cv-diff:visible")).toContainText(
+			"return firstWindow;",
+		);
+		await expect(page).toHaveURL(/cursor=first%2Bpage/);
+		await page.reload();
+		await expect(page.locator(".cv-diff:visible")).toContainText(
+			"return firstWindow;",
+		);
+		await page.getByRole("button", { name: "Review new line 1" }).click();
+		await page.getByRole("button", { name: "Add to chat" }).click();
+		await expect(
+			page.locator(`[data-subagent-page="${child}"] .composer-input:visible`),
+		).toHaveValue(/return firstWindow;/);
+		await page.goto(
+			`/#/changes/${address}?cursor=${encodeURIComponent(older)}`,
+		);
+		await earlier.click();
+		await choose.click();
+		await expect(page.locator(".cv-diff:visible")).toContainText(
+			"return secondWindow;",
+		);
+		expect(fileRequests).toContain(older);
+		expect(fileRequests).toContain(oldest);
+		expect(fileRequests).not.toContain("latest");
+		await page.goto(
+			`/#/changes/${address}?f=${encodeURIComponent(path)}&cursor=expired`,
+		);
+		await expect(
+			page.getByText(/This edit history link has expired/).last(),
+		).toBeVisible();
+		await expect(page.locator(".cv-diff:visible")).toHaveCount(0);
+		await page
+			.getByRole("button", { name: "Latest edits", exact: true })
+			.last()
+			.click();
+		await expect(earlier).toBeVisible();
+		await expect(page).not.toHaveURL(/cursor=/);
+		for (let i = errors.length - 1; i >= 0; i--)
+			if (/Failed to load resource.*400/.test(errors[i]!)) errors.splice(i, 1);
 	});
 }

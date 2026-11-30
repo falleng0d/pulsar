@@ -6,6 +6,7 @@ import {
 	ChangesToggle,
 	useChangesPanel,
 } from "../../changes/ChangesSplit.tsx";
+import { ChangesCursor } from "../../changes/data.ts";
 import { useAgent, useApprovalItem, useSubagent } from "../../data/index.ts";
 import { CopyButton, type MessageAction } from "../../ds/conversation.ts";
 import { observer } from "../../lib/signals.ts";
@@ -127,25 +128,27 @@ export const SubagentDesktop = observer(function SubagentDesktop({
 	changes,
 }: {
 	id: string;
-	changes?: { file: string | null };
+	changes?: { file: string | null; cursor?: string };
 }) {
 	const child = useSubagent(id).data;
 	const supported = !!child?.canReadChanges;
 	const panel = useChangesPanel(supported ? id : "", supported && !!changes);
 	return (
-		<ChangesSplit
-			id={id}
-			open={supported && panel.open}
-			canToggle={panel.available}
-			setOpen={panel.setOpen}
-			file={changes?.file}
-		>
-			<SubagentView
+		<ChangesCursor.Provider value={changes?.cursor}>
+			<ChangesSplit
 				id={id}
-				mobile={false}
-				extra={panel.available ? <ChangesToggle {...panel} /> : null}
-			/>
-		</ChangesSplit>
+				open={supported && panel.open}
+				canToggle={panel.available}
+				setOpen={panel.setOpen}
+				file={changes?.file}
+			>
+				<SubagentView
+					id={id}
+					mobile={false}
+					extra={panel.available ? <ChangesToggle {...panel} /> : null}
+				/>
+			</ChangesSplit>
+		</ChangesCursor.Provider>
 	);
 });
 /** The operator's prompts (no conversation): see PromptDialog.tsx. */

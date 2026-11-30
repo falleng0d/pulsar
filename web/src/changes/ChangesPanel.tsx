@@ -12,12 +12,14 @@ import {
 	UnfoldVerticalIcon,
 	XIcon,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { ChangedFile, ChangesSummary } from "../api/types.ts";
+import { navigate } from "../lib/router.ts";
 import { observer } from "../lib/signals.ts";
-import { useChanges } from "./data.ts";
+import { ChangesCursor, useChanges } from "./data.ts";
 import { FileDiff } from "./FileDiff.tsx";
 import { Counts, Dir, FileList, StatusMark } from "./FileList.tsx";
+import { HistoryNav } from "./HistoryNav.tsx";
 import { MODE_LABEL, splitPath, unavailableText } from "./model.ts";
 import { changesMode, SHORTCUT_LABEL, setChangesMode } from "./panel-state.ts";
 
@@ -134,6 +136,7 @@ function ChangesPanelImpl({
 	file: string | null;
 	onClose: () => void;
 }) {
+	const cursor = useContext(ChangesCursor);
 	const child = id.includes("/sub:");
 	const mode = child ? "worktree" : changesMode.value;
 	const q = useChanges(id, mode);
@@ -151,13 +154,16 @@ function ChangesPanelImpl({
 	}, [wanted]);
 	// Keep a selection: the first file, or the one after a file that went away.
 	const index = files.findIndex((f) => f.path === selected);
+	const missingRequested =
+		child && !!wanted && selected === wanted && index < 0;
 	const current: ChangedFile | null =
-		index >= 0 ? files[index]! : (files[0] ?? null);
+		index >= 0 ? files[index]! : missingRequested ? null : (files[0] ?? null);
 	useEffect(() => {
-		if (!files.length || index >= 0 || selected === null) return;
+		if (!files.length || index >= 0 || selected === null || missingRequested)
+			return;
 		// Files are sorted by path: the one after the file that went away.
 		setSelected((files.find((f) => f.path > selected) ?? files.at(-1)!).path);
-	}, [files, index, selected]);
+	}, [files, index, selected, missingRequested]);
 
 	// Expand all starts at the selected file.
 	useEffect(() => {
@@ -168,6 +174,11 @@ function ChangesPanelImpl({
 	}, [expandAll]);
 
 	const pick = (f: ChangedFile) => {
+		if (cursor)
+			navigate(
+				{ view: "changes", id, file: f.path, cursor },
+				{ replace: true },
+			);
 		setSelected(f.path);
 		if (expandAll)
 			body.current
@@ -189,13 +200,16 @@ function ChangesPanelImpl({
 
 	const title = useMemo(() => {
 		if (!s?.available) return "";
-		if (s.total === 0 && child) return "No recorded edits.";
+		if (s.total === 0 && child)
+			return cursor || s.nextCursor
+				? "No recorded edits in this part of the history."
+				: "No recorded edits.";
 		if (s.total === 0)
 			return mode === "base" && s.base
 				? `No changes on ${s.branch ?? "this branch"} since ${s.base.ref}`
 				: `No changes in ${s.branch ?? "this worktree"}`;
 		return "";
-	}, [s, mode, child]);
+	}, [s, mode, child, cursor]);
 
 	return (
 		<aside
@@ -299,9 +313,12 @@ function ChangesPanelImpl({
 					</button>
 				</div>
 			</header>
+			{child && (
+				<HistoryNav id={id} next={s?.available ? s.nextCursor : undefined} />
+			)}
 			{!s && q.isError && (
 				<p className="cv-empty" role="alert">
-					Couldn't read this agent's changes.{" "}
+					{q.errorText}{" "}
 					<button type="button" className="link" onClick={() => q.refetch()}>
 						Retry
 					</button>
@@ -347,6 +364,11 @@ function ChangesPanelImpl({
 							expandAll ? "Every file's diff" : `Diff of ${current?.path ?? ""}`
 						}
 					>
+						{missingRequested && !expandAll && (
+							<p className="cv-empty" role="status">
+								This file has no recorded edits in this part of the history.
+							</p>
+						)}
 						{expandAll
 							? files.map((f) => (
 									<ExpandedFile

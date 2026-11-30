@@ -1,11 +1,15 @@
 /** Reads for the changes viewer (see docs/app.md, "Changes"). */
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { api } from "../api/client.ts";
+import { createContext, useContext } from "react";
+import { ApiError, api } from "../api/client.ts";
 import type { ChangedFile, ChangesMode, ChangesSummary } from "../api/types.ts";
 import { keys, queryClient, useLive } from "../data/hooks.ts";
 
 /** Polling when the stream does not keep the summary live (ms). */
 const POLL_MS = 4000;
+
+/** Opaque continuation for the rendered page. No cursor means live edits. */
+export const ChangesCursor = createContext<string | undefined>(undefined);
 
 /** The home node identifies recorded edits with its unqualified child ID.
  * Resource addresses use one optional machine prefix before the parent ID. */
@@ -27,6 +31,7 @@ function checkedSummary(id: string, summary: ChangesSummary): ChangesSummary {
 		agent: id,
 		available: false,
 		reason: "unsupported",
+		nextCursor: undefined,
 		hasChanges: false,
 		files: [],
 		total: 0,
@@ -54,24 +59,41 @@ export function canOpenChanges(summary: ChangesSummary | undefined): boolean {
 	return (
 		canShowChanges(summary) ||
 		(summary?.available === true &&
-			!summary.agent.includes("/sub:") &&
-			summary.changesHistoryIncomplete === true)
+			(summary.agent.includes("/sub:")
+				? !!summary.nextCursor
+				: summary.changesHistoryIncomplete === true))
 	);
 }
 
 /** The worktree summary; the stream keeps the newest mounted one live. */
 export function useChanges(agentId: string, mode: ChangesMode) {
+	const cursor = useContext(ChangesCursor);
 	const q = useLive(
 		{
-			queryKey: keys.changes(agentId, mode),
-			queryFn: () => api.changes(agentId, mode),
-			poll: POLL_MS,
+			queryKey: cursor
+				? ["recordedChanges", agentId, mode, cursor]
+				: keys.changes(agentId, mode),
+			queryFn: async () => {
+				const summary = await api.changes(agentId, mode, cursor);
+				if (summary.cursor !== cursor)
+					throw new Error(
+						"The response does not match this part of the history.",
+					);
+				return summary;
+			},
+			poll: cursor ? false : POLL_MS,
 		},
-		{ keepPrevious: true },
+		{ keepPrevious: !agentId.includes("/sub:") },
 	);
 	const summary =
-		q.data?.agent === agentId ? checkedSummary(agentId, q.data) : undefined;
-	return { data: summary, isError: q.isError, refetch: q.refetch };
+		q.data?.agent === agentId && !(cursor && q.isError)
+			? checkedSummary(agentId, q.data)
+			: undefined;
+	const errorText =
+		q.error instanceof ApiError && q.error.code === "bad_cursor"
+			? "This edit history link has expired."
+			: "Couldn't read this agent's changes.";
+	return { data: summary, isError: q.isError, refetch: q.refetch, errorText };
 }
 
 function peekOptions(agentId: string) {
@@ -113,17 +135,20 @@ export function useChangeFile(
 	file: ChangedFile | null,
 	enabled = true,
 ) {
+	const cursor = useContext(ChangesCursor);
 	return useQuery(
 		{
-			queryKey: keys.changeFile(
-				agentId,
-				mode,
-				file?.path ?? "",
-				file?.key ?? "",
-			),
+			queryKey: [
+				...keys.changeFile(agentId, mode, file?.path ?? "", file?.key ?? ""),
+				cursor ?? "",
+			],
 			queryFn: async () => {
-				const d = await api.changeFile(agentId, mode, file!.path);
-				if (d.path !== file!.path || !matchesChild(agentId, d.recordedChild))
+				const d = await api.changeFile(agentId, mode, file!.path, cursor);
+				if (
+					d.cursor !== cursor ||
+					d.path !== file!.path ||
+					!matchesChild(agentId, d.recordedChild)
+				)
 					throw new Error("The response does not match this edit.");
 				return d;
 			},
@@ -134,7 +159,8 @@ export function useChangeFile(
 			placeholderData: (prev, prevQuery) =>
 				prevQuery?.queryKey[1] === agentId &&
 				prevQuery.queryKey[2] === mode &&
-				prevQuery.queryKey[3] === file?.path
+				prevQuery.queryKey[3] === file?.path &&
+				prevQuery.queryKey[5] === (cursor ?? "")
 					? keepPreviousData(prev)
 					: undefined,
 		},

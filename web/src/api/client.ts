@@ -494,9 +494,9 @@ export const api = {
 			{ signal },
 		),
 	/** What the agent's git worktree has dirty (the diff viewer). */
-	changes: (agentId: string, mode: ChangesMode) =>
+	changes: (agentId: string, mode: ChangesMode, cursor?: string) =>
 		request<ChangesSummary>(
-			`/agents/${enc(agentId)}/changes${query({ mode })}`,
+			`/agents/${enc(agentId)}/changes${query({ mode, cursor })}`,
 		),
 	/** The pool's token usage, priced on this node. */
 	usage: (p: { period: UsagePeriod; tz: number }) =>
@@ -526,9 +526,14 @@ export const api = {
 			body: { model, price },
 		}),
 	/** One changed file's unified diff. */
-	changeFile: (agentId: string, mode: ChangesMode, path: string) =>
+	changeFile: (
+		agentId: string,
+		mode: ChangesMode,
+		path: string,
+		cursor?: string,
+	) =>
 		request<FileDiff>(
-			`/agents/${enc(agentId)}/changes/file${query({ mode, path })}`,
+			`/agents/${enc(agentId)}/changes/file${query({ mode, path, cursor })}`,
 		),
 	/** What the git actions need about the agent's worktree (features/git). */
 	gitStatus: (agentId: string) =>

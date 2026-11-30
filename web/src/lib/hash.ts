@@ -10,7 +10,7 @@ export type Route =
 	| { view: "needs" }
 	| { view: "approval"; id: string }
 	/** An agent's worktree changes: the phone's page, the desktop's panel. */
-	| { view: "changes"; id: string; file?: string }
+	| { view: "changes"; id: string; file?: string; cursor?: string }
 	/** Phone only: settings is a screen of its own. */
 	| { view: "settings" }
 	/**
@@ -89,8 +89,14 @@ export function parseHash(hash: string): Route {
 			return arg ? { view: "approval", id: arg } : { view: "home" };
 		case "changes": {
 			const file = params.get("f");
+			const cursor = arg.includes("/sub:") && params.get("cursor");
 			return arg
-				? { view: "changes", id: arg, ...(file ? { file } : {}) }
+				? {
+						view: "changes",
+						id: arg,
+						...(file ? { file } : {}),
+						...(cursor ? { cursor } : {}),
+					}
 				: { view: "home" };
 		}
 		case "settings":
@@ -130,8 +136,15 @@ export function hrefFor(r: Route): string {
 			return "#/needs";
 		case "approval":
 			return `#/approval/${e(r.id)}`;
-		case "changes":
-			return `#/changes/${e(r.id)}${r.file ? `?f=${e(r.file)}` : ""}`;
+		case "changes": {
+			const query = [
+				r.file && `f=${e(r.file)}`,
+				r.cursor && `cursor=${e(r.cursor)}`,
+			]
+				.filter(Boolean)
+				.join("&");
+			return `#/changes/${e(r.id)}${query ? `?${query}` : ""}`;
+		}
 		case "settings":
 			return "#/settings";
 		case "page": {

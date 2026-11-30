@@ -42,7 +42,7 @@ import { DesktopRow } from "./TreeDesktop.tsx";
 const SessionDesktop = lazy<{
 	id: string;
 	approval?: boolean;
-	changes?: { file: string | null };
+	changes?: { file: string | null; cursor?: string };
 }>(
 	() => import("./desktop/SessionDesktop.tsx"),
 	() => (
@@ -63,7 +63,10 @@ const PromptDialog = lazy<{ id: string }>(
 );
 
 // A subagent's transcript (`#/s/<id>`), under its parent agent.
-const SubagentDesktop = lazy<{ id: string; changes?: { file: string | null } }>(
+const SubagentDesktop = lazy<{
+	id: string;
+	changes?: { file: string | null; cursor?: string };
+}>(
 	// In the session chunk (it shares the conversation and composer).
 	() =>
 		import("./desktop/SessionDesktop.tsx").then((m) => ({
@@ -101,7 +104,10 @@ function MainPaneImpl({ r }: { r: Route }) {
 			return <SubagentDesktop id={r.id} />;
 		case "changes":
 			return r.id.includes("/sub:") ? (
-				<SubagentDesktop id={r.id} changes={{ file: r.file ?? null }} />
+				<SubagentDesktop
+					id={r.id}
+					changes={{ file: r.file ?? null, cursor: r.cursor }}
+				/>
 			) : (
 				<SessionDesktop id={r.id} changes={{ file: r.file ?? null }} />
 			);

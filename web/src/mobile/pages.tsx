@@ -25,7 +25,7 @@ const Subagent = page<{ id: string }>(() =>
 );
 const Settings = page<object>(() => import("./SettingsPage.tsx"));
 const Ids = page<{ ids: string[] }>(() => import("./IdsPage.tsx"));
-const Changes = page<{ id: string; file?: string }>(
+const Changes = page<{ id: string; file?: string; cursor?: string }>(
 	() => import("../changes/ChangesPage.tsx"),
 );
 
@@ -81,9 +81,7 @@ export function PageFor({ route }: { route: Route }) {
 		case "ids":
 			return <Ids ids={route.ids} />;
 		case "changes":
-			return (
-				<Changes id={route.id} {...(route.file ? { file: route.file } : {})} />
-			);
+			return <Changes {...route} />;
 		case "page": {
 			// A feature's page (lib/registry.tsx); Home when it has no phone view.
 			const Page = pageFor(route)?.phone;
