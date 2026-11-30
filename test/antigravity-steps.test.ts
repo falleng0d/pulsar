@@ -124,6 +124,7 @@ test("Antigravity renders the sender and body of a message addressed to this con
 				role: "peer",
 				kind: "peer",
 				from: "Reviewer",
+				senderAddress: sender,
 				text: "Review complete",
 			},
 		],

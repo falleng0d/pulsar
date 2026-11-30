@@ -809,6 +809,7 @@ describe("subagents across the pool", () => {
 				await home.service.transcripts.page(parent.id)
 			).events.find((e) => e.kind === "peer")!;
 			expect(rootPeer.from).toBe("draw");
+			expect(rootPeer.senderAddress).toBe(hash("draw"));
 			expect(rootPeer.relatedChildKey).toBe(hash("draw"));
 			const rootImage = rootPeer.images![0]!;
 			update(rootSession, {
@@ -820,6 +821,7 @@ describe("subagents across the pool", () => {
 				await home.service.transcripts.page(parent.id)
 			).events.find((e) => e.kind === "peer")!;
 			expect(cleared.from).toBeUndefined();
+			expect(cleared.senderAddress).toBeUndefined();
 			expect(cleared.relatedChildKey).toBeUndefined();
 			expect(
 				(

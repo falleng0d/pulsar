@@ -50,7 +50,12 @@ import {
 	userAuthor,
 } from "./messages.ts";
 import { NoticeCard } from "./NoticeCard.tsx";
-import { SubagentColors, SubagentDot, sendersOf } from "./subagent-colors.tsx";
+import {
+	MessageParticipant,
+	SubagentColors,
+	SubagentDot,
+	sendersOf,
+} from "./subagent-colors.tsx";
 import { ToolCard } from "./ToolCard.tsx";
 import { knownMessages, PulsarMessages } from "./tools/pulsar-messages.ts";
 import {
@@ -87,6 +92,7 @@ export interface TranscriptProps {
 		cwd?: string | null;
 		/** Set for an agent row: its subagents' pages are linked from their cards. */
 		id?: string;
+		sessionId?: string | null;
 		subagents?: { total: number };
 		/** The agent's repo page: `#1234` in its prose links to that PR. */
 		repoUrl?: string | null;
@@ -204,20 +210,22 @@ export const Transcript = memo(function Transcript({
 		[agent?.id, agent?.cwd],
 	);
 	const senders = useMemo(() => sendersOf(events), [events]);
+	const rootName = subagent ? subagent.rootName : agent?.name;
+	const rootSessionId = subagent ? subagent.rootSessionId : agent?.sessionId;
 	const colors = useMemo(
 		() => ({
 			agentId:
 				subagent?.parentId ?? (agent?.id && agent.subagents ? agent.id : null),
 			parentSubId: subagent?.id,
-			rootSessionId: subagent?.rootSessionId,
-			rootName: subagent?.rootName,
+			rootSessionId,
+			rootName,
 			senders,
 		}),
 		[
 			subagent?.parentId,
 			subagent?.id,
-			subagent?.rootSessionId,
-			subagent?.rootName,
+			rootSessionId,
+			rootName,
 			agent?.id,
 			!!agent?.subagents,
 			senders,
@@ -413,10 +421,19 @@ function MessageView({
 					data-pulsar-id={m.ev.pulsar?.messageId}
 				>
 					<AuthorLine>
-						{!app && <AgentAvatar harness={name.split("@")[0]} size="xs" />}
-						<span className="ds-author-name" title={name}>
-							{name}
-						</span>
+						{m.ev.senderAddress && !app ? (
+							<MessageParticipant
+								address={m.ev.senderAddress}
+								senderName={name}
+							/>
+						) : (
+							<>
+								{!app && <AgentAvatar harness={name.split("@")[0]} size="xs" />}
+								<span className="ds-author-name" title={name}>
+									{name}
+								</span>
+							</>
+						)}
 						<span
 							className="ds-author-via"
 							title={

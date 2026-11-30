@@ -62,32 +62,44 @@ const ListedDot = lazy(() =>
 	import("./ListedDot.tsx").then((m) => ({ default: m.ListedDot })),
 );
 
-const ListedRecipient = lazy(() =>
-	import("./ListedDot.tsx").then((m) => ({ default: m.ListedRecipient })),
+const ListedParticipant = lazy(() =>
+	import("./ListedDot.tsx").then((m) => ({ default: m.ListedParticipant })),
 );
 
-/** Show the recorded recipient's address until we can resolve its exact name. */
-export function MessageRecipient({ address }: { address: string }) {
+/** Resolve sender and recipient names within the current conversation tree. */
+export function MessageParticipant({
+	address,
+	senderName,
+}: {
+	address: string;
+	senderName?: string;
+}) {
+	const label = senderName ?? address;
+	const className = senderName ? "ds-author-name" : "ds-tool-target mono";
 	const scope = useContext(SubagentColors);
 	if (
 		scope.rootName &&
 		(address === scope.rootSessionId || address === scope.agentId)
 	)
 		return (
-			<span className="ds-tool-target mono" title={address}>
+			<span className={className} title={address}>
 				{scope.rootName}
 			</span>
 		);
 	const fallback = (
 		<>
-			<AgentMark color={pickColor({ name: address, knownOnly: true }, scope)} />
-			<span className="ds-tool-target mono">{address}</span>
+			<AgentMark color={pickColor({ name: label, knownOnly: true }, scope)} />
+			<span className={className} title={senderName ? address : undefined}>
+				{label}
+			</span>
 		</>
 	);
 	return scope.agentId ? (
 		<Suspense fallback={fallback}>
-			<ListedRecipient
+			<ListedParticipant
 				address={address}
+				label={label}
+				className={className}
 				scope={scope}
 				agentId={scope.agentId}
 			/>

@@ -44,7 +44,7 @@ import { harnessUi } from "../harnesses/index.ts";
 import { sentence } from "../lib/format.ts";
 import { InlineCode } from "./highlight.tsx";
 import type { Item } from "./items.ts";
-import { MessageRecipient } from "./subagent-colors.tsx";
+import { MessageParticipant } from "./subagent-colors.tsx";
 import { stripAnsi } from "./tools/ansi.ts";
 import type { BodyProps } from "./tools/bodies.tsx";
 import { pulsarCard } from "./tools/PulsarHead.tsx";
@@ -445,7 +445,7 @@ export function ToolCard({
 						<span className="ds-tool-verb">{line.verb}</span>
 						<span className="ds-tool-main">
 							{kind === "message" && line.target?.as === "name" ? (
-								<MessageRecipient address={line.target.text} />
+								<MessageParticipant address={line.target.text} />
 							) : (
 								<Target line={line} />
 							)}

@@ -429,6 +429,9 @@ export class AcpChildren {
 				kind: "peer",
 				text: state.text.slice(0, MAX_TEXT),
 				from,
+				senderAddress: sender
+					? (this.children.get(sender)?.row.key ?? sender)
+					: undefined,
 				...(child?.parent === session && { relatedChildKey: child.row.key }),
 				...(state.attachments.length ? { acpImages: state.attachments } : {}),
 			});

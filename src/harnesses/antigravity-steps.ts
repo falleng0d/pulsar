@@ -172,7 +172,16 @@ export function antigravityStepEvents(
 			const title = utf8(message(delivery.get(10)).get(1));
 			const from =
 				/^Message from ([^\p{C}]{1,200})$/u.exec(title)?.[1] ?? sender;
-			return [{ ...base, role: "peer", kind: "peer", from, text }];
+			return [
+				{
+					...base,
+					role: "peer",
+					kind: "peer",
+					from,
+					senderAddress: sender,
+					text,
+				},
+			];
 		}
 		if (kind !== "task_notification") return [];
 		const task = message(notice.get(4));

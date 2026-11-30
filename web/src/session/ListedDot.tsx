@@ -19,12 +19,16 @@ export function ListedDot({
 	);
 }
 
-export function ListedRecipient({
+export function ListedParticipant({
 	address,
+	className,
+	label,
 	scope,
 	agentId,
 }: {
 	address: string;
+	className: string;
+	label: string;
 	scope: SubagentColorScope;
 	agentId: string;
 }) {
@@ -45,11 +49,14 @@ export function ListedRecipient({
 				color={
 					row
 						? agentColor(row)
-						: pickColor({ name: address, knownOnly: true }, scope, rows)
+						: pickColor({ name: label, knownOnly: true }, scope, rows)
 				}
 			/>
-			<span className="ds-tool-target mono" title={row ? address : undefined}>
-				{row?.name ?? address}
+			<span
+				className={className}
+				title={row || address !== label ? address : undefined}
+			>
+				{row?.name ?? label}
 			</span>
 		</>
 	);
