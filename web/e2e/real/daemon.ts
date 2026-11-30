@@ -420,6 +420,21 @@ const control = createServer(async (req, res) => {
 				message: { role: "user", content: marker },
 			})}\n`,
 		);
+		const children = join(projectDir, sessionId, "subagents");
+		mkdirSync(children, { recursive: true });
+		writeFileSync(
+			join(children, "agent-a0demo0subagent.jsonl"),
+			subRecord({
+				type: "user",
+				uuid: randomUUID(),
+				sessionId,
+				cwd: CWD,
+				message: {
+					role: "user",
+					content: "Only the saved child has this message.",
+				},
+			}),
+		);
 		archiveFixture = await agent({
 			name: "archive-reader",
 			harness: "claude",

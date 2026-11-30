@@ -41,4 +41,13 @@ export async function reopenSavedConversation(
 	await expect(
 		page.getByRole("button", { name: "Send", exact: true }),
 	).toHaveCount(0);
+	const children = page.locator(`[data-subs-section="${id}"]:visible`);
+	await children.locator("summary, .p-sa-toggle").click();
+	const child = `${id}/sub:a0demo0subagent`;
+	await children.locator(`[data-subagent="${child}"]`).click();
+	const transcript = page.locator(`[data-subagent-page="${child}"]:visible`);
+	await expect(transcript).toContainText(
+		"Only the saved child has this message.",
+	);
+	await expect(transcript.locator(".composer-input")).toHaveCount(0);
 }
