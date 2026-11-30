@@ -1233,3 +1233,34 @@ describe("the / menu", () => {
 		expect(cat.commands.length).toBeGreaterThan(10);
 	});
 });
+
+test("mode pickers follow the write path for busy sessions, terminal drafts and dialogs", async () => {
+	for (const harness of ["codex", "omp"] as const) {
+		const a = agent({ id: `${harness}:test`, harness, status: "busy" });
+		const { controls } = rig({
+			agents: [a],
+			pane: null,
+			codexReady: true,
+			extension: () => ({ result: "ok", mode: "default", vibe: true }),
+		});
+		expect(await controls.modes(a.id)).toMatchObject({
+			canSwitch: false,
+			reason: expect.stringContaining("idle"),
+		});
+		expect((await controls.setMode(a, "plan")).result).toBe("busy");
+	}
+	for (const harness of ["codex", "opencode", "claude"] as const) {
+		const a = agent({ id: `${harness}:test`, harness });
+		const pane = new FakePane(harness, ["default", "plan"]);
+		pane.type("unfinished input");
+		const { controls } = rig({
+			agents: [a],
+			pane,
+			codexReady: true,
+			opencode: async () => ({ ok: true, body: { agent: "build" } }),
+		});
+		expect(await controls.modes(a.id)).toMatchObject({ canSwitch: false });
+		pane.dialog = true;
+		expect(await controls.modes(a.id)).toMatchObject({ canSwitch: false });
+	}
+});

@@ -606,24 +606,24 @@ export class Controls {
 							},
 						]
 					: modes;
-			return r?.result === "ok" && r.canSwitch !== false
-				? {
-						...base,
-						modes: choices,
-						current: mode,
-						live: true,
-						canSwitch: true,
-					}
-				: {
-						...base,
-						current: mode,
-						live: mode !== null,
-						canSwitch: false,
-						reason: String(
-							r?.detail ??
-								"The connected extension did not report this session’s mode.",
-						),
-					};
+			const reported = r?.result === "ok" && mode !== null;
+			const canSwitch =
+				reported && r.canSwitch !== false && agent.status !== "busy";
+			return {
+				...base,
+				modes: choices,
+				current: mode,
+				live: reported,
+				canSwitch,
+				...(!canSwitch && {
+					reason: String(
+						r?.detail ??
+							(reported && agent.status === "busy"
+								? "Switch modes when the session is idle."
+								: "The connected extension did not report this session’s mode."),
+					),
+				}),
+			};
 		}
 
 		const pane = await this.ports.pane(agent);
@@ -657,18 +657,36 @@ export class Controls {
 		}
 		const busyCodex = agent.harness === "codex" && agent.status === "busy";
 		if (s?.recognized && s.mode) {
-			const reason = s.input === "draft"
-				? "Someone has unsent text in the agent's terminal."
-				: busyCodex ? "Codex runs a turn; switch when it is idle." : undefined;
-			return { ...base, current: s.mode, live: true, canSwitch: !reason, ...(reason && {reason}) };
+			const reason =
+				s.input === "draft"
+					? "Someone has unsent text in the agent's terminal."
+					: busyCodex
+						? "Codex runs a turn; switch when it is idle."
+						: undefined;
+			return {
+				...base,
+				current: s.mode,
+				live: true,
+				canSwitch: !reason,
+				...(reason && { reason }),
+			};
 		}
 
 		if (
-			!pane && agent.harness === "codex" &&
+			!pane &&
+			agent.harness === "codex" &&
 			agent.sessionId &&
 			(await this.ports.codexReady())
 		)
-			return { ...base, current: await logged(), live: false, canSwitch: !busyCodex, ...(busyCodex && {reason: "Codex runs a turn; switch when it is idle."}) };
+			return {
+				...base,
+				current: await logged(),
+				live: false,
+				canSwitch: !busyCodex,
+				...(busyCodex && {
+					reason: "Codex runs a turn; switch when it is idle.",
+				}),
+			};
 
 		if (!pane && agent.harness === "opencode" && agent.sessionId) {
 			const r = await this.ports.opencode(
@@ -741,6 +759,12 @@ export class Controls {
 					result: "unsupported",
 					via: "extension",
 					detail: NO_EXTENSION,
+				});
+			if (agent.status === "busy")
+				return done({
+					result: "busy",
+					via: "extension",
+					detail: "Switch modes when the session is idle.",
 				});
 			const r = await this.askExtension(agent, {
 				kind: target === "vibe" ? "mode.vibe.set" : "mode.set",
