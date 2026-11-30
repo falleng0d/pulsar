@@ -480,13 +480,27 @@ export class Controls {
 			!(await this.ports.pane(agent))
 		) {
 			const actions = commands.openCodeActions;
-			const runnable = !!actions?.size;
+			const nativeStatus =
+				!actions?.has("status") && !!(await this.opencodeSession(agent));
+			const entries = commands.commands.map((entry) => {
+				if (actions?.has(entry.name)) return entry;
+				if (
+					nativeStatus &&
+					entry.name === "status" &&
+					entry.source === "builtin"
+				)
+					return {
+						name: entry.name,
+						source: entry.source,
+						description: "Show the session’s OpenCode service status",
+					};
+				return { ...entry, terminalOnly: true };
+			});
+			const runnable = entries.some((entry) => !entry.terminalOnly);
 			return {
 				agentId: agent.id,
 				harness: agent.harness,
-				commands: commands.commands.map((entry) =>
-					actions?.has(entry.name) ? entry : { ...entry, terminalOnly: true },
-				),
+				commands: entries,
 				runnable,
 				...(commands.stale && { stale: true }),
 				...(!runnable && { reason: NOT_IN_TMUX }),
@@ -1101,6 +1115,14 @@ export class Controls {
 		const pane = SCREENS.has(agent.harness)
 			? await this.ports.pane(agent)
 			: null;
+		if (
+			!pane &&
+			agent.harness === "opencode" &&
+			agent.sessionId &&
+			cmd.name === "status" &&
+			!cmd.args
+		)
+			return done(await this.opencodeStatus(agent));
 		if (!pane && (agent.harness === "claude" || agent.harness === "codex")) {
 			const listed = await this.catalogs.list(agent, true);
 			const entry = listed.commands.find((c) => c.name === cmd.name);
@@ -1197,6 +1219,51 @@ export class Controls {
 	}
 
 	/** OpenCode: server commands and skills through its API; null when the TUI must run it. */
+	private async opencodeSession(agent: Agent) {
+		if (!agent.sessionId || agent.status === "gone") return null;
+		const response = await this.ports.opencode(
+			"GET",
+			`/api/session/${encodeURIComponent(agent.sessionId)}`,
+		);
+		const session = response.ok ? opencodeObject(response.body) : null;
+		return session?.id === agent.sessionId ? session : null;
+	}
+
+	private async opencodeStatus(
+		agent: Agent,
+	): Promise<Omit<ControlResult, "agentId">> {
+		const via = "opencode-api";
+		const session = await this.opencodeSession(agent);
+		if (!session)
+			return {
+				result: "unsupported",
+				via,
+				detail: "OpenCode did not confirm this session.",
+			};
+		const active = await this.ports.opencode("GET", "/api/session/active");
+		const sessions = active.ok ? opencodeObject(active.body) : null;
+		if (!sessions)
+			return {
+				result: "failed",
+				via,
+				detail: "OpenCode did not report active sessions.",
+			};
+		const current = sessions[agent.sessionId!];
+		const state = opencodeObject(current)?.type;
+		const detail = [
+			state === "running"
+				? "A turn is running on the OpenCode service."
+				: current === undefined
+					? "No active turn on the OpenCode service."
+					: "The OpenCode service reports activity for this session.",
+			typeof session.agent === "string" &&
+				`Agent: ${session.agent.slice(0, 120)}`,
+		]
+			.filter(Boolean)
+			.join("\n");
+		return { result: "ok", via, detail };
+	}
+
 	private async opencodeCommand(
 		agent: Agent,
 		cmd: { name: string; args: string },
@@ -1281,6 +1348,13 @@ export class Controls {
 		waiting.resolve(p);
 		return { ok: true };
 	}
+}
+
+function opencodeObject(body: unknown): Record<string, unknown> | null {
+	const value = (body as { data?: unknown } | null)?.data ?? body;
+	return value && typeof value === "object" && !Array.isArray(value)
+		? (value as Record<string, unknown>)
+		: null;
 }
 
 function opencodeAgentOf(body: unknown): string | null {

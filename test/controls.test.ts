@@ -767,6 +767,52 @@ describe("OpenCode", () => {
 			return { ok: true, body: null };
 		};
 
+	test("headless status confirms the exact native session and reads only service activity", async () => {
+		const target = oc();
+		let active: unknown = {
+			ses1: { type: "running" },
+			sibling: { type: "running" },
+		};
+		let sessionId = "ses1";
+		const { controls, opencodeCalls } = rig({
+			pane: null,
+			agents: [target],
+			opencode: (method, path, body) => {
+				if (path === "/api/session/ses1")
+					return { ok: true, body: { id: sessionId, agent: "plan" } };
+				if (path === "/api/session/active") return { ok: true, body: active };
+				return api({ agent: "plan" })(method, path, body);
+			},
+		});
+		const status = async () =>
+			(await controls.commands(target.id)).commands.find(
+				(entry) => entry.name === "status",
+			);
+		expect(await status()).toMatchObject({
+			description: "Show the session’s OpenCode service status",
+		});
+		expect(await status()).not.toHaveProperty("dialog");
+		expect(await controls.run(target, "/status")).toMatchObject({
+			result: "ok",
+			detail: "A turn is running on the OpenCode service.\nAgent: plan",
+		});
+		active = { data: { sibling: { type: "running" } } };
+		expect(await controls.run(target, "/status")).toMatchObject({
+			result: "ok",
+			detail: "No active turn on the OpenCode service.\nAgent: plan",
+		});
+		active = null;
+		expect(await controls.run(target, "/status")).toMatchObject({
+			result: "failed",
+		});
+		sessionId = "sibling";
+		expect(await status()).toMatchObject({ terminalOnly: true });
+		expect(await controls.run(target, "/status")).toMatchObject({
+			result: "unsupported",
+		});
+		expect(opencodeCalls.every(({ method }) => method === "GET")).toBe(true);
+	});
+
 	test("folder guesses cannot run a command or switch a terminal or service mode", async () => {
 		const a = oc({ registered: false, meta: { sessionFrom: "folder" } });
 		const pane = new FakePane("opencode", ["build", "plan"]);
