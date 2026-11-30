@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { closeSync, openSync, writeSync } from "node:fs";
 import { link, lstat, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -1770,6 +1770,16 @@ class Bridge {
 			...(this.conversationTitle !== undefined
 				? { acpTitle: this.conversationTitle }
 				: {}),
+			acpControlsRevision: createHash("sha256")
+				.update(
+					JSON.stringify([
+						[...commands.values()].map(({ entry }) => entry),
+						this.controls.selection?.current,
+						this.controls.modeChoices(),
+					]),
+				)
+				.digest("hex")
+				.slice(0, 16),
 			acpEffort: this.controls.current("effort") ?? "",
 			acpModes: this.controls.selection?.modes.length ? "1" : "0",
 			acpCommands: commands.size ? "1" : "0",
@@ -2530,6 +2540,42 @@ export async function runAcpBridge(options: AcpBridgeOptions): Promise<void> {
 				identityDir,
 				mcp,
 			);
+			mcpServers = [];
+		} catch (error) {
+			await rm(identityDir, { recursive: true, force: true });
+			throw error;
+		}
+	}
+	// dcode discovers its normal profile first and merges this explicit MCP
+	// layer. Keep the name stable over resume and separate from the user's servers.
+	if (
+		options.harness === "deepagents-code" &&
+		!args.some(
+			(arg) => arg === "--no-mcp" || arg.split("=")[0] === "--mcp-config",
+		)
+	) {
+		const name = `pulsar_managed_${createHash("sha256")
+			.update(resolve(stateDir()))
+			.digest("hex")
+			.slice(0, 12)}`;
+		const path = join(identityDir, "mcp.json");
+		try {
+			await writeFile(
+				path,
+				JSON.stringify({
+					mcpServers: {
+						[name]: {
+							command: mcp.command,
+							args: mcp.args,
+							env: Object.fromEntries(
+								mcp.env.map(({ name, value }) => [name, value]),
+							),
+						},
+					},
+				}),
+				{ mode: 0o600, flag: "wx" },
+			);
+			args.push("--mcp-config", path);
 			mcpServers = [];
 		} catch (error) {
 			await rm(identityDir, { recursive: true, force: true });

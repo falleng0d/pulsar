@@ -34,6 +34,17 @@ describe("ACP provider catalog", () => {
 		).toEqual([["antigravity", "agy", "acp", "native"]]);
 	});
 
+	test("offers Deep Agents Code without replacing the JavaScript adapter", () => {
+		expect(
+			ACP_PROVIDERS.filter(({ id }) => id.startsWith("deepagents")).map(
+				({ id, binary, args }) => [id, binary, ...args],
+			),
+		).toEqual([
+			["deepagents", "deepagents-acp"],
+			["deepagents-code", "dcode", "--acp"],
+		]);
+	});
+
 	test("uses the separate ACP executables for adapter-backed providers", () => {
 		expect(
 			Object.fromEntries(

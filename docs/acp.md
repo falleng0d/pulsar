@@ -80,6 +80,7 @@ To check a local installation from this checkout, use `bun scripts/live/acp-smok
 | `bob` | `bob acp` | native | [IBM Bob](https://github.com/agentclientprotocol/registry/tree/main/bob) |
 | `corust-agent` | `corust-agent-acp` | native | [Corust Agent](https://github.com/agentclientprotocol/registry/tree/main/corust-agent) |
 | `deepagents` | `deepagents-acp` | adapter | [DeepAgents](https://github.com/agentclientprotocol/registry/tree/main/deepagents) |
+| `deepagents-code` | `dcode --acp` | native | [Deep Agents Code](https://github.com/langchain-ai/deepagents/tree/main/libs/code) |
 | `dimcode` | `dimcode acp` | native | [DimCode](https://github.com/agentclientprotocol/registry/tree/main/dimcode) |
 | `dirac` | `dirac --acp` | native | [Dirac](https://github.com/agentclientprotocol/registry/tree/main/dirac) |
 | `fast-agent` | `fast-agent-acp -x` | native | [fast-agent](https://github.com/agentclientprotocol/registry/tree/main/fast-agent) |
@@ -101,6 +102,8 @@ Direct managed OpenCode children use their own advertised ACP command catalog. S
 ## Provider verification
 
 Fast-agent ACP 0.10.66 completed two turns with a loopback model, stopped an active turn, and restored history after restart. An approved `list_agents` call returned the fast-agent session’s own Pulsar ID. DeepAgents ACP 0.1.7 and 0.1.45 completed two turns and stopped an active turn. Both adapters keep sessions in process memory and omit client-supplied MCP servers. Pulsar keeps their transcript available after exit and hides Resume.
+
+Deep Agents Code is a separate, opt-in provider. Install `deepagents-code` and select `deepagents-code` in Pulsar to start the official `dcode --acp` CLI with its existing profile, model, and workspace. Deep Agents Code 0.1.88 completed two managed turns with a loopback model, used Pulsar's `set_identity` on its own exact session, and reopened that session in a fresh process with the earlier model history. The CLI reads the Pulsar MCP server from a private launch config and still discovers its usual MCP configuration. The JavaScript adapter and Deep Agents Code use separate session stores. The bridge removes the launch config at exit. [Deep Agents Code ACP](https://github.com/langchain-ai/deepagents/blob/main/libs/acp/README.md)
 
 Qwen Code 0.28.7 and goose 1.61.0 each completed two turns through Pulsar on macOS arm64 with a loopback OpenAI-compatible test server. The second reply required the first turn’s history. Both accepted `/status`, changed and restored the model and permission mode, and stopped an active turn. After a bridge restart, each resumed the same session ID and answered with its earlier history. Qwen also changed and restored reasoning effort. Goose offered only `off` for effort with `gpt-4o`.
 

@@ -254,6 +254,14 @@ export const ACP_PROVIDERS = [
 			"https://github.com/agentclientprotocol/registry/tree/main/deepagents",
 	},
 	{
+		id: "deepagents-code",
+		label: "Deep Agents Code",
+		binary: "dcode",
+		args: ["--acp"],
+		distribution: "native",
+		source: "https://github.com/langchain-ai/deepagents/tree/main/libs/code",
+	},
+	{
 		id: "dimcode",
 		label: "DimCode",
 		binary: "dimcode",
