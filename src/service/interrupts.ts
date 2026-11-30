@@ -87,9 +87,9 @@ export class Interrupts {
 				const timer = setTimeout(() => {
 					this.pending.delete(requestId);
 					resolve({
-						result: "unsupported",
+						result: "pending",
 						via: "extension",
-						detail: "the extension did not answer",
+						detail: "The extension did not confirm whether the turn stopped.",
 					});
 				}, EXTENSION_TIMEOUT_MS);
 				timer.unref?.();

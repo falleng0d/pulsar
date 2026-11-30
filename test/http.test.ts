@@ -1242,6 +1242,25 @@ describe("app contract", () => {
 		expect(audit[1]!.detail).toBe("interrupted · extension");
 	});
 
+	test("an extension that receives Stop but misses its reply deadline leaves the result pending", async () => {
+		const response = postAs(
+			`/api/v1/agents/${encodeURIComponent(extAgent.id)}/stop`,
+			{},
+		);
+		await until(() => interrupts.length > 0);
+		const { requestId } = interrupts.shift()!;
+		const r = await response;
+		expect(r.status).toBe(200);
+		expect(r.body).toMatchObject({ result: "pending", via: "extension" });
+		expect(
+			service.interrupts.answer(extAgent.id, {
+				requestId,
+				result: "interrupted",
+			}),
+		).toEqual({ ok: false });
+		expect(interrupts).toHaveLength(0);
+	});
+
 	test("stop on an agent no driver can reach says unsupported", async () => {
 		const row = await json<AgentRow>("/api/v1/agents/alpha%3As0");
 		expect(row.body.canStop).toBe(false);
