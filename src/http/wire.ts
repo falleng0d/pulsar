@@ -1603,6 +1603,8 @@ export interface AgentUsage {
 	agent: string;
 	tokens: UsageTokens;
 	cost: number | null;
+	/** Cost of priced models when at least one other model is unpriced. */
+	pricedSubtotal?: number;
 	tokenSources?: UsageTokenSource[];
 	costSources?: UsageCostSource[];
 	/** Tokens in the latest request; `window` when the harness reports it. */

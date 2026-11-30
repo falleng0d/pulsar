@@ -15,6 +15,7 @@ import type {
 } from "../http/wire.ts";
 import { RpcError } from "../rpc.ts";
 import type { Principal } from "../service/caller.ts";
+import { splitAddress } from "../service/pool.ts";
 import type { Store } from "../store.ts";
 import type { Agent } from "../types.ts";
 import { type AcpUsage, loadAcpUsage } from "./acp.ts";
@@ -283,6 +284,7 @@ export class Usage {
 	prices(): UsagePrice[] {
 		const custom = this.custom();
 		return [...priceTable(custom)]
+			.filter((entry): entry is [string, Price] => entry[1] !== null)
 			.map(([model, p]) => ({
 				model,
 				...p,
@@ -464,11 +466,12 @@ ORDER BY (path LIKE '%' || ? || '.jsonl') DESC, last_at DESC LIMIT 1`,
 	private pricer() {
 		const table = priceTable(this.custom());
 		const cache = new Map<string, Price | null>();
-		return (model: string, t: UsageTokens): number | null => {
-			let p = cache.get(model);
+		return (model: string, t: UsageTokens, harness: string): number | null => {
+			const key = `${harness}\0${model}`;
+			let p = cache.get(key);
 			if (p === undefined) {
-				p = priceFor(model, table);
-				cache.set(model, p);
+				p = priceFor(model, table, harness);
+				cache.set(key, p);
 			}
 			return p ? costOf(t, p) : null;
 		};
@@ -511,7 +514,7 @@ ORDER BY (path LIKE '%' || ? || '.jsonl') DESC, last_at DESC LIMIT 1`,
 		const sessions: UsageReport["sessions"] = [];
 		for (const { machine, usage } of parts) {
 			for (const r of usage.rows) {
-				const cost = price(r.model, r);
+				const cost = price(r.model, r, r.harness);
 				const local = isLocalModel(r.model);
 				rows.push({
 					...r,
@@ -546,12 +549,14 @@ ORDER BY (path LIKE '%' || ? || '.jsonl') DESC, last_at DESC LIMIT 1`,
 	/** An agent's usage, priced here (a remote one's tokens come from its home node). */
 	priceAgent(address: string, u: LocalAgentUsage): AgentUsage {
 		const price = this.pricer();
+		const localId = splitAddress(address)?.localId ?? address;
+		const harness = localId.split(":", 1)[0] ?? "";
 		let cost = 0;
 		const byModel: NonNullable<AgentUsage["byModel"]> = [];
 		const tokenSources = new Set<UsageTokenSource>();
 		const costSources = new Set<UsageCostSource>();
 		for (const m of u.models) {
-			const c = price(m.model, m);
+			const c = price(m.model, m, harness);
 			byModel.push({ model: m.model, cost: c, records: m.records });
 			const local = isLocalModel(m.model);
 			tokenSources.add(local ? "local" : "reported");
@@ -584,6 +589,9 @@ ORDER BY (path LIKE '%' || ? || '.jsonl') DESC, last_at DESC LIMIT 1`,
 				: {}),
 			tokens: u.tokens,
 			cost: costSources.has("unavailable") ? null : cost,
+			...(costSources.has("unavailable") && costSources.size > 1
+				? { pricedSubtotal: cost }
+				: {}),
 			tokenSources: [...tokenSources],
 			costSources: [...costSources],
 			context: u.context,

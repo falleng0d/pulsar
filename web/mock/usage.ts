@@ -134,6 +134,7 @@ function amount(seed: number, t: number, hourly: boolean) {
 
 export function prices(): UsagePrice[] {
 	return [...priceTable(custom)]
+		.filter((entry): entry is [string, Price] => entry[1] !== null)
 		.map(([model, p]) => ({
 			model,
 			...p,
@@ -180,7 +181,7 @@ export function usageReport(
 					output: Math.round(k * 120_000),
 					records: Math.max(1, Math.round(k * 300)),
 				};
-				const p = priceFor(s.model, table);
+				const p = priceFor(s.model, table, s.harness);
 				rows.push({
 					machine: s.machine,
 					harness: s.harness,
@@ -228,7 +229,7 @@ export function agentUsage(a: {
 		records: Math.round((20 + (n % 40)) * scale),
 	};
 	const model = a.model ?? "claude-opus-5-5";
-	const p = priceFor(model, priceTable(custom));
+	const p = priceFor(model, priceTable(custom), a.harness);
 	const codex = a.harness.includes("codex");
 	return {
 		agent: a.id,

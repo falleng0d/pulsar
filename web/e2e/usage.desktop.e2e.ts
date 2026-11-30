@@ -264,6 +264,39 @@ test.describe("usage page", () => {
 		await expect(detail).toHaveCount(0);
 	});
 
+	test("session cost shows a known subtotal beside an unpriced model", async ({
+		page,
+		request,
+	}) => {
+		const id = await agentId(request, "name=codex@apparish");
+		await page.route(/\/api\/v1\/agents\/[^/]+\/usage$/, async (route) => {
+			const response = await route.fetch();
+			await route.fulfill({
+				response,
+				json: {
+					...(await response.json()),
+					cost: null,
+					pricedSubtotal: 39.74,
+					costSources: ["estimated", "unavailable"],
+					byModel: [
+						{ model: "gemini-4-neon", cost: 39.74, records: 234 },
+						{ model: "unpriced-preview", cost: null, records: 2 },
+					],
+				},
+			});
+		});
+		await page.goto(`/#/a/${encodeURIComponent(id)}`);
+		await page
+			.getByRole("button", { name: "$39.74 · Partial API estimate" })
+			.click();
+		await expect(
+			page.getByRole("row", { name: /unpriced-preview/ }),
+		).toContainText("Unpriced");
+		await expect(
+			page.getByRole("dialog", { name: "Session usage by model" }),
+		).toContainText("subtotal includes only models with a price");
+	});
+
 	test("the session header shows context and cost", async ({
 		page,
 		request,

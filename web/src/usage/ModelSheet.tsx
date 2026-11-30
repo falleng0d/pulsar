@@ -237,7 +237,13 @@ export function ModelSheet({
 	const all = processed(tokens);
 	const chart = series(report, mine, metric, () => model);
 	const fmt = metric === "cost" ? money : compact;
-	const price = priceOf(model, report.prices);
+	const price = priceOf(
+		model,
+		report.prices,
+		mine.every((r) => r.harness === mine[0]?.harness)
+			? mine[0]?.harness
+			: undefined,
+	);
 	const local = isLocalModel(model);
 	const name = modelName(model);
 	return (

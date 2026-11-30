@@ -750,6 +750,24 @@ test("managed ACP usage records context and a cumulative amount without charging
 	}
 });
 
+test("native and remote Antigravity sessions use the Google API estimate for a known partner tier", () => {
+	const tokens = {
+		input: 463770,
+		cacheRead: 480215,
+		cacheWrite5m: 0,
+		cacheWrite1h: 0,
+		output: 817,
+		records: 2,
+	};
+	const u = cleanAgentUsage({
+		tokens,
+		models: [{ ...tokens, model: "claude-opus-5-5-medium" }],
+	});
+	for (const id of ["antigravity:run", "peer/antigravity:run"]) {
+		expect(usage.priceAgent(id, u).cost).toBeCloseTo(1.967463, 6);
+	}
+	expect(usage.priceAgent("other:run", u).cost).toBeNull();
+});
 test("old peers retain native estimates, local inference and partial cost", () => {
 	const tokens = {
 		input: 100,
@@ -770,6 +788,7 @@ test("old peers retain native estimates, local inference and partial cost", () =
 	});
 	expect(usage.priceAgent("peer/claude:old", u)).toMatchObject({
 		cost: null,
+		pricedSubtotal: 0.00023,
 		tokenSources: ["reported", "local"],
 		costSources: ["estimated", "local", "unavailable"],
 	});

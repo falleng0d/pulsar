@@ -70,6 +70,12 @@ function listed(
  * the tokens would cost on the API ("API estimate"), not what was paid.
  */
 export const DEFAULT_PRICES: Record<string, Price> = {
+	// Google Gemini Enterprise global API rates. Antigravity's Claude model
+	// identifiers include the reasoning tier. Pro credit overages use enterprise
+	// consumption pricing; these are API equivalents, never subscription bills.
+	// https://docs.cloud.google.com/gemini/enterprise/docs/quotas-and-pay-as-you-go-usage
+	"antigravity:claude-opus-5-5": listed(4, 0.2, 20, 5, 8),
+	"antigravity:claude-sonnet-5-5": listed(2, 0.2, 10, 2.5, 4),
 	// Anthropic API list prices, November 2026. Checked 2026-11-23 against
 	// https://opencode.ai/docs/zen, which lists the same prices for every row
 	// here except the Mythos rows (not on that page, not rechecked).
@@ -255,13 +261,18 @@ const VERSION_TAIL = /^\d+(?:[-.]\d+)*$/;
  */
 export function priceFor(
 	model: string,
-	table: ReadonlyMap<string, Price>,
+	table: ReadonlyMap<string, Price | null>,
+	harness?: string,
 ): Price | null {
 	if (isLocalModel(model)) return LOCAL_PRICE;
 	const m = normalizeModel(model);
 	const exact = table.get(m);
-	if (exact) return exact;
-	let best: { key: string; price: Price } | null = null;
+	if (exact !== undefined) return exact;
+	if (harness === "antigravity") {
+		const tier = /^(claude-(?:opus|sonnet)-5-5)-(?:low|medium|high)$/.exec(m);
+		if (tier) return table.get(`antigravity:${tier[1]}`) ?? null;
+	}
+	let best: { key: string; price: Price | null } | null = null;
 	for (const [key, price] of table) {
 		if (!m.startsWith(`${key}-`)) continue;
 		if (!VERSION_TAIL.test(m.slice(key.length + 1))) continue;
@@ -273,12 +284,9 @@ export function priceFor(
 /** Defaults overlaid with the operator's edits (a custom null removes a default). */
 export function priceTable(
 	custom: Record<string, Price | null>,
-): Map<string, Price> {
-	const table = new Map<string, Price>(Object.entries(DEFAULT_PRICES));
-	for (const [model, price] of Object.entries(custom)) {
-		if (price) table.set(model, price);
-		else table.delete(model);
-	}
+): Map<string, Price | null> {
+	const table = new Map<string, Price | null>(Object.entries(DEFAULT_PRICES));
+	for (const [model, price] of Object.entries(custom)) table.set(model, price);
 	return table;
 }
 

@@ -108,6 +108,29 @@ describe("model id matching", () => {
 		expect(price("")).toBeNull();
 	});
 
+	test("Antigravity partner tiers use Google rates only on that harness", () => {
+		const alias = "claude-sonnet-5-5-medium";
+		expect(priceFor(alias, table, "antigravity")?.cacheRead).toBe(0.2);
+		expect(priceFor("claude-opus-5-5-high", table, "antigravity")?.input).toBe(
+			4,
+		);
+		expect(priceFor(alias, table, "pi")).toBeNull();
+		expect(
+			priceFor("claude-sonnet-5-5-preview", table, "antigravity"),
+		).toBeNull();
+		expect(
+			priceFor(alias, priceTable({ [alias]: null }), "antigravity"),
+		).toBeNull();
+		expect(
+			priceFor(
+				alias,
+				priceTable({
+					[alias]: { ...table.get("claude-sonnet-5-5")!, cacheRead: 7 },
+				}),
+				"antigravity",
+			)?.cacheRead,
+		).toBe(7);
+	});
 	test("a custom price covers numbered versions and beats the default", () => {
 		const t = priceTable({
 			"acme-coder": {

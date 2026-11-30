@@ -53,7 +53,11 @@ export default function AgentUsage({ agentId }: { agentId: string }) {
 				: "Session API estimate"
 			: label;
 	const costLabel =
-		u.cost === null ? label : `${money(u.cost)} · ${scopeLabel}`;
+		u.pricedSubtotal !== undefined
+			? `${money(u.pricedSubtotal)} · Partial API estimate`
+			: u.cost === null
+				? label
+				: `${money(u.cost)} · ${scopeLabel}`;
 	return (
 		<span className="usage-agent" data-high={pct !== null && pct >= 80}>
 			{pct !== null && c?.window && (
@@ -121,6 +125,9 @@ export default function AgentUsage({ agentId }: { agentId: string }) {
 									))}
 								</tbody>
 							</table>
+							{u.pricedSubtotal !== undefined && (
+								<p>The subtotal includes only models with a price.</p>
+							)}
 							<p>Includes recorded subagent usage. Estimates use API rates.</p>
 						</Popover.Content>
 					</Popover.Portal>

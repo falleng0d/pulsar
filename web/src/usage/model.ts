@@ -249,8 +249,8 @@ function priceTableOf(prices: UsagePrice[]) {
 	return new Map(prices.map((p) => [p.model, p]));
 }
 
-export function priceOf(model: string, prices: UsagePrice[]) {
-	return priceFor(model, priceTableOf(prices)) as UsagePrice | null;
+export function priceOf(model: string, prices: UsagePrice[], harness?: string) {
+	return priceFor(model, priceTableOf(prices), harness) as UsagePrice | null;
 }
 
 /** Cost by token kind (priced rows), for the share bar. */
@@ -258,7 +258,8 @@ export function costByType(rows: UsageRow[], prices: UsagePrice[]) {
 	const table = priceTableOf(prices);
 	const out = { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 };
 	for (const r of rows) {
-		const p = priceFor(r.model, table);
+		if (r.cost === null) continue;
+		const p = priceFor(r.model, table, r.harness);
 		if (!p) continue;
 		out.input += (r.input * p.input) / 1e6;
 		out.cacheRead += (r.cacheRead * p.cacheRead) / 1e6;
@@ -274,7 +275,8 @@ export function cacheSavings(rows: UsageRow[], prices: UsagePrice[]) {
 	const table = priceTableOf(prices);
 	let saved = 0;
 	for (const r of rows) {
-		const p = priceFor(r.model, table);
+		if (r.cost === null) continue;
+		const p = priceFor(r.model, table, r.harness);
 		if (p) saved += (r.cacheRead * (p.input - p.cacheRead)) / 1e6;
 	}
 	return Math.max(0, saved);
