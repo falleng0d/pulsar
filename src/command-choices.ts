@@ -6,15 +6,22 @@ export function boundedArgumentChoices(
 	choices: Iterable<Choice>,
 	current?: string,
 ) {
-	const result: Choice[] = [];
+	return boundedCatalog(choices, (choice) => choice.value === current);
+}
+
+export function boundedCatalog<T>(
+	choices: Iterable<T>,
+	isCurrent: (item: T) => boolean,
+): T[] {
+	const result: T[] = [];
 	const budget = 128 * 1024;
 	let bytes = 0;
 	for (const choice of choices) {
-		if (bytes >= budget && choice.value !== current) continue;
+		if (bytes >= budget && !isCurrent(choice)) continue;
 		const size = Buffer.byteLength(JSON.stringify(choice)) + 1;
 		if (size > budget) continue;
 		if (bytes + size > budget) {
-			if (choice.value !== current) continue;
+			if (!isCurrent(choice)) continue;
 			while (result.length && bytes + size > budget)
 				bytes -= Buffer.byteLength(JSON.stringify(result.pop())) + 1;
 		}

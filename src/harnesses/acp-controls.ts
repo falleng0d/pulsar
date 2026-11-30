@@ -5,7 +5,7 @@ import type {
 	SessionModeState,
 	SessionUpdate,
 } from "@agentclientprotocol/sdk";
-import { boundedArgumentChoices } from "../command-choices.ts";
+import { boundedArgumentChoices, boundedCatalog } from "../command-choices.ts";
 import type { CommandEntry, ModeOption } from "../http/wire.ts";
 
 const CALL_TIMEOUT_MS = 4000;
@@ -85,8 +85,8 @@ function configSelection(
 	return {
 		configId: option.id,
 		current: option.currentValue,
-		modes: (category === "mode" ? values.slice(0, 100) : values).flatMap(
-			(item) => modeOption(item.value, item.name, item.description),
+		modes: values.flatMap((item) =>
+			modeOption(item.value, item.name, item.description),
 		),
 	};
 }
@@ -105,6 +105,13 @@ export class AcpSessionControls {
 		return this.configured ?? this.legacy;
 	}
 
+	modeChoices(): ModeOption[] {
+		const selection = this.selection;
+		return selection
+			? boundedCatalog(selection.modes, (item) => item.id === selection.current)
+			: [];
+	}
+
 	install(response?: {
 		modes?: SessionModeState | null;
 		configOptions?: SessionConfigOption[] | null;
@@ -113,9 +120,9 @@ export class AcpSessionControls {
 		if (modes) {
 			this.legacy = {
 				current: modes.currentModeId,
-				modes: modes.availableModes
-					.slice(0, 100)
-					.flatMap((item) => modeOption(item.id, item.name, item.description)),
+				modes: modes.availableModes.flatMap((item) =>
+					modeOption(item.id, item.name, item.description),
+				),
 			};
 		}
 		if (configOptions) this.config(configOptions);

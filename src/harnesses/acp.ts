@@ -2065,7 +2065,7 @@ class Bridge {
 			return {
 				result: "ok",
 				mode: modes?.current ?? null,
-				modes: modes?.modes ?? [],
+				modes: this.controls.modeChoices(),
 				canSwitch: !busy && !!modes?.modes.length,
 				...(busy
 					? { detail: "Wait for the current ACP operation to finish." }

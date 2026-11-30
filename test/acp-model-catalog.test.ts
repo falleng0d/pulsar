@@ -60,3 +60,62 @@ test("commands with required input stay out of one-tap Run even without a hint",
 	expect(review?.args).toBe("<input>");
 	expect(status?.args).toBeUndefined();
 });
+
+for (const protocol of ["config", "legacy"] as const) {
+	test(`large ${protocol} ACP mode catalogs retain the active mode and allow switching beyond the wire limit`, async () => {
+		const controls = new AcpSessionControls();
+		const options = Array.from({ length: 5000 }, (_, i) => ({
+			value: `mode-${i}`,
+			name: `Provider mode ${i}`,
+		}));
+		const config = (currentValue: string) => ({
+			id: "agent-mode",
+			category: "mode" as const,
+			type: "select" as const,
+			name: "Mode",
+			currentValue,
+			options,
+		});
+		controls.install(
+			protocol === "config"
+				? { configOptions: [config("mode-4999")] }
+				: {
+						modes: {
+							currentModeId: "mode-4999",
+							availableModes: options.map(({ value, name }) => ({
+								id: value,
+								name,
+							})),
+						},
+					},
+		);
+		const choices = controls.modeChoices();
+		expect(Buffer.byteLength(JSON.stringify(choices))).toBeLessThanOrEqual(
+			128 * 1024 + 1,
+		);
+		expect(choices.some(({ id }) => id === "mode-4999")).toBe(true);
+		expect(choices.some(({ id }) => id === "mode-4998")).toBe(false);
+		const calls: unknown[] = [];
+		const agent = {
+			request: async (...args: unknown[]) => {
+				calls.push(args.slice(0, 2));
+				return { configOptions: [config("mode-4998")] };
+			},
+		} as unknown as Parameters<typeof controls.select>[0];
+		expect(await controls.select(agent, "thread", "mode-4998")).toEqual({
+			result: "ok",
+			mode: "mode-4998",
+		});
+		expect(calls).toEqual([
+			protocol === "config"
+				? [
+						"session/set_config_option",
+						{ sessionId: "thread", configId: "agent-mode", value: "mode-4998" },
+					]
+				: ["session/set_mode", { sessionId: "thread", modeId: "mode-4998" }],
+		]);
+		expect(controls.modeChoices().some(({ id }) => id === "mode-4998")).toBe(
+			true,
+		);
+	});
+}
