@@ -19,6 +19,7 @@ import {
 	fullDate,
 	shortModel,
 	stateLabel,
+	stopResultText,
 	tagValue,
 	timer,
 } from "../../lib/format.ts";
@@ -90,37 +91,36 @@ function DesktopSessionHeaderImpl({
 	extra?: React.ReactNode;
 }) {
 	const inRepo = useChangesPeek(agent?.id ?? "").data?.available;
-	const [confirmStop, setConfirmStop] = useState(false);
-	// Not optimistic: "Stopping…" until the daemon answers (data/mutations.ts).
+	const [confirmId, setConfirmId] = useState<string | null>(null);
 	const stopping = useStopping(agent?.id ?? "");
+	const agentId = agent?.id;
+	const canStop = !!agent?.canStop && can("stop");
 	useEffect(() => {
-		const h = () => setConfirmStop(true);
-		addEventListener("pulsar:stop", h);
-		return () => removeEventListener("pulsar:stop", h);
-	}, []);
-	// Asked before this header loaded (the tree's context menu).
-	useEffect(() => {
-		if (agent && takeStopAsk(agent.id)) setConfirmStop(true);
-	}, [agent?.id]);
+		setConfirmId(agentId && takeStopAsk(agentId) && canStop ? agentId : null);
+		if (!canStop || !agentId) return;
+		const ask = (event: Event) => {
+			if (
+				event instanceof CustomEvent &&
+				(event.detail !== agentId || !takeStopAsk(agentId))
+			)
+				return;
+			setConfirmId(agentId);
+		};
+		addEventListener("pulsar:stop", ask);
+		return () => removeEventListener("pulsar:stop", ask);
+	}, [agentId, canStop]);
 	if (!agent) return <SessionHeaderSkeleton />;
-	const canStop = can("stop") && agent.canStop;
 	const stop = async () => {
 		try {
 			const r = await stopAgentTurn(agent);
-			if (r.result === "interrupted") showToast(`Stopped ${agent.name}'s turn`);
-			else if (r.result === "pending")
-				showToast(`Stop requested for ${agent.name}’s current turn`);
-			else if (r.result === "not-running")
-				showToast(`${agent.name} wasn't running a turn`);
-			else
-				showToast(
-					`Couldn't stop ${agent.name}${r.detail ? `: ${r.detail}` : ""}`,
-					"warn",
-				);
+			showToast(
+				stopResultText(agent.name, r),
+				r.result === "unsupported" ? "warn" : "ok",
+			);
 		} catch (e) {
 			showToast(`Couldn't stop ${agent.name}: ${(e as Error).message}`, "warn");
 		}
-		setConfirmStop(false);
+		setConfirmId(null);
 	};
 	const pr = tagValue(agent.tags, "pr");
 	const worktree = tagValue(agent.tags, "worktree");
@@ -197,7 +197,7 @@ function DesktopSessionHeaderImpl({
 					<button
 						type="button"
 						className="d-btn sm d-stop"
-						onClick={() => setConfirmStop(true)}
+						onClick={() => setConfirmId(agent.id)}
 						title={withKeys("Stop the current turn", ["mod", "."])}
 					>
 						<SquareIcon aria-hidden="true" />
@@ -205,12 +205,12 @@ function DesktopSessionHeaderImpl({
 					</button>
 				)}
 			</div>
-			{confirmStop && canStop && (
+			{confirmId === agent.id && canStop && (
 				<Layer
 					title="Confirm stop"
 					hideTitle
 					role="alertdialog"
-					onClose={() => setConfirmStop(false)}
+					onClose={() => setConfirmId(null)}
 					dismissable={!stopping}
 					className="d-confirm stop-confirm"
 					// Cancel takes focus: Enter never stops by accident.
@@ -219,15 +219,14 @@ function DesktopSessionHeaderImpl({
 					<div className="d-confirm-body">
 						<h2>Stop {agent.name}?</h2>
 						<p>
-							This interrupts its current turn. It picks up again from your next
-							message.
+							Ask the agent to stop its current turn. Its session stays open.
 						</p>
 					</div>
 					<div className="d-pop-foot">
 						<button
 							type="button"
 							className="d-btn"
-							onClick={() => setConfirmStop(false)}
+							onClick={() => setConfirmId(null)}
 						>
 							Cancel
 						</button>

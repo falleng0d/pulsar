@@ -278,9 +278,19 @@ export async function stopConfirmed(
 		const r = await stop(agent.id);
 		if (r.result === "interrupted") {
 			const cur = client.getQueryData<AgentRow>(keys.agent(agent.id)) ?? agent;
-			if (cur.state === "busy" || cur.state === "needs-you")
+			// The stream can publish the next turn or a new approval before the
+			// Stop response arrives. Only update the turn the operator selected.
+			if (
+				(cur.state === "busy" || cur.state === "needs-you") &&
+				cur.state === agent.state &&
+				cur.stateSince === agent.stateSince &&
+				cur.needsYou?.since === agent.needsYou?.since &&
+				cur.sessionId === agent.sessionId &&
+				cur.pid === agent.pid
+			)
 				patchAgentRows(client, {
 					...cur,
+					status: "idle",
 					state: "idle",
 					stateSince: now(),
 					needsYou: null,

@@ -15,7 +15,7 @@ import {
 } from "../data/index.ts";
 import { AgentMark } from "../ds/index.ts";
 import { agentColor } from "../lib/agent-color.ts";
-import { age } from "../lib/format.ts";
+import { age, stopResultText } from "../lib/format.ts";
 import { navigate, route } from "../lib/router.ts";
 import { findAgent, showToast } from "../lib/store.ts";
 import { messagesViaParent } from "../lib/subagents.ts";
@@ -271,13 +271,10 @@ export function SubagentStop({ sub }: { sub: SubagentRow }) {
 				setPending(true);
 				try {
 					const result = await api.stop(sub.id);
-					if (result.result === "interrupted")
-						showToast(`Stopped ${sub.name}'s turn`);
-					else if (result.result === "pending")
-						showToast(`Stop requested for ${sub.name}’s current turn`);
-					else if (result.result === "not-running")
-						showToast(`${sub.name} is idle`);
-					else showToast(result.detail ?? `Could not stop ${sub.name}`, "warn");
+					showToast(
+						stopResultText(sub.name, result),
+						result.result === "unsupported" ? "warn" : "ok",
+					);
 				} catch (error) {
 					if (!(error instanceof ProveCancelled))
 						showToast(

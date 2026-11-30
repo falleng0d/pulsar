@@ -5,7 +5,7 @@
 import type { AgentRow, TreeNode } from "../api/types.ts";
 import { issueOf, showIssue } from "../features/issues/open.ts";
 import { fileRoute } from "../lib/file-links.ts";
-import { tagValue } from "../lib/format.ts";
+import { stopResultText, tagValue } from "../lib/format.ts";
 import { branchLink, prLink, repoLink } from "../lib/links.ts";
 import { navigate } from "../lib/router.ts";
 import { agentNode, showToast, togglePin } from "../lib/store.ts";
@@ -32,16 +32,10 @@ export async function stopAgent(a: AgentRow) {
 	try {
 		const { stopAgentTurn } = await import("../data/index.ts");
 		const r = await stopAgentTurn(a);
-		if (r.result === "interrupted") showToast(`Stopped ${a.name}'s turn`);
-		else if (r.result === "pending")
-			showToast(`Stop requested for ${a.name}’s current turn`);
-		else if (r.result === "not-running")
-			showToast(`${a.name} wasn't running a turn`);
-		else
-			showToast(
-				`Couldn't stop ${a.name}${r.detail ? `: ${r.detail}` : ""}`,
-				"warn",
-			);
+		showToast(
+			stopResultText(a.name, r),
+			r.result === "unsupported" ? "warn" : "ok",
+		);
 	} catch (e) {
 		showToast(`Couldn't stop ${a.name}: ${(e as Error).message}`, "warn");
 	}
@@ -51,7 +45,8 @@ export async function stopAgent(a: AgentRow) {
 export async function confirmStop(a: AgentRow) {
 	await showActions({
 		header: `Stop ${a.name}'s turn?`,
-		subHeader: "The agent stops what it's doing now. Its session stays open.",
+		subHeader:
+			"Ask the agent to stop its current turn. Its session stays open.",
 		buttons: [
 			{
 				text: "Stop Turn",

@@ -1,4 +1,10 @@
-import type { AgentRow, ReceiptState, Rollup, Wake } from "../api/types.ts";
+import type {
+	AgentRow,
+	ReceiptState,
+	Rollup,
+	StopResult,
+	Wake,
+} from "../api/types.ts";
 
 /** Session activity, or useful context when the harness has supplied none. */
 export function activityLine(
@@ -240,3 +246,19 @@ export const STATUS_LABEL: Record<AgentRow["state"], string> = {
 	idle: "Idle",
 	offline: "Offline",
 };
+
+/** The provider may have accepted Stop but still be finishing a model or tool call. */
+export function stopResultText(name: string, outcome: StopResult) {
+	switch (outcome.result) {
+		case "pending":
+			return outcome.detail
+				? `${name}: ${outcome.detail}`
+				: `Stop requested for ${name}’s current turn`;
+		case "interrupted":
+			return `Stopped ${name}'s turn`;
+		case "not-running":
+			return `${name} wasn't running a turn`;
+		case "unsupported":
+			return `Couldn't stop ${name}${outcome.detail ? `: ${outcome.detail}` : ""}`;
+	}
+}

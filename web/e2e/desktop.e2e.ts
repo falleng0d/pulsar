@@ -271,6 +271,12 @@ test.describe("desktop", () => {
 		await expect(
 			page.getByRole("button", { name: "Stop", exact: true }),
 		).toHaveCount(0);
+		await page.keyboard.press("ControlOrMeta+.");
+		await page.evaluate((id) => {
+			location.hash = `#/a/${encodeURIComponent(id)}`;
+		}, busy.id);
+		await expect(page.locator(".session-header h1")).toHaveText(busy.name);
+		await expect(confirm).toHaveCount(0);
 	});
 
 	test("Stop… from the row menu asks to confirm on a fresh load", async ({

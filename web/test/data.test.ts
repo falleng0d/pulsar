@@ -1197,6 +1197,27 @@ describe("optimistic writes", () => {
 		).toBe("idle");
 	});
 
+	test("a delayed Stop reply preserves a newer busy turn and its approvals", async () => {
+		const { client } = rig();
+		const first = row("a", { state: "busy", status: "busy", stateSince: 10 });
+		for (const next of [
+			row("a", { state: "busy", status: "busy", stateSince: 11 }),
+			row("a", {
+				state: "needs-you",
+				status: "busy",
+				stateSince: 12,
+				needsYou: { reason: "approval", since: 12, detail: "Review" },
+			}),
+		]) {
+			client.setQueryData(keys.agent("a"), first);
+			await stopConfirmed(client, first, async () => {
+				client.setQueryData(keys.agent("a"), next);
+				return { agentId: "a", result: "interrupted", via: "extension" };
+			});
+			expect(client.getQueryData(keys.agent("a"))).toEqual(next);
+		}
+	});
+
 	test("stop: a failed or refused Stop leaves the row as it was", async () => {
 		const { client } = rig();
 		const busy = row("a", { state: "busy" });

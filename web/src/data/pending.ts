@@ -105,7 +105,7 @@ let stopAsked: string | null = null;
 
 export function askStop(id: string) {
 	stopAsked = id;
-	dispatchEvent(new Event("pulsar:stop"));
+	dispatchEvent(new CustomEvent("pulsar:stop", { detail: id }));
 }
 
 /** True once for the agent a Stop was asked for. */
