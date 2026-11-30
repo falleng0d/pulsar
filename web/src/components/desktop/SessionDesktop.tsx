@@ -1,5 +1,11 @@
 import { CopyIcon } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+	type ReactNode,
+	useCallback,
+	useEffect,
+	useRef,
+	useState,
+} from "react";
 import { focusPrompt } from "../../approval/focus.ts";
 import {
 	ChangesSplit,
@@ -40,6 +46,38 @@ function SessionDesktopImpl({
 	useEffect(() => {
 		if (approval && pending) focusPrompt(id);
 	}, [approval, id, pending]);
+	return (
+		<DesktopConversation key={id}>
+			{(messageActions) => (
+				<>
+					<DesktopSessionHeader
+						agent={agent}
+						extra={panel.available ? <ChangesToggle {...panel} /> : null}
+					/>
+					<ChangesSplit
+						id={id}
+						open={panel.open}
+						canToggle={panel.available || !!changes}
+						setOpen={panel.setOpen}
+						file={changes?.file ?? null}
+					>
+						<SessionView
+							id={id}
+							mobile={false}
+							messageActions={messageActions}
+						/>
+					</ChangesSplit>
+				</>
+			)}
+		</DesktopConversation>
+	);
+}
+
+function DesktopConversation({
+	children,
+}: {
+	children: (actions: (message: MessageAction) => ReactNode) => ReactNode;
+}) {
 	// Each turn's text, for the right-click menu (filled as turns render).
 	const texts = useRef(new Map<string, string>());
 	// Stable: the transcript memoizes on it.
@@ -84,19 +122,7 @@ function SessionDesktopImpl({
 	}, [menu]);
 	return (
 		<div className="d-session" onContextMenu={onContextMenu}>
-			<DesktopSessionHeader
-				agent={agent}
-				extra={panel.available ? <ChangesToggle {...panel} /> : null}
-			/>
-			<ChangesSplit
-				id={id}
-				open={panel.open}
-				canToggle={panel.available || !!changes}
-				setOpen={panel.setOpen}
-				file={changes?.file ?? null}
-			>
-				<SessionView id={id} mobile={false} messageActions={messageActions} />
-			</ChangesSplit>
+			{children(messageActions)}
 			{menu && (
 				<div
 					className="context-menu d-menu"
@@ -134,21 +160,26 @@ export const SubagentDesktop = observer(function SubagentDesktop({
 	const supported = !!child?.canReadChanges;
 	const panel = useChangesPanel(supported ? id : "", supported && !!changes);
 	return (
-		<ChangesCursor.Provider value={changes?.cursor}>
-			<ChangesSplit
-				id={id}
-				open={supported && panel.open}
-				canToggle={panel.available}
-				setOpen={panel.setOpen}
-				file={changes?.file}
-			>
-				<SubagentView
-					id={id}
-					mobile={false}
-					extra={panel.available ? <ChangesToggle {...panel} /> : null}
-				/>
-			</ChangesSplit>
-		</ChangesCursor.Provider>
+		<DesktopConversation key={id}>
+			{(messageActions) => (
+				<ChangesCursor.Provider value={changes?.cursor}>
+					<ChangesSplit
+						id={id}
+						open={supported && panel.open}
+						canToggle={panel.available}
+						setOpen={panel.setOpen}
+						file={changes?.file}
+					>
+						<SubagentView
+							id={id}
+							mobile={false}
+							messageActions={messageActions}
+							extra={panel.available ? <ChangesToggle {...panel} /> : null}
+						/>
+					</ChangesSplit>
+				</ChangesCursor.Provider>
+			)}
+		</DesktopConversation>
 	);
 });
 /** The operator's prompts (no conversation): see PromptDialog.tsx. */

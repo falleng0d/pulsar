@@ -1,6 +1,47 @@
+import { copies, recordCopies } from "./files.shared.ts";
 import { agentId, expect, test } from "./fixtures.ts";
 
 export function subagentTranscriptTests() {
+	test("copy a child reply preserves its original markdown", async ({
+		page,
+		request,
+		isMobile,
+	}) => {
+		await recordCopies(page);
+		const parent = await agentId(request, "name=apparish-auth");
+		const child = encodeURIComponent(`${parent}/sub:a3nested`);
+		await page.goto(`/#/s/${child}`);
+		const turn = page
+			.locator(".ds-turn--assistant")
+			.filter({ hasText: "--rerun-each" })
+			.last();
+		await expect(turn).toBeVisible();
+		if (isMobile) {
+			await turn.evaluate((target) => {
+				const event = new Event("touchstart", { bubbles: true });
+				Object.defineProperty(event, "touches", {
+					value: [{ clientX: 20, clientY: 20 }],
+				});
+				target.dispatchEvent(event);
+			});
+			const copy = page
+				.getByTestId("actions")
+				.getByRole("button", { name: "Copy" });
+			await expect(copy).toBeVisible();
+			await turn.dispatchEvent("touchend");
+			await copy.click();
+		} else {
+			await turn.hover();
+			await expect(
+				turn.getByRole("button", { name: "Copy message" }),
+			).toBeVisible();
+			await turn.click({ button: "right" });
+			await page.getByRole("menuitem", { name: "Copy message" }).click();
+		}
+		await expect
+			.poll(() => copies(page))
+			.toContain("`--rerun-each` and `--timeout`.");
+	});
 	test("a child with two delivery routes keeps drafts and sends separate", async ({
 		page,
 		request,

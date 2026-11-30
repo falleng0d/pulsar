@@ -17,7 +17,10 @@ import { AgentBar, useUnderGlass } from "./AgentBar.tsx";
 import { IonContent } from "./ionic.ts";
 import { isMaterial } from "./platform.ts";
 
+import { useMessageMenu } from "./use-message-menu.ts";
+
 function SubagentPageImpl({ id }: { id: string }) {
+	const { handlers, messageActions } = useMessageMenu();
 	const sub = useSubagent(id).data;
 	const content = useRef<HTMLIonContentElement | null>(null);
 	useUnderGlass(content);
@@ -54,8 +57,8 @@ function SubagentPageImpl({ id }: { id: string }) {
 				fullscreen={!isMaterial}
 				className="p-plain p-agent"
 			>
-				<div className="p-agent-body">
-					<SubagentView id={id} mobile bare />
+				<div className="p-agent-body" {...handlers}>
+					<SubagentView id={id} mobile bare messageActions={messageActions} />
 				</div>
 			</IonContent>
 		</>

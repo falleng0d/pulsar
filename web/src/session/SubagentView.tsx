@@ -22,7 +22,7 @@ import { findAgent } from "../lib/store.ts";
 import { messagesViaParent } from "../lib/subagents.ts";
 import { ConversationView, TranscriptSkeleton } from "./ConversationView.tsx";
 import { SubagentStop } from "./SubagentStop.tsx";
-import { Transcript } from "./Transcript.tsx";
+import { Transcript, type TranscriptProps } from "./Transcript.tsx";
 import {
 	ConversationLoadError,
 	TranscriptMissingNotice,
@@ -42,11 +42,13 @@ export function SubagentView({
 	mobile,
 	bare,
 	extra,
+	messageActions,
 }: {
 	id: string;
 	mobile: boolean;
 	bare?: boolean;
 	extra?: ReactNode;
+	messageActions?: TranscriptProps["messageActions"];
 }) {
 	const noteId = useId();
 	const q = useSubagent(id);
@@ -160,6 +162,7 @@ export function SubagentView({
 					/>
 				)}
 				<Transcript
+					messageActions={messageActions}
 					events={windowed}
 					streamingIds={streaming}
 					variant={variant}

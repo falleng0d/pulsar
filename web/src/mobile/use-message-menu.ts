@@ -1,0 +1,78 @@
+import { useCallback, useEffect, useRef } from "react";
+import { showToast } from "../lib/store.ts";
+import type { MessageAction } from "../session/Transcript.tsx";
+import { showActions } from "./ui/actions.ts";
+
+/**
+ * Long-press a message for its actions, as in Messages (no copy row under
+ * every turn). Transcript reports each turn's text through
+ * `messageActions`; the menu finds the pressed turn by its `data-msg-id`.
+ */
+export function useMessageMenu() {
+	const texts = useRef(new Map<string, string>());
+	const t = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+	useEffect(() => () => clearTimeout(t.current), []);
+	const at = useRef<{ x: number; y: number } | null>(null);
+	const messageActions = useCallback((m: MessageAction) => {
+		texts.current.set(m.id, m.text);
+		return null;
+	}, []);
+	const open = async (target: EventTarget | null) => {
+		const el =
+			target instanceof Element
+				? target.closest<HTMLElement>("[data-msg-id]")
+				: null;
+		const text = el ? texts.current.get(el.dataset.msgId ?? "") : undefined;
+		if (!el || !text) return;
+		el.classList.add("p-pressed");
+		await showActions({
+			buttons: [
+				{
+					text: "Copy",
+					handler: () =>
+						void navigator.clipboard.writeText(text).then(
+							() => showToast("Copied"),
+							() => showToast("Couldn't copy", "warn"),
+						),
+				},
+				{ text: "Cancel", role: "cancel" },
+			],
+		});
+		el.classList.remove("p-pressed");
+	};
+	const cancel = () => {
+		clearTimeout(t.current);
+		at.current = null;
+	};
+	const handlers = {
+		onTouchStart(e: React.TouchEvent) {
+			const p = e.touches[0];
+			if (!p || e.touches.length > 1) return;
+			const target = e.target;
+			at.current = { x: p.clientX, y: p.clientY };
+			clearTimeout(t.current);
+			t.current = setTimeout(() => void open(target), 500);
+		},
+		onTouchMove(e: React.TouchEvent) {
+			const p = e.touches[0];
+			const a = at.current;
+			if (
+				p &&
+				a &&
+				(Math.abs(p.clientX - a.x) > 8 || Math.abs(p.clientY - a.y) > 8)
+			)
+				cancel();
+		},
+		onTouchEnd: cancel,
+		onTouchCancel: cancel,
+		onContextMenu(e: React.MouseEvent) {
+			const target = e.target;
+			if (target instanceof Element && target.closest("[data-msg-id]")) {
+				e.preventDefault();
+				cancel();
+				void open(target);
+			}
+		},
+	};
+	return { handlers, messageActions };
+}
