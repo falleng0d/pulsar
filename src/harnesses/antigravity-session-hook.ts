@@ -37,6 +37,14 @@ export async function antigravitySessionHook(
 		afterInvocation = input.hookEventName === "PostInvocation";
 		const pre = input.hookEventName === "PreInvocation";
 		const end = input.hookEventName === "Stop";
+		const status =
+			pre &&
+			Number.isSafeInteger(input.invocationNum) &&
+			input.invocationNum >= 0
+				? "busy"
+				: end && input.fullyIdle === true && input.continuationActive === false
+					? "idle"
+					: undefined;
 		const stop =
 			input.hookEventName === "Stop" &&
 			input.terminationReason === "NO_TOOL_CALL" &&
@@ -60,6 +68,7 @@ export async function antigravitySessionHook(
 								protocol: PROTOCOL_VERSION,
 								nativeHookIdle: {
 									startsTurn: pre && input.invocationNum === 0,
+									status,
 									pid: parent,
 									sessionId: input.conversationId,
 								},
@@ -118,6 +127,7 @@ export async function antigravitySessionHook(
 									: pre
 										? "pre"
 										: "start",
+							status,
 							initialNumSteps: input.initialNumSteps,
 							invocationNum: input.invocationNum,
 							first: start || (pre && input.invocationNum === 0),

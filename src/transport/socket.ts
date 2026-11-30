@@ -345,7 +345,12 @@ export class SocketTransport {
 		};
 		if (!reg) {
 			const probe = p.nativeHookIdle as
-				| { pid?: number; sessionId?: string; startsTurn?: boolean }
+				| {
+						pid?: number;
+						sessionId?: string;
+						startsTurn?: boolean;
+						status?: string;
+				  }
 				| undefined;
 			if (
 				probe &&
@@ -368,6 +373,7 @@ export class SocketTransport {
 						!root.meta.subagentOf &&
 						root.meta.acp !== "1" &&
 						this.service.registry.hasNativeHook(root) &&
+						!this.service.registry.needsNativeTurnStatus(root, probe.status) &&
 						!this.service.interrupts.hooks.has(root.id) &&
 						this.service.router.canSkipNativeHook(
 							root.id,

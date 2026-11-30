@@ -2025,6 +2025,7 @@ export class PulsarService {
 					root === me &&
 					registry.hasNativeHook(me) &&
 					!this.interrupts.hooks.has(me.id) &&
+					!registry.needsNativeTurnStatus(me, p.status) &&
 					this.router.canSkipNativeHook(me.id, p.invocation === 0)
 				)
 					return { messages: [] };
@@ -2090,19 +2091,21 @@ export class PulsarService {
 					)
 				)
 					return { messages: [], terminate: true };
-				if (p.phase === "end" && !stop) return { messages: [] };
-				if (stop) {
-					return {
-						messages: [],
-						continueTurn:
-							!!birth &&
-							this.router.planNativeContinuation(
-								current,
-								birth,
-								Number(p.stopExecution),
-							),
-					};
+				if (stop || p.phase === "end") {
+					const continueTurn =
+						stop &&
+						!!birth &&
+						this.router.planNativeContinuation(
+							current,
+							birth,
+							Number(p.stopExecution),
+						);
+					if (!continueTurn && p.status === "idle")
+						registry.noteNativeTurnStatus(current, "idle");
+					return stop ? { messages: [], continueTurn } : { messages: [] };
 				}
+				if (pre && p.status === "busy")
+					registry.noteNativeTurnStatus(current, "busy");
 				return {
 					messages: this.router.takeForHook(
 						caller,

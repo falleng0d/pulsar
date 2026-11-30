@@ -7,6 +7,7 @@ import {
 	antigravityHookCommand,
 	antigravityHookConfig,
 } from "../src/harnesses/antigravity-hook-config.ts";
+import { PulsarService } from "../src/service/index.ts";
 import { NativeHookProofs } from "../src/service/native-hook-proofs.ts";
 import { Store } from "../src/store.ts";
 import type { Agent } from "../src/types.ts";
@@ -97,5 +98,47 @@ test("only an observed hook with the same installed config and live session iden
 	} finally {
 		store.close();
 		await rm(dir, { recursive: true, force: true });
+	}
+});
+
+test("unknown native scans preserve verified turn status only for the same live process", () => {
+	const store = new Store(":memory:");
+	const service = new PulsarService({ store, scan: false, machine: "fixture" });
+	const registry = service.registry;
+	registry.idleSettleMs = 0;
+	try {
+		const scan = {
+			harness: "antigravity",
+			sessionId: "d22ea60b-9231-4ec5-b1c1-f444ffa0924d",
+			pid: 1234,
+			cwd: null,
+			project: null,
+			branch: null,
+			tags: [],
+			registered: false,
+			status: "unknown" as const,
+			meta: { processStart: "generation one" },
+		};
+		const root = registry.upsert(scan);
+		registry.noteNativeTurnStatus(root, "busy");
+		expect(root.status).toBe("unknown");
+		registry.noteNativeHook(root, scan.meta.processStart, undefined);
+		registry.noteNativeTurnStatus(root, "busy");
+		const refreshed = registry.upsert(scan);
+		expect(registry.view(refreshed).status).toBe("busy");
+		registry.noteNativeTurnStatus(refreshed, "idle");
+		expect(registry.view(registry.upsert(scan)).status).toBe("idle");
+		const replaced = registry.upsert({
+			...scan,
+			meta: { processStart: "generation two" },
+		});
+		expect(replaced.status).toBe("unknown");
+		registry.noteNativeTurnStatus(refreshed, "busy");
+		expect(replaced.status).toBe("unknown");
+		registry.markGone(replaced);
+		expect(registry.view(replaced).status).toBe("gone");
+	} finally {
+		service.stop();
+		store.close();
 	}
 });

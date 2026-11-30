@@ -74,6 +74,8 @@ function reservedTag(tag: string) {
 
 export type { NeedsYou } from "../http/wire.ts";
 
+const NATIVE_TURN_MAX_AGE = 30 * 60_000;
+
 export interface UpsertInput {
 	harness: Agent["harness"];
 	sessionId: string | null;
@@ -516,6 +518,37 @@ export class Registry {
 		return pushFor(agent)?.canSteer?.(agent) === true;
 	}
 
+	private readonly nativeTurnStatus = new WeakMap<
+		Agent,
+		{ status: "idle" | "busy"; at: number }
+	>();
+
+	/** Only a verified hook writes this fallback. An empty probe may ask whether to verify. */
+	needsNativeTurnStatus(agent: Agent, signal: unknown): boolean {
+		if (signal !== "idle" && signal !== "busy") return false;
+		const saved = this.nativeTurnStatus.get(agent);
+		return (
+			!saved ||
+			saved.status !== signal ||
+			Date.now() - saved.at > NATIVE_TURN_MAX_AGE
+		);
+	}
+
+	noteNativeTurnStatus(agent: Agent, signal: unknown) {
+		if (signal !== "idle" && signal !== "busy") return;
+		if (
+			this.get(agent.id) !== agent ||
+			!agent.meta.processStart ||
+			!this.hasNativeHook(agent)
+		)
+			return;
+		const changed = this.nativeTurnStatus.get(agent)?.status !== signal;
+		const at = Date.now();
+		this.nativeTurnStatus.set(agent, { status: signal, at });
+		if (changed || agent.status !== signal)
+			this.applyLiveStatus(agent, signal, at);
+	}
+
 	/** A shared parent process is never a child Stop target. */
 	nativeStopRoot(agent: Agent) {
 		const parent = agent.meta.subagentOf
@@ -901,12 +934,15 @@ export class Registry {
 			createdAt: existing?.createdAt ?? now,
 			meta: { ...meta, nameFrom },
 		};
+		const sameProcess =
+			existing &&
+			existing.pid === agent.pid &&
+			existing.meta.processStart === agent.meta.processStart;
 		if (
 			existing &&
+			sameProcess &&
 			previousStatus !== "gone" &&
-			existing.pid === agent.pid &&
 			existing.meta.gen === agent.meta.gen &&
-			existing.meta.processStart === agent.meta.processStart &&
 			existing.meta.resumeKey === agent.meta.resumeKey
 		) {
 			const fallback = this.activity.get(existing);
@@ -915,13 +951,35 @@ export class Registry {
 			// Hook proof follows the live process and session. Registrations can
 			// report different spellings of its working directory.
 			this.nativeHooks.transfer(existing, agent);
+			const turn = this.nativeTurnStatus.get(existing);
+			if (
+				turn &&
+				this.hasNativeHook(agent) &&
+				now - turn.at <= NATIVE_TURN_MAX_AGE &&
+				(input.status === undefined ||
+					input.status === "unknown" ||
+					input.status === turn.status)
+			) {
+				this.nativeTurnStatus.set(agent, turn);
+				if (
+					input.status === "unknown" &&
+					input.meta.processStart === existing.meta.processStart
+				)
+					agent.status = turn.status;
+			}
 		}
 		this.finishTags(agent);
 		agent.reach = this.reachOf(agent);
 		// A scan reading idle for a busy agent waits out the settle time.
-		if (input.status !== undefined && existing && previousStatus === "busy") {
-			if (input.status === "idle" || input.status === "unknown") {
-				if (this.holdIdle(existing, input.status, now)) agent.status = "busy";
+		if (existing && !sameProcess && agent.harness === "antigravity")
+			this.cancelIdle(id);
+		else if (
+			input.status !== undefined &&
+			existing &&
+			previousStatus === "busy"
+		) {
+			if (agent.status === "idle" || agent.status === "unknown") {
+				if (this.holdIdle(existing, agent.status, now)) agent.status = "busy";
 			} else this.cancelIdle(id);
 		}
 		this.agents.set(id, agent);

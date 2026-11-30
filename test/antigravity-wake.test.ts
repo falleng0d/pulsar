@@ -128,6 +128,9 @@ if (operation === "get-conversation-metadata") {
 			expect(await hook("PreInvocation", unbound, other)).toEqual({});
 			const midTurn = await hook("PreInvocation", unbound, sessionId, 3);
 			expect(midTurn.injectSteps).toHaveLength(1);
+			expect(daemon.service.registry.get(id)?.status).toBe("busy");
+			const detail = () => daemon.service.app.agent({ kind: "terminal" }, id);
+			expect((await detail()).state).toBe("busy");
 			expect(
 				daemon.service.registry.view(daemon.service.registry.get(id)!)
 					.capabilities,
@@ -357,6 +360,18 @@ if (operation === "get-conversation-metadata") {
 					daemon.service.store.receipt(lost.message.id, id)?.state === "nacked",
 			);
 			expect(await hook("PreInvocation", unbound)).toEqual({});
+			// The preceding invocation ended. A failed or cancelled idle turn
+			// updates presence without consuming mail or asking the host to continue.
+			daemon.service.registry.idleSettleMs = 0;
+			for (const reason of ["CANCELLED", "ERROR"]) {
+				await hook("PreInvocation", unbound);
+				expect(daemon.service.registry.get(id)?.status).toBe("busy");
+				expect(
+					await boundary({ ...cleanStop, terminationReason: reason }),
+				).toEqual({});
+				expect(daemon.service.registry.get(id)?.status).toBe("idle");
+				expect((await detail()).state).toBe("idle");
+			}
 			const queued = await send("queued before bind");
 			const fyi = await send("quiet FYI", "fyi");
 			expect(queued.receipts[0]?.state).toBe("queued");
@@ -367,7 +382,7 @@ if (operation === "get-conversation-metadata") {
 					registration: { ...reg, role: "wake", sessionId: other },
 				}),
 			).rejects.toThrow("no longer running");
-			await hook("PreInvocation", { EMPTY_METADATA: "1" }, sessionId, 3);
+			await hook("SessionStart", { EMPTY_METADATA: "1" }, sessionId, 3);
 			await until(() => {
 				try {
 					return readFileSync(calls, "utf8").includes(
@@ -378,7 +393,7 @@ if (operation === "get-conversation-metadata") {
 				}
 			}, 8000);
 			expect(daemon.service.sessions.wakeFor(id)).toBeFalsy();
-			await hook("PreInvocation", {}, sessionId, 3);
+			await hook("SessionStart", {}, sessionId, 3);
 			await until(
 				() =>
 					daemon.service.store.receipt(queued.message.id, id)?.state ===
@@ -389,7 +404,7 @@ if (operation === "get-conversation-metadata") {
 				daemon.service.registry.view(daemon.service.registry.get(id)!)
 					.capabilities,
 			).toMatchObject({ wake: true, steer: true, stop: false });
-			await hook("PreInvocation", {}, sessionId, 3);
+			await hook("SessionStart", {}, sessionId, 3);
 			expect(daemon.service.store.receipt(fyi.message.id, id)?.state).toBe(
 				"queued",
 			);
