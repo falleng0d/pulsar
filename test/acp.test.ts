@@ -61,6 +61,48 @@ test("ACP child attention survives metadata updates and clears on session recove
 	}
 });
 
+test("ACP child Stop observes only the addressed child's current run", async () => {
+	const { daemon, cleanup } = await startDaemon();
+	try {
+		const root = "stop-root";
+		mkdirSync(dirname(acpTranscriptPath("opencode", root)), {
+			recursive: true,
+		});
+		const children = new AcpChildren("opencode", root, () => {});
+		const state = (
+			parent: string,
+			id: string,
+			state: string,
+			stopReason?: string,
+		) =>
+			children.update(
+				parent,
+				{
+					sessionUpdate: "subagent_update",
+					sessionId: id,
+					state: { state, stopReason },
+					capabilities: { cancel: {} },
+				},
+				() => {},
+			);
+		state(root, "child", "running");
+		state(root, "sibling", "running");
+		const stop = children.cancel("child", async () => {});
+		state(root, "sibling", "idle", "cancelled");
+		state("sibling", "child", "idle", "cancelled");
+		state(root, "child", "idle");
+		state(root, "child", "running");
+		const later = children.cancel("child", async () => {});
+		state(root, "child", "idle", "cancelled");
+		expect(await stop).toBe("pending");
+		expect(await later).toBe("interrupted");
+		await children.flush();
+	} finally {
+		await daemon.stop();
+		cleanup();
+	}
+});
+
 test("managed ACP sends prompts, renders transcript, binds MCP tools, denies permission, stops, and resumes", async () => {
 	let answerable = false;
 	const env = await startDaemon({
@@ -759,6 +801,28 @@ test("managed ACP sends prompts, renders transcript, binds MCP tools, denies per
 				!pending() &&
 				Boolean(bridge?.output().includes("Fixture elicitation cancel")),
 		);
+		for (const [behavior, expected] of [
+			["ignored", "pending"],
+			["natural", "not-running"],
+			["delayed", "interrupted"],
+		]) {
+			await prompt(`fixture-stop-behavior-${behavior}`);
+			await until(() =>
+				Boolean(bridge?.output().includes(`Prepared Stop test ${behavior}`)),
+			);
+			const results = await Promise.all([
+				op.call("stop", { agent: agentId }),
+				op.call("stop", { agent: agentId }),
+			]);
+			for (const result of results)
+				expect(result).toMatchObject({ result: expected });
+			expect(
+				bridge?.output().split(`Fixture cancel received ${behavior}`),
+			).toHaveLength(2);
+			if (expected === "pending")
+				expect((await current())?.status).toBe("busy");
+			await until(async () => (await current())?.status === "idle");
+		}
 		await prompt("fixture-detached");
 		await until(
 			async () =>
@@ -807,7 +871,7 @@ test("managed ACP sends prompts, renders transcript, binds MCP tools, denies per
 				pending()?.kind === "question" && (await current())?.status === "busy",
 		);
 		expect(await op.call("stop", { agent: agentId })).toMatchObject({
-			result: "interrupted",
+			result: "pending",
 		});
 		await until(
 			async () =>
@@ -1681,9 +1745,10 @@ test("managed Vibe records unsolicited turns and permissions without treating lo
 			]),
 		);
 		expect(await op.call("stop", { agent: id })).toMatchObject({
-			result: "interrupted",
+			result: "pending",
 		});
-		await until(() => current()?.status === "idle" && !pending().length);
+		await until(() => !pending().length);
+		expect(current()?.status).toBe("busy");
 
 		const pid = current()?.pid;
 		await close();

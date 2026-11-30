@@ -25,7 +25,7 @@ import {
 } from "@agentclientprotocol/sdk";
 import { DaemonClient } from "../client.ts";
 import { gitInfoAsync } from "../git.ts";
-import type { LaunchSettings } from "../http/wire.ts";
+import type { InterruptResult, LaunchSettings } from "../http/wire.ts";
 import { ensureDir, stateDir } from "../paths.ts";
 import { parsePush } from "../push-frame.ts";
 import { RpcError } from "../rpc.ts";
@@ -67,6 +67,7 @@ import { acpPrompt } from "./acp-prompt.ts";
 import { antigravityQuestion, elicitationQuestions } from "./acp-questions.ts";
 import { QwenSteeringInput } from "./acp-qwen-steering.ts";
 import { compactionEvent, conversationTitle } from "./acp-session-info.ts";
+import { AcpTurnStop } from "./acp-stop.ts";
 import { normalizeAcpToolMedia } from "./acp-tool-media.ts";
 import { AcpToolResults, acpToolMedia } from "./acp-tool-results.ts";
 import { ACP_TOOL_KEY, AcpToolScopes } from "./acp-tool-scope.ts";
@@ -205,6 +206,7 @@ type RootReplay = {
 };
 
 type Turn = {
+	stop?: AcpTurnStop;
 	replay?: RootReplay;
 	confirmLaunch?: boolean;
 	prompt?: Prompt;
@@ -504,7 +506,15 @@ class Bridge {
 				childSessionId?: string;
 			};
 			void this.cancel(childSessionId).then(
-				(result) => this.notify("interrupt_result", { requestId, result }),
+				(result) =>
+					this.notify("interrupt_result", {
+						requestId,
+						result,
+						...(result === "pending" && {
+							detail:
+								"The provider has not confirmed that the turn was interrupted.",
+						}),
+					}),
 				(error) =>
 					this.notify("interrupt_result", {
 						requestId,
@@ -1605,6 +1615,7 @@ class Bridge {
 				)
 					this.drainQueue();
 				const result = await response;
+				turn.stop?.ended(result.stopReason);
 				this.confirmDelivery(turn);
 				if (prompt.messageId && !turn.confirmLaunch)
 					this.receipt(prompt.messageId, true);
@@ -1641,6 +1652,7 @@ class Bridge {
 					);
 			} finally {
 				turn.providerPromptInFlight = false;
+				turn.stop?.ended();
 				const retained = this.diracInput;
 				if (retained?.turn === turn) {
 					await this.checkDiracWhisper();
@@ -1677,28 +1689,32 @@ class Bridge {
 		for (const cancel of turn.permissions.values()) cancel();
 	}
 
-	async cancel(
-		childSessionId?: string,
-	): Promise<"not-running" | "interrupted"> {
+	async cancel(childSessionId?: string): Promise<InterruptResult> {
+		const connection = this.connection;
+		if (!connection) return "not-running";
 		if (childSessionId !== undefined) {
-			if (!this.connection || !this.children?.canCancel(childSessionId))
-				return "not-running";
-			this.cancelChildInteractions(childSessionId);
-			await this.connection.agent.notify("session/cancel", {
-				sessionId: childSessionId,
-			});
-			return "interrupted";
+			return (
+				this.children?.cancel(childSessionId, async () => {
+					const sent = connection.agent.notify("session/cancel", {
+						sessionId: childSessionId,
+					});
+					this.cancelChildInteractions(childSessionId);
+					await sent;
+				}) ?? "not-running"
+			);
 		}
 		const turn = this.turn;
-		if (!turn || !this.connection || !this.sessionId) return "not-running";
-		turn.cancelled = true;
-		void this.qwenInput?.item.finish();
-		this.finishPermissions(turn);
-		await this.connection.agent.notify("session/cancel", {
-			sessionId: this.sessionId,
+		const sessionId = this.sessionId;
+		if (!turn || !sessionId || (turn.prompt && !turn.providerPromptInFlight))
+			return "not-running";
+		turn.stop ??= new AcpTurnStop();
+		return turn.stop.send(async () => {
+			turn.cancelled = true;
+			const sent = connection.agent.notify("session/cancel", { sessionId });
+			void this.qwenInput?.item.finish();
+			this.finishPermissions(turn);
+			await sent;
 		});
-		if (!turn.prompt) this.finishDetached(turn);
-		return "interrupted";
 	}
 
 	private async permission(
@@ -2109,14 +2125,13 @@ class Bridge {
 			this.refreshCapabilities();
 		} else if (update.sessionUpdate === "usage_update") {
 			this.usageWriter?.add(update);
-			if (this.turn && !this.turn.prompt && !this.turn.cancelled) {
+			if (this.turn && !this.turn.prompt) {
 				if (this.detachedActivity === "usage-settled")
 					this.settleDetached(this.turn);
 				else this.refreshDetached(this.turn);
 			}
 		} else if (this.turn) {
-			if (!this.turn.prompt && !this.turn.cancelled)
-				this.refreshDetached(this.turn);
+			if (!this.turn.prompt) this.refreshDetached(this.turn);
 			this.update(this.turn, update);
 		} else if (this.detachedActivity) {
 			if (
@@ -2215,6 +2230,7 @@ class Bridge {
 
 	private finishDetached(turn: Turn) {
 		if (turn !== this.turn) return;
+		turn.stop?.ended();
 		clearTimeout(this.detachedTimeout);
 		this.writeBlock(turn);
 		if (turn.printed) this.print("\n");

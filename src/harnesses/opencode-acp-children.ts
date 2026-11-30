@@ -319,11 +319,13 @@ export class OpenCodeAcpChildren {
 			});
 			started?.();
 			const response = await pending;
+			this.children.finishPrompt(id, response.stopReason);
 			if (response.stopReason && response.stopReason !== "cancelled") ack();
 			else if (!acknowledged) receipt(false, true);
 		} catch {
 			if (!acknowledged) receipt(false, true);
 		} finally {
+			this.children.finishPrompt(id);
 			delete child.active;
 			this.state(child.parent, id, child.state);
 		}

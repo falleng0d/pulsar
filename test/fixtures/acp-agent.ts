@@ -71,6 +71,7 @@ const lines = createInterface({ input: process.stdin });
 let mcp: ReturnType<typeof spawn> | undefined;
 let mcpResult: ((text: string) => void) | undefined;
 let promptId: number | undefined;
+let stopBehavior: string | undefined;
 const permissionId = 987;
 const questionPermissionId = 988;
 const elicitationId = 989;
@@ -684,6 +685,11 @@ for await (const line of lines) {
 				process.stdout.write(
 					`${JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32602, message: "Fixture prompt rejected" } })}\n`,
 				);
+			} else if (text.includes("fixture-stop-behavior-")) {
+				stopBehavior = text.match(
+					/fixture-stop-behavior-(ignored|natural|delayed)/,
+				)?.[1];
+				update(`Prepared Stop test ${stopBehavior}`);
 			} else if (text.includes("fixture-hold")) {
 				update("Holding");
 			} else if (text.includes("fixture-child")) {
@@ -1148,7 +1154,21 @@ for await (const line of lines) {
 			}
 			if (params.sessionId !== sessionId)
 				throw new Error("Unexpected cancel target");
-			if (promptId !== undefined) reply(promptId, { stopReason: "cancelled" });
+			if (stopBehavior && promptId !== undefined) {
+				const behavior = stopBehavior,
+					original = promptId;
+				process.stderr.write(`Fixture cancel received ${behavior}\n`);
+				setTimeout(
+					() => {
+						reply(original, {
+							stopReason: behavior === "delayed" ? "cancelled" : "end_turn",
+						});
+						stopBehavior = undefined;
+					},
+					behavior === "ignored" ? 2300 : 70,
+				);
+			} else if (promptId !== undefined)
+				reply(promptId, { stopReason: "cancelled" });
 			break;
 		case "session/close":
 			if (mode === "collision-watch" || providerArchive)

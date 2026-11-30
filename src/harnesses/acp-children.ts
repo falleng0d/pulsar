@@ -23,6 +23,7 @@ import { acpCommandEntries, acpReportedModel } from "./acp-controls.ts";
 import { type AcpMediaRef, AcpMediaWriter } from "./acp-media.ts";
 import { AcpPlans, isPlanUpdate } from "./acp-plan.ts";
 import { compactionEvent, conversationTitle } from "./acp-session-info.ts";
+import { AcpTurnStop } from "./acp-stop.ts";
 import { AcpToolResults, acpToolMedia } from "./acp-tool-results.ts";
 import { acpTranscriptPath } from "./acp-transcript.ts";
 
@@ -38,6 +39,7 @@ type Child = {
 	row: Metadata;
 	media: AcpMediaWriter;
 	canCancel: boolean;
+	stop?: AcpTurnStop;
 	tools: AcpToolResults;
 	commands?: CommandEntry[];
 	messages: Map<string, Message>;
@@ -139,9 +141,18 @@ export class AcpChildren {
 		return child?.row.acpPrompt ? (child.commands ?? []) : [];
 	}
 
-	canCancel(id: string) {
+	cancel(id: string, send: () => Promise<void>) {
 		const child = this.children.get(id);
-		return !!child && child.canCancel && child.row.state === "running";
+		if (!child?.canCancel || child.row.state !== "running")
+			return "not-running" as const;
+		child.stop ??= new AcpTurnStop();
+		return child.stop.send(send);
+	}
+
+	finishPrompt(id: string, reason?: unknown) {
+		const child = this.children.get(id);
+		child?.stop?.ended(reason);
+		if (child) delete child.stop;
 	}
 
 	update(
@@ -443,7 +454,15 @@ export class AcpChildren {
 					: state === "idle"
 						? "idle"
 						: "unknown";
-			if (row.state !== "running") child.lastChunk = undefined;
+			if (row.state !== "running") {
+				child.lastChunk = undefined;
+				this.finishPrompt(
+					id,
+					update.state?.state === "idle"
+						? (update.state.stopReason ?? undefined)
+						: undefined,
+				);
+			}
 		}
 		row.updatedAt = now;
 		this.persist();

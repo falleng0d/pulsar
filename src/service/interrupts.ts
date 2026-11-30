@@ -132,7 +132,10 @@ export class Interrupts {
 		this.pending.delete(id);
 		const r = p.result;
 		waiting.resolve({
-			result: r === "interrupted" || r === "not-running" ? r : "unsupported",
+			result:
+				r === "interrupted" || r === "not-running" || r === "pending"
+					? r
+					: "unsupported",
 			via: "extension",
 			...(typeof p.detail === "string" ? { detail: p.detail } : {}),
 		});

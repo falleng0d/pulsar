@@ -107,8 +107,8 @@ test("OpenCode binds only announced descendants, keeps private transcripts separ
 			result,
 		);
 		await requested.promise;
-		expect(children.canCancel(child)).toBeTrue();
-		expect(children.canCancel(sibling)).toBeFalse();
+		const stop = children.cancel(child, async () => {});
+		expect(await children.cancel(sibling, async () => {})).toBe("not-running");
 		const reply: SessionUpdate = {
 			sessionUpdate: "agent_message_chunk",
 			messageId: "second",
@@ -124,7 +124,8 @@ test("OpenCode binds only announced descendants, keeps private transcripts separ
 			sessionId: child,
 		});
 		expect(receipts).toEqual([[false], [false, false, true], [true]]);
-		expect(children.canCancel(child)).toBeFalse();
+		expect(await stop).toBe("not-running");
+		expect(await children.cancel(child, async () => {})).toBe("not-running");
 		const events = (
 			await readFile(logFile("opencode", root, hash(child)), "utf8")
 		)
