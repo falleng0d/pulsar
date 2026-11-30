@@ -223,7 +223,7 @@ describe("modes and slash commands of an agent on another machine", () => {
 				sessionId: "ses_controlsRoot",
 				meta: { acp: "1" },
 			});
-			const sessions = ["ses_target", "ses_sibling"];
+			const sessions = ["ses_target", "ses_sibling", "ses_withoutCatalog"];
 			const file = indexFile("opencode", parent.sessionId!);
 			mkdirSync(dirname(file), { recursive: true });
 			writeFileSync(
@@ -238,7 +238,7 @@ describe("modes and slash commands of an agent on another machine", () => {
 						startedAt: Date.now(),
 						updatedAt: Date.now(),
 						acpPrompt: true,
-						acpCommands: true,
+						acpCommands: sessionId !== sessions[2],
 					})),
 				),
 			);
@@ -260,6 +260,22 @@ describe("modes and slash commands of an agent on another machine", () => {
 			});
 			await expect(
 				relay.service.controls.commands(`${root}/sub:missing`, USER),
+			).rejects.toMatchObject({ code: "not_found" });
+			const noCatalog = child(sessions[2]!);
+			const localNoCatalog = noCatalog.slice(home.service.machineId.length + 1);
+			expect(
+				await home.service.subagents.resolveLocalTarget(localNoCatalog),
+			).toBeDefined();
+			await expect(
+				relay.service.controls.commands(noCatalog, USER),
+			).rejects.toMatchObject({ code: "not_found" });
+			await expect(
+				relay.service.acting.options(
+					USER,
+					"agents.command",
+					{ agent: noCatalog },
+					{ line: "/deploy" },
+				),
 			).rejects.toMatchObject({ code: "not_found" });
 			const params = { line: `/${sessions[0]}` };
 			const options = async () =>
