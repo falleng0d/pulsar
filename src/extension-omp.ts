@@ -113,6 +113,7 @@ function extensionSchema(t: TypeBox, schema: InputSchema) {
 }
 
 interface Route {
+	sessionId?: string;
 	file: string;
 	key: string;
 }
@@ -124,7 +125,8 @@ function childRoute(ctx: OmpChildContext | undefined): Route | null {
 		if (!file || !isAbsolute(file) || !file.endsWith(".jsonl")) return null;
 		const key = basename(file, ".jsonl");
 		if (!/^[A-Za-z0-9._-]{1,100}$/.test(key)) return null;
-		return { file, key };
+		const sessionId = ctx.sessionManager?.getSessionId?.();
+		return { file, key, sessionId };
 	} catch {
 		return null;
 	}
@@ -211,6 +213,12 @@ export function ompChildMessaging(
 ) {
 	let route: Route | null = null;
 	let current: OmpChildContext | undefined;
+	function ownsRoute(context: OmpChildContext | undefined) {
+		const next = childRoute(context);
+		return (
+			!!next && next.file === route?.file && next.sessionId === route.sessionId
+		);
+	}
 	let ready = false;
 	const session: PulsarToolSession = {
 		me: null,
@@ -303,7 +311,10 @@ export function ompChildMessaging(
 			registration,
 		});
 		if (stopped) return client.close();
-		if (!reply.agent?.id?.endsWith(`/sub:${target.key}`)) {
+		if (
+			!reply.agent?.id?.endsWith(`/sub:${target.key}`) ||
+			(target.sessionId && target.sessionId !== reply.agent.sessionId)
+		) {
 			unsupported = true;
 			throw new Error("Pulsar did not bind the OMP child connection");
 		}
@@ -336,8 +347,7 @@ export function ompChildMessaging(
 		if (!message?.id || typeof text !== "string" || stopped || !ready) return;
 		if (pendingAcks.has(message.id)) return ack(message.id);
 		try {
-			if (childRoute(current)?.file !== route?.file)
-				throw new Error("OMP child session changed");
+			if (!ownsRoute(current)) throw new Error("OMP child session changed");
 			await api.sendMessage(
 				{
 					customType: "pulsar",
@@ -365,9 +375,7 @@ export function ompChildMessaging(
 	}
 
 	registerExtensionControls(client, "omp", api, () =>
-		ready && !stopped && childRoute(current)?.file === route?.file
-			? current
-			: undefined,
+		ready && !stopped && ownsRoute(current) ? current : undefined,
 	);
 	client.on("push", (data) => {
 		if (ready) void push(data);
@@ -390,8 +398,7 @@ export function ompChildMessaging(
 				registerOmpTools(
 					api,
 					session,
-					(context) =>
-						!stopped && !!route && childRoute(context)?.file === route.file,
+					(context) => !stopped && ownsRoute(context),
 				);
 			}
 			return connect();

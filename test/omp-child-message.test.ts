@@ -71,10 +71,26 @@ test("a live OMP child has its own socket, selector, mailbox, and reply identity
 					},
 				}),
 			).rejects.toMatchObject({ code: "not_found" });
+			const stale = new DaemonClient();
+			await stale.connect(false);
+			await expect(
+				stale.call("hello", {
+					protocol: PROTOCOL_VERSION,
+					registration: {
+						...base,
+						subagent: {
+							key: "Review",
+							file: childLog,
+							sessionId: "replaced-session",
+						},
+					},
+				}),
+			).rejects.toMatchObject({ code: "not_found" });
+			stale.close();
 			const child = await agentClient({
 				...base,
 				capabilities: ["acks", "steer", "stop"],
-				subagent: { key: "Review", file: childLog },
+				subagent: { key: "Review", file: childLog, sessionId: "child-uuid" },
 			});
 			childClient = child.client;
 			expect(child.agent.id).toBe(`${parent.agent.id}/sub:Review`);

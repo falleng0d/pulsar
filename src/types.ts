@@ -244,7 +244,7 @@ export interface Registration {
 	/** Active primary journal reported by a native extension. */
 	sessionFile?: string;
 	/** An OMP extension bound to a child session persisted by its own process. */
-	subagent?: { file: string; key: string };
+	subagent?: { file: string; key: string; sessionId?: string };
 }
 
 export interface DeliveredMessage extends Message {

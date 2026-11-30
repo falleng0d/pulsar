@@ -8,7 +8,10 @@ import {
 const context = (key: string): OmpChildContext => ({
 	agent: { kind: "sub" },
 	cwd: "/work",
-	sessionManager: { getSessionFile: () => `/sessions/parent/${key}.jsonl` },
+	sessionManager: {
+		getSessionFile: () => `/sessions/parent/${key}.jsonl`,
+		getSessionId: () => `session-${key}`,
+	},
 });
 
 function fixture(key: string, supported = true, identified = true) {
@@ -20,6 +23,7 @@ function fixture(key: string, supported = true, identified = true) {
 	const agent = {
 		id: identified ? `omp:pid:42/sub:${key}` : "omp:pid:42",
 		name: key,
+		sessionId: `session-${key}`,
 		harness: "omp",
 		tags: [],
 	};
@@ -137,6 +141,14 @@ test("Stop uses only the verified OMP child's current turn", async () => {
 		f.child.observe({ ...child, ...context("B"), isIdle: () => false });
 		f.interrupt("wrong-session");
 		expect(f.calls.at(-1)).toMatchObject({ params: { result: "unsupported" } });
+		const replacement = context("A");
+		replacement.sessionManager!.getSessionId = () => "new-child-at-same-file";
+		f.child.observe({ ...child, ...replacement });
+		f.interrupt("reused-path");
+		expect(f.calls.at(-1)).toMatchObject({ params: { result: "unsupported" } });
+		f.push("reused-path");
+		expect(f.received).toHaveLength(0);
+		expect(f.calls.at(-1)).toMatchObject({ method: "nack" });
 		expect(aborted).toBe(2);
 	} finally {
 		f.child.stop();
