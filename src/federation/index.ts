@@ -2664,32 +2664,24 @@ export class Federation implements PoolView {
 				);
 				return { ok: true, ...r };
 			}
-			case "files.search": {
-				const agent = String(action.agent);
-				authorize(user, "transcript.read", agent);
-				if (!this.service.registry.get(agent))
-					return fail("not_found", `no agent ${agent}`);
-				const files = await this.service.files.search(
-					agent,
-					String(action.q ?? "").slice(0, 200),
-				);
-				return { ok: true, files };
-			}
-			case "controls.read": {
-				const agent = String(action.agent);
-				authorize(user, "transcript.read", agent);
-				if (!this.service.registry.get(agent))
-					return fail("not_found", `no agent ${agent}`);
-				return action.what === "commands"
-					? { ok: true, commands: await this.service.controls.commands(agent) }
-					: { ok: true, modes: await this.service.controls.modes(agent) };
-			}
+			case "files.search":
 			case "files.tree":
 			case "files.read": {
-				const agent = String(action.agent);
+				const agent = action.agent;
 				authorize(user, "transcript.read", agent);
-				if (!this.service.registry.get(agent))
-					return fail("not_found", `no agent ${agent}`);
+				if (
+					typeof agent !== "string" ||
+					(!isLocalSubagentId(agent) && agent.includes("/"))
+				)
+					return fail("not_found", `no agent ${String(agent)}`);
+				if (action.op === "files.search")
+					return {
+						ok: true,
+						files: await this.service.files.search(
+							agent,
+							String(action.q ?? "").slice(0, 200),
+						),
+					};
 				const path = String(action.path ?? "").slice(0, 4096);
 				if (action.op === "files.tree")
 					return { ok: true, tree: await this.service.files.tree(agent, path) };
@@ -2709,6 +2701,15 @@ export class Federation implements PoolView {
 					mediaType: image.mediaType,
 					data: image.data.toString("base64"),
 				};
+			}
+			case "controls.read": {
+				const agent = String(action.agent);
+				authorize(user, "transcript.read", agent);
+				if (!this.service.registry.get(agent))
+					return fail("not_found", `no agent ${agent}`);
+				return action.what === "commands"
+					? { ok: true, commands: await this.service.controls.commands(agent) }
+					: { ok: true, modes: await this.service.controls.modes(agent) };
 			}
 			case "git.read": {
 				const agent = String(action.agent);

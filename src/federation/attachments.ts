@@ -9,7 +9,7 @@ import { RpcError } from "../rpc.ts";
 import type { Principal } from "../service/caller.ts";
 // The viewer's own caps, so a peer can't send more.
 import { IMAGE_MAX, TEXT_MAX, TREE_MAX } from "../service/files.ts";
-import type { RemoteAttachments } from "../service/pool.ts";
+import { type RemoteAttachments, splitAddress } from "../service/pool.ts";
 import { UPLOAD_IMAGE_ID } from "../upload-images.ts";
 import type { Federation } from "./index.ts";
 
@@ -232,9 +232,9 @@ export class RemoteAttachmentsRelay
 }
 
 function localId(address: string): string {
-	const slash = address.indexOf("/");
-	if (slash <= 0) throw new RpcError("not_found", `no agent ${address}`);
-	return address.slice(slash + 1);
+	const target = splitAddress(address);
+	if (!target) throw new RpcError("not_found", `no agent ${address}`);
+	return target.localId;
 }
 
 /** A saved file as the home node reported it, checked for shape. */

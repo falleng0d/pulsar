@@ -12,9 +12,8 @@ import type {
 } from "../http/wire.ts";
 import { RpcError } from "../rpc.ts";
 import { sniffImage } from "../transcripts/tailer.ts";
-import type { Agent } from "../types.ts";
 import type { Principal } from "./caller.ts";
-import type { RemoteAttachments } from "./pool.ts";
+import { type RemoteAttachments, splitAddress } from "./pool.ts";
 
 /** Results per query. */
 export const FILES_MAX = 50;
@@ -51,16 +50,22 @@ type Listed =
  * repo) is dropped. Remote agents are listed by their home node. Callers
  * authorize `transcript.read` first.
  */
+type Workspace = { cwd: string | null };
+
 export class Files {
 	remote: RemoteAttachments | null = null;
-	private readonly lookup: (agentId: string) => Agent | undefined;
+	private readonly lookup: (
+		agentId: string,
+	) => Workspace | undefined | Promise<Workspace | undefined>;
 	private cache = new Map<string, Listing>();
 	private readonly now: () => number;
 
 	private readonly git: typeof runGit;
 
 	constructor(
-		lookup: (agentId: string) => Agent | undefined,
+		lookup: (
+			agentId: string,
+		) => Workspace | undefined | Promise<Workspace | undefined>,
 		now: () => number = Date.now,
 		/** The git runner (tests pass a fake one). */
 		git: typeof runGit = runGit,
@@ -75,9 +80,9 @@ export class Files {
 		q: string,
 		as?: Principal,
 	): Promise<FileSearch> {
-		const agent = this.lookup(agentId);
+		const agent = await this.lookup(agentId);
 		if (!agent) {
-			if (this.remote && agentId.includes("/"))
+			if (this.remote && splitAddress(agentId))
 				return this.remote.files(agentId, q, as);
 			throw new RpcError("not_found", `no agent ${agentId}`);
 		}
@@ -112,9 +117,9 @@ export class Files {
 	 * disk. Never `.git`, never through a link that leaves the folder.
 	 */
 	async tree(agentId: string, path: string, as?: Principal): Promise<FileTree> {
-		const agent = this.lookup(agentId);
+		const agent = await this.lookup(agentId);
 		if (!agent) {
-			if (this.remote && agentId.includes("/"))
+			if (this.remote && splitAddress(agentId))
 				return this.remote.tree(agentId, path, as);
 			throw new RpcError("not_found", `no agent ${agentId}`);
 		}
@@ -187,9 +192,9 @@ export class Files {
 		/** Show a file whose name looks like it holds secrets (`sensitive`). */
 		reveal = false,
 	): Promise<FileContent> {
-		const agent = this.lookup(agentId);
+		const agent = await this.lookup(agentId);
 		if (!agent) {
-			if (this.remote && agentId.includes("/"))
+			if (this.remote && splitAddress(agentId))
 				return this.remote.read(agentId, path, as, reveal);
 			throw new RpcError("not_found", `no agent ${agentId}`);
 		}
@@ -237,9 +242,9 @@ export class Files {
 		path: string,
 		as?: Principal,
 	): Promise<{ mediaType: string; data: Buffer }> {
-		const agent = this.lookup(agentId);
+		const agent = await this.lookup(agentId);
 		if (!agent) {
-			if (this.remote && agentId.includes("/"))
+			if (this.remote && splitAddress(agentId))
 				return this.remote.image(agentId, path, as);
 			throw new RpcError("not_found", `no agent ${agentId}`);
 		}
@@ -256,7 +261,7 @@ export class Files {
 
 	/** Resolves a viewer path to a regular file in the agent's folder. */
 	private async openFile(
-		agent: Agent,
+		agent: Workspace,
 		path: string,
 	): Promise<
 		| { ok: true; file: string; size: number; rel: string }

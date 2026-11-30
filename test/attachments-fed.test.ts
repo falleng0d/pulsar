@@ -8,16 +8,22 @@ import {
 } from "bun:test";
 import { createHash } from "node:crypto";
 import {
+	mkdirSync,
 	mkdtempSync,
 	readFileSync,
 	rmSync,
 	statSync,
+	symlinkSync,
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { Federation } from "../src/federation/index.ts";
 import { PoolMembers } from "../src/federation/members.ts";
+import {
+	acpChildrenIndexPath,
+	acpTranscriptPath,
+} from "../src/harnesses/acp-transcript.ts";
 import type { AttachmentUpload } from "../src/http/wire.ts";
 import { ATTACH_LIMITS } from "../src/service/attachments.ts";
 import type { Caller } from "../src/service/caller.ts";
@@ -25,6 +31,7 @@ import { PulsarService } from "../src/service/index.ts";
 import { Store } from "../src/store.ts";
 import { HttpTransport } from "../src/transport/http.ts";
 import { FakeTailnet } from "./fake-tailnet.ts";
+import { g } from "./git-repo.ts";
 import { registration, until } from "./helpers.ts";
 import { SoftAuthenticator } from "./webauthn.ts";
 
@@ -386,6 +393,173 @@ describe("attachments for an agent on another machine", () => {
 			relay.service.files.image(remote, "notes.md", USER),
 		).rejects.toMatchObject({ code: "unsupported_media" });
 		rmSync(folder, { recursive: true, force: true });
+	});
+
+	test("file deep links resolve the exact child's workspace on its home node", async () => {
+		const previous = process.env.PULSAR_HOME;
+		process.env.PULSAR_HOME = home.dir;
+		const parentDir = join(home.dir, "parent-worktree");
+		const childDir = join(home.dir, "child-worktree");
+		const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+		for (const [dir, label, byte] of [
+			[parentDir, "parent", 1],
+			[childDir, "child", 2],
+		] as const) {
+			mkdirSync(dir);
+			g(dir, "init", "-q");
+			writeFileSync(join(dir, "same.txt"), label);
+			writeFileSync(join(dir, `${label}-only.txt`), label);
+			writeFileSync(
+				join(dir, "shot.png"),
+				Buffer.concat([png, Buffer.from([byte])]),
+			);
+		}
+		symlinkSync(join(parentDir, "same.txt"), join(childDir, "escape.txt"));
+		const controller = new AbortController();
+		const caller: Caller = {
+			principal: { kind: "terminal" },
+			closed: controller.signal,
+			emit: () => {},
+		};
+		try {
+			home.service.attach(caller);
+			home.service.setRole(caller, "extension");
+			const parent = home.service.registerAgent(
+				caller,
+				registration({
+					cwd: parentDir,
+					sessionId: "child-file-root",
+					meta: { acp: "1" },
+				}),
+			);
+			const childKey = (sessionId: string) => sha(Buffer.from(sessionId));
+			const child = `${parent.id}/sub:${childKey("child-file")}`;
+			const inherited = `${parent.id}/sub:${childKey("child-inherited")}`;
+			const missing = `${parent.id}/sub:missing`;
+			const index = acpChildrenIndexPath(
+				acpTranscriptPath(parent.harness, parent.sessionId!),
+			);
+			mkdirSync(dirname(index), { recursive: true });
+			const seed = () =>
+				writeFileSync(
+					index,
+					JSON.stringify(
+						[
+							{ sessionId: "child-file", cwd: childDir },
+							{ sessionId: "child-inherited", cwd: null },
+						].map(({ sessionId, cwd }) => ({
+							key: childKey(sessionId),
+							sessionId,
+							cwd,
+							name: sessionId,
+							kind: "session",
+							state: "done",
+							startedAt: Date.now(),
+							updatedAt: Date.now(),
+						})),
+					),
+				);
+			const get = (node: Node, id: string, suffix: string, client = "phone") =>
+				tailnet.request(
+					client,
+					node.name,
+					`/api/v1/agents/${encodeURIComponent(id)}/files${suffix}`,
+					{
+						headers: { "X-Pulsar": "1" },
+					},
+				);
+			// No child-list request primed the home cache, and neither child is registered.
+			expect(home.service.subagents.cached(parent.id)).toEqual([]);
+			expect(home.service.registry.get(child)).toBeUndefined();
+			const remote = (id: string) => `${home.service.machineId}/${id}`;
+			await until(() => !!relay.service.registry.find(remote(parent.id)));
+			seed();
+			tailnet.add("other-file-reader", { login: "other@example.com" });
+			for (const [node, id] of [
+				[home, child],
+				[relay, remote(child)],
+			] as const)
+				expect(
+					(await get(node, id, "/content?path=same.txt", "other-file-reader"))
+						.status,
+				).toBe(403);
+			const read = async (node: Node, id: string, path: string) => {
+				const res = await get(
+					node,
+					id,
+					`/content?path=${encodeURIComponent(path)}`,
+				);
+				expect(res.status).toBe(200);
+				return res.json();
+			};
+			// The first request for either child is a federated file deep link.
+			expect(await read(relay, remote(child), "same.txt")).toMatchObject({
+				agent: remote(child),
+				text: "child",
+			});
+			expect(await read(home, parent.id, "same.txt")).toMatchObject({
+				text: "parent",
+			});
+			expect(await read(home, child, "same.txt")).toMatchObject({
+				text: "child",
+			});
+			expect(await read(relay, remote(inherited), "same.txt")).toMatchObject({
+				text: "parent",
+			});
+			for (const [node, id] of [
+				[home, child],
+				[relay, remote(child)],
+			] as const) {
+				const search = await get(node, id, "?q=only");
+				expect(search.status).toBe(200);
+				expect(await search.json()).toMatchObject({
+					agent: id,
+					items: [{ path: "child-only.txt", kind: "file" }],
+				});
+				const tree = await get(node, id, "/tree");
+				expect(tree.status).toBe(200);
+				expect(await tree.json()).toMatchObject({
+					agent: id,
+					entries: ["child-only.txt", "same.txt", "shot.png"].map((name) => ({
+						name,
+						kind: "file",
+					})),
+				});
+				const image = await get(node, id, "/content?path=shot.png&raw=1");
+				expect(image.status).toBe(200);
+				expect(image.headers.get("Content-Type")).toBe("image/png");
+				expect(Buffer.from(await image.arrayBuffer())).toEqual(
+					Buffer.concat([png, Buffer.from([2])]),
+				);
+				expect(await read(node, id, "escape.txt")).toMatchObject({
+					available: false,
+				});
+				expect(
+					await read(node, id, "../parent-worktree/same.txt"),
+				).toMatchObject({ available: false });
+			}
+			expect((await get(home, missing, "/content?path=same.txt")).status).toBe(
+				404,
+			);
+			expect(
+				(await get(relay, remote(missing), "/content?path=same.txt")).status,
+			).toBe(404);
+			await expect(
+				relay.fed.act(
+					remote(parent.id),
+					{
+						op: "files.read",
+						agent: `${relay.service.machineId}/${child}`,
+						path: "same.txt",
+					},
+					USER,
+				),
+			).rejects.toMatchObject({ code: "not_found" });
+		} finally {
+			controller.abort();
+			if (previous === undefined) delete process.env.PULSAR_HOME;
+			else process.env.PULSAR_HOME = previous;
+		}
 	});
 
 	test("@ files of a remote agent come from its home node", async () => {

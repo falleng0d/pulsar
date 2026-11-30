@@ -673,7 +673,15 @@ export class PulsarService {
 			isLocal: (id) => !!this.registry.get(id),
 		});
 		this.acting.register("attachments.upload", this.attachments.handler);
-		this.files = new Files(localAgent);
+		this.files = new Files(async (id) => {
+			const address = splitAddress(id);
+			if (address && address.machineId !== this.machineId) return undefined;
+			const localId = address?.localId ?? id;
+			if (!isLocalSubagentId(localId)) return localAgent(localId);
+			// A file deep link can be the first request to discover this child.
+			if (await this.subagents.row(localId))
+				return this.subagents.agentFor(localId);
+		});
 		this.controls = new Controls({
 			invokeSkill: (agent, prompt, user) =>
 				this.app.invokeSkill(agent, prompt, user),
