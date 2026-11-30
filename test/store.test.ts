@@ -239,6 +239,39 @@ describe("idempotent messages", () => {
 		store.close();
 	});
 
+	test("restart preserves uncertain native submissions without replay", () => {
+		const path = tempDb();
+		const before = new Store(path);
+		before.addMessage(message());
+		const cases = [
+			["agy:a", "native-wake", "sent", "nacked"],
+			["agy:a/sub:b", "native-hook", "sent", "nacked"],
+			["agy:c", "native-wake", "queued", "queued"],
+			["peer/agy:a", "native-wake", "sent", "sent"],
+			["peer/agy:a/sub:b", "native-hook", "sent", "sent"],
+			["pi:a", "extension", "sent", "sent"],
+		] as const;
+		for (const [agentId, via, state] of cases) {
+			before.setReceipt({
+				messageId: "m1",
+				agentId,
+				agentName: agentId,
+				state,
+				via,
+				detail: null,
+				updatedAt: 1000,
+			});
+		}
+		before.close();
+		const after = new Store(path);
+		after.recoverNativeHookReceipts();
+		for (const [agentId, , , expected] of cases) {
+			expect(after.receipt("m1", agentId)?.state).toBe(expected);
+			if (expected === "nacked") expect(after.unread(agentId)).toBeEmpty();
+		}
+		after.close();
+	});
+
 	test("a peer's copy records its origin and arrival", () => {
 		const store = new Store(":memory:");
 		store.addMessage(message({ id: "m9" }), {

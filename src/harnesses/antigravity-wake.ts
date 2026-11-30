@@ -108,12 +108,21 @@ async function antigravityAgentApi(args: string[]) {
 		maxBuffer: 512 * 1024,
 		lane: "user",
 	});
-	if (!result.ok) return false;
+	// A command may finish the send before losing its reply. Only a
+	// structured refusal confirms that the provider rejected the message.
+	const unknown = args[0] === "send-message" ? null : false;
+	if (!result.stdout.trim()) return unknown;
 	try {
 		const reply = JSON.parse(result.stdout);
 		if (reply?.error) return false;
-		if (args[0] === "send-message")
-			return reply?.response?.sendMessage?.recipientId === args[1];
+		if (!result.ok) return unknown;
+		if (args[0] === "send-message") {
+			const sent = reply?.response?.sendMessage;
+			return sent?.recipientId === args[1] &&
+				(sent.content === undefined || sent.content === args[2])
+				? true
+				: null;
+		}
 		const metadata = reply?.response?.conversationMetadata?.metadata;
 		return (
 			!!metadata &&
@@ -124,7 +133,7 @@ async function antigravityAgentApi(args: string[]) {
 				metadata.conversationId === args[1])
 		);
 	} catch {
-		return false;
+		return unknown;
 	}
 }
 
@@ -171,7 +180,7 @@ function handleAntigravityWake(
 ) {
 	// A daemon reconnect can replay a queued request whose vendor acknowledgement
 	// arrived after the socket closed. Keep successful attempts in this relay.
-	const attempts = new Map<string, Promise<boolean>>();
+	const attempts = new Map<string, Promise<boolean | null>>();
 	client.on("wake", async (event) => {
 		const req = event as {
 			requestId: string;
@@ -180,7 +189,7 @@ function handleAntigravityWake(
 			sessionId: string;
 			text: string;
 		};
-		let ok = false;
+		let ok: boolean | null = false;
 		if (
 			typeof req.sessionId === "string" &&
 			typeof req.text === "string" &&
@@ -195,20 +204,25 @@ function handleAntigravityWake(
 			let send = attempts.get(key);
 			if (!send) {
 				send = current()
+					.catch(() => false)
 					.then(
 						(valid) =>
 							valid &&
 							antigravityAgentApi(["send-message", req.sessionId, req.text]),
 					)
-					.catch(() => false);
+					.catch(() => null);
 				attempts.set(key, send);
 			}
 			ok = await send;
-			if (!ok) attempts.delete(key);
+			if (ok === false) attempts.delete(key);
 			if (attempts.size > 1000) attempts.delete(attempts.keys().next().value!);
 		}
 		await client
-			.call("wake_result", { requestId: req.requestId, ok })
+			.call("wake_result", {
+				requestId: req.requestId,
+				ok: ok === true,
+				uncertain: ok === null,
+			})
 			.catch(() => {});
 	});
 }

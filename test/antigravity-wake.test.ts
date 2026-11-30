@@ -43,7 +43,7 @@ if (operation === "get-conversation-metadata") {
 	const metadata = process.env.EMPTY_METADATA ? null : {conversationId: recipient};
 	console.log(JSON.stringify({response: {conversationMetadata: {metadata}}}));
 } else {
-	if (text.includes("REJECT_FIXTURE")) process.exit(1);
+	if (text.includes("REJECT_FIXTURE")) {console.log(JSON.stringify({error: "rejected"})); process.exit(1);}
 	const recipientId = text.includes("WRONG_RESPONSE") ? "different" : recipient;
 	console.log(JSON.stringify({response: {sendMessage: {recipientId, content: text}}}));
 }
@@ -299,7 +299,16 @@ if (operation === "get-conversation-metadata") {
 			const text = "Literal $(whoami)\n--option";
 			expect((await send(text)).receipts[0]?.state).toBe("delivered");
 			expect((await send("REJECT_FIXTURE")).receipts[0]?.state).toBe("queued");
-			expect((await send("WRONG_RESPONSE")).receipts[0]?.state).toBe("queued");
+			const unconfirmed = await send("WRONG_RESPONSE");
+			expect(unconfirmed.receipts[0]).toMatchObject({
+				state: "nacked",
+				via: "native-wake",
+			});
+			expect(
+				daemon.service.store
+					.unread(id)
+					.some((m) => m.id === unconfirmed.message.id),
+			).toBe(false);
 			const sends = readFileSync(calls, "utf8")
 				.trim()
 				.split("\n")
@@ -329,12 +338,12 @@ if (operation === "get-conversation-metadata") {
 			daemon.service.registry.setStatus(tracked, "idle");
 			await until(
 				() =>
-					daemon.service.store.receipt(finalInvocation.message.id, id)?.via ===
-					"native-wake",
+					daemon.service.store.receipt(finalInvocation.message.id, id)
+						?.state === "delivered",
 			);
 			expect(
-				daemon.service.store.receipt(finalInvocation.message.id, id)?.state,
-			).toBe("delivered");
+				daemon.service.store.receipt(finalInvocation.message.id, id)?.via,
+			).toBe("native-wake");
 			expect(readFileSync(calls, "utf8")).not.toContain(
 				"urgent parent while running",
 			);

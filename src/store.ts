@@ -820,12 +820,12 @@ export class Store {
 		this.db
 			.prepare(
 				`UPDATE receipts SET state = 'nacked', due_at = NULL, detail = ?, updated_at = ?
-			 WHERE state = 'sent' AND via = 'native-hook'
+			 WHERE state = 'sent' AND via IN ('native-hook','native-wake')
 			 AND (instr(agent_id, '/') = 0 OR (instr(agent_id, ':') BETWEEN 1 AND instr(agent_id, '/') - 1
 				 AND substr(agent_id, instr(agent_id, '/'), 5) = '/sub:'))`,
 			)
 			.run(
-				"Delivery unknown: the daemon restarted before the native hook confirmed submission.",
+				"Delivery unknown: the daemon restarted before the native session confirmed submission.",
 				Date.now(),
 			);
 	}

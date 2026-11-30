@@ -47,14 +47,16 @@ export class Router {
 	private readonly waking = new Map<string, Promise<Receipt>>();
 	private readonly wakeRequests = new Map<
 		string,
-		{ caller: Caller; finish: (ok: boolean) => void }
+		{ caller: Caller; finish: (ok: boolean | null) => void }
 	>();
 
 	/** Replies belong to the specific relay connection that received the request. */
 	wakeResult(caller: Caller, params: Record<string, unknown>) {
 		const request = this.wakeRequests.get(String(params.requestId));
 		if (!request || request.caller !== caller) return { ok: false };
-		request.finish(params.ok === true);
+		request.finish(
+			params.ok === true ? true : params.uncertain === false ? false : null,
+		);
 		return { ok: true };
 	}
 
@@ -69,10 +71,22 @@ export class Router {
 		if (pending) return pending;
 		const requestId = randomUUID();
 		const result = new Promise<Receipt>((resolve) => {
-			const finish = (ok: boolean) => {
+			const finish = (ok: boolean | null) => {
 				clearTimeout(timeout);
 				caller.closed.removeEventListener("abort", cancel);
 				this.wakeRequests.delete(requestId);
+				if (ok === null) {
+					const receipt = this.receipt(
+						message.id,
+						target,
+						"nacked",
+						"native-wake",
+						"Delivery unknown: the native session did not confirm the message.",
+					);
+					this.onUncertain(receipt);
+					resolve(receipt);
+					return;
+				}
 				resolve(
 					this.receipt(
 						message.id,
@@ -87,12 +101,19 @@ export class Router {
 					),
 				);
 			};
-			const cancel = () => finish(false);
+			const cancel = () => finish(null);
 			const timeout = setTimeout(cancel, 15_000);
 			this.wakeRequests.set(requestId, { caller, finish });
 			caller.closed.addEventListener("abort", cancel, { once: true });
-			if (caller.closed.aborted) cancel();
-			else
+			if (caller.closed.aborted) finish(false);
+			else {
+				this.receipt(
+					message.id,
+					target,
+					"sent",
+					"native-wake",
+					"Submitted to the native session",
+				);
 				caller.emit("wake", {
 					requestId,
 					messageId: message.id,
@@ -100,6 +121,7 @@ export class Router {
 					sessionId: target.sessionId,
 					text,
 				});
+			}
 		}).finally(() => this.waking.delete(key));
 		this.waking.set(key, result);
 		return result;
