@@ -256,7 +256,7 @@ export interface Repo {
 }
 
 /** The worktree a folder belongs to; null outside a repo (or a bare one). */
-async function findRepo(
+export async function findRepo(
 	cwd: string,
 	lane: Lane,
 ): Promise<Repo | null | "failed"> {
@@ -556,7 +556,7 @@ export function clearChangesCache() {
 	emptyTrees.clear();
 }
 
-function unavailable(
+export function unavailable(
 	mode: ChangesMode,
 	reason: NonNullable<ChangesSummary["reason"]>,
 	extra: Partial<ChangesSummary> = {},

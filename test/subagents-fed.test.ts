@@ -7,6 +7,7 @@ import {
 	spyOn,
 	test,
 } from "bun:test";
+import { execFileSync } from "node:child_process";
 import {
 	appendFileSync,
 	mkdirSync,
@@ -32,6 +33,8 @@ import { driverFor } from "../src/harnesses/index.ts";
 import type { FoundSubagent, HarnessDriver } from "../src/harnesses/types.ts";
 import type {
 	AgentRow,
+	ChangesSummary,
+	FileDiff,
 	QueueList,
 	SubagentList,
 	SubagentRow,
@@ -228,6 +231,184 @@ describe("subagents across the pool", () => {
 		expect(missing.status).toBe(404);
 	});
 
+	test("local and federated child changes use its recorded edits only, including in shared files", async () => {
+		const cwd = mkdtempSync(join(root, "child-repo-"));
+		execFileSync("git", ["init", "-q", cwd]);
+		const sessionId = crypto.randomUUID();
+		const parent = home.service.registry.upsert({
+			harness: "claude",
+			registered: false,
+			status: "busy",
+			pid: null,
+			project: "fixture",
+			branch: null,
+			tags: [],
+			meta: {},
+			sessionId,
+			cwd,
+			name: "edits-lead",
+		});
+		const dir = claudeSessionDir(cwd, sessionId)!;
+		const edit = (id: string, path: string, content: string, error = false) =>
+			[
+				{
+					type: "assistant",
+					uuid: `${id}call`,
+					message: {
+						role: "assistant",
+						id: `msg_${id}`,
+						content: [
+							{
+								type: "tool_use",
+								id,
+								name: "Write",
+								input: { file_path: path, content },
+							},
+						],
+					},
+				},
+				{
+					type: "user",
+					uuid: `${id}result`,
+					message: {
+						role: "user",
+						content: [
+							{
+								type: "tool_result",
+								tool_use_id: id,
+								is_error: error,
+								content: error ? "Failed" : "File created successfully",
+							},
+						],
+					},
+				},
+			]
+				.map((x) => `${JSON.stringify(x)}\n`)
+				.join("");
+		writeClaudeSub(
+			dir,
+			"ea",
+			{ agentType: "worker", finished: true },
+			{
+				trailer:
+					edit("a", "shared.ts", "selected-edit") +
+					edit("bad", "failed.ts", "denied", true) +
+					edit("outside", "../outside.ts", "outside"),
+			},
+		);
+		writeClaudeSub(
+			dir,
+			"eb",
+			{ agentType: "worker", finished: true },
+			{
+				trailer:
+					edit("b", "shared.ts", "other-child") +
+					edit("c", "sibling.ts", "sibling"),
+			},
+		);
+		writeClaudeSub(dir, "ec", { agentType: "reader", finished: true });
+		writeFileSync(join(cwd, "shared.ts"), "unrelated-worktree-bytes");
+		const child = `${parent.id}/sub:ea`;
+		for (const [node, prefix] of [
+			["home", ""],
+			["viewer", `${home.service.machineId}/`],
+			["home", `${home.service.machineId}/`],
+		] as const) {
+			const url = `/agents/${enc(prefix + child)}/changes`;
+			const summary = await api<ChangesSummary>(node, url);
+			expect(summary.status).toBe(200);
+			expect(summary.body).toMatchObject({
+				recordedChild: child,
+				agent: prefix + child,
+				available: true,
+				hasChanges: true,
+				total: 1,
+			});
+			expect(summary.body.files.map((f) => f.path)).toEqual(["shared.ts"]);
+			const diff = await api<FileDiff>(node, `${url}/file?path=shared.ts`);
+			expect(diff.body.patch).toContain("+selected-edit");
+			expect(diff.body.patch).not.toMatch(/other-child|unrelated-worktree/);
+			expect((await api(node, `${url}/file?path=sibling.ts`)).status).toBe(404);
+			expect(
+				(
+					await api<ChangesSummary>(
+						node,
+						`/agents/${enc(`${prefix + parent.id}/sub:ec`)}/changes`,
+					)
+				).body.hasChanges,
+			).toBe(false);
+			expect(
+				(await api<ChangesSummary>(node, `${url}?mode=base`)).body.available,
+			).toBe(false);
+			const acting =
+				node === "home" ? home.service.acting : viewer.service.acting;
+			await expect(
+				acting.options(
+					{ kind: "human", login: OWNER, node: "phone" },
+					"git.commit",
+					{ agent: prefix + child },
+					{},
+				),
+			).rejects.toMatchObject({ code: "unsupported" });
+		}
+		const watched = await new Promise<ChangesSummary>((resolve, reject) => {
+			const timer = setTimeout(() => {
+				off();
+				reject(new Error("No federated child changes event"));
+			}, 4000);
+			const off = viewer.service.changes.watch(
+				`${home.service.machineId}/${child}`,
+				"worktree",
+				(summary) => {
+					clearTimeout(timer);
+					off();
+					resolve(summary);
+				},
+			);
+		});
+		expect(watched.recordedChild).toBe(child);
+		expect(watched.files.map((f) => f.path)).toEqual(["shared.ts"]);
+		const fakeWholeRepo = { ...watched, recordedChild: undefined };
+		const legacy = spyOn(home.service.changes, "summary").mockResolvedValue(
+			fakeWholeRepo,
+		);
+		try {
+			const result = await viewer.service.changes.summary(
+				`${home.service.machineId}/${child}`,
+				"worktree",
+			);
+			expect(result.available).toBe(false);
+			expect(result.files).toEqual([]);
+		} finally {
+			legacy.mockRestore();
+		}
+		const other = spyOn(home.service.changes, "file").mockResolvedValue({
+			path: "shared.ts",
+			status: "modified",
+			binary: false,
+			tooLarge: false,
+			patch: "+unrelated",
+			key: "wrong",
+			recordedChild: `${parent.id}/sub:eb`,
+		});
+		try {
+			await expect(
+				viewer.service.changes.file(
+					`${home.service.machineId}/${child}`,
+					"worktree",
+					"shared.ts",
+				),
+			).rejects.toMatchObject({ code: "unsupported" });
+		} finally {
+			other.mockRestore();
+		}
+		const outside = await home.service.changes.summary(
+			`${lead.id}/sub:f1`,
+			"worktree",
+		);
+		expect(outside.available).toBe(false);
+		expect(outside.files).toEqual([]);
+	});
 	test("ACP child images and PDFs use the exact child's protected URL on both machines", async () => {
 		const previous = process.env.PULSAR_HOME;
 		process.env.PULSAR_HOME = home.dir;

@@ -678,6 +678,15 @@ export class PulsarService {
 			},
 			{
 				...opts.changes,
+				machineId: this.machineId,
+				child: {
+					resolve: async (id) =>
+						(await this.subagents.row(id))
+							? this.subagents.agentFor(id)
+							: undefined,
+					page: (id, cursor) => this.transcripts.page(id, cursor),
+					stamp: (id) => this.transcripts.stamp(id),
+				},
 				store: this.store,
 				...(this.scan || opts.transcripts?.resolve
 					? { transcript: resolveTranscript }

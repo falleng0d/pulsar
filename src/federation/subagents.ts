@@ -1,6 +1,6 @@
 import { posix, win32 } from "node:path";
-import { antigravityChildRecipient } from "../harnesses/antigravity-child-message.ts";
 import { conversationTitle } from "../harnesses/acp-session-info.ts";
+import { antigravityChildRecipient } from "../harnesses/antigravity-child-message.ts";
 import type {
 	SubagentCounts,
 	SubagentKind,
@@ -114,6 +114,7 @@ export function cleanSubagentList(
 				: null,
 			hasTranscript: x.hasTranscript === true,
 			canStop: x.canStop === true,
+			...(x.canReadChanges === true ? { canReadChanges: true as const } : {}),
 			...(x.canCommands === true && { canCommands: true }),
 			...(x.canCommands === true &&
 				typeof x.controlsRevision === "string" &&

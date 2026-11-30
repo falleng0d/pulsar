@@ -2,6 +2,7 @@ import type { ChangesMode, ChangesSummary, FileDiff } from "../http/wire.ts";
 import { RpcError } from "../rpc.ts";
 import type { Principal } from "../service/caller.ts";
 import type { RemoteChanges } from "../service/pool.ts";
+import { isLocalSubagentId } from "../service/pool.ts";
 import type { Federation } from "./index.ts";
 import { readSse } from "./sse.ts";
 
@@ -77,6 +78,8 @@ export class RemoteChangesReader implements RemoteChanges {
 		const s = r.summary as ChangesSummary | undefined;
 		if (!s || !Array.isArray(s.files))
 			throw new RpcError("unreachable", "the home node sent no summary");
+		if (isLocalSubagentId(localId) && s.recordedChild !== localId)
+			return unsupported(address, mode);
 		return { ...s, agent: address };
 	}
 
@@ -95,6 +98,14 @@ export class RemoteChangesReader implements RemoteChanges {
 		const d = r.diff as FileDiff | undefined;
 		if (!d || typeof d.path !== "string")
 			throw new RpcError("unreachable", "the home node sent no diff");
+		if (
+			isLocalSubagentId(localId) &&
+			(d.recordedChild !== localId || d.path !== path)
+		)
+			throw new RpcError(
+				"unsupported",
+				"The home did not return the selected child edit",
+			);
 		return d;
 	}
 
@@ -157,7 +168,11 @@ export class RemoteChangesReader implements RemoteChanges {
 									try {
 										const s = JSON.parse(data) as ChangesSummary;
 										if (!Array.isArray(s.files)) return;
-										emit({ ...s, agent: address });
+										emit(
+											isLocalSubagentId(localId) && s.recordedChild !== localId
+												? unsupported(address, mode)
+												: { ...s, agent: address },
+										);
 									} catch {}
 								},
 								w.ac.signal,

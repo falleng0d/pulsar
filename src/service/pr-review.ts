@@ -22,6 +22,7 @@ import type { Agent } from "../types.ts";
 import type { Acting } from "./acting.ts";
 import { OPERATOR_ID, type Principal } from "./caller.ts";
 import type { PoolView } from "./pool.ts";
+import { splitSubagentId } from "./pool.ts";
 import type { Registry } from "./registry.ts";
 
 /**
@@ -167,6 +168,8 @@ export class PrReviewOps {
 
 	/** A remote agent's address (another machine), or null for a local one. */
 	private remote(id: string): string | null {
+		if (splitSubagentId(id))
+			throw new RpcError("unsupported", "Child changes are read-only");
 		if (this.o.registry.get(id) || id === OPERATOR_ID) return null;
 		if (!id.includes("/") || !this.o.pool())
 			throw new RpcError("not_found", `no agent ${id}`);

@@ -410,6 +410,7 @@ export class Subagents {
 		// Stop and the UI must use the same verified child connection or session.
 		for (const [index, row] of e.rows.entries()) {
 			row.canStop = false;
+			if (row.cwd && row.hasTranscript) row.canReadChanges = true;
 			const connected = this.registry.connectedSubagent(row.id);
 			if (
 				row.state !== "done" &&
@@ -953,6 +954,7 @@ export class Subagents {
 		if (sub.fileAvailable === false) return null;
 		const driver = childDriver(parent);
 		const own = await driver?.subagents?.transcript?.(parent, sub);
+		if (own?.source.kind === "file" && own.source.guess) return null;
 		if (own)
 			return {
 				source: own.source,
@@ -964,10 +966,10 @@ export class Subagents {
 		const source = await driver.transcript.locate({
 			harness: parent.harness,
 			sessionId: sub.sessionId,
-			cwd: parent.cwd,
+			cwd: sub.cwd ?? parent.cwd,
 		});
-		return source
-			? { source, parse: driver.transcript.parse, cwd: parent.cwd }
+		return source && !(source.kind === "file" && source.guess)
+			? { source, parse: driver.transcript.parse, cwd: sub.cwd ?? parent.cwd }
 			: null;
 	}
 }

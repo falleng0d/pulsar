@@ -2007,7 +2007,7 @@ export class Federation implements PoolView {
 						"forbidden",
 						`${who.node} is not one of your own nodes; it can't act for you`,
 					);
-				return this.changesStream(url.searchParams, peer.machineId, who);
+				return await this.changesStream(url.searchParams, peer.machineId, who);
 			}
 		} catch (e) {
 			const err =
@@ -2189,11 +2189,11 @@ export class Federation implements PoolView {
 	}
 
 	/** One local agent's worktree summary while watched, for the user a peer forwards. */
-	private changesStream(
+	private async changesStream(
 		q: URLSearchParams,
 		machineId: string,
 		who: Identity,
-	): Response {
+	): Promise<Response> {
 		const user = this.forwardedUser({
 			login: q.get("login"),
 			node: q.get("node"),
@@ -2201,7 +2201,11 @@ export class Federation implements PoolView {
 		const agent = q.get("agent") ?? "";
 		const mode = q.get("mode") === "base" ? "base" : "worktree";
 		authorize(user, "transcript.read", agent);
-		if (!this.service.registry.get(agent))
+		if (
+			!(isLocalSubagentId(agent)
+				? await this.service.subagents.row(agent)
+				: !agent.includes("/") && this.service.registry.get(agent))
+		)
 			throw new RpcError("not_found", `no agent ${agent}`);
 		// Shares the transcript streams' cap: both follow one agent for a viewer.
 		const release = this.holdStream(
@@ -2656,7 +2660,10 @@ export class Federation implements PoolView {
 			case "changes.summary": {
 				const agent = String(action.agent);
 				authorize(user, "transcript.read", agent);
-				if (!this.service.registry.get(agent))
+				if (
+					!isLocalSubagentId(agent) &&
+					(agent.includes("/") || !this.service.registry.get(agent))
+				)
 					return fail("not_found", `no agent ${agent}`);
 				const summary = await this.service.changes.summary(
 					agent,
@@ -2667,7 +2674,10 @@ export class Federation implements PoolView {
 			case "changes.file": {
 				const agent = String(action.agent);
 				authorize(user, "transcript.read", agent);
-				if (!this.service.registry.get(agent))
+				if (
+					!isLocalSubagentId(agent) &&
+					(agent.includes("/") || !this.service.registry.get(agent))
+				)
 					return fail("not_found", `no agent ${agent}`);
 				const diff = await this.service.changes.file(
 					agent,

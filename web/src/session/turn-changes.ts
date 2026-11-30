@@ -6,25 +6,24 @@
  * carries only its snippets, so a file's diff is its edits one after the
  * other. Pure: no React, no DOM.
  */
-import { diffLines } from "diff";
 import {
-	patchFiles,
-	patchText,
-	toolKind,
-	toolPath,
-} from "../../../src/transcripts/describe.ts";
+	applied,
+	isFileEdit,
+	type Piece,
+	pieces,
+	type TurnFileStatus,
+} from "../../../src/transcripts/edit-pieces.ts";
+
+export {
+	applied,
+	isFileEdit,
+	type TurnFileStatus,
+} from "../../../src/transcripts/edit-pieces.ts";
+
 import type { TranscriptEvent } from "../api/types.ts";
 import type { DiffItem } from "./Diff.tsx";
 import type { Item } from "./items.ts";
 import type { ChatMessage } from "./messages.ts";
-
-/** `written`: a whole-file write with no word on whether the file was new. */
-export type TurnFileStatus =
-	| "added"
-	| "modified"
-	| "written"
-	| "deleted"
-	| "moved";
 
 export interface TurnFile {
 	/** The absolute path when the folder is known, else as the tool gave it. */
@@ -46,183 +45,6 @@ export interface TurnChanges {
 	files: TurnFile[];
 	added: number;
 	removed: number;
-}
-
-/** One file's part of one call. */
-interface Piece {
-	path: string;
-	status: TurnFileStatus;
-	moveTo?: string;
-	/** Header over this piece's rows ("Edit 2 of 3", a patch's `@@` line). */
-	hunks: { label: string; rows: Row[] }[];
-}
-type Row = { sign: "+" | "-" | " "; text: string };
-
-const str = (v: unknown): string => (typeof v === "string" ? v : "");
-const rec = (v: unknown): Record<string, unknown> =>
-	v && typeof v === "object" && !Array.isArray(v)
-		? (v as Record<string, unknown>)
-		: {};
-const first = (o: Record<string, unknown>, ...keys: string[]) => {
-	for (const k of keys) {
-		const v = str(o[k]);
-		if (v) return v;
-	}
-	return "";
-};
-
-function lineRows(text: string, sign: "+" | "-"): Row[] {
-	if (!text) return [];
-	return text
-		.replace(/\n$/, "")
-		.split("\n")
-		.map((t) => ({ sign, text: t }));
-}
-
-function diffRows(before: string, after: string): Row[] {
-	const nl = (t: string) => (t && !t.endsWith("\n") ? `${t}\n` : t);
-	const rows: Row[] = [];
-	for (const part of diffLines(nl(before), nl(after))) {
-		const sign = part.added ? "+" : part.removed ? "-" : " ";
-		for (const text of part.value.replace(/\n$/, "").split("\n"))
-			rows.push({ sign, text });
-	}
-	return rows;
-}
-
-const OLD = ["old_string", "oldText", "old_str", "oldString"];
-const NEW = ["new_string", "newText", "new_str", "newString"];
-
-/** A non-file target: omp's `proc://` job input and `xd://` devices. */
-const notAFile = (path: string) => /^(proc|xd):\/\//i.test(path);
-
-/** What one call changed, file by file (before checking it applied). */
-function pieces(name: string, input: unknown, result?: string): Piece[] {
-	const a = rec(input);
-	const kind = toolKind(name);
-	const path = toolPath(input);
-	if (kind === "patch") {
-		return patchFiles(patchText(input)).map((f) => {
-			const hunks: Piece["hunks"] = [];
-			for (const line of f.lines) {
-				if (line.startsWith("@@")) {
-					// A bare `@@` says nothing: label only `@@ fn` context lines.
-					hunks.push({ label: line.trim() === "@@" ? "" : line, rows: [] });
-					continue;
-				}
-				const sign = line[0];
-				if (sign !== "+" && sign !== "-" && sign !== " ") continue;
-				if (!hunks.length) hunks.push({ label: "", rows: [] });
-				hunks[hunks.length - 1]!.rows.push({ sign, text: line.slice(1) });
-			}
-			const status: TurnFileStatus = f.moveTo
-				? "moved"
-				: f.op === "add"
-					? "added"
-					: f.op === "delete"
-						? "deleted"
-						: "modified";
-			return {
-				path: f.path,
-				status,
-				...(f.moveTo ? { moveTo: f.moveTo } : {}),
-				hunks: hunks.filter((h) => h.rows.length),
-			};
-		});
-	}
-	if (!path || notAFile(path)) return [];
-	if (kind === "edit") {
-		const cmd = str(a.command);
-		// str_replace_editor: one tool, several commands.
-		if (cmd === "view" || cmd === "undo_edit") return [];
-		if (cmd === "create")
-			return [
-				{
-					path,
-					status: "added",
-					hunks: [{ label: "", rows: lineRows(str(a.file_text), "+") }],
-				},
-			];
-		if (cmd === "insert")
-			return [
-				{
-					path,
-					status: "modified",
-					hunks: [{ label: "", rows: lineRows(str(a.new_str), "+") }],
-				},
-			];
-		const edits = Array.isArray(a.edits) && a.edits.length ? a.edits : [a];
-		return [
-			{
-				path,
-				status: "modified",
-				hunks: edits.map((e, i) => {
-					const o = rec(e);
-					return {
-						label: edits.length > 1 ? `Edit ${i + 1} of ${edits.length}` : "",
-						rows: diffRows(first(o, ...OLD), first(o, ...NEW)),
-					};
-				}),
-			},
-		];
-	}
-	if (kind === "write") {
-		// Claude says which: "File created successfully" / "has been updated".
-		const r = result ?? "";
-		const status: TurnFileStatus = /updated|overwr/i.test(r)
-			? "modified"
-			: /creat|new file/i.test(r)
-				? "added"
-				: "written";
-		return [
-			{
-				path,
-				status,
-				hunks: [
-					{
-						label: "",
-						rows: lineRows(first(a, "content", "contents", "file_text"), "+"),
-					},
-				],
-			},
-		];
-	}
-	if (kind === "notebook") {
-		const mode = str(a.edit_mode);
-		const cell = str(a.cell_id);
-		return [
-			{
-				path,
-				status: "modified",
-				hunks: [
-					{
-						label: `${mode === "insert" ? "New cell" : mode === "delete" ? "Deleted cell" : "Cell"}${cell ? ` ${cell}` : ""}`,
-						rows: mode === "delete" ? [] : lineRows(str(a.new_source), "+"),
-					},
-				],
-			},
-		];
-	}
-	return [];
-}
-
-/** Calls that can change files. */
-export function isFileEdit(name: string | undefined): boolean {
-	if (!name) return false;
-	const k = toolKind(name);
-	return k === "edit" || k === "patch" || k === "write" || k === "notebook";
-}
-
-/**
- * Did the call change anything: it finished (a result, or the call re-sent
- * as done) and wasn't refused, stopped or failed.
- */
-export function applied(call: TranscriptEvent, result?: TranscriptEvent) {
-	const t = call.tool;
-	if (!t || (!result && !t.done)) return false;
-	if (t.isError || result?.tool?.isError) return false;
-	const d = result?.tool?.detail ?? t.detail;
-	return !d?.denied && !d?.interrupted;
 }
 
 // A history re-renders on every live event: compute each call's pieces once.

@@ -7,11 +7,19 @@ import type { ResolvedTranscript } from "../transcripts/tailer.ts";
 import type { Agent } from "../types.ts";
 import type { Principal } from "./caller.ts";
 import { hasHistoricalEdits } from "./changes-history.ts";
+import type { ChildPage } from "./child-changes.ts";
 import type { RemoteChanges } from "./pool.ts";
+import { isLocalSubagentId, splitAddress } from "./pool.ts";
 
 const HISTORY_RETRY_MS = 60_000;
 
 export interface ChangesOptions {
+	machineId?: string;
+	child?: {
+		resolve(id: string): Promise<Agent | undefined>;
+		page: ChildPage;
+		stamp(id: string): Promise<string | null>;
+	};
 	store: Pick<Store, "metaGet" | "metaSet">;
 	/** How often a watched worktree is re-read without activity (ms). */
 	pollMs?: number;
@@ -43,6 +51,13 @@ export class Changes {
 	private readonly debounceMs: number;
 	private readonly activity: ChangesOptions["activity"];
 	private readonly transcript: ChangesOptions["transcript"];
+	private readonly machineId: string | undefined;
+	private readonly child: ChangesOptions["child"];
+	/** Only summary metadata is cached. A file request checks the current transcript. */
+	private readonly childSummaries = new Map<
+		string,
+		{ revision: string; summary: ChangesSummary; until: number }
+	>();
 	private readonly history = new WeakMap<
 		Agent,
 		{ identity: string; until: number; result: Promise<boolean | null> }
@@ -54,6 +69,8 @@ export class Changes {
 	) {
 		this.lookup = lookup;
 		this.store = opts.store;
+		this.child = opts.child;
+		this.machineId = opts.machineId;
 		this.pollMs = opts.pollMs ?? 4000;
 		this.debounceMs = opts.debounceMs ?? 400;
 		this.activity = opts.activity;
@@ -84,10 +101,70 @@ export class Changes {
 		return result;
 	}
 
+	private homeChild(id: string) {
+		const address = splitAddress(id);
+		return address &&
+			address.machineId === this.machineId &&
+			isLocalSubagentId(address.localId)
+			? address.localId
+			: null;
+	}
+
 	private remoteId(agentId: string): boolean {
 		return (
-			Boolean(this.remote) && agentId.includes("/") && !this.lookup(agentId)
+			Boolean(this.remote) &&
+			!isLocalSubagentId(agentId) &&
+			agentId.includes("/") &&
+			!this.lookup(agentId)
 		);
+	}
+
+	private async childRead(
+		id: string,
+		mode: ChangesMode,
+		lane: Lane,
+		path?: string,
+	) {
+		const agent = await this.child?.resolve(id);
+		if (!agent || !this.child)
+			throw new RpcError("not_found", `no child ${id}`);
+		const { childChanges } = await import("./child-changes.ts");
+		const stamp =
+			path === undefined && mode === "worktree"
+				? await this.child.stamp(id)
+				: null;
+		const revision = JSON.stringify([
+			stamp,
+			agent.cwd,
+			agent.sessionId,
+			agent.createdAt,
+		]);
+		const now = Date.now();
+		const cached = this.childSummaries.get(id);
+		if (stamp && cached?.revision === revision && cached.until > now)
+			return { summary: cached.summary, diff: null };
+		const output = await childChanges(agent, mode, lane, this.child.page, path);
+		if (output.summary.available) {
+			const key = `changes.seen.child:${JSON.stringify([id, agent.sessionId, agent.createdAt, agent.cwd])}`;
+			if (output.summary.hasChanges) {
+				if (this.store.metaGet(key) === null) this.store.metaSet(key, "1");
+			} else if (
+				output.summary.changesHistoryIncomplete &&
+				this.store.metaGet(key) !== null
+			)
+				output.summary.hasChanges = true;
+		}
+		if (stamp && output.summary.available) {
+			this.childSummaries.delete(id);
+			if (this.childSummaries.size >= 64)
+				this.childSummaries.delete(this.childSummaries.keys().next().value!);
+			this.childSummaries.set(id, {
+				revision,
+				summary: output.summary,
+				until: now + 10_000,
+			});
+		}
+		return output;
 	}
 
 	private agent(agentId: string): Agent {
@@ -102,7 +179,12 @@ export class Changes {
 		as?: Principal,
 		lane: Lane = "user",
 	): Promise<ChangesSummary> {
+		const child = this.homeChild(agentId);
+		if (child)
+			return { ...(await this.summary(child, mode, as, lane)), agent: agentId };
 		if (this.remoteId(agentId)) return this.remote!.summary(agentId, mode, as);
+		if (isLocalSubagentId(agentId))
+			return (await this.childRead(agentId, mode, lane)).summary;
 		const agent = this.agent(agentId);
 		if (!agent.cwd)
 			return {
@@ -164,8 +246,16 @@ export class Changes {
 		path: string,
 		as?: Principal,
 	): Promise<FileDiff> {
+		const child = this.homeChild(agentId);
+		if (child) return this.file(child, mode, path, as);
 		if (this.remoteId(agentId))
 			return this.remote!.file(agentId, mode, path, as);
+		if (isLocalSubagentId(agentId)) {
+			const { diff } = await this.childRead(agentId, mode, "user", path);
+			if (!diff)
+				throw new RpcError("not_found", `no recorded child edit to ${path}`);
+			return diff;
+		}
 		const agent = this.agent(agentId);
 		const diff = agent.cwd
 			? await readFileDiff(agent.cwd, mode, path, "user")
@@ -186,8 +276,11 @@ export class Changes {
 		/** `pollMs`: this watch's re-read with no activity (default: the service's). */
 		opts: { pollMs?: number } = {},
 	): () => void {
+		const child = this.homeChild(agentId);
+		if (child)
+			return this.watch(child, mode, (s) => fn({ ...s, agent: agentId }), opts);
 		if (this.remoteId(agentId)) return this.remote!.watch(agentId, mode, fn);
-		this.agent(agentId);
+		if (!isLocalSubagentId(agentId)) this.agent(agentId);
 		let stopped = false;
 		let running = false;
 		let again = false;

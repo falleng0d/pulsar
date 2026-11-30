@@ -335,6 +335,7 @@ export class Acting {
 
 	private async hasLocalTarget(op: ActingOp, id: string): Promise<boolean> {
 		if (isLocalSubagentId(id)) {
+			if (op.startsWith("git.")) return false;
 			if (op === "attachments.upload")
 				return (await this.o.attachmentChild?.(id)) === true;
 			if (op === "agents.command")
@@ -362,6 +363,8 @@ export class Acting {
 		const address = splitAddress(target.agent ?? "");
 		const localAddress = address?.machineId === this.o.machineId();
 		const id = (localAddress ? address.localId : target.agent) ?? "";
+		if (op.startsWith("git.") && splitSubagentId(id))
+			throw new RpcError("unsupported", "Child changes are read-only");
 		if (!id) throw new RpcError("bad_request", `${op}: agent required`);
 		if ((!address || localAddress) && (await this.hasLocalTarget(op, id)))
 			return { remote: false, agent: id };

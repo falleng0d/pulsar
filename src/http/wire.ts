@@ -171,6 +171,8 @@ export interface SubagentRow {
 	hasTranscript: boolean;
 	/** Local stop is available only while the exact child can be cancelled. */
 	canStop?: boolean;
+	/** The home can read edits recorded in this exact child transcript. */
+	canReadChanges?: true;
 	/** The running child can accept urgent input during its own turn. */
 	canSteer?: boolean;
 	/** This child has its own advertised command catalog. */
@@ -963,6 +965,8 @@ export interface BranchCompare {
 
 /** `GET /agents/:id/changes?mode=` (also the `changes` SSE payload). */
 export interface ChangesSummary {
+	/** Local child ID when showing recorded edits, including reverted edits. */
+	recordedChild?: string;
 	/** This session has had an observed worktree or branch diff. Older peers omit it. */
 	hasChanges?: boolean;
 	/** A bounded check could not establish the session's earlier changes. */
@@ -1004,6 +1008,8 @@ export interface ChangesSummary {
  * file, one over 512 KB (`tooLarge`), or one that is gone.
  */
 export interface FileDiff {
+	/** Local child ID when showing recorded edits, including reverted edits. */
+	recordedChild?: string;
 	path: string;
 	oldPath?: string;
 	status: ChangeStatus;
@@ -1733,7 +1739,7 @@ export interface FileHit {
 export interface FileSearch {
 	agent: string;
 	available: boolean;
-	/** Why there is no list (`no_cwd`, `not_git`, `unavailable`, `unsupported`). */
+	/** Why there is no list (`no_cwd`, `workspace_missing`, `not_git`, `unavailable`, `unsupported`). */
 	reason?: string;
 	items: FileHit[];
 	/** The folder holds more files than are searched. */
@@ -1758,7 +1764,7 @@ export interface FileTree {
 	agent: string;
 	path: string;
 	available: boolean;
-	/** `no_cwd`, `not_found` (no such folder in it), `unavailable`, `unsupported`. */
+	/** `no_cwd`, `workspace_missing`, `not_found` (no such folder in it), `unavailable`, `unsupported`. */
 	reason?: string;
 	entries: FileEntry[];
 	/** More entries than are listed. */
@@ -1775,7 +1781,7 @@ export interface FileContent {
 	agent: string;
 	path: string;
 	available: boolean;
-	/** `no_cwd`, `not_found`, `not_file`, `refused` (in `.git`), `unavailable`, `unsupported`. */
+	/** `no_cwd`, `workspace_missing`, `not_found`, `not_file`, `refused` (in `.git`), `unavailable`, `unsupported`. */
 	reason?: string;
 	/** `sensitive`: the name looks like a secret; ask again with `reveal=1` to show it. */
 	kind?: "text" | "image" | "binary" | "too_large" | "sensitive";
