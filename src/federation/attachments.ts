@@ -1,3 +1,4 @@
+import { splitAttached } from "../attached-text.ts";
 import type {
 	AttachmentSaved,
 	FileContent,
@@ -170,6 +171,35 @@ export class RemoteAttachmentsRelay
 	extends RemoteFilesRelay
 	implements RemoteAttachments
 {
+	async forwardLines(
+		parent: string,
+		child: string,
+		refs: string[],
+		as: Principal,
+	): Promise<string[]> {
+		const r = await this.fed.act(
+			parent,
+			{ op: "attachments.forward", agent: localId(parent), child, refs },
+			as,
+		);
+		if (
+			!Array.isArray(r.lines) ||
+			r.lines.length !== refs.length ||
+			!r.lines.every(
+				(line) =>
+					typeof line === "string" &&
+					line.length < 4096 &&
+					!/[\r\n]/.test(line) &&
+					splitAttached(line).files.length === 1,
+			)
+		)
+			throw new RpcError(
+				"unreachable",
+				"Invalid forwarded attachments from the home machine",
+			);
+		return r.lines as string[];
+	}
+
 	async chunk(
 		address: string,
 		chunk: { upload: string; index: number; offset: number; data: Uint8Array },
@@ -251,6 +281,9 @@ function savedFile(v: unknown): AttachmentSaved | null {
 	return {
 		...(typeof f.imageRef === "string" && UPLOAD_IMAGE_ID.test(f.imageRef)
 			? { imageRef: f.imageRef }
+			: {}),
+		...(typeof f.forwardRef === "string" && UPLOAD_IMAGE_ID.test(f.forwardRef)
+			? { forwardRef: f.forwardRef }
 			: {}),
 		...(f.imageDelivery === "inline" || f.imageDelivery === "path"
 			? { imageDelivery: f.imageDelivery }

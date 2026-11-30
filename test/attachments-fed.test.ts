@@ -679,19 +679,14 @@ describe("attachments for an agent on another machine", () => {
 					imageRefs: [file.imageRef],
 				}),
 			).rejects.toMatchObject({ code: "bad_request" });
-			const fallback = await relay.service.app.send(USER, {
-				ids: [remote(child)],
-				viaParent: true,
-				body: "a child upload stays with that child",
-				imageRefs: [file.imageRef],
-			});
-			if (fallback.dryRun) throw Error("expected message");
-			await until(
-				() =>
-					relay.store.receipt(fallback.message.id, remote(parent.id))?.state ===
-					"refused",
-			);
-			expect(home.store.getMessage(fallback.message.id)).toBeNull();
+			await expect(
+				relay.service.app.send(USER, {
+					ids: [remote(child)],
+					viaParent: true,
+					body: "a child upload stays with that child",
+					imageRefs: [file.imageRef],
+				}),
+			).rejects.toMatchObject({ code: "bad_request" });
 
 			const local = (await home.service.acting.run(
 				{ ...USER, verified: true },
@@ -781,6 +776,191 @@ describe("attachments for an agent on another machine", () => {
 		} finally {
 			home.service.subagents.managedInbox = managedInbox;
 			controller.abort();
+			if (previous === undefined) delete process.env.PULSAR_HOME;
+			else process.env.PULSAR_HOME = previous;
+		}
+	});
+
+	test("explicit parent relay opens signed files reserved to the exact Antigravity child", async () => {
+		const previous = process.env.PULSAR_HOME;
+		process.env.PULSAR_HOME = home.dir;
+		const closed = new AbortController();
+		const frames: unknown[] = [];
+		const caller: Caller = {
+			principal: { kind: "terminal" },
+			closed: closed.signal,
+			emit: (event, data) => {
+				if (event === "push") frames.push(data);
+			},
+		};
+		home.service.attach(caller);
+		home.service.setRole(caller, "extension");
+		const session = "44444444-1234-4222-8333-444455556666";
+		const left = "11111111-1234-4222-8333-444455556666";
+		const right = "22222222-1234-4222-8333-444455556666";
+		const parent = home.service.registerAgent(
+			caller,
+			registration({
+				harness: "antigravity",
+				sessionId: session,
+				meta: { acp: "1", acpImage: "1" },
+			}),
+		);
+		try {
+			const path = acpChildrenIndexPath(
+				acpTranscriptPath(parent.harness, session),
+			);
+			mkdirSync(dirname(path), { recursive: true });
+			writeFileSync(
+				path,
+				JSON.stringify(
+					[left, right].map((sessionId) => ({
+						sessionId,
+						key: sha(Buffer.from(sessionId)),
+						kind: "session",
+						name: "same name",
+						state: "idle",
+						startedAt: Date.now(),
+						updatedAt: Date.now(),
+					})),
+				),
+			);
+			await home.service.subagents.refresh(parent.id);
+			const local = (native: string) =>
+				`${parent.id}/sub:${sha(Buffer.from(native))}`;
+			const remote = (id: string) => `${home.service.machineId}/${id}`;
+			await until(() => !!relay.service.registry.find(remote(parent.id)));
+			const data = [
+				Buffer.from("89504e470d0a1a0a00000000", "hex"),
+				Buffer.from("Forwarded text file."),
+			];
+			for (const [node, parentId, childId, sibling] of [
+				[home, parent.id, local(left), local(right)],
+				[relay, remote(parent.id), remote(local(left)), remote(local(right))],
+			] as const) {
+				const manifest = {
+					nonce: "forward-exact-child-0001",
+					forwardTo: local(left),
+					files: data.map((bytes, i) => ({
+						name: i ? "guide.txt" : "photo.png",
+						type: i ? "text/plain" : "image/png",
+						size: bytes.length,
+						sha256: sha(bytes),
+					})),
+				};
+				const sign = async () => {
+					const options = (await node.service.acting.options(
+						USER,
+						"attachments.upload",
+						{ agent: parentId },
+						manifest,
+					)) as { challenge: string };
+					return phone.assert(options, { origin: originOf("relay") });
+				};
+				if (node === relay) {
+					await expect(
+						node.service.acting.run(
+							USER,
+							"attachments.upload",
+							{ agent: parentId },
+							{ ...manifest, forwardTo: local(right) },
+							await sign(),
+						),
+					).rejects.toMatchObject({ code: "bad_assertion" });
+				}
+				const upload = (await node.service.acting.run(
+					node === relay ? USER : { ...USER, verified: true },
+					"attachments.upload",
+					{ agent: parentId },
+					manifest,
+					node === relay ? await sign() : undefined,
+				)) as AttachmentUpload;
+				const files = await Promise.all(
+					data.map(
+						async (bytes, i) =>
+							(
+								await node.service.attachments.receive(
+									USER,
+									parentId,
+									upload.upload,
+									i,
+									streamOf(bytes),
+								)
+							).file,
+					),
+				);
+				const forwardRefs = files.map((file) => file.forwardRef!);
+				expect(files.every((f) => !!f.forwardRef && !f.imageRef)).toBe(true);
+				expect(
+					home.store.uploadedImages(forwardRefs, OWNER, parent.id),
+				).toBeNull();
+				expect(
+					home.store.uploadedImages(forwardRefs, OWNER, local(left)),
+				).toBeNull();
+				await expect(
+					home.service.attachments.forwardLines(
+						"someone-else@example.com",
+						parent.id,
+						local(left),
+						forwardRefs,
+					),
+				).rejects.toMatchObject({ code: "bad_request" });
+				const send = (id: string, refs = forwardRefs) =>
+					node.service.app.send(USER, {
+						ids: [id],
+						body: "Share both files",
+						viaParent: true,
+						forwardRefs: refs,
+					});
+				await expect(send(sibling)).rejects.toMatchObject({
+					code: "bad_request",
+				});
+				await expect(send(parentId)).rejects.toMatchObject({
+					code: "bad_request",
+				});
+				await expect(
+					node.service.app.send(USER, {
+						ids: [childId],
+						viaParent: true,
+						imageRefs: forwardRefs,
+					}),
+				).rejects.toMatchObject({ code: "bad_request" });
+				// Replacement with the same size cannot pass the signed digest.
+				const first = files[0]!;
+				writeFileSync(first.path, Buffer.alloc(first.size, 9));
+				await expect(send(childId)).rejects.toMatchObject({
+					code: "bad_request",
+				});
+				writeFileSync(first.path, data[0]!);
+				const sent = await send(childId);
+				if (sent.dryRun) throw Error("expected send");
+				await until(() =>
+					frames.some(
+						(f) =>
+							(f as { message?: { id?: string } }).message?.id ===
+							sent.message.id,
+					),
+				);
+				const frame = frames.find(
+					(f) =>
+						(f as { message?: { id?: string } }).message?.id ===
+						sent.message.id,
+				);
+				const text = (frame as { text: string }).text;
+				expect(text).toContain(`Recipient "${left}"`);
+				expect(text).toContain("Leave file reads to the child.");
+				expect(frame).not.toHaveProperty("images");
+				for (const [i, file] of files.entries()) {
+					expect(readFileSync(file.path)).toEqual(data[i]!);
+					expect(text).toContain(file.path);
+				}
+				expect(
+					home.store.receiptsFor(sent.message.id).map(({ agentId }) => agentId),
+				).toEqual([parent.id]);
+			}
+			expect(frames).toHaveLength(2);
+		} finally {
+			closed.abort();
 			if (previous === undefined) delete process.env.PULSAR_HOME;
 			else process.env.PULSAR_HOME = previous;
 		}

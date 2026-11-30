@@ -59,7 +59,11 @@ const LARGE_PASTE = 32 * 1024;
 
 /** Attachments go to one agent's machine: only a composer for one agent. */
 const agentOf = (p: ComposerSlotProps): string | null => {
-	if (!can("attachments") || p.viaParent) return null;
+	if (!can("attachments")) return null;
+	if (p.viaParent)
+		return p.target.kind === "ids"
+			? (p.target.forwardAttachmentParent ?? null)
+			: null;
 	if (p.target.kind === "agent") return p.target.agent.id;
 	if (p.target.kind !== "ids" || p.target.ids.length !== 1) return null;
 	return p.target.workspaceAgent === p.target.ids[0]
@@ -67,12 +71,28 @@ const agentOf = (p: ComposerSlotProps): string | null => {
 		: null;
 };
 
+const forwardedChildOf = (p: ComposerSlotProps): string | undefined => {
+	if (!p.viaParent || p.target.kind !== "ids") return;
+	const child = p.target.ids[0];
+	const parent = p.target.forwardAttachmentParent;
+	if (!child || !parent || !child.startsWith(`${parent}/sub:`)) return;
+	// The signed manifest is evaluated on the parent's home machine.
+	const slash = parent.indexOf("/");
+	return slash < 0 ? child : child.slice(slash + 1);
+};
+
 // ------------------------------------------------------------- uploading
 
 /** The open upload each draft file belongs to, for its bytes and a Retry. */
 const uploads = new Map<
 	string,
-	{ agent: string; upload: string; index: number; expiresAt: number }
+	{
+		agent: string;
+		upload: string;
+		index: number;
+		expiresAt: number;
+		forwarded: boolean;
+	}
 >();
 
 const hex = (b: ArrayBuffer) =>
@@ -101,6 +121,7 @@ export async function attachFiles(
 	draft: ComposerDraft,
 	agent: string,
 	incoming: File[],
+	forwardTo?: string,
 ) {
 	const room = MAX_FILES - draft.files.value.length;
 	if (incoming.length > room)
@@ -137,13 +158,14 @@ export async function attachFiles(
 		draft.add(f);
 		batch.push(f);
 	}
-	if (batch.length) await uploadBatch(draft, agent, batch);
+	if (batch.length) await uploadBatch(draft, agent, batch, forwardTo);
 }
 
 async function uploadBatch(
 	draft: ComposerDraft,
 	agent: string,
 	batch: DraftFile[],
+	forwardTo?: string,
 ) {
 	const specs: AttachmentFileSpec[] = [];
 	const ok: DraftFile[] = [];
@@ -165,7 +187,11 @@ async function uploadBatch(
 		}
 	}
 	if (!ok.length) return;
-	const manifest = { nonce: nonce(), files: specs };
+	const manifest = {
+		nonce: nonce(),
+		files: specs,
+		...(forwardTo && { forwardTo }),
+	};
 	let up: AttachmentUpload;
 	try {
 		up = await api.acting(
@@ -190,6 +216,7 @@ async function uploadBatch(
 			upload: up.upload,
 			index,
 			expiresAt: up.expiresAt,
+			forwarded: !!forwardTo,
 		}),
 	);
 	for (const f of ok) await putFile(draft, f.key);
@@ -215,6 +242,10 @@ async function putFile(draft: ComposerDraft, key: string) {
 		);
 		uploads.delete(key);
 		if (gone()) return;
+		if (u.forwarded && !r.file.forwardRef)
+			throw new Error(
+				"The home machine did not verify this forwarded attachment.",
+			);
 		if (f.preview) attachedPreviews.set(r.file.path, f.preview);
 		draft.update(key, {
 			state: "done",
@@ -235,14 +266,19 @@ async function putFile(draft: ComposerDraft, key: string) {
 }
 
 /** Retry: the same upload while it is open, else a new one (a new check). */
-async function retry(draft: ComposerDraft, agent: string, key: string) {
+async function retry(
+	draft: ComposerDraft,
+	agent: string,
+	key: string,
+	forwardTo?: string,
+) {
 	const u = uploads.get(key);
 	if (u && u.expiresAt > Date.now() + 10_000) return putFile(draft, key);
 	uploads.delete(key);
 	const f = draft.files.value.find((x) => x.key === key);
 	if (!f) return;
 	draft.update(key, { state: "preparing", error: null, progress: 0 });
-	await uploadBatch(draft, agent, [f]);
+	await uploadBatch(draft, agent, [f], forwardTo);
 }
 
 // ------------------------------------------------------------ attach button
@@ -255,7 +291,8 @@ function AttachButtonImpl(p: ComposerSlotProps) {
 	const pick = (input: HTMLInputElement) => {
 		const list = input.files ? [...input.files] : [];
 		input.value = "";
-		if (list.length) void attachFiles(p.draft, agent, list);
+		if (list.length)
+			void attachFiles(p.draft, agent, list, forwardedChildOf(p));
 	};
 	const inputs = (
 		<>
@@ -286,8 +323,8 @@ function AttachButtonImpl(p: ComposerSlotProps) {
 				<button
 					type="button"
 					className="att-btn"
-					title="Attach files"
-					aria-label="Attach files"
+					title={p.viaParent ? "Attach via parent" : "Attach files"}
+					aria-label={p.viaParent ? "Attach via parent" : "Attach files"}
 					onClick={() => files.current?.click()}
 				>
 					<PaperclipIcon aria-hidden="true" />
@@ -297,28 +334,37 @@ function AttachButtonImpl(p: ComposerSlotProps) {
 		);
 	// Phone: Photo Library and Choose Files in the composer's + menu; the
 	// inputs stay here so a pick outlives the menu.
-	return <AttachActions files={files} photos={photos} inputs={inputs} />;
+	return (
+		<AttachActions
+			files={files}
+			photos={photos}
+			inputs={inputs}
+			viaParent={p.viaParent}
+		/>
+	);
 }
 
 function AttachActions({
 	files,
 	photos,
 	inputs,
+	viaParent,
 }: {
 	files: RefObject<HTMLInputElement | null>;
 	photos: RefObject<HTMLInputElement | null>;
 	inputs: ReactNode;
+	viaParent?: boolean;
 }) {
 	useComposerAction({
 		id: "attach.photos",
-		label: "Photo Library",
+		label: viaParent ? "Forward photo via parent" : "Photo Library",
 		icon: <ImageIcon className="size-5" aria-hidden="true" />,
 		order: 10,
 		run: () => photos.current?.click(),
 	});
 	useComposerAction({
 		id: "attach.files",
-		label: "Choose Files",
+		label: viaParent ? "Attach via parent" : "Choose Files",
 		icon: <FileIcon className="size-5" aria-hidden="true" />,
 		order: 11,
 		run: () => files.current?.click(),
@@ -335,9 +381,9 @@ function ComposerTopImpl(p: ComposerSlotProps) {
 	const mentions = p.draft.mentions.value;
 	const [dragging, setDragging] = useState(false);
 	const [zoom, setZoom] = useState<DraftFile | null>(null);
-	useDropAndPaste(p, agent, setDragging);
-	const [menu, text] = useMentions(p, agent);
-	if (!agent) return null;
+	useDropAndPaste(p, p.viaParent ? null : agent, setDragging);
+	const [menu, text] = useMentions(p, p.viaParent ? null : agent);
+	if (!agent && !files.length) return null;
 	const shownMentions = mentions.filter((m) => text.includes(`@${m}`));
 	return (
 		<>
@@ -351,15 +397,25 @@ function ComposerTopImpl(p: ComposerSlotProps) {
 								uploads.delete(f.key);
 								p.draft.remove(f.key);
 							}}
-							onRetry={() => void retry(p.draft, agent, f.key)}
+							onRetry={() => {
+								if (agent)
+									void retry(p.draft, agent, f.key, forwardedChildOf(p));
+							}}
 							onZoom={() => setZoom(f)}
 						/>
 					))}
-					{files.some((file) => file.saved?.imageDelivery === "path") && (
+					{p.viaParent && files.length > 0 && (
 						<small className="att-path-note">
-							The agent opens attached images from their file paths.
+							The parent forwards file paths. The child must open each file and
+							may ask you to approve access.
 						</small>
 					)}
+					{!p.viaParent &&
+						files.some((file) => file.saved?.imageDelivery === "path") && (
+							<small className="att-path-note">
+								The agent opens attached images from their file paths.
+							</small>
+						)}
 					{shownMentions.map((m) => (
 						<span key={m} className="mention-chip" title={m}>
 							{m.endsWith("/") ? (

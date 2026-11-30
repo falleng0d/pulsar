@@ -166,15 +166,23 @@ function messagingFor(
 }
 
 /** The text a redirected message carries, so the parent knows who it is for. */
-export function forParentBody(sub: SubagentRow, body: string): string {
+export function forParentBody(
+	sub: SubagentRow,
+	body: string,
+	forwardAttachments = false,
+): string {
 	const key = sub.id.slice(sub.id.lastIndexOf(SUB_MARK) + SUB_MARK.length);
 	const recipient = antigravityChildRecipient(
 		sub.parentId,
 		key,
 		sub.parentMessageRecipient,
 	);
-	if (recipient)
-		return `Use Antigravity send_message with Recipient "${recipient}" to forward the following message to your subagent.\n\n${body}`;
+	if (recipient) {
+		const note = forwardAttachments
+			? " Forward each Attached line as text. Leave file reads to the child."
+			: "";
+		return `Use Antigravity send_message with Recipient "${recipient}" to forward the following message to your subagent.${note}\n\n${body}`;
+	}
 	return `For your subagent "${sub.name}" (${key}): ${body}`;
 }
 
@@ -409,6 +417,8 @@ export class Subagents {
 		// Resolve native child targets only after publishing their current rows.
 		// Stop and the UI must use the same verified child connection or session.
 		for (const [index, row] of e.rows.entries()) {
+			if (row.parentMessageRecipient && row.state !== "done")
+				row.canForwardAttachments = true;
 			row.canStop = false;
 			if (row.cwd && row.hasTranscript) row.canReadChanges = true;
 			const connected = this.registry.connectedSubagent(row.id);
@@ -659,7 +669,22 @@ export class Subagents {
 		throw new RpcError("not_found", `no subagent ${id}`);
 	}
 
-	/** A local subagent's row by id, listing its parent when needed. */
+	/** Only the home can grant attachments for this verified child/parent pair. */
+	async canForwardAttachments(
+		parentId: string,
+		childId: string,
+	): Promise<boolean> {
+		if (
+			!isLocalSubagentId(childId) ||
+			splitSubagentId(childId)?.parentId !== parentId
+		)
+			return false;
+		const parent = this.registry.get(parentId);
+		if (!parent || parent.status === "gone") return false;
+		return (await this.row(childId))?.canForwardAttachments === true;
+	}
+
+	/** A local subagent’s row by id, listing its parent when needed. */
 	async row(id: string): Promise<SubagentRow | undefined> {
 		const parts = splitSubagentId(id);
 		if (!parts || !isLocalSubagentId(id)) return undefined;

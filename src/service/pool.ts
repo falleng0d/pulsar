@@ -318,6 +318,12 @@ export function splitAddress(
  * passkey check, and must match the hashes that check signed.
  */
 export interface RemoteAttachments {
+	forwardLines?(
+		parent: string,
+		child: string,
+		refs: string[],
+		as: Principal,
+	): Promise<string[]>;
 	chunk(
 		address: string,
 		chunk: { upload: string; index: number; offset: number; data: Uint8Array },

@@ -567,6 +567,8 @@ export class PulsarService {
 			}),
 			machine: () => ({ id: this.machineId, name: this.machine }),
 			subagents: this.subagents,
+			forwardedAttachments: (login, parent, child, refs) =>
+				this.attachments.forwardLines(login, parent, child, refs),
 		});
 		this.acting.onActed = (id) => {
 			if (id) this.interest.note(id);
@@ -705,6 +707,9 @@ export class PulsarService {
 			return agent && !agent.id.includes("/") ? agent : undefined;
 		};
 		this.attachments = new Attachments({
+			canForward: (parent, child) =>
+				this.subagents.canForwardAttachments(parent, child),
+			uploaded: (...args) => this.store.uploadedImages(...args),
 			imageDelivery: (id) => {
 				const target = this.registry.find(id);
 				if (!target) return undefined;

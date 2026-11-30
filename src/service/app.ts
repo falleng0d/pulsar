@@ -93,6 +93,12 @@ export class AppApi {
 	readonly views: Views;
 	private readonly machine: () => { id: string; name: string };
 	private readonly subagents: Subagents;
+	private readonly forwardedAttachments: (
+		login: string,
+		parent: string,
+		child: string,
+		refs: string[],
+	) => Promise<string[]>;
 	/** Features the service adds when they are on (message search). */
 	extraFeatures: () => Feature[] = () => [];
 	private tokens = new Map<string, ResolveToken>();
@@ -110,10 +116,12 @@ export class AppApi {
 		views: Views;
 		machine: () => { id: string; name: string };
 		subagents: Subagents;
+		forwardedAttachments: AppApi["forwardedAttachments"];
 	}) {
 		this.history = deps.history;
 		this.archivedModel = deps.archivedModel;
 		this.subagents = deps.subagents;
+		this.forwardedAttachments = deps.forwardedAttachments;
 		this.registry = deps.registry;
 		this.store = deps.store;
 		this.mailbox = deps.mailbox;
@@ -413,11 +421,23 @@ export class AppApi {
 		const to = input.to?.trim() ?? "";
 		if (
 			input.imageRefs !== undefined &&
-			(!validImageRefs(input.imageRefs) || ids?.length !== 1)
+			(!validImageRefs(input.imageRefs) || ids?.length !== 1 || input.viaParent)
 		)
 			throw new RpcError(
 				"bad_request",
-				"Image uploads require valid references and one recipient",
+				"Inline image uploads require valid references and one direct recipient",
+			);
+		if (
+			input.forwardRefs !== undefined &&
+			(!validImageRefs(input.forwardRefs) ||
+				input.imageRefs ||
+				!input.viaParent ||
+				ids?.length !== 1 ||
+				!splitSubagentId(ids[0]!))
+		)
+			throw new RpcError(
+				"bad_request",
+				"Forwarded attachments require one exact child and Send via parent",
 			);
 		if (!ids && !to)
 			throw new RpcError("bad_request", "give `to` (a selector) or `ids`");
@@ -433,7 +453,13 @@ export class AppApi {
 		let body = input.body ?? "";
 		let targets: Agent[];
 		if (ids?.some((id) => splitSubagentId(id))) {
-			const r = await this.subagentTargets(p, ids, body, input.viaParent);
+			const r = await this.subagentTargets(
+				p,
+				ids,
+				body,
+				input.viaParent,
+				input.dryRun ? undefined : input.forwardRefs,
+			);
 			targets = r.targets;
 			body = r.body;
 		} else targets = this.resolve(ids, to, sender);
@@ -524,10 +550,11 @@ export class AppApi {
 	 * subagent named in the body. Never claims a delivery that can't happen.
 	 */
 	private async subagentTargets(
-		p: Principal,
+		p: Extract<Principal, { kind: "human" }>,
 		ids: string[],
 		body: string,
 		viaParent: boolean | undefined,
+		forwardRefs?: string[],
 	): Promise<{ targets: Agent[]; body: string }> {
 		const targets: Agent[] = [];
 		for (const id of ids) {
@@ -552,7 +579,38 @@ export class AppApi {
 			const parent = this.registry.find(row.parentId);
 			if (!parent || parent.status === "gone")
 				throw new RpcError("no_recipients", "the parent agent is not live");
-			return { targets: [parent], body: forParentBody(row, body) };
+			if (forwardRefs) {
+				if (row.canForwardAttachments !== true)
+					throw new RpcError(
+						"unsupported",
+						"Attachment forwarding is unavailable for this child",
+					);
+				const peer = this.registry.pool?.attachments;
+				const address = splitAddress(id);
+				const lines = isRemote(parent)
+					? await peer?.forwardLines?.(
+							parent.id,
+							address?.localId ?? id,
+							forwardRefs,
+							p,
+						)
+					: await this.forwardedAttachments(
+							p.login,
+							parent.id,
+							address?.localId ?? id,
+							forwardRefs,
+						);
+				if (!lines?.length)
+					throw new RpcError(
+						"unsupported",
+						"The home machine can't verify forwarded attachments",
+					);
+				body = [body.trim(), ...lines].filter(Boolean).join("\n");
+			}
+			return {
+				targets: [parent],
+				body: forParentBody(row, body, !!forwardRefs),
+			};
 		}
 		return {
 			targets: [

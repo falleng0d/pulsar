@@ -1,4 +1,5 @@
 import { createHash, type Hash, randomBytes } from "node:crypto";
+import { constants } from "node:fs";
 import {
 	type FileHandle,
 	mkdir,
@@ -10,6 +11,7 @@ import {
 	unlink,
 } from "node:fs/promises";
 import { join } from "node:path";
+import { attachedLine } from "../attached-text.ts";
 import type {
 	AttachmentFileSpec,
 	AttachmentManifest,
@@ -19,9 +21,14 @@ import type {
 import { RpcError } from "../rpc.ts";
 import { sniffImage } from "../transcripts/tailer.ts";
 import type { UploadedImage } from "../upload-images.ts";
+import { validImageRefs } from "../upload-images.ts";
 import type { ActingHandler } from "./acting.ts";
 import type { Principal } from "./caller.ts";
-import { type RemoteAttachments, splitAddress } from "./pool.ts";
+import {
+	isLocalSubagentId,
+	type RemoteAttachments,
+	splitAddress,
+} from "./pool.ts";
 
 /**
  * Files the operator attaches to a message, saved on the agent's own
@@ -129,7 +136,18 @@ export function parseManifest(params: unknown): AttachmentManifest {
 			throw new RpcError("bad_request", "attachments: sha256");
 		return { name, type, size, sha256: f.sha256 };
 	});
-	return { nonce: p.nonce, files };
+	if (
+		p.forwardTo !== undefined &&
+		(typeof p.forwardTo !== "string" ||
+			p.forwardTo.length > 300 ||
+			!isLocalSubagentId(p.forwardTo))
+	)
+		throw new RpcError("bad_request", "attachments: invalid forwarding child");
+	return {
+		nonce: p.nonce,
+		files,
+		...(p.forwardTo && { forwardTo: p.forwardTo }),
+	};
 }
 
 function tooLarge(name: string, image: boolean): RpcError {
@@ -157,6 +175,7 @@ interface UploadFile {
 
 interface Upload {
 	id: string;
+	forwardTo?: string;
 	agent: string;
 	login: string;
 	expiresAt: number;
@@ -164,6 +183,12 @@ interface Upload {
 }
 
 export interface AttachmentsOptions {
+	canForward?: (parent: string, child: string) => Promise<boolean>;
+	uploaded?: (
+		ids: string[],
+		login: string,
+		scope: string,
+	) => UploadedImage[] | null;
 	imageDelivery?: (agent: string) => AttachmentSaved["imageDelivery"];
 	rememberImage?: (
 		id: string,
@@ -182,6 +207,10 @@ export interface AttachmentsOptions {
 /** A folder name for an agent id (ids hold `:` and other characters). */
 const agentFolder = (id: string) =>
 	id.replace(/[^A-Za-z0-9_.-]/g, "_").slice(0, 200);
+
+// The private scope cannot collide with a real harness/agent identity.
+const forwardScope = (parent: string, child: string) =>
+	JSON.stringify([parent, child]);
 
 const randomId = (bytes: number) => randomBytes(bytes).toString("base64url");
 
@@ -202,6 +231,14 @@ export class Attachments {
 		if (!agent)
 			throw new RpcError("bad_request", "attachments: agent required");
 		const manifest = parseManifest(params);
+		if (
+			manifest.forwardTo &&
+			!(await this.o.canForward?.(agent, manifest.forwardTo))
+		)
+			throw new RpcError(
+				"not_found",
+				"Attachment forwarding is unavailable for this child",
+			);
 		return this.open(user.login, agent, manifest);
 	};
 
@@ -217,6 +254,7 @@ export class Attachments {
 		await mkdir(dir, { recursive: true, mode: 0o700 });
 		const upload: Upload = {
 			id: randomId(18),
+			forwardTo: manifest.forwardTo,
 			agent,
 			login,
 			expiresAt: this.now() + ATTACH_LIMITS.uploadMs,
@@ -321,18 +359,28 @@ export class Attachments {
 					`'${safeName(f.spec.name)}' changed in transit; attach it again`,
 				);
 			}
-			const imageRef = f.image && this.o.rememberImage ? f.id : undefined;
+			const imageRef =
+				!upload.forwardTo && f.image && this.o.rememberImage ? f.id : undefined;
+			const forwardRef =
+				upload.forwardTo && this.o.rememberImage ? f.id : undefined;
+			const type = savedType(f.spec.type, f.image);
 			try {
 				await rename(`${f.path}.part`, f.path);
 				try {
-					if (imageRef && f.image)
-						this.o.rememberImage!(imageRef, login, agent, {
-							path: f.path,
-							mimeType: f.image,
-							size: f.spec.size,
-							sha256: digest,
-							expiresAt: this.now() + ATTACH_LIMITS.keepMs,
-						});
+					const ref = imageRef ?? forwardRef;
+					if (ref)
+						this.o.rememberImage!(
+							ref,
+							login,
+							upload.forwardTo ? forwardScope(agent, upload.forwardTo) : agent,
+							{
+								path: f.path,
+								mimeType: type,
+								size: f.spec.size,
+								sha256: digest,
+								expiresAt: this.now() + ATTACH_LIMITS.keepMs,
+							},
+						);
 				} catch (error) {
 					await unlink(f.path);
 					throw error;
@@ -342,12 +390,13 @@ export class Attachments {
 				throw error;
 			}
 			f.saved = {
+				...(forwardRef && { forwardRef }),
 				...(imageRef && {
 					imageRef,
 					imageDelivery: this.o.imageDelivery?.(agent),
 				}),
 				name: safeName(f.spec.name),
-				type: savedType(f.spec.type, f.image),
+				type,
 				size: f.spec.size,
 				path: f.path,
 			};
@@ -356,6 +405,32 @@ export class Attachments {
 		} finally {
 			f.busy = false;
 		}
+	}
+
+	/** Resolve only the verified receipts of this operator, parent and exact child. */
+	async forwardLines(
+		login: string,
+		parent: string,
+		child: string,
+		refs: unknown,
+	): Promise<string[]> {
+		if (!validImageRefs(refs) || !(await this.o.canForward?.(parent, child)))
+			throw new RpcError(
+				"bad_request",
+				"Attachments can only be forwarded to their selected child",
+			);
+		const files = this.o.uploaded?.(refs, login, forwardScope(parent, child));
+		if (
+			!files ||
+			!(await Promise.all(files.map(checkForwardFile))).every(Boolean)
+		)
+			throw new RpcError(
+				"bad_request",
+				"A forwarded attachment expired or belongs to a different session. Attach it again.",
+			);
+		return files.map((file) =>
+			attachedLine({ path: file.path, type: file.mimeType, size: file.size }),
+		);
 	}
 
 	/**
@@ -503,6 +578,39 @@ export class Attachments {
 		f.image = null;
 		f.header = Buffer.alloc(0);
 		await unlink(`${f.path}.part`).catch(() => {});
+	}
+}
+
+/** Check the stored receipt again before revealing the path to the parent. */
+async function checkForwardFile(saved: UploadedImage): Promise<boolean> {
+	const file = await open(
+		saved.path,
+		constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+	).catch(() => null);
+	if (!file) return false;
+	try {
+		const st = await file.stat();
+		if (
+			!st.isFile() ||
+			st.size !== saved.size ||
+			!st.size ||
+			st.size > ATTACH_LIMITS.fileBytes
+		)
+			return false;
+		const hash = createHash("sha256");
+		let bytes = 0;
+		for await (const data of file.createReadStream({
+			end: st.size - 1,
+			autoClose: false,
+		})) {
+			bytes += data.length;
+			hash.update(data);
+		}
+		return bytes === saved.size && hash.digest("hex") === saved.sha256;
+	} catch {
+		return false;
+	} finally {
+		await file.close().catch(() => {});
 	}
 }
 

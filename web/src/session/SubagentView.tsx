@@ -189,6 +189,12 @@ export function SubagentView({
 						kind: "ids",
 						ids: [sub.id],
 						...(!viaParent && { workspaceAgent: sub.id }),
+						...(viaParent &&
+							sub.canForwardAttachments &&
+							parent &&
+							parent.status !== "gone" && {
+								forwardAttachmentParent: sub.parentId,
+							}),
 						...(!viaParent &&
 							sub.canCommands && {
 								commandAgent: {

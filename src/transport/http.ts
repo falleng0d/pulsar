@@ -324,6 +324,11 @@ const USAGE_REFRESH_WAIT_MS = 8000;
 
 const SendBody = z
 	.object({
+		forwardRefs: z
+			.array(z.string().regex(UPLOAD_IMAGE_ID))
+			.min(1)
+			.max(MAX_UPLOAD_IMAGES)
+			.optional(),
 		imageRefs: z
 			.array(z.string().regex(UPLOAD_IMAGE_ID))
 			.min(1)

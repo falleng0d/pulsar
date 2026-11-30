@@ -180,6 +180,8 @@ export interface SubagentRow {
 	controlsRevision?: string;
 	/** Verified native Antigravity address for explicit forwarding by the parent. */
 	parentMessageRecipient?: string;
+	/** This home supports exact, path-only attachments through the parent. */
+	canForwardAttachments?: true;
 	messaging: SubagentMessaging;
 }
 
@@ -824,6 +826,8 @@ export interface MessageSearchResponse {
 
 /** `POST /send`: `to` (a selector) or `ids` (agent ids), not both. */
 export interface SendRequest {
+	/** Signed path-only uploads for one exact child through its parent. */
+	forwardRefs?: string[];
 	/** Completed image uploads for the single addressed session. */
 	imageRefs?: string[];
 	to?: string;
@@ -1704,6 +1708,8 @@ export interface AttachmentFileSpec {
  * act: every file of one message, so one proof covers the whole upload.
  */
 export interface AttachmentManifest {
+	/** Bind this parent upload to one exact local child for explicit forwarding. */
+	forwardTo?: string;
 	/** Random per upload: two uploads of the same files are two acts. */
 	nonce: string;
 	files: AttachmentFileSpec[];
@@ -1719,6 +1725,8 @@ export interface AttachmentUpload {
 
 /** A file saved on the agent's machine. */
 export interface AttachmentSaved {
+	/** Opaque receipt for a path-only upload bound to a specific child. */
+	forwardRef?: string;
 	/** Available image delivery method when this upload completed. Older peers omit it. */
 	imageDelivery?: "inline" | "path";
 	/** Opaque reference for a verified uploaded image. */

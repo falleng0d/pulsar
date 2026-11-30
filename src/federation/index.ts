@@ -2691,6 +2691,25 @@ export class Federation implements PoolView {
 				);
 				return { ok: true, diff };
 			}
+			case "attachments.forward": {
+				if (user.kind !== "human")
+					return fail("forbidden", "Only the operator can forward attachments");
+				if (
+					typeof action.agent !== "string" ||
+					typeof action.child !== "string"
+				)
+					return fail(
+						"bad_request",
+						"Expected exact local parent and child IDs",
+					);
+				const lines = await this.service.attachments.forwardLines(
+					user.login,
+					action.agent,
+					action.child,
+					action.refs,
+				);
+				return { ok: true, lines };
+			}
 			case "attachments.chunk": {
 				const agent = String(action.agent);
 				if (user.kind !== "human")

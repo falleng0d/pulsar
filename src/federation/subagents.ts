@@ -123,7 +123,13 @@ export function cleanSubagentList(
 				}),
 			...(typeof x.canSteer === "boolean" && { canSteer: x.canSteer }),
 			...(x.needsYou === true && state !== "done" ? { needsYou: true } : {}),
-			...(recipient && { parentMessageRecipient: recipient }),
+			...(recipient && {
+				parentMessageRecipient: recipient,
+				...(state !== "done" &&
+					x.canForwardAttachments === true && {
+						canForwardAttachments: true as const,
+					}),
+			}),
 			messaging: {
 				mode: mode === "direct" ? "direct" : "parent",
 				note:

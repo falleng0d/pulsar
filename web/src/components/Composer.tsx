@@ -60,6 +60,8 @@ export type Target =
 			ids: string[];
 			label: string;
 			workspaceAgent?: string;
+			/** Parent-scoped uploads, reserved for the exact child in ids[0]. */
+			forwardAttachmentParent?: string;
 			commandAgent?: Pick<
 				AgentRow,
 				"id" | "name" | "harness" | "model" | "status"
@@ -272,6 +274,7 @@ function ComposerImpl({
 		body: string;
 		revision: string;
 		imageRefs?: string[];
+		forwardRefs?: string[];
 	}>({ body: "", revision: "" });
 	const legacyKey = targetKey(target);
 	const key =
@@ -343,6 +346,9 @@ function ComposerImpl({
 		body: pending.current.body,
 		...(pending.current.imageRefs?.length
 			? { imageRefs: pending.current.imageRefs }
+			: {}),
+		...(pending.current.forwardRefs?.length
+			? { forwardRefs: pending.current.forwardRefs }
 			: {}),
 		priority,
 		expectReply,
@@ -464,9 +470,30 @@ function ComposerImpl({
 		if (line && commandAgent) return runSlash(line, true);
 		setRan(null);
 		// The files went to the agent's machine already: the message names them.
+		const files = draft.ready();
+		if (
+			viaParent &&
+			files.length &&
+			(target.kind !== "ids" ||
+				!target.forwardAttachmentParent ||
+				files.some((file) => !file.forwardRef))
+		) {
+			setError(
+				"Remove the attachments or wait for forwarding to become available.",
+			);
+			return;
+		}
 		pending.current = {
-			body: draft.body(text),
-			imageRefs: draft.ready().flatMap((f) => (f.imageRef ? [f.imageRef] : [])),
+			body: viaParent ? text.trim() : draft.body(text),
+			...(viaParent
+				? {
+						forwardRefs: files.flatMap((f) =>
+							f.forwardRef ? [f.forwardRef] : [],
+						),
+					}
+				: {
+						imageRefs: files.flatMap((f) => (f.imageRef ? [f.imageRef] : [])),
+					}),
 			revision: draft.checkpoint().revision,
 		};
 		// One recipient (an agent, a subagent): no confirmation to show.
