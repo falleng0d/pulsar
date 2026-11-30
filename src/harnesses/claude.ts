@@ -448,6 +448,27 @@ function claudeChildHookActions(ctx: SetupContext): Action[] {
 	});
 }
 
+function claudeTurnHookActions(ctx: SetupContext): Action[] {
+	const marker = " hook claude-turn";
+	const command = `exec ${shellQuote(ctx.node)} ${shellQuote(ctx.cli)}${marker}`;
+	const hook = { type: "command", command, timeout: 2 };
+	return [
+		"UserPromptSubmit",
+		"PreToolUse",
+		"PostToolUse",
+		"Stop",
+		"StopFailure",
+	].map((event) => ({
+		client: "claude",
+		describe: `add a ${event} hook for turn-scoped Stop`,
+		apply: () =>
+			addHook(claudeSettings(), event, marker, {
+				hooks: [hook],
+			}),
+		undo: { type: "hook", file: claudeSettings(), event, marker },
+	}));
+}
+
 /** The PermissionRequest hook group setup writes. */
 function approvalHookGroup(ctx: Pick<SetupContext, "node" | "cli">) {
 	return {
@@ -705,6 +726,7 @@ export const claude: HarnessDriver = {
 				},
 			} satisfies Action,
 			...claudeChildHookActions(ctx),
+			...claudeTurnHookActions(ctx),
 			...skillFor("claude", join(configDir(), "skills"), ctx),
 		],
 	},

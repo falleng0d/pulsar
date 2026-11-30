@@ -633,7 +633,10 @@ describe("Claude approvals hook", () => {
 		expect(s.hooks?.PermissionRequest?.[0]?.hooks[0]?.command).toBe(
 			"my-own-hook",
 		);
-		expect(s.hooks?.Stop?.length).toBe(1);
+		expect(s.hooks?.Stop?.map((group) => group.hooks[0]?.command)).toEqual([
+			"say done",
+			expect.stringContaining(" hook claude-turn"),
+		]);
 
 		const doctor = run(home, ["doctor"]);
 		// The mesh is off without the env: the hook is there, prompts stay in the terminal.

@@ -30,6 +30,7 @@ import type {
 	Registration,
 } from "../types.ts";
 import { agentIdOf, type Caller, OPERATOR_ID } from "./caller.ts";
+import { ClaudeTurnStops } from "./claude-turn-stops.ts";
 import type { EventBus } from "./events.ts";
 import { LIMITS } from "./limits.ts";
 import { NativeHookProofs } from "./native-hook-proofs.ts";
@@ -97,6 +98,7 @@ export interface UpsertInput {
  * sweep keep it current.
  */
 export class Registry {
+	readonly claudeTurnStops = new ClaudeTurnStops();
 	private agents = new Map<string, Agent>();
 	/** Each folder's repo web page, as the last `refreshPrs` read it (null: none). */
 	private repoUrls = new Map<string, string | null>();
@@ -578,7 +580,8 @@ export class Registry {
 
 	canStop(agent: Agent): boolean {
 		if (agent.status === "gone" || isRemote(agent)) return false;
-		if (this.nativeStopRoot(agent)) return true;
+		if (this.nativeStopRoot(agent) || this.claudeTurnStops.can(agent))
+			return true;
 		if (agent.meta.acpChild === "1") {
 			const parent = this.get(agent.meta.subagentOf ?? "");
 			return (

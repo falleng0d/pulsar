@@ -2156,6 +2156,18 @@ export class PulsarService {
 					),
 				};
 			}
+			case "claude.turn.observe": {
+				const id = agentIdOf(caller.principal);
+				const agent = id ? this.registry.get(id) : undefined;
+				const before = agent && this.registry.claudeTurnStops.can(agent);
+				const stop = await this.registry.claudeTurnStops.observe(agent, p);
+				if (agent && before !== this.registry.claudeTurnStops.can(agent))
+					this.events.emit("agent", {
+						action: "update",
+						agent: toPublic(agent),
+					});
+				return { stop };
+			}
 			case "claude.subagent.collect":
 				return await this.claudeChildHooks.collect(caller, p);
 			case "claude.subagent.confirm":

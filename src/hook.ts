@@ -250,12 +250,13 @@ const CLAUDE_CHILD_EVENTS = new Set([
 	"SubagentStop",
 ]);
 
-/** The next Claude callback can take queued messages for only its exact child id. */
-export async function claudeSubagentHook(
+/** Reports a root turn boundary or collects inbox messages for one Claude child. */
+export async function claudeSessionHook(
 	raw: string,
 	output: (context: string) => Promise<void>,
 	sockPath?: string,
 	pid = process.ppid,
+	scope: "child" | "turn" = "child",
 ) {
 	let input: HookInput;
 	try {
@@ -266,10 +267,26 @@ export async function claudeSubagentHook(
 	const sessionId = str(input?.session_id);
 	const key = str(input?.agent_id);
 	const event = str(input?.hook_event_name);
-	if (!sessionId || !key || !event || !CLAUDE_CHILD_EVENTS.has(event)) return;
+	if (!sessionId || !event) return;
+	if (scope === "turn") {
+		if (
+			input.agent_id ||
+			!str(input.prompt_id) ||
+			![
+				"UserPromptSubmit",
+				"PreToolUse",
+				"PostToolUse",
+				"Stop",
+				"StopFailure",
+			].includes(event)
+		)
+			return;
+	} else if (!key || !CLAUDE_CHILD_EVENTS.has(event)) return;
 	const toolName = str(input.tool_name);
 	const pulseTool =
-		event === "PreToolUse" && !!toolName?.startsWith("mcp__pulsar__");
+		scope === "child" &&
+		event === "PreToolUse" &&
+		!!toolName?.startsWith("mcp__pulsar__");
 	const deny = () =>
 		output(
 			JSON.stringify({
@@ -324,6 +341,34 @@ export async function claudeSubagentHook(
 		});
 		if (!hello || !("result" in hello)) {
 			if (pulseTool) await deny();
+			return;
+		}
+		if (scope === "turn") {
+			const reply = await request("claude.turn.observe", {
+				sessionId,
+				pid,
+				prompt: input.prompt_id,
+				event,
+			});
+			if (
+				reply &&
+				"result" in reply &&
+				(reply.result as { stop?: boolean })?.stop === true &&
+				(event === "PreToolUse" || event === "PostToolUse")
+			)
+				await output(
+					JSON.stringify({
+						continue: false,
+						stopReason: "Stopped by the Pulsar operator.",
+						...(event === "PreToolUse" && {
+							hookSpecificOutput: {
+								hookEventName: event,
+								permissionDecision: "deny",
+								permissionDecisionReason: "Stopped by the Pulsar operator.",
+							},
+						}),
+					}),
+				);
 			return;
 		}
 		const reply = await request("claude.subagent.collect", {
@@ -400,10 +445,15 @@ export async function runHook(
 	setInterval(() => {
 		if (process.ppid !== parent) quit();
 	}, PARENT_CHECK_MS).unref();
-	if (name !== "claude-permission" && name !== "claude-subagent") quit();
+	if (
+		name !== "claude-permission" &&
+		name !== "claude-subagent" &&
+		name !== "claude-turn"
+	)
+		quit();
 	try {
-		if (name === "claude-subagent") {
-			await claudeSubagentHook(
+		if (name === "claude-subagent" || name === "claude-turn") {
+			await claudeSessionHook(
 				await readStdin(),
 				(context) =>
 					new Promise<void>((resolve, reject) => {
@@ -411,6 +461,9 @@ export async function runHook(
 							error ? reject(error) : resolve(),
 						);
 					}),
+				undefined,
+				process.ppid,
+				name === "claude-turn" ? "turn" : "child",
 			);
 			return quit();
 		}

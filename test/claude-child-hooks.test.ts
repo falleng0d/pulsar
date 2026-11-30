@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { claudeSessionDir } from "../src/harnesses/claude-subagents.ts";
-import { claudeSubagentHook } from "../src/hook.ts";
+import { claudeSessionHook } from "../src/hook.ts";
 import {
 	agentClient,
 	registration,
@@ -49,7 +49,7 @@ test("a Claude subagent hook receives queued context for its own child and confi
 				context.push(text);
 			},
 		) =>
-			claudeSubagentHook(
+			claudeSessionHook(
 				JSON.stringify({
 					hook_event_name: event,
 					session_id: sessionId,
@@ -134,7 +134,7 @@ test("a Claude subagent hook receives queued context for its own child and confi
 		};
 		const checkTool = async (overrides: Record<string, unknown> = {}) => {
 			let output = "";
-			await claudeSubagentHook(
+			await claudeSessionHook(
 				JSON.stringify({ ...preToolInput, ...overrides }),
 				async (value) => {
 					output = value;

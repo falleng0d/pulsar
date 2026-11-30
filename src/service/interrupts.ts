@@ -108,6 +108,11 @@ export class Interrupts {
 		const root = this.registry.nativeStopRoot(agent);
 		if (root) return this.hooks.request(agent, root);
 		const driver = attachedDriver(agent);
+		if (
+			this.registry.claudeTurnStops.can(agent) &&
+			!driver?.canInterrupt?.(agent)
+		)
+			return Promise.resolve(this.registry.claudeTurnStops.request(agent));
 		if (!driver?.interrupt)
 			return Promise.resolve({
 				result: "unsupported",

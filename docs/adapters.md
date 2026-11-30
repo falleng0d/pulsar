@@ -114,7 +114,7 @@ Stop interrupts an agent's current turn; the session keeps running. Use the app 
 
 | Harness | How |
 | --- | --- |
-| Claude Code | Escape in a dedicated tmux pane. Pulsar confirms that the same session reports idle. |
+| Claude Code | Escape in a dedicated tmux pane, with confirmation when the session reports idle. Outside tmux, a turn observed by the installed Claude hooks supports **Stop pending**. At the next tool boundary, the hook blocks a new tool or ends the turn after an active tool returns. A model response with no tool calls can finish normally. |
 | Codex | `turn/interrupt` through Codex's app-server daemon |
 | OpenCode | `session.interrupt` on the OpenCode service (not a `--standalone` TUI) |
 | pi, omp | The Pulsar extension aborts the run |
