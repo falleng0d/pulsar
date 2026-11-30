@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { readFrames, writeFrame } from "../rpc.ts";
 
 export const KAP_TICKET = /^([a-zA-Z0-9]{6})\.([a-f0-9]{32})$/;
-export const KAP_STAGED = /^Pulsar Send pending: ([a-f0-9]{32})$/;
+export const KAP_STAGED = /^Pulsar (?:Send|Read) pending: ([a-f0-9]{32})$/;
 
 export function kapSendSocket(instance: string) {
 	return process.platform === "win32"
@@ -13,10 +13,21 @@ export function kapSendSocket(instance: string) {
 }
 
 /** Prepare only. No operator connection, tool identity, or inbox access. */
-export async function stageKapSend(
+export function stageKapSend(
 	ticket: string,
 	to: string,
 	body: string,
+): Promise<string> {
+	return stageKapCommand(ticket, { to, body });
+}
+
+export function stageKapRead(ticket: string, kind: "list" | "inbox") {
+	return stageKapCommand(ticket, { kind });
+}
+
+async function stageKapCommand(
+	ticket: string,
+	params: Record<string, string>,
 ): Promise<string> {
 	const instance = KAP_TICKET.exec(ticket)?.[1];
 	if (!instance) throw new Error("Invalid Kimi send ticket");
@@ -33,7 +44,7 @@ export async function stageKapSend(
 			writeFrame(socket, {
 				id: 1,
 				method: "prepare",
-				params: { ticket, to, body },
+				params: { ticket, ...params },
 			}),
 		);
 		readFrames(socket, (frame) => {

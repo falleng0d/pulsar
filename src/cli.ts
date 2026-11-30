@@ -115,6 +115,18 @@ async function main(argv: string[]) {
 			console.log(await stageKapSend(rest[0]!, rest[1]!, rest[2]!));
 			return;
 		}
+		case "agent-list":
+		case "agent-inbox": {
+			if (rest.length !== 1) fail(`usage: pulsar ${command} <ticket>`);
+			const { stageKapRead } = await import("./harnesses/kimi-kap-send-cli.ts");
+			console.log(
+				await stageKapRead(
+					rest[0]!,
+					command === "agent-list" ? "list" : "inbox",
+				),
+			);
+			return;
+		}
 		case "hosted": {
 			const { hostedCommand } = await import("./hosted/cli.ts");
 			process.exitCode = await hostedCommand(rest);

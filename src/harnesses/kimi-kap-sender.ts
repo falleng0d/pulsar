@@ -20,19 +20,26 @@ interface KimiSendTurn {
 		prompt_ids?: string[];
 	}[];
 }
-export interface KimiSendConfirmation {
+type ActorCommand =
+	| { kind?: undefined; to: string; body: string }
+	| { kind: "list" | "inbox" };
+export type KimiSendConfirmation = ActorCommand & {
 	rootId: string;
 	agent: string;
 	ticket: string;
-	to: string;
-	body: string;
+};
+export interface KimiActorReadResult {
+	agent: string;
+	text: string;
+	resultId: string;
 }
 interface Ticket {
 	rootId: string;
 	agent: string;
 	prompt: string;
 	expires: number;
-	attempts: Map<string, { to: string; body: string }>;
+	sendOnly: boolean;
+	attempts: Map<string, ActorCommand>;
 }
 const nonce = () => randomBytes(16).toString("hex");
 const quote = (arg: string) => `'${arg.replaceAll("'", "'\\''")}'`;
@@ -41,10 +48,11 @@ const safeWord = /^[a-zA-Z0-9._+@:/-]+$/;
 function commandMatches(
 	command: unknown,
 	ticket: string,
-	to: string,
-	body: string,
+	attempt: ActorCommand,
 ) {
 	if (typeof command !== "string") return false;
+	if (attempt.kind) return command === `pulsar agent-${attempt.kind} ${ticket}`;
+	const { to, body } = attempt;
 	const words = (value: string) =>
 		safeWord.test(value) ? [value, quote(value)] : [quote(value)];
 	return words(to).some((a) =>
@@ -112,6 +120,7 @@ export class KimiKapSender {
 		agent: string,
 		promptId: string,
 		content: ContentBlock[],
+		sendOnly = false,
 	): Promise<ContentBlock[]> {
 		if (
 			this.closed ||
@@ -131,42 +140,59 @@ export class KimiKapSender {
 			agent,
 			prompt: promptId,
 			expires: Date.now() + 5 * 60_000,
+			sendOnly,
 			attempts: new Map(),
 		});
 		return [
 			...content,
 			{
 				type: "text",
-				text: kimiKapSendHint(id),
+				text: kimiKapSendHint(id, sendOnly),
 			},
 		];
 	}
 	private stage(input: unknown) {
 		if (!input || typeof input !== "object" || this.closed) return;
-		const { ticket, to, body } = input as Record<string, unknown>;
+		const { ticket, to, body, kind } = input as Record<string, unknown>;
+		if (typeof ticket !== "string") return;
+		let attempt: ActorCommand;
 		if (
-			typeof ticket !== "string" ||
-			typeof to !== "string" ||
-			typeof body !== "string" ||
-			!safeWord.test(to) ||
-			!to.includes(":") ||
-			to.length > 512 ||
-			!body.trim() ||
-			body.length > 8192 ||
-			body.includes("\0")
+			(kind === "list" || kind === "inbox") &&
+			to === undefined &&
+			body === undefined
+		)
+			attempt = { kind };
+		else if (
+			kind === undefined &&
+			typeof to === "string" &&
+			typeof body === "string" &&
+			safeWord.test(to) &&
+			to.includes(":") &&
+			to.length <= 512 &&
+			body.trim() &&
+			body.length <= 8192 &&
+			!body.includes("\0")
+		)
+			attempt = { to, body };
+		else return;
+		const t = this.tickets.get(ticket);
+		if (
+			!t ||
+			t.expires <= Date.now() ||
+			t.attempts.size >= 8 ||
+			(t.sendOnly && attempt.kind)
 		)
 			return;
-		const t = this.tickets.get(ticket);
-		if (!t || t.expires <= Date.now() || t.attempts.size >= 8) return;
 		const receipt = nonce();
-		t.attempts.set(receipt, { to, body });
-		return `Pulsar Send pending: ${receipt}`;
+		t.attempts.set(receipt, attempt);
+		return `Pulsar ${attempt.kind ? "Read" : "Send"} pending: ${receipt}`;
 	}
 	async observe(
 		rootId: string,
 		agent: string,
 		turn: KimiSendTurn,
-	): Promise<void> {
+	): Promise<KimiActorReadResult[]> {
+		const results: KimiActorReadResult[] = [];
 		for (const [key, t] of this.tickets) {
 			if (t.expires <= Date.now()) {
 				this.tickets.delete(key);
@@ -191,23 +217,44 @@ export class KimiKapSender {
 				)
 					continue;
 				const receipt = KAP_STAGED.exec(item.output.trimEnd())?.[1];
-				const attempt = receipt && t.attempts.get(receipt);
+				const attempt = receipt ? t.attempts.get(receipt) : undefined;
 				if (
+					!receipt ||
 					!attempt ||
+					item.output.trimEnd() !==
+						`Pulsar ${attempt.kind ? "Read" : "Send"} pending: ${receipt}` ||
 					!commandMatches(
 						(item.input as { command?: unknown } | null)?.command,
 						key,
-						attempt.to,
-						attempt.body,
+						attempt,
 					)
 				)
 					continue;
 				// Consume before the first await. A racing refresh or replay cannot send twice.
 				this.tickets.delete(key);
-				await this.commit({ rootId, agent, ticket: key, ...attempt });
+				const result = await this.commit({
+					rootId,
+					agent,
+					ticket: key,
+					...attempt,
+				});
+				if (
+					attempt.kind &&
+					result &&
+					typeof result === "object" &&
+					"text" in result &&
+					typeof result.text === "string" &&
+					result.text.length <= 8192
+				)
+					results.push({
+						agent,
+						text: result.text,
+						resultId: `pulsar-kap-read-${receipt}`,
+					});
 				break;
 			}
 		}
+		return results;
 	}
 	async close() {
 		this.closed = true;

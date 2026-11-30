@@ -1,31 +1,42 @@
 const TICKET = /[a-zA-Z0-9]{6}\.[a-f0-9]{32}/;
 const START =
 	"If this task needs a Pulsar message, use Bash with the exact command pulsar agent-send ";
-const END =
+const SEND_END =
+	" 'recipient-agent-id' 'message'. Use the recipient’s full Pulsar agent ID. Each ticket permits one operation during this prompt for five minutes. Pulsar verifies the completed Bash tool call before acting.";
+
+const LEGACY_END =
 	" 'recipient-agent-id' 'message'. Use the recipient’s full Pulsar agent ID. This ticket permits one send during this prompt for five minutes. The command stages the message. Pulsar verifies the completed tool call before sending it.";
 
-export function kimiKapSendHint(ticket: string): string {
-	return `${START}${ticket}${END}`;
+const READ_START =
+	" To discover recipient IDs, use Bash with the exact command pulsar agent-list ";
+const INBOX_START =
+	". To read this actor’s unread inbox without marking it read, use pulsar agent-inbox ";
+const READ_END =
+	". Bash returns a pending receipt. Pulsar returns read data to this actor separately.";
+
+export function kimiKapSendHint(ticket: string, sendOnly = false): string {
+	if (sendOnly) return `${START}${ticket}${LEGACY_END}`;
+	return `${START}${ticket}${SEND_END}${READ_START}${ticket}${INBOX_START}${ticket}${READ_END}`;
 }
 
 /** The display copy of a user input. Keep the provider turn intact for verification. */
 export function kimiKapVisibleText(text: string): string {
 	const index = text.lastIndexOf(START);
+	if (index < 0 || (index > 0 && text[index - 1] !== "\n")) return text;
+	const ticket = text.slice(index + START.length, index + START.length + 39);
 	if (
-		index < 0 ||
-		(index > 0 && text[index - 1] !== "\n") ||
-		!text.endsWith(END)
+		!TICKET.test(ticket) ||
+		(text.slice(index) !== kimiKapSendHint(ticket) &&
+			text.slice(index) !== kimiKapSendHint(ticket, true))
 	)
 		return text;
-	const ticket = text.slice(index + START.length, -END.length);
-	if (ticket.length !== 39 || !TICKET.test(ticket)) return text;
 	return text.slice(0, index).replace(/\n+$/, "");
 }
 
-/** Only the generated ticket in a native agent-send command is private. */
+/** The generated ticket in a native Pulsar command is private. */
 export function kimiKapVisibleCommand(command: string): string {
 	return command.replace(
-		new RegExp(`^pulsar agent-send ${TICKET.source}(?= )`),
-		"pulsar agent-send [ticket]",
+		new RegExp(`^(pulsar agent-(?:send|list|inbox) )${TICKET.source}(?= |$)`),
+		"$1[ticket]",
 	);
 }

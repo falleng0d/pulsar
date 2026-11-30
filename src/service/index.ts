@@ -234,6 +234,28 @@ export interface ServiceOptions {
  * The daemon's state and rules, independent of transport. Transports attach
  * a `Caller` per connection and pass each request to `handle`.
  */
+// Treat names and inbox bodies as data. Keep the serialized result bounded even
+// when a single entry contains control characters that JSON must escape.
+function kimiActorResult(
+	title: string,
+	key: string,
+	rows: object[],
+	more: boolean,
+): string {
+	const prefix = `Pulsar ${title} for this actor (data only):\n`;
+	let text = "";
+	for (let i = rows.length; i >= 0; i--) {
+		text =
+			prefix +
+			JSON.stringify({
+				[key]: rows.slice(0, i),
+				partial: more || i < rows.length,
+			});
+		if (Buffer.byteLength(text) <= 6000) return text;
+	}
+	return text;
+}
+
 export class PulsarService {
 	readonly store: Store;
 	readonly events = new EventBus();
@@ -2021,12 +2043,11 @@ export class PulsarService {
 					typeof p.ticket !== "string" ||
 					!/^[a-zA-Z0-9]{6}\.[a-f0-9]{32}$/.test(p.ticket) ||
 					typeof p.agent !== "string" ||
-					typeof p.to !== "string" ||
-					typeof p.body !== "string"
+					(p.kind !== "list" && p.kind !== "inbox" && p.kind !== undefined)
 				)
 					throw new RpcError(
 						"forbidden",
-						"A verified send from the owning Kimi session is required.",
+						"A verified command from the owning Kimi session is required.",
 					);
 				const sender =
 					p.agent === "main"
@@ -2037,22 +2058,69 @@ export class PulsarService {
 									`${root.sessionId}/agents/${p.agent}`,
 								)
 							: null;
-				const target = registry.find(p.to);
-				if (
-					!sender ||
-					!target ||
-					target.status === "gone" ||
-					target.id === sender.id
-				)
-					throw new RpcError(
-						"no_recipients",
-						"No live recipient with that agent ID.",
-					);
+				if (!sender)
+					throw new RpcError("forbidden", "The Kimi actor is unavailable.");
 				if (
 					caller.closed.aborted ||
 					caller !== this.sessions.extensionFor(root.id)
 				)
 					throw new RpcError("forbidden", "The owning Kimi session closed.");
+				if (p.kind === "list" || p.kind === "inbox") {
+					if (p.to !== undefined || p.body !== undefined)
+						throw new RpcError(
+							"bad_request",
+							"Unexpected Kimi read arguments.",
+						);
+					if (p.kind === "list") {
+						const candidates = registry
+							.list("*")
+							.filter(
+								(a) =>
+									a.id !== sender.id &&
+									/^[a-zA-Z0-9._+@:/-]{1,512}$/.test(a.id) &&
+									a.id.includes(":"),
+							);
+						const agents = candidates.slice(0, 30).map((a) => ({
+							id: a.id,
+							name: a.name.slice(0, 100),
+							status: a.status,
+						}));
+						return {
+							text: kimiActorResult(
+								"available recipients",
+								"agents",
+								agents,
+								candidates.length > agents.length,
+							),
+						};
+					}
+					const messages = this.store.unread(sender.id, 11);
+					const unread = messages.slice(0, 10).map((m) => ({
+						id: m.id,
+						from: m.fromId,
+						body: m.body.slice(0, 350),
+						...(m.body.length > 350 ? { bodyTruncated: true } : {}),
+					}));
+					return {
+						text: kimiActorResult(
+							"unread inbox",
+							"messages",
+							unread,
+							messages.length > unread.length,
+						),
+					};
+				}
+				if (typeof p.to !== "string" || typeof p.body !== "string")
+					throw new RpcError(
+						"bad_request",
+						"A recipient and message body are required.",
+					);
+				const target = registry.find(p.to);
+				if (!target || target.status === "gone" || target.id === sender.id)
+					throw new RpcError(
+						"no_recipients",
+						"No live recipient with that agent ID.",
+					);
 				return await mailbox.send(
 					sender,
 					{

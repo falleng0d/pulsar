@@ -4,7 +4,10 @@ import { mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
 import { AcpChildren } from "../src/harnesses/acp-children.ts";
 import { acpTranscriptPath } from "../src/harnesses/acp-transcript.ts";
-import { stageKapSend } from "../src/harnesses/kimi-kap-send-cli.ts";
+import {
+	stageKapRead,
+	stageKapSend,
+} from "../src/harnesses/kimi-kap-send-cli.ts";
 import {
 	KimiKapSender,
 	type KimiSendConfirmation,
@@ -98,6 +101,83 @@ test("only a completed Bash receipt in the issuing Kimi prompt can send its seal
 	}
 });
 
+test("read results require the exact actor, prompt, and Bash receipt, and never reach the shell", async () => {
+	const rootId = `session_${randomUUID()}`;
+	const prompt = randomUUID();
+	const agent = "agent-0";
+	const secret = "ONLY THIS ACTOR";
+	const calls: KimiSendConfirmation[] = [];
+	const sender = new KimiKapSender(async (request) => {
+		calls.push(request);
+		return { text: secret };
+	});
+	try {
+		const ticketFor = async (sendOnly: boolean) => {
+			const [hint] = await sender.prepare(rootId, agent, prompt, [], sendOnly);
+			if (hint?.type !== "text") throw Error("missing hint");
+			expect(kimiKapVisibleText(hint.text)).toBe("");
+			return hint.text.match(/agent-send ([a-zA-Z0-9]{6}\.[a-f0-9]{32}) /)![1]!;
+		};
+		const ticket = await ticketFor(false);
+		const output = await stageKapRead(ticket, "list");
+		expect(output).toMatch(/^Pulsar Read pending: [0-9a-f]{32}$/);
+		expect(output).not.toContain(secret);
+		const command = `pulsar agent-list ${ticket}`;
+		expect(kimiKapVisibleCommand(command)).toBe("pulsar agent-list [ticket]");
+		const tool = {
+			type: "tool_call",
+			name: "Bash",
+			input: { command },
+			status: "ended",
+			outcome: "completed",
+			output,
+		};
+		const user = { type: "user_message", prompt_ids: [prompt] };
+		expect(
+			await sender.observe(rootId, "agent-1", { items: [user, tool] }),
+		).toEqual([]);
+		expect(
+			await sender.observe(rootId, agent, {
+				items: [{ ...user, prompt_ids: ["other"] }, tool],
+			}),
+		).toEqual([]);
+		expect(
+			await sender.observe(rootId, agent, {
+				items: [
+					user,
+					{ ...tool, input: { command: command.replace("list", "inbox") } },
+				],
+			}),
+		).toEqual([]);
+		expect(
+			await sender.observe(rootId, agent, {
+				items: [user, { ...tool, input: { command: `${command}; true` } }],
+			}),
+		).toEqual([]);
+		expect(calls).toEqual([]);
+		const results = await Promise.all([
+			sender.observe(rootId, agent, { items: [user, tool] }),
+			sender.observe(rootId, agent, { items: [user, tool] }),
+		]);
+		expect(results.flat()).toEqual([
+			{
+				agent,
+				text: secret,
+				resultId: output.replace("Pulsar Read pending: ", "pulsar-kap-read-"),
+			},
+		]);
+		expect(calls).toEqual([{ rootId, agent, ticket, kind: "list" }]);
+		await expect(stageKapRead(ticket, "list")).rejects.toThrow();
+		const sendOnly = await ticketFor(true);
+		await expect(stageKapRead(sendOnly, "inbox")).rejects.toThrow();
+		expect(await stageKapSend(sendOnly, "pi:real", "Hello")).toMatch(
+			/^Pulsar Send pending: /,
+		);
+	} finally {
+		await sender.close();
+	}
+});
+
 test("expired Kimi sends leave no live claim or delivery", async () => {
 	const rootId = `session_${randomUUID()}`,
 		prompt = randomUUID(),
@@ -171,6 +251,56 @@ test("Kimi's owning connection commits once under the exact child sender and tar
 		await daemon.service.subagents.refresh(owner.agent.id);
 		const rows = (await daemon.service.subagents.list(owner.agent.id)).items;
 		const child = rows.find((r) => r.name === "agent-0")!;
+		const otherChild = rows.find((r) => r.name === "agent-1")!;
+		for (const [recipient, body] of [
+			[child, "ONLY FOR CHILD ZERO"],
+			[otherChild, "SIBLING SECRET"],
+			[owner.agent, "PARENT SECRET"],
+		] as const) {
+			const id = randomUUID();
+			daemon.service.store.addMessage({
+				id,
+				threadId: id,
+				fromId: other.agent.id,
+				fromName: other.agent.name,
+				to: recipient.id,
+				body,
+				priority: "normal",
+				replyTo: null,
+				expectReply: false,
+				createdAt: Date.now(),
+			});
+			daemon.service.store.setReceipt({
+				messageId: id,
+				agentId: recipient.id,
+				agentName: recipient.name,
+				state: "queued",
+				via: null,
+				detail: null,
+				updatedAt: Date.now(),
+			});
+		}
+		const read = {
+			rootId,
+			agent: "agent-0",
+			ticket: `abc123.${"b".repeat(32)}`,
+			kind: "inbox",
+		};
+		const readActor = (r: typeof read) =>
+			owner.client.call<{ text: string }>("kimi.send.confirm", r);
+		await expect(
+			sibling.client.call("kimi.send.confirm", read),
+		).rejects.toThrow();
+		await expect(readActor({ ...read, agent: "agent-98" })).rejects.toThrow();
+		const inbox = await readActor(read);
+		expect(inbox.text).toContain("ONLY FOR CHILD ZERO");
+		expect(inbox.text).not.toContain("SIBLING SECRET");
+		expect(inbox.text).not.toContain("PARENT SECRET");
+		expect(daemon.service.store.unreadCount(child.id)).toBe(1);
+		const roster = await readActor({ ...read, kind: "list" });
+		expect(roster.text).toContain(other.agent.id);
+		expect(roster.text).not.toContain("SECRET");
+
 		const request = {
 			rootId,
 			agent: "agent-0",
@@ -196,7 +326,9 @@ test("Kimi's owning connection commits once under the exact child sender and tar
 		).toHaveLength(1);
 		expect(one.message.id).toBe(`m_ks${"a".repeat(32)}`);
 		expect(parsePush(other.pushes[0]!.text)?.messageId).toBe(one.message.id);
-		const history = await other.client.call("history", { query: one.message.id });
+		const history = await other.client.call("history", {
+			query: one.message.id,
+		});
 		expect(history).toMatchObject({
 			messages: [{ id: one.message.id, fromId: child.id }],
 			receipts: [{ messageId: one.message.id, agentId: other.agent.id }],
