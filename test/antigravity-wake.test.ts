@@ -54,11 +54,12 @@ if (operation === "get-conversation-metadata") {
 			process.execPath,
 			[
 				"-e",
-				"require('node:fs').openSync(process.argv.at(-1),'w');process.stdout.write('ready');setInterval(()=>{},10000)",
+				"require('node:fs').openSync(process.argv.at(-1),'w');process.stdin.resume();process.stdout.write('ready')",
 				lock,
 			],
-			{ argv0: "agy", cwd: home, stdio: ["ignore", "pipe", "ignore"] },
+			{ argv0: "agy", cwd: home, stdio: ["pipe", "pipe", "ignore"] },
 		);
+		const ready = once(host.stdout, "data");
 		const env = {
 			...process.env,
 			ANTIGRAVITY_LS_ADDRESS: "fixture",
@@ -97,7 +98,7 @@ if (operation === "get-conversation-metadata") {
 		const op = await operator();
 		let mcp: DaemonClient | undefined;
 		try {
-			await once(host.stdout, "data");
+			await ready;
 			const reg = registration({
 				nativeHostToken: crypto.randomUUID(),
 				harness: "antigravity",
