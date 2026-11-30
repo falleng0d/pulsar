@@ -211,7 +211,9 @@ export class Catalogs {
 			const commands = await this.fromExtension(agent).catch(() => null);
 			return {
 				commands: unique(
-					(commands ?? []).filter((c) => c.skill || c.argumentChoices?.length),
+					(commands ?? []).filter(
+						(c) => (c.skill && !c.terminalOnly) || c.argumentChoices?.length,
+					),
 				),
 				stale: false,
 				extensionCatalogAvailable: commands !== null,
@@ -223,7 +225,7 @@ export class Catalogs {
 			...base,
 			extensionCatalogAvailable: live !== null,
 			commands: unique([
-				...(live ?? []).filter((c) => c.source === "agent"),
+				...(live ?? []).filter((c) => c.source === "agent" || c.skill),
 				...base.commands,
 				...(live ?? []),
 			]),
@@ -432,6 +434,7 @@ export class Catalogs {
 				description?: unknown;
 				source?: unknown;
 				path?: unknown;
+				terminalOnly?: unknown;
 				currentArgument?: unknown;
 				argumentChoices?: unknown;
 			};
@@ -470,7 +473,12 @@ export class Catalogs {
 					path && agent.cwd && !relative(agent.cwd, path).startsWith("..")
 						? "project"
 						: "user",
-				...(c.source === "skill" ? { skill: true } : {}),
+				...(c.source === "skill"
+					? {
+							skill: true,
+							...(c.terminalOnly === true && { terminalOnly: true }),
+						}
+					: {}),
 			});
 		}
 		return out;

@@ -449,16 +449,22 @@ export class Controls {
 		if (agent.harness === "pi" || agent.harness === "omp") {
 			const pane = !agent.meta.subagentOf && (await this.ports.pane(agent));
 			const extension = this.sessions.extensionFor(agent.id);
-			const entries = commands.commands.map((entry) =>
-				pane ||
-				(extension &&
+			const entries = commands.commands.map((entry) => {
+				if (pane) {
+					if (entry.skill && entry.terminalOnly && entry.source !== "builtin")
+						return { ...entry, terminalOnly: false };
+					return entry;
+				}
+				if (
+					extension &&
 					entry.source !== "builtin" &&
 					(agent.harness === "pi" ||
 						entry.skill ||
-						entry.argumentChoices?.length))
-					? entry
-					: { ...entry, terminalOnly: true },
-			);
+						entry.argumentChoices?.length)
+				)
+					return entry;
+				return { ...entry, terminalOnly: true };
+			});
 			const runnable = entries.some((entry) => !entry.terminalOnly);
 			return {
 				agentId: agent.id,
@@ -1098,7 +1104,8 @@ export class Controls {
 				if (
 					entry &&
 					entry.source !== "builtin" &&
-					(agent.harness === "pi" || (!pane && entry.skill))
+					(agent.harness === "pi" ||
+						(!pane && entry.skill && !entry.terminalOnly))
 				) {
 					const r = await this.askExtension(agent, { kind: "command", line });
 					return done(extensionOutcome(r, "command"));

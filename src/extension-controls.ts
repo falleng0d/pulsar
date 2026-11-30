@@ -118,12 +118,12 @@ export function extensionCommands(
 				.map((c) => ({
 					name: c.name,
 					description: c.description?.slice(0, 300),
-					source:
-						c.source === "skill" &&
+					source: c.source,
+					...(c.source === "skill" &&
 						harness === "omp" &&
-						(!pi.sendUserMessage || !(c.path || c.sourceInfo?.path))
-							? "extension"
-							: c.source,
+						(!pi.sendUserMessage || !(c.sourceInfo?.path || c.path)) && {
+							terminalOnly: true,
+						}),
 					path: c.sourceInfo?.path ?? c.path,
 				})),
 		),

@@ -249,7 +249,12 @@ export function ompChildMessaging(
 		let hasSetting = false;
 		try {
 			for (const entry of extensionCommands(api, current, "omp")) {
-				if ("path" in entry && entry.source === "skill" && entry.path)
+				if (
+					"path" in entry &&
+					entry.source === "skill" &&
+					!entry.terminalOnly &&
+					entry.path
+				)
 					hasSkill = true;
 				if ("argumentChoices" in entry && entry.argumentChoices.length)
 					hasSetting = true;

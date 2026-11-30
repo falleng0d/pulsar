@@ -157,9 +157,11 @@ test("ACP and native extension catalogs keep short entries past 500 within the s
 			opencode: async () => ({ ok: true, body: [] }),
 		});
 		const catalog = await catalogs.list(agentRecord({ harness, cwd: null }));
-		expect(
-			catalog.commands.find((item) => item.name === "skill:fixture-999")?.skill,
-		).toBe(true);
+		const entry = catalog.commands.find(
+			(item) => item.name === "skill:fixture-999",
+		);
+		expect(entry?.skill).toBe(true);
+		expect(!!entry?.terminalOnly).toBe(harness === "omp");
 	}
 });
 
