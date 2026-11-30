@@ -99,7 +99,7 @@ Subagents stay under their parent in the app. General broadcasts skip them. To r
 
 A child with a verified Pulsar tool connection can list agents, send messages, check its inbox, and reply under its own ID. Inbox delivery can wait for the child's next read or an active wait.
 
-In managed ACP sessions, child delivery depends on the provider exposing an addressable child. Pulsar cannot direct a prompt to a child through the standard ACP session interface. Native pi-subagents reserves nested and workflow children for their owner. Its live events do not associate the full child ID with a tool caller, so native pi children cannot send Pulsar messages as themselves.
+In managed ACP sessions, direct delivery requires an addressable child. OpenCode accepts text and images at the child’s session ID. For Antigravity, **Send via parent** asks the parent to forward your text to the child’s verified conversation ID. The receipt confirms delivery to the parent. Native pi-subagents reserves nested and workflow children for their owner. Its live events do not associate the full child ID with a tool caller, so native pi children cannot send Pulsar messages as themselves.
 
 Desktop and phone lists show running subagents by default. A parent with no running subagents has no count line. Each listed subagent has a color mark, its name, its state, and a role when that differs from its name. To also list idle and recently finished ones, turn on **Show idle and finished subagents** in Settings (saved per device). A subagent that finished more than a day ago is not listed or counted even then; its parent's transcript card still opens it.
 
@@ -127,7 +127,9 @@ Limits: Codex lists descendants across worktrees while its app server runs. Puls
 
 To discuss a file, open **Review lines**. In a diff, select a line number on the side you want to quote. Set the first and last lines, then choose **Add to chat**. This adds the path, line range and source to your draft. For a diff, the quote identifies the old or new side. To put the quote in a different agent’s draft, select **Choose another chat**, select the agent, then choose **Add to chat**. You can add several quotes before sending.
 
-The Changes view reads the worktree with git and never writes to it (only the git actions below do, when you ask): it takes no index lock, runs no external diff tools, textconv filters or fsmonitor hooks, shows only files `git status` lists (never ignored ones), and reads a new file only inside the repo and never through a symbolic link (a link shows its target). Diffs show file contents as they are; Pulsar redacts nothing. The same people who can read an agent's transcript can read its changes: you, from the app on any of your machines (the agent's machine reads them), and the agent itself. Tagged devices you allowed get nothing. If you open a saved Changes link for an agent on a machine that lacks Changes support, Pulsar asks you to update that machine.
+In a subagent chat, **Changes** shows the edits that the child’s tools recorded as successful in its Git workspace. This keeps sibling edits separate even when both children edit the same file. Select lines and choose **Add to chat** to quote them in that child’s conversation. For an edit recorded as a snippet, line numbers refer to the excerpt. **Files** opens the child’s workspace, including when it shares the parent’s folder.
+
+The main session’s Changes view reads the worktree with git and never writes to it (only the git actions below do, when you ask): it takes no index lock, runs no external diff tools, textconv filters or fsmonitor hooks, shows only files `git status` lists (never ignored ones), and reads a new file only inside the repo and never through a symbolic link (a link shows its target). Diffs show file contents as they are; Pulsar redacts nothing. The same people who can read an agent's transcript can read its changes: you, from the app on any of your machines (the agent's machine reads them), and the agent itself. Tagged devices you allowed get nothing. If you open a saved Changes link for an agent on a machine that lacks Changes support, Pulsar asks you to update that machine.
 
 ## Files
 
@@ -136,7 +138,7 @@ The Changes view reads the worktree with git and never writes to it (only the gi
 - Text files show with highlighting and line numbers (the first 1 MB; no highlighting past 256 KB). PNG, JPEG, GIF and WebP images show as images. Other files say what they are and their size.
 - In a text file, use **Find** (Cmd/Ctrl+F) or **Go to line** (Cmd/Ctrl+G). With the code focused, Up and Down move by line. Home and End select the first and last line.
 - **Copy path** copies the file's full path on the agent's machine.
-- **Open in Changes** shows when the file has uncommitted changes, and opens its diff.
+- **Open in Changes** opens the file’s uncommitted diff in a main session. In a child chat it opens that child’s recorded edits to the file.
 - A file whose name looks like it holds secrets (`.env` files other than `.example` copies, keys and certificates such as `.pem` or `id_rsa`, `.npmrc`, `.netrc`, `credentials…`) is hidden until you tap **Show**. Pulsar reads it only then, and only for that file.
 - Folders list what git tracks plus new files it doesn't ignore. A folder git ignores, or a folder outside any repo, lists what is in it.
 
