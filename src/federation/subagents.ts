@@ -90,6 +90,7 @@ export function cleanSubagentList(
 				? `${machineId}/${parentSub}`
 				: null,
 			hasTranscript: x.hasTranscript === true,
+			canStop: x.canStop === true,
 			messaging: {
 				mode: mode === "direct" ? "direct" : "parent",
 				note:

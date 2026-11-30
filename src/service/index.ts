@@ -105,6 +105,7 @@ import {
 	type PoolView,
 	SUB_MARK,
 	splitAddress,
+	splitSubagentId,
 } from "./pool.ts";
 import { PrReviewOps } from "./pr-review.ts";
 import { Presence } from "./presence.ts";
@@ -2071,6 +2072,16 @@ export class PulsarService {
 		return this.approvals.removePasskey(p, id, proof);
 	}
 
+	/** Only parents need to be advertised. Their home resolves the full child ID. */
+	private remoteStopAddress(id: string): string | undefined {
+		const address = splitAddress(id);
+		if (!address || address.machineId === this.machineId) return;
+		const parent = splitSubagentId(id)?.parentId;
+		const owner =
+			this.registry.find(id) ?? (parent && this.registry.find(parent));
+		return owner && isRemote(owner) ? id : undefined;
+	}
+
 	/**
 	 * Stop: interrupts an agent's current turn. The one entry point for every
 	 * transport (socket `stop`, `POST /agents/:id/stop`, and federation, which
@@ -2083,17 +2094,16 @@ export class PulsarService {
 	): Promise<StopResult> {
 		// An agent on another machine: its home node verifies a passkey
 		// assertion for this Stop (relayed ceremony), then stops it.
-		const remote = agentId.includes("/")
-			? this.registry.find(agentId)
-			: undefined;
-		if (remote && isRemote(remote) && this.registry.pool)
+		const remote = this.remoteStopAddress(agentId);
+		if (remote && this.registry.pool)
 			return (await this.registry.pool.stopAgent(
-				remote.id,
+				remote,
 				principal,
 				assertion,
 			)) as StopResult;
 		// An id, or the exact name of one live agent (the CLI takes names).
-		let id = remote?.id ?? agentId;
+		const address = splitAddress(agentId);
+		let id = address?.machineId === this.machineId ? address.localId : agentId;
 		if (!this.registry.find(id)) {
 			const named = this.registry.live().filter((a) => a.name === agentId);
 			if (named.length > 1)
@@ -2117,15 +2127,13 @@ export class PulsarService {
 
 	/** Request options for stopping an agent on another machine (its home node's challenge). */
 	async stopOptions(principal: Principal, agentId: string): Promise<unknown> {
-		const remote = agentId.includes("/")
-			? this.registry.find(agentId)
-			: undefined;
-		if (!remote || !isRemote(remote) || !this.registry.pool)
+		const remote = this.remoteStopAddress(agentId);
+		if (!remote || !this.registry.pool)
 			throw new RpcError(
 				"bad_request",
 				"a local agent's Stop uses your passkey session; no options needed",
 			);
-		return this.registry.pool.stopOptions(remote.id, principal);
+		return this.registry.pool.stopOptions(remote, principal);
 	}
 
 	/**

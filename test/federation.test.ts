@@ -6,15 +6,26 @@ import {
 	setDefaultTimeout,
 	test,
 } from "bun:test";
-import { copyFileSync, mkdtempSync, rmSync } from "node:fs";
+import { createHash } from "node:crypto";
+import {
+	copyFileSync,
+	mkdirSync,
+	mkdtempSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import {
 	Federation,
 	type FederationIntervals,
 } from "../src/federation/index.ts";
 import { PoolMembers } from "../src/federation/members.ts";
 import { readSse } from "../src/federation/sse.ts";
+import {
+	acpChildrenIndexPath,
+	acpTranscriptPath,
+} from "../src/harnesses/acp-transcript.ts";
 import {
 	claudeSessionDir,
 	TEAMMATE_QUIET_MS,
@@ -39,7 +50,7 @@ import { HttpTransport } from "../src/transport/http.ts";
 import type { Agent, DeliveredMessage } from "../src/types.ts";
 import { FakeTailnet } from "./fake-tailnet.ts";
 import { cleanupRepos, gitRepo } from "./git-repo.ts";
-import { registration, until } from "./helpers.ts";
+import { registration, restoreEnv, until } from "./helpers.ts";
 import { rec, writeClaudeSub, writeClaudeTeam } from "./subagent-fixtures.ts";
 import { SoftAuthenticator } from "./webauthn.ts";
 
@@ -2386,6 +2397,86 @@ describe("no /fed frame confers user authority (review H1, H2, #17, #4b)", () =>
 		});
 		const r = (await relayedStop(b, c, address)) as { result: string };
 		expect(r.result).toBe("interrupted");
+	});
+
+	test("a home-signed child Stop reaches only that child through its parent connection", async () => {
+		const previous = process.env.PULSAR_HOME;
+		process.env.PULSAR_HOME = c.dir;
+		const parent = agent(c, "stop-parent", "demo", "stop-federation-root");
+		try {
+			parent.agent.meta.acp = "1";
+			const ids = ["busy-child", "sibling"];
+			const rows = ids.map((sessionId) => ({
+				key: createHash("sha256").update(sessionId).digest("hex"),
+				sessionId,
+				name: sessionId,
+				kind: "session",
+				state: "running",
+				startedAt: Date.now(),
+				updatedAt: Date.now(),
+				acpCancel: true,
+			}));
+			const index = acpChildrenIndexPath(
+				acpTranscriptPath(parent.agent.harness, parent.agent.sessionId!),
+			);
+			mkdirSync(dirname(index), { recursive: true });
+			writeFileSync(index, JSON.stringify(rows));
+			await c.service.subagents.refresh(parent.agent.id);
+			c.fed.feed.tick();
+			const root = `${c.service.machineId}/${parent.agent.id}`;
+			await until(() => !!b.service.registry.find(root));
+			const child = (key: string) => `${root}/sub:${key}`;
+			const first = child(rows[0]!.key);
+			const sibling = child(rows[1]!.key);
+			const list = await b.service.subagents.list(root, VERIFIED);
+			expect(list.items.find((row) => row.id === first)?.canStop).toBe(true);
+			expect(b.service.registry.find(first)).toBeUndefined();
+			const interrupts: unknown[] = [];
+			const emit = parent.caller.emit;
+			parent.caller.emit = (event, data) => {
+				if (event === "interrupt") interrupts.push(data);
+				emit(event, data);
+			};
+			const auth = await enrollOn(c);
+			const options = (await b.service.stopOptions(VERIFIED, first)) as {
+				challenge: string;
+			};
+			const unregistered = new SoftAuthenticator({
+				origin: originOf("b"),
+				rpId: TAILNET_RP,
+			});
+			const secondOptions = (await b.service.stopOptions(VERIFIED, first)) as {
+				challenge: string;
+			};
+			await expect(
+				b.service.stopAgent(
+					VERIFIED,
+					first,
+					unregistered.assert(secondOptions),
+				),
+			).rejects.toMatchObject({ code: "bad_assertion" });
+			const assertion = auth.assert(options, { origin: originOf("b") });
+			await expect(
+				b.service.stopAgent(VERIFIED, sibling, assertion),
+			).rejects.toMatchObject({ code: "bad_assertion" });
+			await expect(b.service.stopAgent(VERIFIED, first)).rejects.toMatchObject({
+				code: "session_required",
+			});
+			await expect(
+				b.service.stopOptions(VERIFIED, child("missing")),
+			).rejects.toMatchObject({ code: "not_found" });
+			expect(interrupts).toHaveLength(0);
+			expect(await relayedStop(b, c, first)).toMatchObject({
+				agentId: `${parent.agent.id}/sub:${rows[0]!.key}`,
+				result: "interrupted",
+			});
+			expect(interrupts).toEqual([
+				expect.objectContaining({ childSessionId: ids[0] }),
+			]);
+		} finally {
+			parent.close();
+			restoreEnv("PULSAR_HOME", previous);
+		}
 	});
 
 	test("L1 (POCF2-b): raw options frames from B never lock the user out of C's prompts or Stops", async () => {

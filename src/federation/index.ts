@@ -507,6 +507,13 @@ export class Federation implements PoolView {
 		return this.service.subagents.resolveLocalTarget(id);
 	}
 
+	private async hasStopTarget(id: string): Promise<boolean> {
+		return isLocalSubagentId(id)
+			? Boolean(await this.service.subagents.row(id)) ||
+					!!this.service.registry.get(id)
+			: !id.includes("/") && !!this.service.registry.get(id);
+	}
+
 	/** A local agent, or a local subagent id (the transcript code finds it or says not_found). */
 	private knows(id: string): boolean {
 		return Boolean(this.service.registry.get(id)) || isLocalSubagentId(id);
@@ -2741,7 +2748,7 @@ export class Federation implements PoolView {
 						"forbidden",
 						"only the human operator stops agents on other machines",
 					);
-				if (!this.service.registry.get(agent))
+				if (!(await this.hasStopTarget(agent)))
 					return fail("not_found", `no agent ${agent}`);
 				const options = await this.service.approvals.passkeys.stopOptions(
 					user.login,
@@ -2758,7 +2765,7 @@ export class Federation implements PoolView {
 						"forbidden",
 						"only the human operator stops agents on other machines",
 					);
-				if (!this.service.registry.get(agent))
+				if (!(await this.hasStopTarget(agent)))
 					return fail("not_found", `no agent ${agent}`);
 				// This node's own challenge, credential and expected origin.
 				const signer = await this.service.approvals.passkeys.verifyStop(
