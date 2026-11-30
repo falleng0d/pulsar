@@ -104,8 +104,10 @@ test("native slash requests target the exact skill, verified user and session; t
 		verified: true,
 	} as const;
 	const calls: unknown[] = [];
+	let knownHook = false;
 	const controls = new Controls({
 		lookup: () => target,
+		hasAntigravityHook: (agent) => knownHook && agent.id === target.id,
 		sessions: { extensionFor: () => undefined },
 		catalog: { home: () => home, version: async () => "1.5.16" },
 		invokeSkill: async (agent, prompt, principal) => {
@@ -193,9 +195,32 @@ test("native slash requests target the exact skill, verified user and session; t
 		[target.id, expect.stringContaining(JSON.stringify(file)), user],
 	]);
 	expect((calls[0] as string[])[1]).toContain("verify the log");
+	// A verified invocation hook is an exact-session inbox even without MCP.
+	target.registered = false;
+	knownHook = true;
+	expect(
+		(await controls.commands(target.id)).commands.find(
+			(entry) => entry.name === "my-skill",
+		)?.terminalOnly,
+	).toBeUndefined();
+	expect(
+		await controls.run(target, "/my-skill hook inbox", user),
+	).toMatchObject({ result: "ok", via: "inbox" });
+	expect(calls).toHaveLength(2);
+	knownHook = false;
+	expect(
+		(await controls.commands(target.id)).commands.find(
+			(entry) => entry.name === "my-skill",
+		)?.terminalOnly,
+	).toBe(true);
+	expect(await controls.run(target, "/my-skill no proof", user)).toMatchObject({
+		result: "unsupported",
+	});
+	expect(calls).toHaveLength(2);
+	target.registered = true;
 	await rm(file);
 	expect((await controls.run(target, "/my-skill", user)).result).toBe(
 		"unsupported",
 	);
-	expect(calls).toHaveLength(1);
+	expect(calls).toHaveLength(2);
 });

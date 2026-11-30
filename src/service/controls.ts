@@ -285,6 +285,7 @@ export function claudePath(from: string, to: string): string[] {
 
 export class Controls {
 	private readonly invokeSkill?: InvokeSkill;
+	private readonly hasAntigravityHook?: (agent: Agent) => boolean;
 	remote: RemoteControls | null = null;
 	readonly catalogs: Catalogs;
 	private readonly lookup: (id: string) => Agent | undefined;
@@ -304,6 +305,7 @@ export class Controls {
 		sessions: Pick<Sessions, "extensionFor">;
 		acting?: Acting;
 		invokeSkill?: InvokeSkill;
+		hasAntigravityHook?: (agent: Agent) => boolean;
 		ports?: Partial<ControlPorts>;
 		catalog?: Partial<CatalogPorts>;
 	}) {
@@ -311,6 +313,7 @@ export class Controls {
 		this.commandChild = deps.commandChild;
 		this.machineId = deps.machineId;
 		this.invokeSkill = deps.invokeSkill;
+		this.hasAntigravityHook = deps.hasAntigravityHook;
 		this.sessions = deps.sessions;
 		this.ports = { ...realControlPorts, ...deps.ports };
 		this.catalogs = new Catalogs({
@@ -438,6 +441,7 @@ export class Controls {
 					agent,
 					commands.commands,
 					!!pane,
+					this.hasAntigravityHook?.(agent),
 				),
 				...(commands.stale ? { stale: true } : {}),
 			};
@@ -1050,6 +1054,7 @@ export class Controls {
 				this.catalogs,
 				this.invokeSkill,
 				user,
+				this.hasAntigravityHook,
 			);
 		}
 

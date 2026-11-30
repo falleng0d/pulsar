@@ -714,6 +714,7 @@ export class PulsarService {
 				return this.subagents.agentFor(localId);
 		});
 		this.controls = new Controls({
+			hasAntigravityHook: (agent) => this.registry.hasNativeHook(agent),
 			invokeSkill: (agent, prompt, user) =>
 				this.app.invokeSkill(agent, prompt, user),
 			lookup: localAgent,

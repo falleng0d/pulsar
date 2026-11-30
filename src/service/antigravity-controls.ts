@@ -13,7 +13,7 @@ export type InvokeSkill = (
 	user: VerifiedUser,
 ) => Promise<Omit<ControlResult, "agentId">>;
 
-function skillUnavailable(agent: Agent): string | null {
+function skillUnavailable(agent: Agent, hasHook: boolean): string | null {
 	if (
 		!agent.sessionId ||
 		!ANTIGRAVITY_SESSION_ID.test(agent.sessionId) ||
@@ -22,7 +22,7 @@ function skillUnavailable(agent: Agent): string | null {
 	) {
 		return "Antigravity has not confirmed the active conversation ID.";
 	}
-	return !agent.registered && agent.reach !== "push"
+	return !hasHook && !agent.registered && agent.reach !== "push"
 		? "This Antigravity session has no connected Pulsar inbox or wake relay."
 		: null;
 }
@@ -42,8 +42,9 @@ export async function antigravityControlEntries(
 	agent: Agent,
 	commands: CommandEntry[],
 	pane: boolean,
+	hasHook = false,
 ): Promise<CommandEntry[]> {
-	const unavailable = skillUnavailable(agent);
+	const unavailable = skillUnavailable(agent, hasHook);
 	const settings = pane ? null : await recordedAntigravitySettings(agent);
 	return commands.map((entry) => {
 		if (entry.skill && unavailable) return { ...entry, terminalOnly: true };
@@ -66,6 +67,7 @@ export async function runAntigravityCommand(
 	catalogs: Catalogs,
 	invokeSkill?: InvokeSkill,
 	user?: VerifiedUser,
+	hasHook?: (agent: Agent) => boolean,
 ): Promise<ControlResult> {
 	const done = (r: Omit<ControlResult, "agentId">): ControlResult => ({
 		agentId: agent.id,
@@ -150,9 +152,6 @@ export async function runAntigravityCommand(
 			via,
 			detail: "Prove Human to invoke a skill in this conversation.",
 		});
-	const unavailable = skillUnavailable(agent);
-	if (unavailable)
-		return done({ result: "unsupported", via, detail: unavailable });
 	const skill = (await catalogs.antigravitySkills(agent)).find(
 		(s) => s.name === cmd.name,
 	);
@@ -162,6 +161,9 @@ export async function runAntigravityCommand(
 			via,
 			detail: "This skill is no longer installed.",
 		});
+	const unavailable = skillUnavailable(agent, hasHook?.(agent) === true);
+	if (unavailable)
+		return done({ result: "unsupported", via, detail: unavailable });
 	const prompt = antigravitySkillPrompt(skill.path, cmd.args);
 	return done(await invokeSkill(agent, prompt, user));
 }
