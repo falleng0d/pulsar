@@ -4,6 +4,7 @@ import {
 	describe,
 	expect,
 	setDefaultTimeout,
+	spyOn,
 	test,
 } from "bun:test";
 import {
@@ -795,6 +796,22 @@ describe("subagents across the pool", () => {
 				result: "interrupted",
 				via: "extension",
 			});
+			// An asynchronous home driver returns its receipt through the signed mesh call.
+			const stop = spyOn(
+				home.service.interrupts,
+				"stop",
+			).mockImplementationOnce(async (_principal, id) => ({
+				agentId: id,
+				result: "pending",
+				via: "native-hook",
+			}));
+			try {
+				expect(
+					await viewer.service.stopAgent(operator, remoteChild, await sign()),
+				).toEqual({ agentId: child.id, result: "pending", via: "native-hook" });
+			} finally {
+				stop.mockRestore();
+			}
 			const pending = await sign();
 			childBusy = false;
 			await home.service.handle(childCaller, "set_status", { status: "idle" });

@@ -44,6 +44,13 @@ export class NativeHookProofs {
 		this.readConfig = readConfig;
 	}
 
+	hasPost(agent: Agent) {
+		const key = identity(agent);
+		return (
+			!!this.configuration?.post && key !== null && this.recovered.has(key)
+		);
+	}
+
 	has(agent: Agent) {
 		if (this.observed.has(agent)) return true;
 		const key = identity(agent);

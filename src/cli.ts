@@ -424,6 +424,7 @@ async function main(argv: string[]) {
 			try {
 				const r = await client.call<StopResult>("stop", { agent });
 				const words: Record<StopResult["result"], string> = {
+					pending: "Stop pending",
 					interrupted: "interrupted",
 					"not-running": "was not running a turn",
 					unsupported: "can't be interrupted from here",

@@ -6,6 +6,7 @@ import { RpcError } from "../rpc.ts";
 import type { Store } from "../store.ts";
 import type { Agent } from "../types.ts";
 import { type Principal, principalLabel } from "./caller.ts";
+import { NativeHookStops } from "./native-hook-stops.ts";
 import type { Registry } from "./registry.ts";
 import type { Sessions } from "./sessions.ts";
 
@@ -19,6 +20,7 @@ const EXTENSION_TIMEOUT_MS = 3000;
  * attempt is written to the audit log.
  */
 export class Interrupts {
+	readonly hooks = new NativeHookStops();
 	private readonly registry: Registry;
 	private readonly sessions: Sessions;
 	private readonly store: Store;
@@ -103,6 +105,8 @@ export class Interrupts {
 				});
 			});
 		}
+		const root = this.registry.nativeStopRoot(agent);
+		if (root) return this.hooks.request(agent, root);
 		const driver = attachedDriver(agent);
 		if (!driver?.interrupt)
 			return Promise.resolve({

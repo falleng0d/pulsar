@@ -33,6 +33,8 @@ export async function stopAgent(a: AgentRow) {
 		const { stopAgentTurn } = await import("../data/index.ts");
 		const r = await stopAgentTurn(a);
 		if (r.result === "interrupted") showToast(`Stopped ${a.name}'s turn`);
+		else if (r.result === "pending")
+			showToast(`Stop requested for ${a.name}’s current turn`);
 		else if (r.result === "not-running")
 			showToast(`${a.name} wasn't running a turn`);
 		else

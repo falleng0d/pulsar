@@ -185,7 +185,11 @@ export interface SubagentList {
 }
 
 /** What a Stop did: stopped a turn, found none running, or cannot reach it. */
-export type InterruptResult = "interrupted" | "not-running" | "unsupported";
+export type InterruptResult =
+	| "pending"
+	| "interrupted"
+	| "not-running"
+	| "unsupported";
 
 /** `POST /agents/:id/stop`. */
 export interface StopResult {

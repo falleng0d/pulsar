@@ -26,7 +26,12 @@ export function antigravityHookCommand(node: string, cli: string) {
 	return `exec ${shellQuote(node)} ${shellQuote(cli)}${ANTIGRAVITY_HOOK_MARKER}`;
 }
 
-type HookConfig = { revision: string; installed: boolean; stamp: string };
+type HookConfig = {
+	post?: boolean;
+	revision: string;
+	installed: boolean;
+	stamp: string;
+};
 
 export async function antigravityHookConfig(
 	path = antigravityHookPath(),
@@ -65,20 +70,21 @@ export async function antigravityHookConfig(
 				.update(data)
 				.digest("hex");
 			let installed = false;
+			let post = false;
 			try {
 				const group = JSON.parse(data.toString())[ANTIGRAVITY_HOOK_GROUP];
-				installed = ANTIGRAVITY_HOOK_EVENTS.every(
-					(event) =>
-						Array.isArray(group?.[event]) &&
-						group[event].some(
-							(row: { type?: unknown; command?: unknown } | null) =>
-								row?.type === "command" && row.command === command,
-						),
-				);
+				const has = (event: string) =>
+					Array.isArray(group?.[event]) &&
+					group[event].some(
+						(row: { type?: string; command?: string } | null) =>
+							row?.type === "command" && row.command === command,
+					);
+				installed = ANTIGRAVITY_HOOK_EVENTS.every(has);
+				post = has("PostInvocation");
 			} catch {
 				// Record malformed revisions for invalidation, but never trust them.
 			}
-			return { revision, installed, stamp };
+			return { revision, installed, post, stamp };
 		} finally {
 			await file.close();
 		}

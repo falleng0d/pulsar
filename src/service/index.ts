@@ -2024,6 +2024,7 @@ export class PulsarService {
 				if (
 					root === me &&
 					registry.hasNativeHook(me) &&
+					!this.interrupts.hooks.has(me.id) &&
 					this.router.canSkipNativeHook(me.id, p.invocation === 0)
 				)
 					return { messages: [] };
@@ -2049,7 +2050,10 @@ export class PulsarService {
 					Number.isSafeInteger(p.invocation) &&
 					p.invocation >= 0;
 				const birth =
-					(root === me && typeof p.hookRevision === "string") || stop || pre
+					(root === me && typeof p.hookRevision === "string") ||
+					stop ||
+					pre ||
+					this.interrupts.hooks.has(me.id)
 						? await processStart(root.pid, "user")
 						: null;
 				if (root === me && birth && typeof p.hookRevision === "string")
@@ -2075,6 +2079,18 @@ export class PulsarService {
 					current.meta.acp === "1"
 				)
 					return { messages: [] };
+				if (
+					this.interrupts.hooks.consume(
+						current,
+						Number(p.pid),
+						birth,
+						p.phase,
+						p.initialNumSteps,
+						p.invocationNum,
+					)
+				)
+					return { messages: [], terminate: true };
+				if (p.phase === "end" && !stop) return { messages: [] };
 				if (stop) {
 					return {
 						messages: [],

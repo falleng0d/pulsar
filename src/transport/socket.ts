@@ -365,6 +365,7 @@ export class SocketTransport {
 						!root.meta.subagentOf &&
 						root.meta.acp !== "1" &&
 						this.service.registry.hasNativeHook(root) &&
+						!this.service.interrupts.hooks.has(root.id) &&
 						this.service.router.canSkipNativeHook(
 							root.id,
 							probe.startsTurn === true,

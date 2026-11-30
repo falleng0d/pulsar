@@ -118,10 +118,10 @@ Stop interrupts an agent's current turn; the session keeps running. Use the app 
 | OpenCode | `session.interrupt` on the OpenCode service (not a `--standalone` TUI) |
 | pi, omp | The Pulsar extension aborts the run |
 | Managed ACP sessions | The bridge sends `session/cancel` for the active prompt. |
-| Native Antigravity | Esc when the confirmed session owns the tmux pane and its empty composer shows a running turn. |
+| Native Antigravity | A verified invocation hook accepts Stop for the selected conversation and user turn. Pulsar reports **Stop pending** until Antigravity reaches the end of its current model call. The hook stops the turn before its next tool runs. A later user turn is independent. If the hook is unavailable, Pulsar can send Esc when the confirmed session owns its tmux pane and its empty composer shows a running turn. |
 | Other native sessions | No Stop control. |
 
-For child agents, Pulsar enables Stop on a connected omp child that supports it, or on a verified Codex or OpenCode child session. A Claude tool hook can deliver a child message but cannot stop that child independently.
+For child agents, Pulsar enables Stop on a connected omp child that supports it, or on a verified Codex, OpenCode, or native Antigravity child session. A Claude tool hook can deliver a child message but cannot stop that child independently.
 
 ## Modes and slash commands
 

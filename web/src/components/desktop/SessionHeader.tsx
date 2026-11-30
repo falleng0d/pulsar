@@ -108,6 +108,8 @@ function DesktopSessionHeaderImpl({
 		try {
 			const r = await stopAgentTurn(agent);
 			if (r.result === "interrupted") showToast(`Stopped ${agent.name}'s turn`);
+			else if (r.result === "pending")
+				showToast(`Stop requested for ${agent.name}’s current turn`);
 			else if (r.result === "not-running")
 				showToast(`${agent.name} wasn't running a turn`);
 			else

@@ -13,7 +13,7 @@ import {
 
 type HookOutput = {
 	injectSteps?: Array<{ userMessage: string }>;
-	terminationBehavior?: "force_continue";
+	terminationBehavior?: "terminate" | "force_continue";
 	decision?: "continue";
 	reason?: string;
 };
@@ -30,11 +30,13 @@ export async function antigravitySessionHook(
 	let messages: HookMessage[] = [];
 	let afterInvocation = false;
 	let continueTurn = false;
+	let terminate = false;
 	try {
 		const input = JSON.parse(raw);
 		const start = input.hookEventName === "SessionStart";
 		afterInvocation = input.hookEventName === "PostInvocation";
 		const pre = input.hookEventName === "PreInvocation";
+		const end = input.hookEventName === "Stop";
 		const stop =
 			input.hookEventName === "Stop" &&
 			input.terminationReason === "NO_TOOL_CALL" &&
@@ -44,7 +46,7 @@ export async function antigravitySessionHook(
 			Number.isSafeInteger(input.executionNum) &&
 			input.executionNum >= 0;
 		if (
-			(start || afterInvocation || pre || stop) &&
+			(start || afterInvocation || pre || end) &&
 			typeof input.conversationId === "string" &&
 			validHookSession(input.conversationId)
 		) {
@@ -69,7 +71,7 @@ export async function antigravitySessionHook(
 				? null
 				: await antigravityBinding(input.conversationId, parent);
 			if (binding) {
-				if (!stop)
+				if (!end)
 					await startNativeWake("antigravity", binding.sessionId, binding);
 				const { agent } = await client.call<{ agent: { id: string } }>(
 					"hello",
@@ -96,14 +98,28 @@ export async function antigravitySessionHook(
 					: `antigravity:${binding.sessionId}`;
 				if (agent.id === expected) {
 					const config = await antigravityHookConfig();
-					({ messages, continueTurn = false } = await client.call<{
+					({
+						messages,
+						continueTurn = false,
+						terminate = false,
+					} = await client.call<{
 						messages: HookMessage[];
 						continueTurn?: boolean;
+						terminate?: boolean;
 					}>(
 						stop ? "native.hook.continue" : "native.hook.collect",
 						{
 							pid: binding.pid,
 							sessionId: binding.sessionId,
+							phase: end
+								? "end"
+								: afterInvocation
+									? "post"
+									: pre
+										? "pre"
+										: "start",
+							initialNumSteps: input.initialNumSteps,
+							invocationNum: input.invocationNum,
 							first: start || (pre && input.invocationNum === 0),
 							...(pre &&
 							Number.isSafeInteger(input.invocationNum) &&
@@ -123,19 +139,23 @@ export async function antigravitySessionHook(
 	}
 	try {
 		await write(
-			continueTurn
-				? {
-						decision: "continue",
-						reason: "Check for the next queued user message.",
-					}
-				: messages.length
+			terminate && afterInvocation
+				? { terminationBehavior: "terminate" }
+				: continueTurn
 					? {
-							injectSteps: messages.map(({ text }) => ({ userMessage: text })),
-							...(afterInvocation && {
-								terminationBehavior: "force_continue" as const,
-							}),
+							decision: "continue",
+							reason: "Check for the next queued user message.",
 						}
-					: {},
+					: messages.length
+						? {
+								injectSteps: messages.map(({ text }) => ({
+									userMessage: text,
+								})),
+								...(afterInvocation && {
+									terminationBehavior: "force_continue" as const,
+								}),
+							}
+						: {},
 		);
 		await Promise.allSettled(
 			messages.map(({ id }) =>

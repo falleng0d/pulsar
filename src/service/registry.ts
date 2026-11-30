@@ -476,6 +476,7 @@ export class Registry {
 		)
 			return;
 		const existed = this.nativeHooks.has(current);
+		if (birth) current.meta.processStart ??= birth;
 		this.nativeHooks.observe(current, birth, revision);
 		if (!existed)
 			this.events.emit("agent", {
@@ -516,8 +517,31 @@ export class Registry {
 	}
 
 	/** A shared parent process is never a child Stop target. */
+	nativeStopRoot(agent: Agent) {
+		const parent = agent.meta.subagentOf
+			? this.get(agent.meta.subagentOf)
+			: this.get(agent.id);
+		if (
+			!parent ||
+			agent.harness !== "antigravity" ||
+			parent.meta.acp === "1" ||
+			(agent.status !== "busy" && agent.status !== "unknown") ||
+			parent.status === "gone" ||
+			!this.hasNativeHook(agent) ||
+			!this.nativeHooks.hasPost(parent)
+		)
+			return;
+		if (
+			agent.meta.subagentOf &&
+			this.discoveredSubagent(agent.id)?.sessionId !== agent.sessionId
+		)
+			return;
+		return parent;
+	}
+
 	canStop(agent: Agent): boolean {
 		if (agent.status === "gone" || isRemote(agent)) return false;
+		if (this.nativeStopRoot(agent)) return true;
 		if (agent.meta.acpChild === "1") {
 			const parent = this.get(agent.meta.subagentOf ?? "");
 			return (

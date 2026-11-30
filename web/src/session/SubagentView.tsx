@@ -257,6 +257,8 @@ export function SubagentStop({ sub }: { sub: SubagentRow }) {
 					const result = await api.stop(sub.id);
 					if (result.result === "interrupted")
 						showToast(`Stopped ${sub.name}'s turn`);
+					else if (result.result === "pending")
+						showToast(`Stop requested for ${sub.name}’s current turn`);
 					else if (result.result === "not-running")
 						showToast(`${sub.name} is idle`);
 					else showToast(result.detail ?? `Could not stop ${sub.name}`, "warn");
