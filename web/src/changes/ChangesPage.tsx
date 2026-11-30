@@ -6,6 +6,7 @@
 
 import { Segmented, SegmentedButton } from "konsta/react";
 import type { ChangesMode } from "../api/types.ts";
+import { useSubagent } from "../data/index.ts";
 import { navigate } from "../lib/router.ts";
 import { observer } from "../lib/signals.ts";
 import { findAgent } from "../lib/store.ts";
@@ -24,26 +25,28 @@ function ListPage({ id, mode }: { id: string; mode: ChangesMode }) {
 	return (
 		<div className="cv-phone">
 			<div className="cv-head">
-				<Segmented
-					strong
-					rounded
-					className="cv-seg"
-					role="radiogroup"
-					aria-label="Compare"
-				>
-					{(["worktree", "base"] as const).map((m) => (
-						<SegmentedButton
-							key={m}
-							active={mode === m}
-							role="radio"
-							aria-checked={mode === m}
-							onClick={() => setChangesMode(m)}
-						>
-							{MODE_LABEL[m]}
-						</SegmentedButton>
-					))}
-				</Segmented>
-				{s?.repo && (
+				{!id.includes("/sub:") && (
+					<Segmented
+						strong
+						rounded
+						className="cv-seg"
+						role="radiogroup"
+						aria-label="Compare"
+					>
+						{(["worktree", "base"] as const).map((m) => (
+							<SegmentedButton
+								key={m}
+								active={mode === m}
+								role="radio"
+								aria-checked={mode === m}
+								onClick={() => setChangesMode(m)}
+							>
+								{MODE_LABEL[m]}
+							</SegmentedButton>
+						))}
+					</Segmented>
+				)}
+				{!id.includes("/sub:") && s?.repo && (
 					<p className="cv-branch">
 						<span className="cv-repo">{s.repo}</span>
 						<span aria-hidden="true">/</span>
@@ -79,9 +82,11 @@ function ListPage({ id, mode }: { id: string; mode: ChangesMode }) {
 			)}
 			{s?.available && s.total === 0 && (
 				<p className="cv-empty" role="status">
-					{mode === "base" && s.base
-						? `No changes on ${s.branch ?? "this branch"} since ${s.base.ref}`
-						: `No changes in ${s.branch ?? "this worktree"}`}
+					{id.includes("/sub:")
+						? "No recorded edits."
+						: mode === "base" && s.base
+							? `No changes on ${s.branch ?? "this branch"} since ${s.base.ref}`
+							: `No changes in ${s.branch ?? "this worktree"}`}
 				</p>
 			)}
 			{s?.available && s.files.length > 0 && (
@@ -151,20 +156,32 @@ function FilePage({
 }
 
 function ChangesPageImpl({ id, file }: { id: string; file?: string }) {
-	const mode = changesMode.value;
-	const a = findAgent(id);
+	const isChild = id.includes("/sub:");
+	const child = useSubagent(isChild ? id : null);
+	const mode = isChild ? "worktree" : changesMode.value;
+	const a = isChild ? child.data : findAgent(id);
 	const route = { view: "changes" as const, id, ...(file ? { file } : {}) };
 	return (
 		<>
 			<AgentBar
 				route={route}
-				name={file ? splitPath(file).name : "Changes"}
+				name={
+					file ? splitPath(file).name : isChild ? "Recorded edits" : "Changes"
+				}
 				sub={!file && a ? a.name : undefined}
 				compactBack={false}
 				className="p-sub-header p-changes-header"
 			/>
 			<IonContent className="p-plain">
-				{file ? (
+				{isChild && !child.data?.canReadChanges ? (
+					child.isPending ? (
+						<span className="cv-loading" aria-busy="true" />
+					) : (
+						<p className="cv-empty" role="status">
+							Recorded edits are unavailable for this subagent.
+						</p>
+					)
+				) : file ? (
 					<FilePage id={id} mode={mode} path={file} />
 				) : (
 					<ListPage id={id} mode={mode} />

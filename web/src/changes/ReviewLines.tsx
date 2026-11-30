@@ -14,6 +14,7 @@ export function ReviewLines({
 	agentId,
 	path,
 	source,
+	excerpt,
 	first = 1,
 	at,
 	through = at,
@@ -23,6 +24,7 @@ export function ReviewLines({
 	agentId: string;
 	path: string;
 	source: string;
+	excerpt?: string;
 	first?: number;
 	at: number;
 	through?: number;
@@ -74,7 +76,11 @@ export function ReviewLines({
 			return null;
 		const snippet = lines.slice(lo - first, hi - first + 1).join("\n");
 		// Indented Markdown quotes preserve code containing its own fences.
-		return `${path}:${lo}${hi === lo ? "" : `-${hi}`} (${source})\n\n${snippet
+		const range = hi === lo ? String(lo) : `${lo}-${hi}`;
+		const location = excerpt
+			? `${path} (${source}, excerpt ${lo === hi ? "line" : "lines"} ${range})`
+			: `${path}:${range} (${source})`;
+		return `${location}\n\n${snippet
 			.split("\n")
 			.map((l) => `    ${l}`)
 			.join("\n")}\n\n`;

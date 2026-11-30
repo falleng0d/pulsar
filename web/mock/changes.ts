@@ -234,10 +234,26 @@ function authFiles(): MockFile[] {
 /** Per agent name: its worktree, or why it has none. */
 const state = new Map<string, MockFile[] | "not_a_repo">();
 function filesOf(a: MockAgent): MockFile[] | "not_a_repo" {
-	let s = state.get(a.name);
+	let s = state.get(a.id);
 	if (!s) {
-		s =
-			a.name === "apparish-auth"
+		s = a.id.endsWith("/sub:ses_mockkid")
+			? [
+					{
+						file: {
+							path: "src/auth/refresh.ts",
+							status: "modified",
+							staged: false,
+							unstaged: false,
+							binary: false,
+							added: 1,
+							removed: 1,
+						},
+						patch:
+							"--- a/src/auth/refresh.ts\n+++ b/src/auth/refresh.ts\n@@ -1 +1 @@\n-return stale;\n+return childResult;\n",
+						rev: 1,
+					},
+				]
+			: a.name === "apparish-auth"
 				? // The README shots leave out the huge fixture file.
 					authFiles().filter(
 						(f) => !(README_POOL && f.file.path === "fixtures/recording.json"),
@@ -245,7 +261,7 @@ function filesOf(a: MockAgent): MockFile[] | "not_a_repo" {
 				: a.name === "omp@apparish"
 					? "not_a_repo"
 					: [];
-		state.set(a.name, s);
+		state.set(a.id, s);
 	}
 	return s;
 }
@@ -264,6 +280,7 @@ export function changesSummary(
 	const s = filesOf(a);
 	const base = {
 		agent: a.id,
+		...(a.id.includes("/sub:") && { recordedChild: a.id }),
 		mode,
 		repo: a.project,
 		root: `~/Projects/${a.project}`,
@@ -320,6 +337,7 @@ export function changeFile(
 	if (!f) return null;
 	return {
 		path: f.file.path,
+		...(a.id.includes("/sub:") && { recordedChild: a.id }),
 		...(f.file.oldPath ? { oldPath: f.file.oldPath } : {}),
 		status: f.file.status,
 		binary: f.file.binary,

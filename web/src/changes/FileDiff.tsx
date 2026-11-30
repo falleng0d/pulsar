@@ -27,12 +27,22 @@ export function PatchView({
 	path: string;
 	layout: "split" | "unified";
 }) {
-	const p = useMemo(() => parsePatch(patch), [patch]);
+	const child = agentId.includes("/sub:");
+	const p = useMemo(() => {
+		const parsed = parsePatch(patch);
+		if (child) {
+			let number = 0;
+			for (const item of parsed.items)
+				if ("hunk" in item) item.hunk = `Recorded edit ${++number}`;
+		}
+		return parsed;
+	}, [patch, child]);
 	const lang = langForPath(path);
 	const A = useTokens(p.before, p.before ? lang : null);
 	const B = useTokens(p.after, p.after ? lang : null);
 	const [selection, select] = useState<{
 		side: DiffSide;
+		excerpt?: string;
 		at: number;
 		first: number;
 		lines: string[];
@@ -49,7 +59,9 @@ export function PatchView({
 		const rows = (p.items.slice(start, stop) as DiffRow[]).filter(
 			(r) => r[prop] !== undefined,
 		);
+		const header = p.items[start - 1];
 		select({
+			...(child && header && "hunk" in header && { excerpt: header.hunk }),
 			side,
 			at,
 			first: rows[0]![prop]!,
@@ -61,10 +73,10 @@ export function PatchView({
 			{p.notes.length > 0 && <p className="cv-notes">{p.notes.join(" · ")}</p>}
 			{selection && (
 				<ReviewLines
-					key={selection.side + selection.at}
+					key={`${selection.excerpt ?? ""}:${selection.side}:${selection.at}`}
 					agentId={agentId}
 					path={selection.side === "LEFT" ? (oldPath ?? path) : path}
-					source={`${mode === "base" ? "branch vs base" : "working tree"}, ${selection.side === "LEFT" ? "before" : "after"}`}
+					source={`${selection.excerpt ?? (mode === "base" ? "branch vs base" : "working tree")}, ${selection.side === "LEFT" ? "before" : "after"}`}
 					{...selection}
 					onClose={() => select(null)}
 				/>
@@ -85,7 +97,7 @@ export function PatchView({
 									type="button"
 									className="review-ln"
 									aria-label={`Review ${side === "LEFT" ? "old" : "new"} line ${n}`}
-									title="Review line"
+									title={child ? "Review excerpt line" : "Review line"}
 									onClick={() => pick(row, side)}
 								>
 									{n}
@@ -130,7 +142,7 @@ export function FileDiff({
 	if (d?.patch != null)
 		return (
 			<PatchView
-				key={file.key + mode}
+				key={`${agentId}:${file.key}:${mode}`}
 				agentId={agentId}
 				mode={mode}
 				oldPath={file.oldPath}

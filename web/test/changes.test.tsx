@@ -83,19 +83,33 @@ describe("parsePatch", () => {
 describe("rendering", () => {
 	test("PatchView renders hunk headers and add/del rows (unified and split)", () => {
 		const u = renderToStaticMarkup(
-			<PatchView patch={PATCH} path="src/a.ts" layout="unified" />,
+			<PatchView
+				agentId="agent"
+				mode="worktree"
+				patch={PATCH}
+				path="src/a.ts"
+				layout="unified"
+			/>,
 		);
 		expect(u).toContain('class="ds-diff-hunk"');
 		expect(u).toContain("@@ -20,2 +20,3 @@ function f() {");
 		expect(u.match(/ds-diff-row add/g)?.length).toBe(2);
 		expect(u.match(/ds-diff-row del/g)?.length).toBe(1);
 		const s = renderToStaticMarkup(
-			<PatchView patch={PATCH} path="src/a.ts" layout="split" />,
+			<PatchView
+				agentId="agent"
+				mode="worktree"
+				patch={PATCH}
+				path="src/a.ts"
+				layout="split"
+			/>,
 		);
 		expect(s).toContain("ds-diff split");
 		expect(s).toContain("ds-diff-pair");
 		const empty = renderToStaticMarkup(
 			<PatchView
+				agentId="agent"
+				mode="worktree"
 				patch={"diff --git a/e b/e\nnew file mode 100644\n"}
 				path="e"
 				layout="unified"

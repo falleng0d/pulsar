@@ -63,11 +63,11 @@ const PromptDialog = lazy<{ id: string }>(
 );
 
 // A subagent's transcript (`#/s/<id>`), under its parent agent.
-const SubagentDesktop = lazy<{ id: string; mobile: boolean }>(
+const SubagentDesktop = lazy<{ id: string; changes?: { file: string | null } }>(
 	// In the session chunk (it shares the conversation and composer).
 	() =>
 		import("./desktop/SessionDesktop.tsx").then((m) => ({
-			default: m.SubagentView,
+			default: m.SubagentDesktop,
 		})),
 	() => (
 		<section className="session" aria-busy="true">
@@ -91,16 +91,20 @@ function MainPaneImpl({ r }: { r: Route }) {
 			return <SessionDesktop id={r.id} />;
 		case "approval":
 			return r.id.includes("/sub:") ? (
-				<SubagentDesktop id={r.id} mobile={false} />
+				<SubagentDesktop id={r.id} />
 			) : sessionless(r.id) ? (
 				<PromptDialog id={r.id} />
 			) : (
 				<SessionDesktop id={r.id} approval />
 			);
 		case "subagent":
-			return <SubagentDesktop id={r.id} mobile={false} />;
+			return <SubagentDesktop id={r.id} />;
 		case "changes":
-			return <SessionDesktop id={r.id} changes={{ file: r.file ?? null }} />;
+			return r.id.includes("/sub:") ? (
+				<SubagentDesktop id={r.id} changes={{ file: r.file ?? null }} />
+			) : (
+				<SessionDesktop id={r.id} changes={{ file: r.file ?? null }} />
+			);
 		case "node":
 			return <ScopeView id={r.id} mobile={false} />;
 		case "ids":

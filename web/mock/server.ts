@@ -2891,7 +2891,10 @@ async function route(
 		return json(transcriptPage(a, cursor));
 	}
 	if (GET && seg[0] === "agents" && seg[2] === "changes") {
-		const a = agentOr404(seg[1]!);
+		const id = seg[1]!;
+		const child = subagentById(id);
+		const owner = agentOr404(child?.canReadChanges ? child.parentId : id);
+		const a = child ? { ...owner, id, name: child.name } : owner;
 		const mode = q.get("mode") ?? "worktree";
 		if (mode !== "worktree" && mode !== "base")
 			throw badRequest("mode: expected worktree or base");
@@ -2952,13 +2955,14 @@ async function route(
 	}
 	// The file viewer (web/mock/files.ts): one folder, one file, image bytes.
 	if (GET && seg[0] === "agents" && seg[2] === "files" && seg.length === 4) {
-		const a = agentOr404(seg[1]!);
-		if (seg[3] === "tree") return json(mockTree(a.id, q.get("path") ?? ""));
+		const id = seg[1]!;
+		if (!subagentById(id)?.cwd) agentOr404(id);
+		if (seg[3] === "tree") return json(mockTree(id, q.get("path") ?? ""));
 		if (seg[3] === "content") {
 			const path = q.get("path");
 			if (!path) throw badRequest("path: required");
 			if (q.get("raw") !== "1")
-				return json(mockContent(a.id, path, q.get("reveal") === "1"));
+				return json(mockContent(id, path, q.get("reveal") === "1"));
 			const image = mockImage(path);
 			if (!image)
 				throw new ApiError(

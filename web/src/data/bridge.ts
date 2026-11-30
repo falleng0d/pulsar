@@ -259,7 +259,7 @@ export function startBridge(firstHello?: Promise<Hello>) {
 				? r.id
 				: null;
 		const wanted = new Map<string, () => () => void>();
-		if (id)
+		if (id && !id.includes("/sub:"))
 			wanted.set(id, () => {
 				// The transcript starts loading now, while the session's chunks
 				// download, not once its view mounts.

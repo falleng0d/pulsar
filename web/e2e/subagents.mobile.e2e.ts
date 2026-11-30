@@ -1,3 +1,4 @@
+import { childChangesTest } from "./child-changes.shared.ts";
 import { agentId, expect, ready, test } from "./fixtures.ts";
 import { subagentAttentionTest } from "./subagent-attention.shared.ts";
 import { openChildFromCard } from "./subagent-card.shared.ts";
@@ -12,6 +13,7 @@ import { subagentTranscriptTests } from "./subagent-transcript.shared.ts";
  */
 
 subagentTranscriptTests();
+childChangesTest(true);
 subagentStopTest(true);
 subagentAttentionTest(true);
 

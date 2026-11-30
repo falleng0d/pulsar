@@ -110,6 +110,7 @@ function seed() {
 	const list = [
 		make(auth, "a1explore", {
 			name: "Find other refresh callers",
+			canReadChanges: true,
 			kind: "task",
 			agentType: "Explore",
 			state: "running",
@@ -222,6 +223,8 @@ function seed() {
 			hasTranscript: true,
 		});
 		kid.canCommands = true;
+		kid.canReadChanges = true;
+		kid.cwd = "/work/child-checkout";
 		subs.set(oc.id, [kid]);
 		log(kid.id, "Explore the repository.", "Found the entry point.", true);
 	}

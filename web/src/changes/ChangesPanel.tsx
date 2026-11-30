@@ -134,7 +134,8 @@ function ChangesPanelImpl({
 	file: string | null;
 	onClose: () => void;
 }) {
-	const mode = changesMode.value;
+	const child = id.includes("/sub:");
+	const mode = child ? "worktree" : changesMode.value;
 	const q = useChanges(id, mode);
 	const s = q.data?.agent === id && q.data.mode === mode ? q.data : undefined;
 	const files = s?.files ?? [];
@@ -188,12 +189,13 @@ function ChangesPanelImpl({
 
 	const title = useMemo(() => {
 		if (!s?.available) return "";
+		if (s.total === 0 && child) return "No recorded edits.";
 		if (s.total === 0)
 			return mode === "base" && s.base
 				? `No changes on ${s.branch ?? "this branch"} since ${s.base.ref}`
 				: `No changes in ${s.branch ?? "this worktree"}`;
 		return "";
-	}, [s, mode]);
+	}, [s, mode, child]);
 
 	return (
 		<aside
@@ -215,7 +217,7 @@ function ChangesPanelImpl({
 			<header className="cv-head">
 				<div className="cv-head-row">
 					<h2 className="cv-title">
-						Changes
+						{child ? "Recorded edits" : "Changes"}
 						{s?.available && s.total > 0 && (
 							<span className="cv-total">
 								{s.total} {s.total === 1 ? "file" : "files"}
@@ -234,30 +236,32 @@ function ChangesPanelImpl({
 						<XIcon aria-hidden="true" />
 					</button>
 				</div>
-				{s?.repo && <BranchLine s={s} />}
+				{!child && s?.repo && <BranchLine s={s} />}
 				<div className="cv-head-row cv-tools">
-					<div className="cv-modes" role="radiogroup" aria-label="Compare">
-						{(["worktree", "base"] as const).map((m) => (
-							<button
-								key={m}
-								type="button"
-								role="radio"
-								aria-checked={mode === m}
-								className={`cv-mode${mode === m ? " on" : ""}`}
-								title={
-									m === "base"
-										? `What the branch changed since ${s?.base?.ref ?? "the default branch"}, plus uncommitted work`
-										: "Staged, unstaged and untracked changes since the last commit"
-								}
-								onClick={() => setChangesMode(m)}
-							>
-								{MODE_LABEL[m]}
-								{m === "base" && s?.base && s.base.ahead > 0 && (
-									<span className="cv-mode-n">{s.base.ahead}</span>
-								)}
-							</button>
-						))}
-					</div>
+					{!child && (
+						<div className="cv-modes" role="radiogroup" aria-label="Compare">
+							{(["worktree", "base"] as const).map((m) => (
+								<button
+									key={m}
+									type="button"
+									role="radio"
+									aria-checked={mode === m}
+									className={`cv-mode${mode === m ? " on" : ""}`}
+									title={
+										m === "base"
+											? `What the branch changed since ${s?.base?.ref ?? "the default branch"}, plus uncommitted work`
+											: "Staged, unstaged and untracked changes since the last commit"
+									}
+									onClick={() => setChangesMode(m)}
+								>
+									{MODE_LABEL[m]}
+									{m === "base" && s?.base && s.base.ahead > 0 && (
+										<span className="cv-mode-n">{s.base.ahead}</span>
+									)}
+								</button>
+							))}
+						</div>
+					)}
 					<span className="cv-spacer" />
 					<button
 						type="button"

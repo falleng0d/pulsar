@@ -6,11 +6,12 @@ import {
 	ChangesToggle,
 	useChangesPanel,
 } from "../../changes/ChangesSplit.tsx";
-import { useAgent, useApprovalItem } from "../../data/index.ts";
+import { useAgent, useApprovalItem, useSubagent } from "../../data/index.ts";
 import { CopyButton, type MessageAction } from "../../ds/conversation.ts";
 import { observer } from "../../lib/signals.ts";
 import { findAgent } from "../../lib/store.ts";
 import SessionView from "../../session/SessionView.tsx";
+import { SubagentView } from "../../session/SubagentView.tsx";
 import { DesktopSessionHeader } from "./SessionHeader.tsx";
 
 /**
@@ -121,6 +122,31 @@ function SessionDesktopImpl({
 export default observer(SessionDesktopImpl);
 
 /** The subagent page lives in this chunk too (DesktopLayout loads it from here). */
-export { SubagentView } from "../../session/SubagentView.tsx";
+export const SubagentDesktop = observer(function SubagentDesktop({
+	id,
+	changes,
+}: {
+	id: string;
+	changes?: { file: string | null };
+}) {
+	const child = useSubagent(id).data;
+	const supported = !!child?.canReadChanges;
+	const panel = useChangesPanel(supported ? id : "", supported && !!changes);
+	return (
+		<ChangesSplit
+			id={id}
+			open={supported && panel.open}
+			canToggle={panel.available}
+			setOpen={panel.setOpen}
+			file={changes?.file}
+		>
+			<SubagentView
+				id={id}
+				mobile={false}
+				extra={panel.available ? <ChangesToggle {...panel} /> : null}
+			/>
+		</ChangesSplit>
+	);
+});
 /** The operator's prompts (no conversation): see PromptDialog.tsx. */
 export { PromptDialog } from "./PromptDialog.tsx";

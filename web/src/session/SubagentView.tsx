@@ -1,5 +1,5 @@
 import { ChevronRightIcon } from "lucide-react";
-import { useEffect, useId, useRef } from "react";
+import { type ReactNode, useEffect, useId, useRef } from "react";
 import { ApiError } from "../api/client.ts";
 import type { AgentRow, SubagentRow } from "../api/types.ts";
 import { focusPrompt } from "../approval/focus.ts";
@@ -41,10 +41,12 @@ export function SubagentView({
 	id,
 	mobile,
 	bare,
+	extra,
 }: {
 	id: string;
 	mobile: boolean;
 	bare?: boolean;
+	extra?: ReactNode;
 }) {
 	const noteId = useId();
 	const q = useSubagent(id);
@@ -90,7 +92,14 @@ export function SubagentView({
 			aria-label={`Subagent ${sub?.name ?? ""}`}
 			data-subagent-page={id}
 		>
-			{!bare && <SubagentHeader sub={sub} parentName={parentName} id={id} />}
+			{!bare && (
+				<SubagentHeader
+					sub={sub}
+					parentName={parentName}
+					id={id}
+					extra={extra}
+				/>
+			)}
 			{bare && sub?.conversationTitle && (
 				<p className="session-conversation-title">{sub.conversationTitle}</p>
 			)}
@@ -227,10 +236,12 @@ export function SubagentHeader({
 	sub,
 	parentName,
 	id,
+	extra,
 }: {
 	sub: SubagentRow | undefined;
 	parentName: string;
 	id: string;
+	extra?: ReactNode;
 }) {
 	const now = useNow();
 	return (
@@ -251,6 +262,7 @@ export function SubagentHeader({
 				<h1>{sub?.name ?? "Subagent"}</h1>
 				{sub && <SubagentStateWord sub={sub} now={now} />}
 				{sub && <Slot name="subagent.header" agent={sub} mobile={false} />}
+				{extra}
 				{sub?.canStop && <SubagentStop sub={sub} />}
 			</div>
 			{sub && (

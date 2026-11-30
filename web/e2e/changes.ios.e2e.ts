@@ -1,4 +1,5 @@
 import type { Page } from "@playwright/test";
+import { childChangesTest } from "./child-changes.shared.ts";
 import { agentId, expect, test } from "./fixtures.ts";
 import {
 	reviewChildLines,
@@ -14,6 +15,8 @@ import { contrastFailures } from "./ui-audit.ts";
 
 const top = (page: Page) =>
 	page.locator("ion-nav > .ion-page:not(.ion-page-hidden)").last();
+
+childChangesTest(true);
 
 test.describe("changes pages", () => {
 	for (const hasChanges of [false, true]) {

@@ -4,6 +4,7 @@
  * composer below (session/SubagentView.tsx).
  */
 import { useRef } from "react";
+import { ChangesButton } from "../changes/ChangesButton.tsx";
 import { useSubagent } from "../data/index.ts";
 import { AgentMark } from "../ds/index.ts";
 import { agentColor } from "../lib/agent-color.ts";
@@ -39,6 +40,7 @@ function SubagentPageImpl({ id }: { id: string }) {
 					sub && (
 						<>
 							<Slot name="subagent.header" agent={sub} mobile />
+							{sub.canReadChanges && <ChangesButton id={sub.id} />}
 							{sub.canStop && <SubagentStop sub={sub} mobile />}
 						</>
 					)
