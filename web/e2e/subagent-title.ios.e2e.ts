@@ -44,9 +44,19 @@ function topBar(page: Page, set?: string) {
 		if (set) label.textContent = set;
 		const h1 = bar.querySelector<HTMLElement>(".p-nav-title h1")!;
 		const sub = bar.querySelector(".p-nav-sub")!;
+		const actions = bar
+			.querySelector(".p-agent-actions")!
+			.getBoundingClientRect();
+		const title = h1.getBoundingClientRect();
+		const toolbar = bar.getBoundingClientRect();
 		const s = getComputedStyle(h1);
 		return {
 			label: label.textContent ?? "",
+			actionsFit:
+				actions.left >= toolbar.left &&
+				actions.right <= toolbar.right + 1 &&
+				actions.bottom <= toolbar.bottom + 1 &&
+				(actions.left >= title.right - 1 || actions.top >= title.bottom - 1),
 			back: back.getBoundingClientRect().right,
 			labelGlyphs: glyphs(label),
 			labelClipped: label.scrollWidth > label.clientWidth + 1,
@@ -114,6 +124,14 @@ for (const [w, px] of [
 		await textSize(page, px);
 		// The finished subagent shows in its parent's section.
 		await page.addInitScript(() => {
+			document.addEventListener(
+				"ionViewDidEnter",
+				(event) => {
+					if (event.target instanceof HTMLElement)
+						event.target.dataset.entered = "true";
+				},
+				true,
+			);
 			try {
 				localStorage.setItem("pulsar.showFinishedSubagents", "1");
 			} catch {}
@@ -123,8 +141,10 @@ for (const [w, px] of [
 		for (const [label, open, set] of OPENS) {
 			await open(page, auth, sub);
 			await expect(page.locator(".p-sub-header h1").last()).toHaveText(NAME);
-			// Ionic's push transition.
-			await page.waitForTimeout(700);
+			// IonTitle also moves during a push. Measure the settled page.
+			await expect(
+				page.locator(".ion-page[data-entered=true] .p-sub-header h1").last(),
+			).toHaveText(NAME);
 			const bar = await topBar(page, set);
 			const what = `${label} at ${w} px, ${px} px text`;
 			expect(bar.label, what).toBe(label);
@@ -144,6 +164,10 @@ for (const [w, px] of [
 			expect(bar.title.right, what).toBeLessThanOrEqual(bar.barRight);
 			// A long name ends in an ellipsis and keeps room to be read.
 			expect(bar.ellipsis, what).toBe(true);
+			expect(
+				bar.actionsFit,
+				`${what}: actions overlap or leave the toolbar`,
+			).toBe(true);
 			// The widest back title leaves 320 px too narrow for the whole name.
 			if (w === 320 && label.startsWith("M"))
 				expect(bar.truncated, `${what}: not truncated`).toBe(true);

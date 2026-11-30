@@ -22,6 +22,21 @@ html.md ion-header.p-agent-header ion-toolbar:first-of-type {
 html.md ion-header.p-agent-header {
 	box-shadow: 0 1px 0 var(--p-sep);
 }
+/* A child can have a long back label and several actions. Keep room for
+   its name at larger text sizes and wrap the actions as a group if needed. */
+html.ios .p-sub-header:not(.p-changes-header) .p-back span {
+	max-inline-size: min(7.5rem, 45vw);
+}
+html.ios .p-sub-header:not(.p-changes-header) ion-toolbar::part(container) {
+	flex-wrap: wrap;
+}
+html.ios .p-sub-header:not(.p-changes-header) ion-toolbar::part(content) {
+	min-inline-size: min(100%, max(96px, 5rem));
+}
+html.ios .p-sub-header:not(.p-changes-header) ion-buttons[slot="end"] {
+	margin-inline-start: auto;
+}
+
 /* Material: the title row starts after the back arrow (16 dp gap). */
 html.md .p-agent-header ion-title {
 	margin-inline-start: 0;
