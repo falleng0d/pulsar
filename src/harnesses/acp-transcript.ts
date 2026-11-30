@@ -2,6 +2,8 @@ import { createHash } from "node:crypto";
 import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import { stateDir } from "../paths.ts";
+import { validAcpImageRef } from "../transcripts/acp-images.ts";
+import { attachImages, type FoundImage } from "../transcripts/summary.ts";
 import type {
 	TranscriptEvent,
 	TranscriptSupport,
@@ -19,6 +21,24 @@ export const acpUsagePath = (path: string) =>
 	path.replace(/\.jsonl$/, ".usage.json");
 export const acpChildrenIndexPath = (path: string) => `${path}.children.json`;
 
+function foundImages(refs: unknown): FoundImage[] {
+	const images: FoundImage[] = [];
+	if (!Array.isArray(refs)) return images;
+	for (const [index, ref] of refs.slice(0, 32).entries()) {
+		if (validAcpImageRef(ref))
+			images.push({
+				digest: ref.digest,
+				bytes: ref.bytes,
+				source: {
+					mediaType: ref.mediaType,
+					encoding: "acp-image",
+					at: ["acpImages", index],
+				},
+			});
+	}
+	return images;
+}
+
 export const acpTranscript: TranscriptSupport<SessionRef> = {
 	needsSession: true,
 	async locate({ harness, sessionId }) {
@@ -27,17 +47,22 @@ export const acpTranscript: TranscriptSupport<SessionRef> = {
 		const info = await stat(path).catch(() => null);
 		return info?.isFile() ? { kind: "file", path } : null;
 	},
-	parse(chunk) {
+	parse(chunk, state) {
 		const events: TranscriptEvent[] = [];
 		for (const line of chunk.split("\n")) {
 			try {
-				const event = JSON.parse(line) as TranscriptEvent | null;
+				const { acpImages, ...event } = JSON.parse(line) as TranscriptEvent & {
+					acpImages?: unknown;
+				};
 				if (
 					event &&
 					typeof event.id === "string" &&
 					typeof event.text === "string"
-				)
+				) {
+					delete event.images;
+					attachImages(state, event, foundImages(acpImages));
 					events.push(event);
+				}
 			} catch {
 				// An unreadable record must not hide the rest of the transcript.
 			}

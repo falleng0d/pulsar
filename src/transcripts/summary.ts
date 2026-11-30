@@ -491,6 +491,8 @@ export function blobHash(value: unknown): string | null {
 }
 
 export interface FoundImage {
+	/** Qualify IDs when a provider can replace a message with different image bytes. */
+	digest?: string;
 	source: ImageSource;
 	bytes?: number;
 }
@@ -652,7 +654,7 @@ export function attachImages(
 ): void {
 	if (!event || found.length === 0) return;
 	event.images = found.map((f, n) => {
-		const id = `${event.id}#img${n}`;
+		const id = `${event.id}#img${n}${f.digest ? `-${f.digest}` : ""}`;
 		state.images.set(id, f.source);
 		return {
 			id,

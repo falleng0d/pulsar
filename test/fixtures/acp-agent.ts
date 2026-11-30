@@ -2,6 +2,8 @@ import { spawn } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { createInterface } from "node:readline";
 
+import { JPEG_BASE64, PNG_BASE64 } from "./acp-image-samples.ts";
+
 const mode = process.env.ACP_FIXTURE_MODE;
 const providerArchive = mode?.startsWith("provider-archive");
 const loadOnly = [
@@ -210,6 +212,16 @@ for await (const line of lines) {
 						messageId: "attachments",
 						content,
 					});
+				emitUpdate(sessionId, {
+					sessionUpdate: "user_message_chunk",
+					messageId: "saved-image",
+					content: { type: "text", text: "Saved photo" },
+				});
+				emitUpdate(sessionId, {
+					sessionUpdate: "user_message_chunk",
+					messageId: "saved-image",
+					content: { type: "image", data: JPEG_BASE64, mimeType: "image/jpeg" },
+				});
 				emitUpdate("fixture/unrelated", {
 					sessionUpdate: "agent_message_chunk",
 					content: { type: "text", text: "Wrong archive data" },
@@ -442,7 +454,41 @@ for await (const line of lines) {
 			const attachment = /^Attached: (.+) \(text\/plain, \d+ B\)$/m.exec(
 				text,
 			)?.[1];
-			if (text.includes("fixture-image-content")) {
+			if (text.includes("fixture-return-preview")) {
+				for (const content of [
+					{ type: "text", text: "Photo from ACP" },
+					{ type: "image", data: PNG_BASE64, mimeType: "image/png" },
+					{ type: "image", data: JPEG_BASE64, mimeType: "image/jpeg" },
+					{
+						type: "image",
+						data: "ZmlsZTovLy9ldGMvcGFzc3dk",
+						mimeType: "image/png",
+					},
+				])
+					emitUpdate(sessionId, {
+						sessionUpdate: "agent_message_chunk",
+						messageId: "preview",
+						content,
+					});
+				emitUpdate(sessionId, {
+					sessionUpdate: "tool_call",
+					toolCallId: "root-image-tool",
+					title: "Preview tool",
+					kind: "read",
+					status: "completed",
+					content: [
+						{
+							type: "content",
+							content: {
+								type: "image",
+								mimeType: "image/png",
+								data: PNG_BASE64,
+							},
+						},
+					],
+				});
+				reply(id, { stopReason: "end_turn" });
+			} else if (text.includes("fixture-image-content")) {
 				update(
 					`Fixture image blocks ${JSON.stringify(params.prompt.slice(1).map((block: { type: string; mimeType: string; data: string }) => [block.type, block.mimeType, Buffer.from(block.data, "base64").toString("hex")]))}`,
 				);
@@ -882,6 +928,13 @@ for await (const line of lines) {
 			const text = params.prompt[0].text as string;
 			if (text.includes("fixture-normal-while-busy"))
 				throw new Error("Fixture received a normal message as a steer");
+			if (
+				text.includes("fixture-steer") &&
+				params.prompt[1]?.data !== PNG_BASE64
+			)
+				throw new Error(
+					"Fixture expected the verified PNG in the steering request",
+				);
 			if (text.includes("fixture-unconfirmed")) {
 				reply(id, { outcome: "failed" });
 			} else if (text.includes("fixture-next-turn")) {

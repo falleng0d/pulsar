@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { readdir, readFile, rename } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { Daemon } from "../src/daemon.ts";
 import { cleanFedAgent } from "../src/federation/state.ts";
 import { AcpChildren, readAcpChildren } from "../src/harnesses/acp-children.ts";
@@ -16,6 +16,7 @@ import { SessionHistory } from "../src/service/session-history.ts";
 import type { TranscriptPageResult } from "../src/service/transcripts.ts";
 import { newParseState } from "../src/transcripts/types.ts";
 import type { PublicAgent } from "../src/types.ts";
+import { JPEG_BASE64, PNG_BASE64 } from "./fixtures/acp-image-samples.ts";
 import { operator, startDaemon, until } from "./helpers.ts";
 import { SoftAuthenticator } from "./webauthn.ts";
 
@@ -167,6 +168,21 @@ test("managed ACP sends prompts, renders transcript, binds MCP tools, denies per
 			{ line },
 		);
 	const control = () => daemon.service.controls;
+	async function imageMessage(agent: string, text: string) {
+		let cursor: string | null = null;
+		do {
+			const page: TranscriptPageResult = await op.call("transcript.read", {
+				agent,
+				cursor,
+			});
+			const found = page.events.find(
+				(event) => event.text.includes(text) && event.images?.length,
+			);
+			if (found) return found;
+			cursor = page.cursor;
+		} while (cursor);
+		throw new Error(`No image in ${text}`);
+	}
 
 	async function selectPlan() {
 		expect(await control().modes(agentId)).toMatchObject({
@@ -511,7 +527,7 @@ test("managed ACP sends prompts, renders transcript, binds MCP tools, denies per
 			`Read the uploaded file\nAttached: ${attachment.file!.path} (text/plain, ${bytes.length} B)`,
 		);
 		await until(() => Boolean(bridge?.output().includes(uploaded)));
-		const imageBytes = Buffer.from("89504e470d0a1a0a00000000", "hex");
+		const imageBytes = Buffer.from(PNG_BASE64, "base64");
 		const imageUpload = (await daemon.service.acting.run(
 			user,
 			"attachments.upload",
@@ -556,6 +572,41 @@ test("managed ACP sends prompts, renders transcript, binds MCP tools, denies per
 					),
 			),
 		);
+		const sentPhoto = await imageMessage(agentId, "fixture-image-content");
+		expect(sentPhoto.role).toBe("user");
+		expect(
+			(
+				await daemon.service.transcripts.image(
+					agentId,
+					sentPhoto.images![0]!.id,
+					user,
+				)
+			).data,
+		).toEqual(imageBytes);
+		await prompt("fixture-return-preview");
+		await until(
+			() =>
+				bridge?.output().includes("Photo from ACP") === true &&
+				daemon.service.registry.get(agentId)?.status === "idle",
+		);
+		const preview = await imageMessage(agentId, "Photo from ACP");
+		expect(preview.images?.map((i) => i.mediaType)).toEqual([
+			"image/png",
+			"image/jpeg",
+		]);
+		expect(preview).not.toHaveProperty("acpImages");
+		for (const [n, expected] of [PNG_BASE64, JPEG_BASE64].entries()) {
+			const item = preview.images![n]!;
+			expect(item.url).toContain("/transcript/images/");
+			expect(
+				(
+					await daemon.service.transcripts.image(agentId, item.id, user)
+				).data.toString("base64"),
+			).toBe(expected);
+		}
+		expect(
+			await readFile(acpTranscriptPath("antigravity", sessionId), "utf8"),
+		).not.toContain(PNG_BASE64);
 		await prompt("fixture-ready");
 		await until(() => Boolean(bridge?.output().includes("Fixture ready")));
 		const usage = () =>
@@ -920,7 +971,13 @@ test("managed ACP sends prompts, renders transcript, binds MCP tools, denies per
 				body,
 				priority: "urgent",
 			});
-		const steered = await urgent("fixture-steer");
+		const steered = await daemon.service.app.send(user, {
+			ids: [agentId],
+			body: "fixture-steer",
+			priority: "urgent",
+			imageRefs: [savedImage.imageRef!],
+		});
+		if (steered.dryRun) throw new Error("Expected steer delivery");
 		await until(
 			() =>
 				daemon.store.receipt(steered.message.id, agentId)?.state ===
@@ -928,6 +985,8 @@ test("managed ACP sends prompts, renders transcript, binds MCP tools, denies per
 				Boolean(bridge?.output().includes("Steered inside holding turn")),
 		);
 		expect((await current())?.status).toBe("busy");
+		const steeredPhoto = await imageMessage(agentId, "fixture-steer");
+		expect(steeredPhoto.images?.[0]?.mediaType).toBe("image/png");
 		const unconfirmed = await urgent("fixture-unconfirmed");
 		await until(
 			() =>
@@ -1105,7 +1164,9 @@ test("managed ACP sends prompts, renders transcript, binds MCP tools, denies per
 		).toEqual({ offset: 4, path: "fixture.ts" });
 		expect(
 			extended.events.filter(
-				(e) => e.kind === "tool_result" && e.tool?.callId !== "late-tool",
+				(e) =>
+					e.kind === "tool_result" &&
+					["read", "write"].includes(e.tool?.callId ?? ""),
 			),
 		).toMatchObject([
 			{ text: "file contents", tool: { name: "Read file", callId: "read" } },
@@ -1114,20 +1175,43 @@ test("managed ACP sends prompts, renders transcript, binds MCP tools, denies per
 				tool: { name: "Edit file", callId: "write" },
 			},
 		]);
+		const toolPhoto = extended.events.find(
+			(e) => e.kind === "tool_result" && e.tool?.callId === "root-image-tool",
+		);
+		expect(toolPhoto?.images?.map((i) => i.mediaType)).toEqual(["image/png"]);
+		expect(
+			(
+				await daemon.service.transcripts.image(
+					agentId,
+					toolPhoto!.images![0]!.id,
+					user,
+				)
+			).data.toString("base64"),
+		).toBe(PNG_BASE64);
 		bridge.child.kill("SIGTERM");
 		expect(await bridge.exit).toBe(0);
 		await until(async () => (await current())?.status !== "idle");
 
 		const archive = join(env.home, "acp");
-		const snapshot = async () =>
-			Promise.all(
-				(await readdir(archive))
-					.sort()
-					.map(
-						async (name) =>
-							[name, await readFile(join(archive, name), "utf8")] as const,
-					),
+		const snapshot = async () => {
+			const files = (
+				await readdir(archive, { recursive: true, withFileTypes: true })
+			)
+				.filter((entry) => entry.isFile())
+				.map((entry) => join(entry.parentPath, entry.name))
+				.sort();
+			return Promise.all(
+				files.map(
+					async (file) =>
+						[
+							file,
+							createHash("sha256")
+								.update(await readFile(file))
+								.digest("hex"),
+						] as const,
+				),
 			);
+		};
 		const original = await snapshot();
 		expect(original.some(([name]) => name.endsWith(".usage.json"))).toBe(true);
 		expect(original.some(([name]) => name.endsWith(".children.json"))).toBe(
@@ -1230,8 +1314,10 @@ test("managed ACP sends prompts, renders transcript, binds MCP tools, denies per
 			code: "ENOENT",
 		});
 		expect(
-			(await readdir(dirname(importedPath))).filter((name) =>
-				name.endsWith(".tmp"),
+			(await readdir(dirname(importedPath))).filter(
+				(name) =>
+					name.endsWith(".tmp") ||
+					(name.startsWith(basename(importedPath)) && name.endsWith(".media")),
 			),
 		).toEqual([]);
 
@@ -1257,7 +1343,19 @@ test("managed ACP sends prompts, renders transcript, binds MCP tools, denies per
 		]);
 		const savedHistory = await readFile(importedPath, "utf8");
 		const events = acpTranscript.parse(savedHistory, newParseState());
-		expect(events).toHaveLength(459);
+		expect(events).toHaveLength(460);
+		const savedPhoto = await imageMessage(importedAgent, "Saved photo");
+		expect(savedPhoto.images).toHaveLength(1);
+		const photoId = savedPhoto.images![0]!.id;
+		expect(
+			(
+				await daemon.service.transcripts.image(importedAgent, photoId, user)
+			).data.toString("base64"),
+		).toBe(JPEG_BASE64);
+		await expect(
+			daemon.service.transcripts.image(agentId, photoId, user),
+		).rejects.toThrow();
+		expect(savedHistory).not.toContain(JPEG_BASE64);
 		expect(events).toContainEqual(
 			expect.objectContaining({
 				role: "user",

@@ -147,7 +147,7 @@ export interface TranscriptImage {
 export interface ImageSource {
 	mediaType: MediaType;
 	at: Array<string | number>;
-	encoding: "base64" | "data-url" | "blob";
+	encoding: "base64" | "data-url" | "blob" | "acp-image";
 }
 
 export interface TranscriptTodo {

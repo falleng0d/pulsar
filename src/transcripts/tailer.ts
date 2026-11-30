@@ -2,12 +2,16 @@ import { type FSWatcher, type Stats, watch } from "node:fs";
 import { open, stat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { debugLog } from "../log.ts";
+import { readAcpImage } from "./acp-images.ts";
+import { sniffImage } from "./image-type.ts";
+
+export { sniffImage } from "./image-type.ts";
+
 import { base64Bytes, blobHash, dataUrl } from "./summary.ts";
 import {
 	DOCUMENT_MAX_BYTES,
 	IMAGE_MAX_BYTES,
 	type ImageSource,
-	type ImageType,
 	type MediaType,
 	newParseState,
 	type ParseState,
@@ -301,19 +305,6 @@ class ImageIndex {
 	}
 }
 
-/** The image type the bytes start with, if allowed. */
-export function sniffImage(data: Uint8Array): ImageType | null {
-	const at = (i: number, ...bytes: number[]) =>
-		bytes.every((b, j) => data[i + j] === b);
-	if (at(0, 0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)) return "image/png";
-	if (at(0, 0xff, 0xd8, 0xff)) return "image/jpeg";
-	if (at(0, 0x47, 0x49, 0x46, 0x38) && (data[4] === 0x37 || data[4] === 0x39))
-		return "image/gif";
-	if (at(0, 0x52, 0x49, 0x46, 0x46) && at(8, 0x57, 0x45, 0x42, 0x50))
-		return "image/webp";
-	return null;
-}
-
 /** The value at a JSON path; `"<json>"` steps into a JSON-encoded string. */
 function walk(value: unknown, at: Array<string | number>): unknown {
 	let cur = value;
@@ -359,6 +350,14 @@ async function decodeImage(
 	source: ImageSource,
 	transcript: string,
 ): Promise<ImageResult> {
+	if (source.encoding === "acp-image") {
+		const data = await readAcpImage(transcript, value);
+		if (!data) return { ok: false, reason: "not_found" };
+		const mediaType = sniffImage(data);
+		return mediaType && mediaType === source.mediaType
+			? { ok: true, mediaType, data }
+			: { ok: false, reason: "unsupported" };
+	}
 	if (typeof value !== "string") return { ok: false, reason: "not_found" };
 	let data: Buffer;
 	if (source.mediaType === "application/pdf") {

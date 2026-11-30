@@ -25,7 +25,17 @@ export function acpMessageChunk(block: ContentBlock): string {
 }
 
 /** Keep the same visible content in replay without buffering encoded media. */
-export function acpTranscriptUpdate(update: SessionUpdate): SessionUpdate {
+export function acpTranscriptUpdate(
+	update: SessionUpdate,
+	retainImage?: (block: ContentBlock) => boolean,
+): SessionUpdate {
+	const content = (block: ContentBlock, chunk = false): ContentBlock =>
+		block.type === "image" && retainImage?.(block)
+			? block
+			: {
+					type: "text",
+					text: chunk ? acpMessageChunk(block) : acpContentText(block),
+				};
 	switch (update.sessionUpdate) {
 		case "agent_message_chunk":
 		case "agent_thought_chunk":
@@ -33,16 +43,13 @@ export function acpTranscriptUpdate(update: SessionUpdate): SessionUpdate {
 		case "session_message_chunk":
 			return {
 				...update,
-				content: { type: "text", text: acpMessageChunk(update.content) },
+				content: content(update.content, true),
 			};
 		case "session_message":
 			if (!update.content) return update;
 			return {
 				...update,
-				content: update.content.map((block) => ({
-					type: "text",
-					text: acpContentText(block),
-				})),
+				content: update.content.map((block) => content(block)),
 			};
 		case "tool_call":
 		case "tool_call_update":
