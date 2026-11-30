@@ -4,10 +4,10 @@ import { api } from "../api/client.ts";
 import { useAgent, useAgents } from "../data/hooks.ts";
 import { keys } from "../data/keys.ts";
 import { queryClient } from "../data/runtime.ts";
+import { useChildMessageRoute } from "../lib/child-message-route.ts";
 import { addAgentDraftText } from "../lib/composer-draft.ts";
 import { backBy, navigate, stack } from "../lib/router.ts";
 import { showToast } from "../lib/store.ts";
-import { messagesViaParent } from "../lib/subagents.ts";
 
 /** File line numbers are 1-based. A diff supplies only one side of one hunk. */
 export function ReviewLines({
@@ -56,6 +56,7 @@ export function ReviewLines({
 		},
 		queryClient,
 	).data;
+	const childRoute = useChildMessageRoute(child);
 	const [chooseChat, setChooseChat] = useState(false);
 	const [otherId, setOtherId] = useState("");
 	const agents = useAgents({ selector: "", sort: "name", enabled: chooseChat });
@@ -115,6 +116,14 @@ export function ReviewLines({
 					setError("Open the chat again to check where this review will go.");
 					return;
 				}
+				if (recipient && childRoute.unavailable) {
+					setError(
+						childRoute.parent || childRoute.parentError
+							? "The parent session is unavailable. Choose another chat."
+							: "Checking the parent session. Try again in a moment.",
+					);
+					return;
+				}
 				const sourceLocation =
 					child?.id === agentId
 						? [child.name, child.cwd].filter(Boolean).join(" · ")
@@ -128,7 +137,7 @@ export function ReviewLines({
 					destination && destination !== agentId
 						? `From ${sourceLocation}\n${quote}`
 						: quote,
-					recipient ? messagesViaParent(recipient) : false,
+					recipient ? childRoute.viaParent : false,
 				);
 				if (issue) {
 					setError(issue);

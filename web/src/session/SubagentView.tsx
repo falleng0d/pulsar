@@ -1,5 +1,5 @@
 import { ChevronRightIcon } from "lucide-react";
-import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef } from "react";
 import { ApiError } from "../api/client.ts";
 import type { AgentRow, SubagentRow } from "../api/types.ts";
 import { focusPrompt } from "../approval/focus.ts";
@@ -7,19 +7,17 @@ import { PromptInline } from "../approval/PromptInline.tsx";
 import { Composer } from "../components/Composer.tsx";
 import { kindWord, SubagentStateWord } from "../components/SubagentRows.tsx";
 import { useNow } from "../data/clock.ts";
-import {
-	useAgent,
-	useApprovalItem,
-	useSubagent,
-	useTranscript,
-} from "../data/index.ts";
+import { useApprovalItem, useSubagent, useTranscript } from "../data/index.ts";
 import { AgentMark } from "../ds/index.ts";
 import { agentColor } from "../lib/agent-color.ts";
+import {
+	setChildMessageRoute,
+	useChildMessageRoute,
+} from "../lib/child-message-route.ts";
 import { age } from "../lib/format.ts";
 import { Slot } from "../lib/registry.tsx";
 import { navigate, route } from "../lib/router.ts";
 import { findAgent } from "../lib/store.ts";
-import { messagesViaParent } from "../lib/subagents.ts";
 import { ConversationView, TranscriptSkeleton } from "./ConversationView.tsx";
 import { SubagentStop } from "./SubagentStop.tsx";
 import { Transcript, type TranscriptProps } from "./Transcript.tsx";
@@ -54,7 +52,14 @@ export function SubagentView({
 	const q = useSubagent(id);
 	const sub = q.data;
 	const parentId = sub?.parentId ?? null;
-	const parent = useAgent(parentId).data;
+	const {
+		parent,
+		parentError,
+		canChoose: canChooseRoute,
+		forward,
+		viaParent,
+		unavailable,
+	} = useChildMessageRoute(sub);
 	const parentName =
 		parent?.name ?? (parentId ? findAgent(parentId)?.name : null) ?? "agent";
 	// A finished subagent the daemon found no log for keeps none (a Codex
@@ -84,16 +89,6 @@ export function SubagentView({
 		q.error instanceof ApiError && q.error.code === "not_found" && !sub;
 	const messaging = sub?.messaging;
 	const directFinished = messaging?.mode === "direct" && sub?.state === "done";
-	const [forwardFor, setForwardFor] = useState<string | null>(null);
-	const canChooseRoute =
-		!!sub?.parentMessageRecipient &&
-		messaging?.mode === "direct" &&
-		sub.state !== "done" &&
-		!!parent &&
-		parent.status !== "gone";
-	const forward = canChooseRoute && forwardFor === id;
-	const viaParent = forward || (sub ? messagesViaParent(sub) : false);
-
 	const workspace = sub?.cwd ? sub : parent;
 	const variant = mobile ? "phone" : "desktop";
 
@@ -195,21 +190,27 @@ export function SubagentView({
 							aria-label="Message route"
 							value={forward ? "parent" : "direct"}
 							onChange={(event) =>
-								setForwardFor(event.target.value === "parent" ? id : null)
+								setChildMessageRoute(sub.id, event.target.value === "parent")
 							}
 						>
 							<option value="direct">Send directly</option>
 							<option value="parent">Send via parent</option>
 						</select>
 					)}
-					{forward
-						? `Delivery is confirmed when ${parentName} receives the forwarding request.`
-						: directFinished
-							? `${sub.name} has finished. This message goes to the parent agent, ${parentName}.`
-							: messaging.note}
+					{unavailable
+						? parent
+							? "Messaging is unavailable for this child."
+							: parentError
+								? "Could not load the parent session."
+								: "Checking the parent’s availability…"
+						: forward
+							? `Delivery is confirmed when ${parentName} receives the forwarding request.`
+							: directFinished
+								? `${sub.name} has finished. This message goes to the parent agent, ${parentName}.`
+								: messaging.note}
 				</p>
 			)}
-			{sub && messaging && (
+			{sub && messaging && !unavailable && (
 				<Composer
 					key={`${sub.id}:${viaParent}`}
 					target={{

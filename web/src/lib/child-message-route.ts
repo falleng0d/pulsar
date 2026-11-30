@@ -1,0 +1,74 @@
+import { useSyncExternalStore } from "react";
+import { ApiError } from "../api/client.ts";
+import type { SubagentRow } from "../api/types.ts";
+import { useAgent } from "../data/hooks.ts";
+import { messagesViaParent } from "./subagents.ts";
+
+const choices = new Map<string, boolean>();
+const listeners = new Set<() => void>();
+const subscribe = (fn: () => void) => {
+	listeners.add(fn);
+	return () => {
+		listeners.delete(fn);
+	};
+};
+
+function prefersParent(id: string) {
+	const current = choices.get(id);
+	if (current !== undefined) return current;
+	try {
+		return sessionStorage.getItem(`pulsar.childRoute.${id}`) === "parent";
+	} catch {
+		return false;
+	}
+}
+
+export function setChildMessageRoute(id: string, parent: boolean) {
+	choices.set(id, parent);
+	try {
+		const key = `pulsar.childRoute.${id}`;
+		if (parent) sessionStorage.setItem(key, "parent");
+		else sessionStorage.removeItem(key);
+	} catch {}
+	for (const notify of listeners) notify();
+}
+
+/** Both draft writers use the child's exact route. While a preferred parent is
+ * loading, hold the draft instead of switching the recipient underneath it. */
+export function useChildMessageRoute(sub: SubagentRow | undefined) {
+	const query = useAgent(sub?.parentId ?? null);
+	const parent = query.data;
+	const missing =
+		query.error instanceof ApiError && query.error.code === "not_found";
+	const preferred = useSyncExternalStore(
+		subscribe,
+		() => (sub ? prefersParent(sub.id) : false),
+		() => false,
+	);
+	const optional =
+		!!sub?.parentMessageRecipient &&
+		sub.messaging?.mode === "direct" &&
+		sub.state !== "done";
+	const liveParent =
+		parent && parent.id === sub?.parentId
+			? parent.status !== "gone" && !parent.archived
+			: missing
+				? false
+				: undefined;
+	const canChoose =
+		optional &&
+		(liveParent === true || (preferred && liveParent === undefined));
+	const required = !!sub && messagesViaParent(sub);
+	const unavailable =
+		!sub?.messaging ||
+		(required && liveParent !== true) ||
+		(optional && preferred && liveParent === undefined);
+	return {
+		parent,
+		parentError: query.isError,
+		canChoose,
+		forward: canChoose && preferred,
+		viaParent: required || (canChoose && preferred),
+		unavailable,
+	};
+}

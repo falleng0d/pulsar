@@ -14,6 +14,115 @@ async function openCodeChild(request: APIRequestContext) {
 }
 
 export function childChangesTest(phone: boolean) {
+	for (const separate of [false, true]) {
+		test(`review lines keep the explicit child route in a ${separate ? "separate" : "shared"} worktree`, async ({
+			page,
+			request,
+		}) => {
+			const id = separate
+				? await openCodeChild(request)
+				: `${await agentId(request, "name=apparish-auth")}/sub:a2fix`;
+			const sibling = `${id.slice(0, id.lastIndexOf("/sub:"))}/sub:a1explore`;
+			let dual = true;
+			await page.route("**/api/v1/subagents/**", async (route) => {
+				const response = await route.fetch();
+				const sub = await response.json();
+				if (sub.id !== id && (separate || sub.id !== sibling))
+					return route.fulfill({ response });
+				return route.fulfill({
+					response,
+					json: {
+						...sub,
+						state: "running",
+						finishedAt: null,
+						parentMessageRecipient: dual ? "native-child" : undefined,
+						messaging: { mode: "direct", note: "Private child chat." },
+					},
+				});
+			});
+			await page.goto(`/#/s/${encodeURIComponent(id)}`);
+			const chat = page.locator(`[data-subagent-page="${id}"]:visible`);
+			const select = chat.getByRole("combobox", { name: "Message route" });
+			const input = chat.getByRole("textbox", { name: "Message", exact: true });
+			await expect(select).toHaveValue("direct");
+			await input.fill("Private child draft");
+			await select.selectOption("parent");
+			await input.fill("Parent draft");
+			if (separate) {
+				await page
+					.getByRole("button", { name: /^Changes/ })
+					.filter({ visible: true })
+					.first()
+					.click();
+				const panel = phone
+					? page.locator(".cv-phone:visible")
+					: page.getByRole("complementary", { name: "Changes" });
+				if (phone)
+					await panel.getByRole("button", { name: /refresh.ts/ }).click();
+				await page
+					.locator(".cv-diff:visible")
+					.getByRole("button", { name: "Review new line 1" })
+					.first()
+					.click();
+			} else {
+				await chat.getByRole("button", { name: "session interface" }).click();
+				await expect(page).toHaveURL(/#\/file\//);
+				await page.reload();
+				await page
+					.getByRole("button", { name: "Review lines", exact: true })
+					.filter({ visible: true })
+					.last()
+					.click();
+			}
+			await page
+				.getByRole("button", { name: "Add to chat" })
+				.filter({ visible: true })
+				.last()
+				.click();
+			await expect(select).toHaveValue("parent");
+			await expect(input).toHaveValue(/^Parent draft\n\nsrc\/auth\//);
+			const quoted = await input.inputValue();
+			await select.selectOption("direct");
+			await expect(input).toHaveValue("Private child draft");
+			await select.selectOption("parent");
+			await expect(input).toHaveValue(quoted);
+			dual = false;
+			await page.reload();
+			await expect(select).toHaveCount(0);
+			await expect(input).toHaveValue("Private child draft");
+			dual = true;
+			await page.reload();
+			await expect(select).toHaveValue("parent");
+			await expect(input).toHaveValue(quoted);
+			if (!separate) {
+				await page.goto(`/#/s/${encodeURIComponent(sibling)}`);
+				const siblingChat = page.locator(
+					`[data-subagent-page="${sibling}"]:visible`,
+				);
+				await expect(siblingChat.getByLabel("Message route")).toHaveValue(
+					"direct",
+				);
+				await expect(
+					siblingChat.getByRole("textbox", { name: "Message", exact: true }),
+				).toHaveValue("");
+				await page.goto(`/#/s/${encodeURIComponent(id)}`);
+				await expect(select).toHaveValue("parent");
+				await expect(input).toHaveValue(quoted);
+			}
+			const sent = page.waitForRequest(
+				(req) =>
+					req.method() === "POST" &&
+					new URL(req.url()).pathname === "/api/v1/send",
+			);
+			await chat.getByRole("button", { name: "Send", exact: true }).click();
+			expect((await sent).postDataJSON()).toMatchObject({
+				ids: [id],
+				viaParent: true,
+				body: quoted.trim(),
+			});
+		});
+	}
+
 	test("child changes use its recorded edits and return a review to its own chat", async ({
 		page,
 		request,
