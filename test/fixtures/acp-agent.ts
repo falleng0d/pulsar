@@ -678,7 +678,7 @@ for await (const line of lines) {
 				reply(id, { stopReason: "end_turn" });
 			} else if (text.includes("fixture-uncertain-prompt")) {
 				process.stdout.write(
-					`${JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32603, message: "Fixture lost the result after accepting input" } })}\n`,
+					`${JSON.stringify({ jsonrpc: "2.0", id, error: { code: text.includes("custom-error") ? -32099 : -32603, message: "Fixture lost the result after accepting input" } })}\n`,
 				);
 			} else if (text.includes("fixture-rejected")) {
 				process.stdout.write(

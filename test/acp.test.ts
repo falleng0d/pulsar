@@ -1150,19 +1150,27 @@ test("managed ACP sends prompts, renders transcript, binds MCP tools, denies per
 		await prompt("fixture-tools");
 		await until(() => (bridge?.output().split(agentId).length ?? 0) >= 3);
 		await until(async () => (await current())?.status === "idle");
-		const uncertainPrompt = await op.call<{ message: { id: string } }>("send", {
-			to: agentId,
-			body: "fixture-uncertain-prompt",
-			expectReply: true,
-		});
-		await until(
-			() =>
-				daemon.store.receipt(uncertainPrompt.message.id, agentId)?.state ===
-				"nacked",
-		);
-		expect(
-			daemon.store.receipt(uncertainPrompt.message.id, agentId)?.detail,
-		).toMatch(/^Delivery unknown: .*Fixture lost the result/);
+		for (const body of [
+			"fixture-uncertain-prompt",
+			"fixture-uncertain-prompt-custom-error",
+		]) {
+			const uncertainPrompt = await op.call<{ message: { id: string } }>(
+				"send",
+				{
+					to: agentId,
+					body,
+					expectReply: true,
+				},
+			);
+			await until(
+				() =>
+					daemon.store.receipt(uncertainPrompt.message.id, agentId)?.state ===
+					"nacked",
+			);
+			expect(
+				daemon.store.receipt(uncertainPrompt.message.id, agentId)?.detail,
+			).toMatch(/^Delivery unknown: .*Fixture lost the result/);
+		}
 		await prompt("fixture-rejected");
 		await until(() =>
 			Boolean(bridge?.output().includes("Fixture prompt rejected")),

@@ -164,6 +164,19 @@ function acpSteeringProtocol(
 	if (minimum && versionAtLeast(info?.version, minimum)) return "host-owned";
 }
 
+/** Standard ACP errors that explicitly refuse a prompt before a turn starts. */
+function refusedPrompt(error: unknown, sessionId: string) {
+	if (!error || typeof error !== "object") return false;
+	const { code, data } = error as {
+		code?: number;
+		data?: { sessionId?: unknown };
+	};
+	return (
+		[-32700, -32600, -32601, -32602, -32000].includes(code ?? 0) ||
+		(code === -32002 && data?.sessionId === sessionId)
+	);
+}
+
 /** Goose rejects a stale run before queuing the message. */
 function gooseRunRejected(error: unknown, run: string) {
 	if (!error || typeof error !== "object") return false;
@@ -1607,12 +1620,11 @@ class Bridge {
 				this.record({ role: "system", kind: "system", text: detail });
 				// A transport loss or internal provider error can follow acceptance
 				// before the first observable session update. Replaying can send twice.
-				const code = (error as { code?: unknown } | null)?.code;
 				if (
 					prompt.messageId &&
 					turn.providerPromptInFlight &&
 					!turn.delivered &&
-					(typeof code !== "number" || code === -32603)
+					!refusedPrompt(error, sessionId)
 				)
 					this.unconfirmedHandoff(prompt.messageId, detail);
 				else if (prompt.messageId && !(turn.confirmLaunch && turn.delivered))
