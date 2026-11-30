@@ -85,6 +85,11 @@ test("a live OMP child has its own socket, selector, mailbox, and reply identity
 				steer: true,
 				subagents: false,
 			});
+			await until(async () =>
+				(await daemon.service.subagents.list(parent.agent.id)).items.some(
+					(row) => row.id === child.agent.id && row.canStop,
+				),
+			);
 			let parentStops = 0;
 			parent.client.on("interrupt", () => {
 				parentStops++;

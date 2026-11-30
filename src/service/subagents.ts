@@ -315,13 +315,6 @@ export class Subagents {
 				f.parentKey && keys.has(f.parentKey) ? idOf(f.parentKey) : null,
 			hasTranscript:
 				hasTranscript && Boolean(f.file || f.sessionId) && hasSource(driver, f),
-			...(agent.meta.acp === "1"
-				? {
-						canStop:
-							!!f.acpCancel &&
-							this.registry.canStop(this.record(idOf(f.key), agent, f)),
-					}
-				: {}),
 			messaging: messagingFor(
 				driver,
 				agent.name,
@@ -338,6 +331,18 @@ export class Subagents {
 								: "parent",
 			),
 		}));
+		// Resolve native child targets only after publishing their current rows.
+		// Stop and the UI must use the same verified child connection or session.
+		for (const [index, row] of e.rows.entries()) {
+			row.canStop = false;
+			if (row.state !== "running") continue;
+			const target =
+				agent.meta.acp === "1"
+					? this.record(row.id, agent, found[index]!)
+					: (this.registry.connectedSubagent(row.id) ??
+						this.localTarget(row.id));
+			row.canStop = !!target && this.registry.canStop(target);
+		}
 		const cutoff = this.now() - DONE_KEEP_MS;
 		e.listed = e.rows.filter(
 			(r) => r.state !== "done" || (r.finishedAt ?? r.updatedAt) >= cutoff,
