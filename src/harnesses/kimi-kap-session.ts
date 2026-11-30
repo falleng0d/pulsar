@@ -48,19 +48,20 @@ export interface KapPromptReceipt {
 	prompt_id: string;
 	status: string;
 }
+type KapRead = Pick<KimiKapClient, "request">;
 export class KimiKapSession {
 	readonly path: string;
 	private readonly children = new Map<string, string>();
 	private readonly ambiguous = new Set<string>();
-	readonly client: KimiKapClient;
+	readonly client: KapRead;
 	readonly id: string;
-	private constructor(client: KimiKapClient, id: string) {
+	private constructor(client: KapRead, id: string) {
 		this.client = client;
 		this.id = id;
 		this.path = `/api/v1/sessions/${id}`;
 	}
 
-	static async open(client: KimiKapClient, cwd: string, sessionId?: string) {
+	static async open(client: KapRead, cwd: string, sessionId?: string) {
 		if (sessionId !== undefined && !KIMI_SESSION.test(sessionId))
 			throw new Error("Invalid Kimi session ID");
 		const path = await realpath(cwd);

@@ -21,6 +21,7 @@ type Receipt = {
 
 	agent: string;
 };
+type KapTransport = Pick<KimiKapClient, "request" | "closed">;
 type State = { previous: Map<string, string>; status?: string; idle: boolean };
 const MAX_CHILDREN = 200;
 
@@ -36,11 +37,12 @@ export class KimiKapAgent {
 	private readonly pending = new Set<string>();
 	private running?: Promise<void>;
 	private refreshRequested = false;
+	private idleIndex = 0;
 	private stopped = false;
 
-	readonly client: KimiKapClient;
+	readonly client: KapTransport;
 	private readonly cwd: string;
-	constructor(client: KimiKapClient, cwd: string) {
+	constructor(client: KapTransport, cwd: string) {
 		this.client = client;
 		this.controls = new KimiKapControls(client);
 		this.cwd = cwd;
@@ -356,9 +358,26 @@ export class KimiKapAgent {
 	}
 	private async refresh(baseline: boolean) {
 		const session = this.session!;
-		const agents = ["main"];
+		const agents = [
+			"main",
+			...Array.from(session.entries(), ([key]) => key).slice(0, MAX_CHILDREN),
+		];
+		const verify = new Set(
+			Array.from(this.receipts.values(), (receipt) => receipt.agent),
+		);
+		// Poll active children and newly referenced tasks immediately. Rotate
+		// through retained idle agents to catch provider-initiated activity.
+		if (agents.length > 1)
+			verify.add(agents[1 + (this.idleIndex++ % (agents.length - 1))]!);
 		for (let i = 0; i < agents.length && i <= MAX_CHILDREN; i++) {
 			const agent = agents[i]!;
+			if (
+				!baseline &&
+				agent !== "main" &&
+				this.states.get(agent)?.idle &&
+				!verify.has(agent)
+			)
+				continue;
 			const state = this.states.get(agent) ?? {
 				previous: new Map<string, string>(),
 				idle: false,
@@ -369,6 +388,16 @@ export class KimiKapAgent {
 				undefined,
 				this.abort.signal,
 			);
+			for (const turn of turns)
+				for (const item of turn.items) {
+					if (
+						item.agent_refs &&
+						(state.previous.get(item.item_id) !== item.status ||
+							item.status !== "ended")
+					)
+						for (const ref of item.agent_refs)
+							if (ref.role === "child") verify.add(ref.agent_id);
+				}
 			const current = turns.at(-1);
 			state.idle = current?.status !== "running";
 			for (const [child, parent] of session.entries())
