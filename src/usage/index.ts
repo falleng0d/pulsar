@@ -2,6 +2,7 @@ import { basename } from "node:path";
 import { locatePiStyle } from "../harnesses/pi-sessions.ts";
 import type {
 	AgentUsage,
+	ContextTierTokens,
 	LimitState,
 	LimitWarning,
 	UsageCostSource,
@@ -23,6 +24,8 @@ import { supportsAcpTurnUsage } from "./acp-turn.ts";
 import { cleanLimits, current, Limits } from "./limits.ts";
 import {
 	costOf,
+	DEFAULT_PRICES,
+	hasHaikuContextTier,
 	isLocalModel,
 	normalizeModel,
 	PRICE_FIELDS,
@@ -141,6 +144,25 @@ function addTokens(a: UsageTokens, b: UsageTokens): UsageTokens {
 	};
 }
 
+function contextTotals(
+	store: Store,
+	bucket: string,
+	filter: string,
+	args: (string | number)[],
+) {
+	const rows = store.db
+		.prepare(`SELECT ${bucket} AS t, harness, model, SUM(input) AS input,
+		SUM(cache_read) AS cache_read, SUM(cache_write_5m) AS cache_write_5m, SUM(cache_write_1h) AS cache_write_1h,
+		SUM(output) AS output FROM usage_context_requests WHERE ${filter} GROUP BY t, harness, model`)
+		.all(...args) as Row[];
+	return new Map(
+		rows.map((r) => {
+			const { records: _, ...counts } = tokens(r);
+			return [JSON.stringify([r.t, r.harness, r.model]), counts] as const;
+		}),
+	);
+}
+
 /** Clean numbers from a peer (never trust a frame's shape). */
 function cleanTokens(v: unknown): UsageTokens {
 	const o = (v ?? {}) as Record<string, unknown>;
@@ -148,9 +170,26 @@ function cleanTokens(v: unknown): UsageTokens {
 		const x = Number(o[k]);
 		return Number.isFinite(x) && x > 0 ? Math.floor(x) : 0;
 	};
+	let longContext: ContextTierTokens | undefined;
+	if (o.longContext && typeof o.longContext === "object") {
+		const subset = o.longContext as Record<string, unknown>;
+		if (
+			PRICE_FIELDS.every(
+				(k) =>
+					typeof subset[k] === "number" &&
+					Number.isSafeInteger(subset[k]) &&
+					Number(subset[k]) >= 0 &&
+					Number(subset[k]) <= n(k),
+			)
+		)
+			longContext = Object.fromEntries(
+				PRICE_FIELDS.map((k) => [k, subset[k]]),
+			) as ContextTierTokens;
+	}
 	const writes = n("cacheWriteUnspecified");
 	const unspecified = n("inputUnspecified");
 	return {
+		...(longContext && { longContext }),
 		...(writes > 0 && { cacheWriteUnspecified: writes }),
 		...(unspecified > 0 && { inputUnspecified: unspecified }),
 		input: n("input"),
@@ -364,6 +403,7 @@ export class Usage {
 FROM usage_hourly WHERE hour >= ? GROUP BY 1, harness, model ORDER BY 1`,
 			)
 			.all(from) as Row[];
+		const context = contextTotals(this.store, t, "hour >= ?", [from]);
 		const sessions = this.store.db
 			.prepare(
 				`SELECT harness, COUNT(DISTINCT session) AS count FROM usage_hourly
@@ -373,6 +413,7 @@ WHERE hour >= ? GROUP BY harness`,
 		return {
 			rows: rows.map((r) => ({
 				...tokens(r),
+				longContext: context.get(JSON.stringify([r.t, r.harness, r.model])),
 				harness: String(r.harness),
 				model: String(r.model),
 				t: Number(r.t),
@@ -454,7 +495,17 @@ WHERE hour >= ? GROUP BY harness`,
 FROM usage_hourly WHERE harness = ? AND session = ? GROUP BY model`,
 			)
 			.all(harness, sessionId) as Row[];
-		const models = rows.map((r) => ({ ...tokens(r), model: String(r.model) }));
+		const context = contextTotals(
+			this.store,
+			"0",
+			"harness = ? AND session = ?",
+			[harness, sessionId],
+		);
+		const models = rows.map((r) => ({
+			...tokens(r),
+			longContext: context.get(JSON.stringify([0, harness, r.model])),
+			model: String(r.model),
+		}));
 		// The session's own file (not a subagent's): the newest line read.
 		const file = this.store.db
 			.prepare(
@@ -502,7 +553,15 @@ ORDER BY (path LIKE '%' || ? || '.jsonl') DESC, last_at DESC LIMIT 1`,
 				p = priceFor(model, table, harness);
 				cache.set(key, p);
 			}
-			return p ? costOf(t, p) : null;
+			if (!p) return null;
+			const premium =
+				t.longContext &&
+				harness === "claude" &&
+				hasHaikuContextTier(model) &&
+				p === DEFAULT_PRICES["claude-haiku-5-5"]
+					? 4 * costOf(t.longContext, p)
+					: 0;
+			return costOf(t, p) + premium;
 		};
 	}
 

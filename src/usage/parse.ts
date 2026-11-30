@@ -9,6 +9,7 @@
 
 import type { LimitState } from "../http/wire.ts";
 import { LIMIT_MARKERS, limitsOf } from "./limits.ts";
+import { hasHaikuContextTier } from "./prices.ts";
 
 export interface UsageRecord {
 	/** The owning session for records in a shared ledger. */
@@ -24,6 +25,10 @@ export interface UsageRecord {
 	cacheWrite1h: number;
 	cacheWriteUnspecified?: number;
 	output: number;
+	/** Individual, reconciled requests above a published context threshold. */
+	longRequests?: UsageRecord[];
+	/** Source session for replay ownership. */
+	claudeSession?: string;
 	/** Extra Claude usage for this provider message, kept separate for replay. */
 	claudeAdjustment?: {
 		sessionId?: string;
@@ -58,6 +63,8 @@ export interface FileState {
 	/** Tokens in the latest request's context, and the window when the harness says. */
 	context?: { used: number; window: number | null };
 	claudeIterations?: true;
+	/** One-time migration for a retained session with prior Haiku activity. */
+	claudeContextReplay?: boolean;
 	claudeReplayUntil?: number;
 	fileId?: string;
 	kimiStep?: string;
@@ -159,7 +166,11 @@ function claudeLine(d: Json, state: FileState): UsageRecord | null {
 	};
 	const id = str(m.id);
 	if (id) r.dedupeId = id;
+	r.claudeSession = str(d.sessionId) ?? undefined;
 	r.claudeAdjustment = claudeIterations(u, r);
+	if (!Array.isArray(u.iterations) || !u.iterations.length) {
+		if (longClaudeRequest(r, u)) r.longRequests = [{ ...r }];
+	}
 	if (r.claudeAdjustment)
 		r.claudeAdjustment.sessionId = str(d.sessionId) ?? undefined;
 	const adjustment = r.claudeAdjustment?.executor;
@@ -179,6 +190,15 @@ function claudeLine(d: Json, state: FileState): UsageRecord | null {
 		window: null,
 	};
 	return empty(r) && !r.claudeAdjustment ? null : r;
+}
+
+function longClaudeRequest(row: UsageRecord, used: Json): boolean {
+	const written = num(used.cache_creation_input_tokens);
+	return (
+		hasHaikuContextTier(row.model) &&
+		row.input + row.cacheRead + written > 100_000 &&
+		row.cacheWrite5m + row.cacheWrite1h === written
+	);
 }
 
 /** Only replace the top-level counts when a complete iteration ledger agrees. */
@@ -212,6 +232,7 @@ function claudeIterations(
 	const executor = counts({}, model);
 	const all = counts({}, model);
 	const advisors: UsageRecord[] = [];
+	const longRequests: UsageRecord[] = [];
 	let hasExecutor = false;
 	for (const raw of u.iterations) {
 		const used = obj(raw);
@@ -231,6 +252,7 @@ function claudeIterations(
 			all[key] += row[key];
 			if (!advisor) executor[key] += row[key];
 		}
+		if (longClaudeRequest(row, used)) longRequests.push(row);
 		if (!advisor) hasExecutor = true;
 		if (advisor && !empty(row)) advisors.push(row);
 	}
@@ -242,6 +264,7 @@ function claudeIterations(
 	// Claude's API ordinarily reports the executor aggregate. A full
 	// aggregate can also be split when it reconciles with the exact ledger.
 	if (!hasExecutor || !(agrees(executor) || agrees(all))) return;
+	if (longRequests.length) base.longRequests = longRequests;
 	const delta = { ...executor };
 	for (const key of keys) delta[key] -= base[key];
 	if (keys.every((key) => delta[key] === 0) && !advisors.length) return;

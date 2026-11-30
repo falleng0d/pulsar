@@ -269,6 +269,7 @@ export class UsageScanner {
 			const k = known.get(f.path);
 			if (
 				k &&
+				!k.state.claudeContextReplay &&
 				k.size === f.size &&
 				k.mtime === f.mtime &&
 				(!f.fileId || k.state.fileId === f.fileId) &&
@@ -577,10 +578,14 @@ ON CONFLICT (hour, harness, model, project, session) DO UPDATE SET
 		}
 		// Replay Claude's original rows through its dedupe ledger once, adding
 		// only advisor usage and corrected cache splits to existing aggregates.
-		if (f.harness === "claude" && !state.claudeIterations) {
+		if (
+			f.harness === "claude" &&
+			(!state.claudeIterations || state.claudeContextReplay)
+		) {
+			const until = Math.max(offset, state.claudeReplayUntil ?? 0);
 			state = {
 				claudeIterations: true,
-				...(offset ? { claudeReplayUntil: offset } : {}),
+				...(until ? { claudeReplayUntil: until } : {}),
 			};
 			offset = 0;
 		}
@@ -714,6 +719,13 @@ ON CONFLICT (hour, harness, model, project, session) DO UPDATE SET
 			const original = db.prepare("SELECT at FROM usage_seen WHERE key = ?");
 			const historical = db.prepare(`SELECT 1 FROM usage_hourly
 				WHERE hour=? AND harness='claude' AND model=? AND project=? AND session=?`);
+			const otherOwner = db.prepare(
+				`SELECT 1 FROM usage_hourly WHERE hour=? AND harness='claude' AND model=? AND project=? AND session<>? LIMIT 1`,
+			);
+			const recordContext =
+				db.prepare(`INSERT OR IGNORE INTO usage_context_requests
+				(key, ordinal, hour, harness, model, session, input, cache_read, cache_write_5m, cache_write_1h, output)
+				VALUES (?,?,?,?,?,?,?,?,?,?,?)`);
 			const upsert = db.prepare(`
 INSERT INTO usage_hourly (hour, harness, model, project, session, input, input_unspecified, cache_read, cache_write_5m, cache_write_1h, cache_write_unspecified, output, records)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -755,6 +767,32 @@ ON CONFLICT (hour, harness, model, project, session) DO UPDATE SET
 					!replay &&
 					(key === null || Number(seen.run(key, rec.t).changes) !== 0);
 				if (fresh) add(rec, project, 1);
+				if (rec.longRequests?.length && key !== null) {
+					const hour = Math.floor(rec.t / HOUR) * HOUR;
+					const owned =
+						fresh ||
+						(replay &&
+							(rec.claudeSession
+								? rec.claudeSession === f.session
+								: !otherOwner.get(hour, rec.model, project, f.session)) &&
+							Number(original.get(key)?.at) === rec.t &&
+							historical.get(hour, rec.model, project, f.session));
+					if (owned)
+						for (const [ordinal, row] of rec.longRequests.entries())
+							recordContext.run(
+								key,
+								ordinal,
+								hour,
+								f.harness,
+								row.model,
+								f.session,
+								row.input,
+								row.cacheRead,
+								row.cacheWrite5m,
+								row.cacheWrite1h,
+								row.output,
+							);
+				}
 				const extra = rec.claudeAdjustment;
 				if (!extra) continue;
 				if (
@@ -827,6 +865,7 @@ ON CONFLICT (path) DO UPDATE SET
 		const before = now - KEEP_MS;
 		const db = this.store.db;
 		db.prepare("DELETE FROM usage_hourly WHERE hour < ?").run(before);
+		db.prepare("DELETE FROM usage_context_requests WHERE hour < ?").run(before);
 		db.prepare("DELETE FROM usage_seen WHERE at < ?").run(before);
 		db.prepare("DELETE FROM usage_claude_adjusted WHERE at < ?").run(before);
 		db.prepare("DELETE FROM usage_native_responses WHERE at < ?").run(before);

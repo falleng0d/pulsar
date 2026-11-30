@@ -465,6 +465,20 @@ CREATE INDEX IF NOT EXISTS usage_native_owner ON usage_native_responses(response
 				);
 		},
 	},
+	// Only requests that qualify for a published context tier need a receipt.
+	`CREATE TABLE IF NOT EXISTS usage_context_requests (
+		key INTEGER NOT NULL, ordinal INTEGER NOT NULL, hour INTEGER NOT NULL,
+		harness TEXT NOT NULL, model TEXT NOT NULL, session TEXT NOT NULL,
+		input INTEGER NOT NULL, cache_read INTEGER NOT NULL,
+		cache_write_5m INTEGER NOT NULL, cache_write_1h INTEGER NOT NULL,
+		output INTEGER NOT NULL, PRIMARY KEY(key, ordinal)
+	) WITHOUT ROWID;
+	CREATE INDEX IF NOT EXISTS usage_context_requests_hour ON usage_context_requests(hour);
+	CREATE INDEX IF NOT EXISTS usage_context_requests_session ON usage_context_requests(harness, session);
+	UPDATE usage_files SET state=json_set(state,'$.claudeContextReplay',1)
+	WHERE harness='claude' AND json_valid(state) AND session IN (
+		SELECT session FROM usage_hourly WHERE harness='claude' AND model LIKE '%haiku-5-5%'
+	);`,
 ];
 
 /** The schema version this pulsar writes. */

@@ -64,7 +64,7 @@ function listed(
  * from the model sheet). Where a page shows a promotion and also the
  * standing price, the standing price is used; a model with only a
  * promotional price is left out. Higher rates for long prompts (over 272K
- * tokens at OpenAI, 200K at xAI and Google, 100K for Claude Haiku 5.5) are
+ * tokens at OpenAI, 200K at xAI and Google) are
  * not modeled.
  *
  * A model used through a flat subscription (a Claude plan, a ChatGPT plan
@@ -301,6 +301,15 @@ export interface TokenCounts {
 	cacheWrite5m: number;
 	cacheWrite1h: number;
 	output: number;
+}
+
+/** Anthropic applies the fivefold Haiku 5.5 rate to the entire request
+ * above 100K input tokens, including cache reads and writes.
+ * https://platform.claude.com/docs/en/about-claude/pricing */
+export function hasHaikuContextTier(model: string): boolean {
+	return /^(?:anthropic\/)?claude-haiku-5-5(?:[-@]\d{8}|-\d{4}-\d{2}-\d{2}|-latest)?(?:\[1m\])?$/i.test(
+		model,
+	);
 }
 
 export const cacheWrites = (t: TokenCounts) =>

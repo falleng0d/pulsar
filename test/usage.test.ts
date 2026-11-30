@@ -203,6 +203,118 @@ describe("parsers", () => {
 });
 
 describe("scanner", () => {
+	test("Haiku prices each request before aggregation and backfills only proven receipts", async () => {
+		const model = "claude-haiku-5-5-20261001";
+		const source = claudeFile("tier");
+		const atLimit = claudeLine({
+			id: "at",
+			t: T,
+			model,
+			input: 20000,
+			read: 50000,
+			w5m: 10000,
+			w1h: 20000,
+			output: 500,
+		});
+		const above = claudeLine({
+			id: "above",
+			t: T,
+			model,
+			input: 20001,
+			read: 50000,
+			w5m: 10000,
+			w1h: 20000,
+			output: 500,
+		});
+		const multi = JSON.parse(
+			claudeLine({ id: "multi", t: T, model, input: 120000, output: 100 }),
+		);
+		multi.message.usage.iterations = Array.from({ length: 2 }, () => ({
+			type: "message",
+			input_tokens: 60000,
+			output_tokens: 50,
+		}));
+		const advisor = JSON.parse(
+			claudeLine({ id: "parent", t: T, input: 8, output: 4 }),
+		);
+		advisor.message.usage.iterations = [
+			{ type: "message", input_tokens: 8, output_tokens: 4 },
+			{
+				type: "advisor_message",
+				model,
+				input_tokens: 101000,
+				output_tokens: 5,
+			},
+		];
+		write(source, [
+			atLimit,
+			above,
+			above,
+			JSON.stringify(multi),
+			JSON.stringify(advisor),
+		]);
+		await usage.scanner.scan();
+		const priced = async () => {
+			const raw = await usage.localAgent(agent("claude", "tier"));
+			const row = cleanAgentUsage(raw).models.find((m) => m.model === model)!;
+			expect(row).toMatchObject({
+				input: 261001,
+				cacheRead: 100000,
+				output: 1105,
+				records: 4,
+				longContext: {
+					input: 121001,
+					cacheRead: 50000,
+					cacheWrite5m: 10000,
+					cacheWrite1h: 20000,
+					output: 505,
+				},
+			});
+			return usage
+				.priceAgent("peer/claude:tier", cleanAgentUsage(raw))
+				.byModel!.find((m) => m.model === model)!.cost;
+		};
+		const base = DEFAULT_PRICES["claude-haiku-5-5"]!;
+		const whole = {
+			input: 261001,
+			cacheRead: 100000,
+			cacheWrite5m: 20000,
+			cacheWrite1h: 40000,
+			output: 1105,
+		};
+		const long = {
+			input: 121001,
+			cacheRead: 50000,
+			cacheWrite5m: 10000,
+			cacheWrite1h: 20000,
+			output: 505,
+		};
+		const expected = costOf(whole, base) + 4 * costOf(long, base);
+		expect(await priced()).toBeCloseTo(expected, 12);
+		expect(
+			(
+				await usage.report("7d", 0, { id: "self", name: "self" }, null)
+			).rows.find((r) => r.model === model)?.cost,
+		).toBeCloseTo(expected, 12);
+		store.db.exec("DROP TABLE usage_context_requests; PRAGMA user_version=19;");
+		store.close();
+		store = new Store(join(dir, "pulsar.db"));
+		usage = new Usage(store, { roots: () => rootsIn(dir) });
+		await usage.scanner.scan();
+		await usage.scanner.scan();
+		expect(await priced()).toBeCloseTo(expected, 12);
+		expect(
+			store.db.prepare("SELECT COUNT(*) AS n FROM usage_context_requests").get()
+				?.n,
+		).toBe(2);
+		usage.setPrice("claude-haiku-5-5", { ...base });
+		expect(await priced()).toBeCloseTo(costOf(whole, base), 12);
+		usage.setPrice("claude-haiku-5-5", null);
+		expect(await priced()).toBeCloseTo(expected, 12);
+		store.metaSet("usage.prices", JSON.stringify({ "claude-haiku-5-5": null }));
+		expect(await priced()).toBeNull();
+	});
+
 	test("Claude replays executor cache and advisor pricing once without counting prior messages again", async () => {
 		const a = claudeFile("advisor");
 		const old = claudeLine({

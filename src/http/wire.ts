@@ -1569,7 +1569,14 @@ export type ServerEvent = {
 export type UsagePeriod = "24h" | "7d" | "30d" | "90d";
 
 /** Token counts; `input` is uncached input only. */
+export type ContextTierTokens = Pick<
+	UsageTokens,
+	"input" | "output" | "cacheRead" | "cacheWrite5m" | "cacheWrite1h"
+>;
+
 export interface UsageTokens {
+	/** Subset already included in the totals, eligible for a long-context rate. */
+	longContext?: ContextTierTokens;
 	input: number;
 	/** Input tokens whose cache split was incomplete. */
 	inputUnspecified?: number;
