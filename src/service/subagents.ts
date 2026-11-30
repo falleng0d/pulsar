@@ -345,6 +345,20 @@ export class Subagents {
 				else if (connected.status === "idle" || connected.status === "unknown")
 					row.state = connected.status;
 			}
+			const child = found[index]!;
+			const alias =
+				child.sessionId &&
+				this.registry.agentId(agent.harness, child.sessionId, null);
+			if (
+				row.state !== "done" &&
+				((fresh && child.requiresAction === true) ||
+					this.registry.needsYou(row.id) ||
+					(alias &&
+						e.aliases.has(alias) &&
+						child.sessionId !== agent.sessionId &&
+						this.registry.needsYou(alias)))
+			)
+				row.needsYou = true;
 			if (row.state !== "running") continue;
 			const target =
 				agent.meta.acp === "1"
@@ -357,6 +371,9 @@ export class Subagents {
 			(r) => r.state !== "done" || (r.finishedAt ?? r.updatedAt) >= cutoff,
 		);
 		const listed = new Set(e.listed.map((r) => r.id));
+		const waiting = new Set(
+			e.listed.filter((row) => row.needsYou).map((row) => row.id),
+		);
 		e.statuses.clear();
 		for (const sub of found) {
 			const id = idOf(sub.key);
@@ -375,6 +392,7 @@ export class Subagents {
 					key: sub.key,
 					name: e.direct.get(id)?.name ?? sub.name,
 					status,
+					...(waiting.has(id) ? { needsYou: true } : {}),
 				});
 		}
 
@@ -382,7 +400,12 @@ export class Subagents {
 		const running = e.listed.filter((r) => r.state === "running").length;
 		const done = e.listed.filter((r) => r.state === "done").length;
 		const counts = e.listed.length
-			? { total: e.listed.length, running, done }
+			? {
+					total: e.listed.length,
+					running,
+					done,
+					...(waiting.size ? { waiting: waiting.size } : {}),
+				}
 			: undefined;
 		const key = JSON.stringify(e.listed, (k, v) =>
 			k === "updatedAt" && typeof v === "number" ? Math.floor(v / 60_000) : v,

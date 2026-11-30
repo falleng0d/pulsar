@@ -350,6 +350,13 @@ export class PulsarService {
 			registry: this.registry,
 			events: this.events,
 		});
+		this.registry.onAttentionChange = (id) => {
+			const child = isLocalSubagentId(id)
+				? id
+				: this.subagents.aliasTarget(id)?.id;
+			const parent = child && splitSubagentId(child)?.parentId;
+			if (parent && !this.registry.closed) void this.subagents.refresh(parent);
+		};
 		this.registry.onNativeHookChange = (agent) => {
 			void this.subagents.refresh(agent.id);
 		};

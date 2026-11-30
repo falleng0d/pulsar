@@ -486,7 +486,7 @@ for await (const line of lines) {
 					sessionId: childSessionId,
 					title: "Fixture child",
 					capabilities: { cancel: {} },
-					state: { state: "running" },
+					state: { state: "requires_action" },
 				});
 				emitUpdate(sessionId, {
 					sessionUpdate: "session_info_update",

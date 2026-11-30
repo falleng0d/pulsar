@@ -34,6 +34,7 @@ function SubagentsSectionImpl({ agentId }: { agentId: string }) {
 				{
 					total: list.items.length,
 					running: list.items.filter((s) => s.state === "running").length,
+					waiting: list.items.filter((s) => s.needsYou).length,
 					done: list.items.filter((s) => s.state === "done").length,
 				},
 				show,

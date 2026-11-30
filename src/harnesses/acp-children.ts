@@ -70,7 +70,12 @@ export class AcpChildren {
 		this.harness = harness;
 		this.onChange = onChange;
 		for (const row of previous)
-			this.history.set(row.key, { ...row, state: "unknown", acpCancel: false });
+			this.history.set(row.key, {
+				...row,
+				state: "unknown",
+				requiresAction: false,
+				acpCancel: false,
+			});
 	}
 
 	get observed() {
@@ -321,6 +326,7 @@ export class AcpChildren {
 			child.canCancel = update.capabilities?.cancel != null;
 		if (update.state !== undefined) {
 			const state = update.state?.state;
+			row.requiresAction = state === "requires_action";
 			row.state =
 				state === "running" || state === "requires_action"
 					? "running"

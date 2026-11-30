@@ -7,6 +7,7 @@ export interface ChildStatus {
 	key: string;
 	name: string;
 	status: AgentStatus;
+	needsYou?: boolean;
 }
 
 export function observedAgent(parent: Agent, child: ChildStatus): Agent {

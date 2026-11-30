@@ -8,7 +8,7 @@ import { useSubagent } from "../data/index.ts";
 import { AgentMark } from "../ds/index.ts";
 import { agentColor } from "../lib/agent-color.ts";
 import { observer } from "../lib/signals.ts";
-import { STATE_WORD } from "../lib/subagents.ts";
+import { subagentStateWord } from "../lib/subagents.ts";
 import { SubagentStop, SubagentView } from "../session/SubagentView.tsx";
 import { AgentBar, useUnderGlass } from "./AgentBar.tsx";
 import { IonContent } from "./ionic.ts";
@@ -27,7 +27,7 @@ function SubagentPageImpl({ id }: { id: string }) {
 				sub={
 					sub && (
 						<>
-							{STATE_WORD[sub.state]}
+							{subagentStateWord(sub)}
 							{sub.agentType ? ` · ${sub.agentType}` : ""}
 							{sub.model ? ` · ${sub.model}` : ""}
 						</>

@@ -216,7 +216,12 @@ function childStatuses(raw: unknown): ChildStatus[] {
 			!result.has(key) &&
 			STATUSES.has(item.status)
 		)
-			result.set(key, { key, name, status: item.status });
+			result.set(key, {
+				key,
+				name,
+				status: item.status,
+				...(item.needsYou === true ? { needsYou: true } : {}),
+			});
 	}
 	return [...result.values()];
 }

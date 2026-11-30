@@ -51,7 +51,7 @@ export function visibleSubagents(
 	rows: SubagentRow[],
 	show: boolean,
 ): SubagentRow[] {
-	return show ? rows : rows.filter((r) => r.state === "running");
+	return show ? rows : rows.filter((r) => r.state === "running" || r.needsYou);
 }
 
 /**
@@ -66,6 +66,13 @@ export function subagentsLabel(
 	const { total, running } = counts;
 	if (show)
 		return `${plural(total, "subagent")}${running ? ` · ${running} running` : ""}`;
+	if (counts.waiting)
+		return [
+			running ? plural(running, "running subagent") : null,
+			`${counts.waiting} waiting on you`,
+		]
+			.filter(Boolean)
+			.join(" · ");
 	return running > 0 ? plural(running, "running subagent") : null;
 }
 
@@ -139,10 +146,14 @@ export const STATE_WORD: Record<SubagentState, string> = {
 	unknown: "Unknown",
 };
 
+export function subagentStateWord(sub: SubagentRow): string {
+	return sub.needsYou ? "Needs you" : STATE_WORD[sub.state];
+}
+
 /** "Running", "Idle 2m" or "Finished 4m ago". */
 export function subagentStateText(sub: SubagentRow, now?: number): string {
-	if (sub.state === "running") return STATE_WORD.running;
-	if (sub.state === "unknown") return STATE_WORD.unknown;
+	if (sub.needsYou || sub.state === "running" || sub.state === "unknown")
+		return subagentStateWord(sub);
 	const at = sub.finishedAt ?? sub.updatedAt;
 	if (sub.state !== "done") return stateLabel(STATE_WORD[sub.state], at, now);
 	// Never "0s": under a minute it just finished.

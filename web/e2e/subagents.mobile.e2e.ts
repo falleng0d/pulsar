@@ -1,4 +1,5 @@
 import { agentId, expect, ready, test } from "./fixtures.ts";
+import { subagentAttentionTest } from "./subagent-attention.shared.ts";
 import { openChildFromCard } from "./subagent-card.shared.ts";
 
 /**
@@ -7,6 +8,8 @@ import { openChildFromCard } from "./subagent-card.shared.ts";
  * transcript and a composer that says where a message goes); back pops it.
  * Finished ones are listed only with "Show idle and finished subagents" (Settings).
  */
+
+subagentAttentionTest(true);
 
 test.describe("subagents (phone)", () => {
 	test("finished subagents are hidden until Settings shows them", async ({

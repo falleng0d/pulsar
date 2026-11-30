@@ -49,6 +49,9 @@
 .p-sa-row.s-done {
 	opacity: 0.6;
 }
+.d-sub-state.s-needs-you {
+	color: var(--ds-needs);
+}
 .d-sub-state.s-running {
 	color: var(--d-fg-2);
 }

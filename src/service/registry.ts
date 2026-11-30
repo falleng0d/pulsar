@@ -179,6 +179,7 @@ export class Registry {
 	/** Set by the service to include native addressed child sessions without adding presence. */
 	discoveredSubagents: () => Agent[] = () => [];
 	discoveredSubagent: (id: string) => Agent | undefined = () => undefined;
+	onAttentionChange: (id: string) => void = () => {};
 	approvalSubagent: (id: string) => Agent | undefined = () => undefined;
 	nativeSubagentAliases: () => Set<string> = () => new Set();
 	nativeSubagentTarget: (id: string) => Agent | undefined = () => undefined;
@@ -414,11 +415,13 @@ export class Registry {
 		const value: NeedsYou = { ...needs, since: Date.now() };
 		this.needs.set(agentId, value);
 		this.events.emit("attention", { agentId, needsYou: value });
+		this.onAttentionChange(agentId);
 	}
 
 	private clearNeedsYou(agentId: string) {
 		if (!this.needs.delete(agentId)) return;
 		this.events.emit("attention", { agentId, needsYou: null });
+		this.onAttentionChange(agentId);
 	}
 
 	needsYou(agentId: string): NeedsYou | null {

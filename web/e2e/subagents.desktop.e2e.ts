@@ -1,5 +1,6 @@
 import type { Page } from "@playwright/test";
 import { agentId, expect, ready, test } from "./fixtures.ts";
+import { subagentAttentionTest } from "./subagent-attention.shared.ts";
 import { openChildFromCard } from "./subagent-card.shared.ts";
 
 /**
@@ -23,6 +24,8 @@ async function openApparish(page: Page) {
 	if ((await apparish.getAttribute("aria-expanded")) !== "true")
 		await apparish.locator(".chev").click();
 }
+
+subagentAttentionTest(false);
 
 test.describe("subagents (desktop)", () => {
 	test("finished subagents are hidden until the setting shows them", async ({

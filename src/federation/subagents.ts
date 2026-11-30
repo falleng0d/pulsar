@@ -37,8 +37,15 @@ export function cleanCounts(v: unknown): SubagentCounts | null {
 	const running = Math.min(num(c.running), total) | 0;
 	if (total <= 0) return null;
 	// `done` is absent from older peers; keep it absent then.
-	if (c.done === undefined) return { total, running };
-	return { total, running, done: Math.min(num(c.done), total - running) | 0 };
+	const waiting = Math.min(num(c.waiting), total) | 0;
+	return {
+		total,
+		running,
+		...(waiting ? { waiting } : {}),
+		...(c.done === undefined
+			? {}
+			: { done: Math.min(num(c.done), total - running) | 0 }),
+	};
 }
 
 /** A peer's answer to `subagents.list` for `localParent`, as this node shows it. */
@@ -63,6 +70,9 @@ export function cleanSubagentList(
 			continue;
 		const parentSub = text(x.parentSubId, 400);
 		const model = text(x.model, 200);
+		const state = STATES.has(x.state as SubagentState)
+			? (x.state as SubagentState)
+			: "done";
 		const mode = (x.messaging as Record<string, unknown> | undefined)?.mode;
 		items.push({
 			id: `${machineId}/${id}`,
@@ -79,9 +89,7 @@ export function cleanSubagentList(
 			...(typeof x.conversationTitle === "string"
 				? { conversationTitle: conversationTitle(x.conversationTitle) }
 				: {}),
-			state: STATES.has(x.state as SubagentState)
-				? (x.state as SubagentState)
-				: "done",
+			state,
 			startedAt: num(x.startedAt),
 			updatedAt: num(x.updatedAt),
 			finishedAt: x.finishedAt == null ? null : num(x.finishedAt),
@@ -91,6 +99,7 @@ export function cleanSubagentList(
 				: null,
 			hasTranscript: x.hasTranscript === true,
 			canStop: x.canStop === true,
+			...(x.needsYou === true && state !== "done" ? { needsYou: true } : {}),
 			messaging: {
 				mode: mode === "direct" ? "direct" : "parent",
 				note:

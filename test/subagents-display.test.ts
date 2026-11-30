@@ -48,6 +48,16 @@ function row(
 describe("visibleSubagents", () => {
 	const rows = [row("a", "running"), row("b", "done"), row("c", "idle")];
 
+	test("keeps a child waiting on the user visible with idle children hidden", () => {
+		const waiting = row("needs", "idle", { needsYou: true });
+		expect(visibleSubagents([waiting, row("sibling", "idle")], false)).toEqual([
+			waiting,
+		]);
+		expect(subagentStateText(waiting, NOW)).toBe("Needs you");
+		expect(subagentsLabel({ total: 2, running: 0, waiting: 1 }, false)).toBe(
+			"1 waiting on you",
+		);
+	});
 	test("hides idle and finished ones unless shown", () => {
 		expect(visibleSubagents(rows, false).map((r) => r.name)).toEqual(["a"]);
 		expect(visibleSubagents(rows, true)).toBe(rows);

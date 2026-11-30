@@ -266,6 +266,25 @@ describe("subagents across the pool", () => {
 					`${home.service.machineId}/${duplicate.id}`,
 				),
 			).toBeUndefined();
+			// Native server prompts use the provider session ID. Project it only
+			// onto the matching child and remove it when the prompt closes.
+			const projection = () => viewer.service.subagents.get(id);
+			home.service.registry.setNeedsYou(duplicate.id, {
+				reason: "approval",
+				detail: "Native permission",
+			});
+			await until(async () => (await projection()).needsYou === true);
+			expect(home.service.subagents.counts(parent.id)).toMatchObject({
+				running: 1,
+				waiting: 1,
+			});
+			expect(home.service.registry.needsYou(parent.id)).toBeNull();
+			expect(home.service.subagents.observations(parent.id)[0]?.needsYou).toBe(
+				true,
+			);
+			home.service.registry.setNeedsYou(duplicate.id, null);
+			await until(async () => !(await projection()).needsYou);
+			expect(home.service.subagents.counts(parent.id)?.running).toBe(1);
 			const sender = viewer.service.registry.operator();
 			expect(
 				viewer.service.registry

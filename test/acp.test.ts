@@ -6,6 +6,7 @@ import { readdir, readFile, rename } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { Daemon } from "../src/daemon.ts";
 import { cleanFedAgent } from "../src/federation/state.ts";
+import { AcpChildren, readAcpChildren } from "../src/harnesses/acp-children.ts";
 import {
 	acpTranscript,
 	acpTranscriptPath,
@@ -17,6 +18,45 @@ import { newParseState } from "../src/transcripts/types.ts";
 import type { PublicAgent } from "../src/types.ts";
 import { operator, startDaemon, until } from "./helpers.ts";
 import { SoftAuthenticator } from "./webauthn.ts";
+
+test("ACP child attention survives metadata updates and clears on session recovery", async () => {
+	const { daemon, cleanup } = await startDaemon();
+	try {
+		const root = "attention-root";
+		const harness = "antigravity";
+		mkdirSync(dirname(acpTranscriptPath(harness, root)), { recursive: true });
+		const children = new AcpChildren(harness, root, () => {});
+		const read = () => readAcpChildren(harness, root);
+		const announce = (update: { state?: { state: string }; title?: string }) =>
+			children.update(
+				root,
+				{ sessionUpdate: "subagent_update", sessionId: "child", ...update },
+				() => {},
+			);
+		announce({ state: { state: "requires_action" } });
+		announce({ title: "New title" });
+		await children.flush();
+		expect((await read())[0]).toMatchObject({
+			state: "running",
+			requiresAction: true,
+		});
+		announce({ state: { state: "running" } });
+		await children.flush();
+		expect((await read())[0]?.requiresAction).toBe(false);
+		announce({ state: { state: "requires_action" } });
+		await children.flush();
+		const recovered = new AcpChildren(harness, root, () => {}, await read());
+		recovered.persist();
+		await recovered.flush();
+		expect((await read())[0]).toMatchObject({
+			state: "unknown",
+			requiresAction: false,
+		});
+	} finally {
+		await daemon.stop();
+		cleanup();
+	}
+});
 
 test("managed ACP sends prompts, renders transcript, binds MCP tools, denies permission, stops, and resumes", async () => {
 	let answerable = false;
@@ -699,6 +739,7 @@ test("managed ACP sends prompts, renders transcript, binds MCP tools, denies per
 		expect(grandchild.parentSubId).toBe(childAgent.id);
 		expect(childAgent.messaging.mode).toBe("parent");
 		expect(childAgent.canStop).toBe(true);
+		expect(childAgent).toMatchObject({ state: "running", needsYou: true });
 		expect(grandchild.canStop).toBe(false);
 		expect((await current())?.capabilities?.subagents).toBe(true);
 		const childHistory = () =>
@@ -780,6 +821,11 @@ test("managed ACP sends prompts, renders transcript, binds MCP tools, denies per
 					?.canStop === false &&
 				!childApproval("Fixture child cancellable permission") &&
 				Boolean(bridge?.output().includes("Fixture permission 992 cancelled")),
+		);
+		await until(
+			async () =>
+				!(await children()).items.find((row) => row.id === childAgent.id)
+					?.needsYou,
 		);
 		expect(await childWait).toMatchObject({
 			event: "idle",

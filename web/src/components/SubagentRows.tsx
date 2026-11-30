@@ -9,6 +9,7 @@ import {
 	STATE_WORD,
 	subagentRole,
 	subagentStateText,
+	subagentStateWord,
 	toggleSubagents,
 } from "../lib/subagents.ts";
 import type { Row } from "./treeRows.ts";
@@ -66,7 +67,7 @@ export function SubagentTreeRow({
 			className={`d-row d-two d-sub s-${s.state}${focused ? " focused" : ""}${current ? " current" : ""}`}
 			style={{ paddingLeft: indent(row.depth) + 6 }}
 			aria-current={current ? "page" : undefined}
-			aria-label={`Subagent ${s.name}, ${STATE_WORD[s.state].toLowerCase()}`}
+			aria-label={`Subagent ${s.name}, ${subagentStateWord(s).toLowerCase()}`}
 			data-subagent={s.id}
 			onClick={() => navigate({ view: "subagent", id: s.id })}
 		>
@@ -95,7 +96,7 @@ export function SubagentStateWord({
 }) {
 	return (
 		<span
-			className={`d-sub-state s-${sub.state}`}
+			className={`d-sub-state s-${sub.needsYou ? "needs-you" : sub.state}`}
 			title={
 				sub.state === "running"
 					? undefined

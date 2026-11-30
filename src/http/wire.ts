@@ -112,6 +112,8 @@ export type SubagentKind = "task" | "teammate" | "thread" | "session";
 export interface SubagentCounts {
 	total: number;
 	running: number;
+	/** Children waiting on the user, independent of running/idle state. */
+	waiting?: number;
 	/** Finished ones (absent from older daemons and peers). */
 	done?: number;
 }
@@ -155,6 +157,7 @@ export interface SubagentRow {
 	/** What it was asked to do, one line, when the harness says. */
 	description: string | null;
 	state: SubagentState;
+	needsYou?: boolean;
 	startedAt: number;
 	/** Its log's last write (ms). */
 	updatedAt: number;
