@@ -67,6 +67,8 @@ export interface RecordedEdit {
 }
 
 export interface ToolDetail {
+	/** Provider child identifier from a successful spawn receipt. */
+	spawnedChildKey?: string;
 	edits?: RecordedEdit[];
 	/** A shell command's exit code. */
 	exitCode?: number;

@@ -6,6 +6,7 @@ import {
 	resultEvents,
 } from "../transcripts/summary.ts";
 import { newParseState, type TranscriptEvent } from "../transcripts/types.ts";
+import { ANTIGRAVITY_SESSION_ID } from "./antigravity-ident.ts";
 import {
 	message,
 	repeated,
@@ -86,6 +87,19 @@ function nativeTool(descriptor: WireFields) {
 	return { name, input: antigravityToolInput(name, input) };
 }
 
+/** The structured receipt from Antigravity's native invoke_subagent tool. */
+export function antigravitySpawnedChild(output: string): string | undefined {
+	const receipt =
+		/^(?:(?:Created|Completed) At: [\dT:.Z+-]{20,40}\n)*Created the following subagent:\n(\{.*?\n\})(?:\n|$)/s.exec(
+			output.slice(0, 32768),
+		);
+	if (!receipt) return;
+	try {
+		const id: unknown = JSON.parse(receipt[1]!).conversationId;
+		if (typeof id === "string" && ANTIGRAVITY_SESSION_ID.test(id)) return id;
+	} catch {}
+}
+
 /** Public tool steps, task notices and errors in a native conversation. */
 export function antigravityStepEvents(
 	type: number,
@@ -123,6 +137,10 @@ export function antigravityStepEvents(
 		const error = status === 7;
 		const output =
 			utf8(result.get(1)) || (error ? utf8(message(root.get(31)).get(2)) : "");
+		const spawnedChildKey =
+			status === 3 && name === "invoke_subagent"
+				? antigravitySpawnedChild(output)
+				: undefined;
 		return resultEvents(
 			newParseState(),
 			base,
@@ -130,7 +148,11 @@ export function antigravityStepEvents(
 			output || (interrupted ? "Interrupted" : ""),
 			error || interrupted,
 			name,
-			interrupted ? { interrupted: true } : undefined,
+			interrupted
+				? { interrupted: true }
+				: spawnedChildKey
+					? { spawnedChildKey }
+					: undefined,
 		);
 	}
 	if (type === 101) {

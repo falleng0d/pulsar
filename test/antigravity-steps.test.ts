@@ -77,6 +77,27 @@ test("native Antigravity pairs every parallel call with the corresponding result
 	expect(read(132, [32, 1, ...field(5, field(4, one))])).toEqual([]);
 });
 
+test("only a successful native spawn receipt identifies its child", () => {
+	const id = "9543f974-94a8-4cab-94e7-4f0f5035ce79";
+	const receipt = `Created At: 2026-11-29T21:32:51-07:00\nCompleted At: 2026-11-29T21:32:52-07:00\nCreated the following subagent:\n${JSON.stringify({ conversationId: id }, null, 2)}\nThe subagent will send you a message.`;
+	const detail = (name: string, status: number, text: string) =>
+		read(132, [
+			32,
+			status,
+			...field(5, field(4, descriptor("call", name, {}))),
+			...field(140, field(2, field(1, text))),
+		])[0]?.tool?.detail;
+	expect(detail("invoke_subagent", 3, receipt)?.spawnedChildKey).toBe(id);
+	for (const [name, status, text] of [
+		["read_file", 3, receipt],
+		["invoke_subagent", 7, receipt],
+		["invoke_subagent", 6, receipt],
+		["invoke_subagent", 3, "Quoted result\n" + receipt],
+		["invoke_subagent", 3, receipt.replace(id, "unknown")],
+	] as const)
+		expect(detail(name, status, text)?.spawnedChildKey).toBeUndefined();
+});
+
 test("native Antigravity shows task notifications and user-facing errors and skips internal reminders", () => {
 	const notification = (kind: string) =>
 		field(114, [
