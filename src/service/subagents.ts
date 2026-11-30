@@ -7,6 +7,7 @@ import { attachedDriver, driverFor, pushFor } from "../harnesses/index.ts";
 import {
 	parentMessageInstruction,
 	parentMessageRecipient,
+	parentMessageSupportsAttachments,
 } from "../harnesses/parent-message.ts";
 import { piResumeSession } from "../harnesses/pi-child-resume.ts";
 import type { FoundSubagent, HarnessDriver } from "../harnesses/types.ts";
@@ -459,9 +460,8 @@ export class Subagents {
 		// Stop and the UI must use the same verified child connection or session.
 		for (const [index, row] of e.rows.entries()) {
 			if (
-				agent.harness === "antigravity" &&
 				row.parentMessageRecipient &&
-				row.state !== "done"
+				parentMessageSupportsAttachments(agent.id, row.state === "done")
 			)
 				row.canForwardAttachments = true;
 			if (row.parentMessageRecipient && row.messaging.mode === "parent")

@@ -81,7 +81,7 @@ test("managed Codex parent forwarding keeps one root receipt across retries and 
 		const row = await service.subagents.get(id, user);
 		expect(row.parentMessageRecipient).toBe(thread);
 		expect(row.messaging.mode).toBe("parent");
-		expect(row.canForwardAttachments).toBeUndefined();
+		expect(row.canForwardAttachments).toBe(true);
 		const mesh = (recipient: string) =>
 			cleanSubagentList(
 				{
@@ -97,8 +97,9 @@ test("managed Codex parent forwarding keeps one root receipt across retries and 
 				parent.id,
 			).items[0]!;
 		expect(mesh(thread).parentMessageRecipient).toBe(thread);
-		expect(mesh(thread).canForwardAttachments).toBeUndefined();
+		expect(mesh(thread).canForwardAttachments).toBe(true);
 		expect(mesh(sibling).parentMessageRecipient).toBeUndefined();
+		expect(mesh(sibling).canForwardAttachments).toBeUndefined();
 		await expect(
 			service.app.send(user, { ids: [id], body: "forward probe" }),
 		).rejects.toMatchObject({ code: "subagent_unreachable" });

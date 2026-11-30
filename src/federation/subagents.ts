@@ -1,6 +1,9 @@
 import { posix, win32 } from "node:path";
 import { conversationTitle } from "../harnesses/acp-session-info.ts";
-import { parentMessageRecipient } from "../harnesses/parent-message.ts";
+import {
+	parentMessageRecipient,
+	parentMessageSupportsAttachments,
+} from "../harnesses/parent-message.ts";
 import { piResumeSession } from "../harnesses/pi-child-resume.ts";
 import type {
 	SubagentCounts,
@@ -126,8 +129,7 @@ export function cleanSubagentList(
 			...(x.needsYou === true && state !== "done" ? { needsYou: true } : {}),
 			...(recipient && {
 				parentMessageRecipient: recipient,
-				...(localParent.startsWith("antigravity:") &&
-					state !== "done" &&
+				...(parentMessageSupportsAttachments(localParent, state === "done") &&
 					x.canForwardAttachments === true && {
 						canForwardAttachments: true as const,
 					}),

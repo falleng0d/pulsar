@@ -32,6 +32,22 @@ export function parentMessageRecipient(
 	}
 }
 
+/** The home node must also verify the upload owner, parent and child. */
+export function parentMessageSupportsAttachments(
+	parentId: string,
+	done: boolean,
+): boolean {
+	switch (harnessOf(parentId)) {
+		case "antigravity":
+			return !done;
+		case "claude":
+		case "codex":
+			return true;
+		default:
+			return false;
+	}
+}
+
 export function parentMessageInstruction(
 	parentId: string,
 	key: string,
@@ -40,19 +56,19 @@ export function parentMessageInstruction(
 ): string | undefined {
 	const recipient = parentMessageRecipient(parentId, key, raw);
 	if (!recipient) return;
+	const note = forwardAttachments
+		? " Forward each Attached line as text. Leave file reads to the child."
+		: "";
 	switch (harnessOf(parentId)) {
-		case "antigravity": {
-			const note = forwardAttachments
-				? " Forward each Attached line as text. Leave file reads to the child."
-				: "";
+		case "antigravity":
 			return `Use Antigravity send_message with Recipient "${recipient}" to forward the following message to your subagent.${note}`;
-		}
 		case "codex":
-			return codexParentMessage(recipient);
+			return codexParentMessage(recipient) + note;
 		case "claude":
 			return (
 				`Use SendMessage with the target Claude agent ID "${recipient}" as ` +
-				"`to` to forward the following message to your subagent. Use the existing agent ID even if it has finished."
+				"`to` to forward the following message to your subagent. Use the existing agent ID even if it has finished." +
+				note
 			);
 	}
 }

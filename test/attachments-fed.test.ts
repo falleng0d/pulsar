@@ -781,7 +781,13 @@ describe("attachments for an agent on another machine", () => {
 		}
 	});
 
-	test("explicit parent relay opens signed files reserved to the exact Antigravity child", async () => {
+	const providers = ["antigravity", "claude", "codex"] as const;
+	test.each(providers)(
+		"%s parent relays signed files to the exact child",
+		relayAttachment,
+	);
+
+	async function relayAttachment(harness: (typeof providers)[number]) {
 		const previous = process.env.PULSAR_HOME;
 		process.env.PULSAR_HOME = home.dir;
 		const closed = new AbortController();
@@ -796,12 +802,20 @@ describe("attachments for an agent on another machine", () => {
 		home.service.attach(caller);
 		home.service.setRole(caller, "extension");
 		const session = "44444444-1234-4222-8333-444455556666";
-		const left = "11111111-1234-4222-8333-444455556666";
-		const right = "22222222-1234-4222-8333-444455556666";
+		const left =
+			harness === "claude"
+				? "11111111111111111"
+				: "11111111-1234-4222-8333-444455556666";
+		const right =
+			harness === "claude"
+				? "22222222222222222"
+				: "22222222-1234-4222-8333-444455556666";
+		const sessionOf = (id: string) =>
+			harness === "codex" ? `${session}:subagent:${id}` : id;
 		const parent = home.service.registerAgent(
 			caller,
 			registration({
-				harness: "antigravity",
+				harness,
 				sessionId: session,
 				meta: { acp: "1", acpImage: "1" },
 			}),
@@ -814,12 +828,13 @@ describe("attachments for an agent on another machine", () => {
 			writeFileSync(
 				path,
 				JSON.stringify(
-					[left, right].map((sessionId) => ({
+					[left, right].map(sessionOf).map((sessionId) => ({
 						sessionId,
 						key: sha(Buffer.from(sessionId)),
 						kind: "session",
 						name: "same name",
-						state: "idle",
+						state: harness === "antigravity" ? "idle" : "done",
+						finishedAt: Date.now(),
 						startedAt: Date.now(),
 						updatedAt: Date.now(),
 					})),
@@ -827,7 +842,7 @@ describe("attachments for an agent on another machine", () => {
 			);
 			await home.service.subagents.refresh(parent.id);
 			const local = (native: string) =>
-				`${parent.id}/sub:${sha(Buffer.from(native))}`;
+				`${parent.id}/sub:${sha(Buffer.from(sessionOf(native)))}`;
 			const remote = (id: string) => `${home.service.machineId}/${id}`;
 			await until(() => !!relay.service.registry.find(remote(parent.id)));
 			const data = [
@@ -947,7 +962,8 @@ describe("attachments for an agent on another machine", () => {
 						sent.message.id,
 				);
 				const text = (frame as { text: string }).text;
-				expect(text).toContain(`Recipient "${left}"`);
+				expect(text).toContain(`"${left}"`);
+				expect(text).not.toContain(right);
 				expect(text).toContain("Leave file reads to the child.");
 				expect(frame).not.toHaveProperty("images");
 				for (const [i, file] of files.entries()) {
@@ -964,7 +980,7 @@ describe("attachments for an agent on another machine", () => {
 			if (previous === undefined) delete process.env.PULSAR_HOME;
 			else process.env.PULSAR_HOME = previous;
 		}
-	});
+	}
 
 	test("@ files of a remote agent come from its home node", async () => {
 		const r = await relay.service.files.search(address(), "", USER);
