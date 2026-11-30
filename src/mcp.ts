@@ -14,6 +14,7 @@ import {
 import { ANTIGRAVITY_SESSION_ID } from "./harnesses/antigravity-ident.ts";
 import { codexToolThreadId } from "./harnesses/codex-ident.ts";
 import { IDENTS, identFor } from "./harnesses/ident.ts";
+import { kiloToolClaim } from "./harnesses/kilo-tool-scope.ts";
 import { OPENCODE_SESSION_ID } from "./harnesses/opencode-ident.ts";
 import { detectRegistration } from "./identity.ts";
 import { McpStdioServer } from "./mcp-server.ts";
@@ -319,6 +320,7 @@ export async function runMcp() {
 		proof: string,
 		tool: string,
 		callId?: string,
+		lineage?: string[],
 	): Promise<PulsarToolSession> {
 		const client = new DaemonClient();
 		try {
@@ -331,7 +333,7 @@ export async function runMcp() {
 			});
 			const { agent } = await client.call<{ agent: PublicAgent }>(
 				callId ? "acp.tool.bind" : "claude.subagent.bind",
-				{ proof, tool, ...(callId && { callId }) },
+				{ proof, tool, ...(callId && { callId }), ...(lineage && { lineage }) },
 			);
 			if (!agent?.id || (!callId && !agent.id.includes("/sub:")))
 				throw new Error("Pulsar could not bind this tool to its session.");
@@ -375,6 +377,24 @@ export async function runMcp() {
 			const registration = await acpRegistration("mcp");
 			if (!registration)
 				throw new Error("The managed ACP session is unavailable");
+			if (registration.harness === "kilo") {
+				const key = process.env[ACP_TOOL_KEY];
+				const claim =
+					key &&
+					tool &&
+					registration.sessionId &&
+					kiloToolClaim(key, registration.sessionId, tool, args);
+				if (!tool || !claim)
+					throw new Error("Kilo did not identify the invoking conversation.");
+				return scopedTool(
+					registration,
+					claim.proof,
+					tool,
+					claim.callId,
+					claim.path,
+				);
+			}
+
 			if (
 				(registration.harness === "antigravity" ||
 					registration.harness === "opencode") &&

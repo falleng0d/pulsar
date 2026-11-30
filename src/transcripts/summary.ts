@@ -378,8 +378,13 @@ export function callEvent(
 	// The hook attaches a one-use credential to Pulsar calls. Keep it out of
 	// transcripts, search indexes, and tool previews sent to other devices.
 	const args = obj(input);
-	if (args && Object.hasOwn(args, "sourceProof") && pulsarTool(name)) {
-		const { sourceProof: _proof, ...visible } = args;
+	if (
+		args &&
+		(Object.hasOwn(args, "sourceProof") ||
+			Object.hasOwn(args, "_pulsarKilo")) &&
+		pulsarTool(name)
+	) {
+		const { sourceProof: _proof, _pulsarKilo: _scope, ...visible } = args;
 		input = visible;
 	}
 	input = readableToolInput(input);

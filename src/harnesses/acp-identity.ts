@@ -26,8 +26,12 @@ export async function acpRegistration(
 		!pidAlive(registration.pid)
 	)
 		throw new Error("The managed ACP session is unavailable");
-	// Older Kimi bridges gave their MCP process and every agent shell the
-	// root identity file. Neither transport identifies which agent invoked it.
+	// Older bridges shared the root file with these providers’ child shells.
+	if (
+		registration.harness === "kilo" &&
+		(registration.meta?.acpToolScope !== "1" || role !== "mcp")
+	)
+		throw new Error("Kilo did not identify the invoking conversation.");
 	if (registration.harness === "kimi")
 		throw new Error("Kimi Code did not identify the invoking conversation.");
 	// A later MCP connection must preserve the bridge’s current model and name.
