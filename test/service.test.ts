@@ -393,7 +393,7 @@ test("native hook drains stored messages after restart and preserves sender trus
 		expect(messages).toHaveLength(2);
 		const agent = messages.find((m) => m.id === pending.message.id)!;
 		expect(agent.text).toContain("queued by an agent that exited");
-		expect(agent.text).toContain("(unknown)");
+		expect(agent.text).toContain("(cursor)");
 		expect(agent.text).not.toContain("[human operator");
 		expect(messages.find((m) => m.id !== agent.id)?.text).toContain(
 			"not verified as your operator",
