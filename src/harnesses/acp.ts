@@ -2167,7 +2167,8 @@ class Bridge {
 			acpEffort: this.controls.current("effort") ?? "",
 			acpModes: this.controls.selection?.modes.length ? "1" : "0",
 			acpCommands: commands.size ? "1" : "0",
-			acpSubagents: this.children?.observed ? "1" : "0",
+			acpSubagents:
+				this.children?.observed || this.options.harness === "kimi" ? "1" : "0",
 			acpSkills: [...commands.values()].some(({ entry }) => entry.skill)
 				? "1"
 				: "0",

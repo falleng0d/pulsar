@@ -1,0 +1,109 @@
+import { expect, test } from "bun:test";
+import {
+	mkdir,
+	mkdtemp,
+	readFile,
+	rm,
+	symlink,
+	writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { kimiManagedChildren } from "../src/harnesses/kimi-children.ts";
+import { newParseState } from "../src/transcripts/types.ts";
+import { restoreEnv } from "./helpers.ts";
+import { agentRecord } from "./subagent-fixtures.ts";
+
+test("Kimi shows the selected native child's own prompt, calls and reply", async () => {
+	const root = await mkdtemp(join(tmpdir(), "kimi-children-"));
+	const old = process.env.KIMI_CODE_HOME;
+	process.env.KIMI_CODE_HOME = root;
+	try {
+		const sessionId = "session_a0000000-0000-4000-8000-000000000001";
+		const parent = agentRecord({ harness: "kimi", sessionId });
+		const dir = join(root, "sessions", "wd_work_test", sessionId);
+		const home = (id: string) => join(dir, "agents", id);
+		const agents = Object.fromEntries(
+			["main", "agent-0", "agent-1"].map((id) => [
+				id,
+				{
+					type: id === "main" ? "main" : "sub",
+					homedir: home(id),
+					parentAgentId: "main",
+				},
+			]),
+		);
+		await mkdir(home("agent-0"), { recursive: true });
+		await mkdir(home("main"));
+		await symlink(home("agent-0"), home("agent-1"));
+		await writeFile(
+			join(dir, "state.json"),
+			JSON.stringify({ id: sessionId, agents }),
+		);
+		const make = (type: string, event: object) =>
+			JSON.stringify({
+				type,
+				agentId: "agent-0",
+				time: 1700000000000,
+				...event,
+			});
+		const loop = (event: object) =>
+			make("context.append_loop_event", { event });
+		const lines = [
+			make("turn.prompt", {
+				promptId: "first",
+				input: [{ type: "text", text: "Do task" }],
+			}),
+			make("profile.bind", { systemPrompt: "internal" }),
+			loop({
+				type: "content.part",
+				uuid: "reason",
+				part: { type: "think", text: "Review" },
+			}),
+			loop({
+				type: "tool.call",
+				uuid: "call",
+				toolCallId: "1",
+				name: "Read",
+				args: { path: "a" },
+			}),
+			loop({
+				type: "tool.result",
+				toolCallId: "1",
+				result: { output: "file contents" },
+			}),
+			loop({
+				type: "content.part",
+				uuid: "reply",
+				part: { type: "text", text: "Finished" },
+			}),
+			make("turn.prompt", {
+				agentId: "agent-1",
+				promptId: "foreign",
+				input: "sibling",
+			}),
+			make("turn.ended", {}),
+		];
+		await writeFile(join(home("agent-0"), "wire.jsonl"), lines.join("\n"));
+		const driver = kimiManagedChildren.subagents!;
+		const rows = await driver.list(parent);
+		expect(rows.map((r) => r.key)).toEqual(["agent-0"]);
+		expect(rows[0]?.state).toBe("done");
+		const transcript = await driver.transcript!(parent, rows[0]!);
+		expect(transcript?.source.kind).toBe("file");
+		const visible = transcript!.parse(
+			await readFile(rows[0]!.file!, "utf8"),
+			newParseState(),
+		);
+		expect(visible.map((e) => e.kind)).toContain("tool_result");
+		expect(visible.filter((e) => e.text).map((e) => e.text)).toEqual([
+			"Do task",
+			"Review",
+			"file contents",
+			"Finished",
+		]);
+	} finally {
+		restoreEnv("KIMI_CODE_HOME", old);
+		await rm(root, { recursive: true, force: true });
+	}
+});

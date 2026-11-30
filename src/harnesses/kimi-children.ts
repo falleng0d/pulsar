@@ -1,0 +1,197 @@
+import { lstat, readdir, realpath } from "node:fs/promises";
+import { join } from "node:path";
+import {
+	callEvent,
+	contentText,
+	jsonLines,
+	obj,
+	resultEvents,
+	str,
+	toMs,
+} from "../transcripts/summary.ts";
+import type { ParseState, TranscriptEvent } from "../transcripts/types.ts";
+import type { Agent } from "../types.ts";
+import { kimiUsageDir } from "../usage/kimi.ts";
+import { tailAsync } from "../util.ts";
+import { MAX_CHILDREN, managedAcpSubagentDriver } from "./acp-child-index.ts";
+import { KIMI_CHILD, KIMI_SESSION, readKimiAgents } from "./kimi-state.ts";
+import type { FoundSubagent } from "./types.ts";
+
+async function sessionDir(agent: Agent) {
+	if (!agent.sessionId || !KIMI_SESSION.test(agent.sessionId)) return null;
+	const root = kimiUsageDir();
+	const workspaces = await readdir(root, { withFileTypes: true }).catch(
+		() => [],
+	);
+	let found: string | null = null;
+	for (const w of workspaces) {
+		if (!w.isDirectory() || !w.name.startsWith("wd_")) continue;
+		const directory = join(root, w.name, agent.sessionId);
+		if (!(await lstat(directory).catch(() => null))?.isDirectory()) continue;
+		if (found) return null;
+		found = directory;
+	}
+	return found;
+}
+
+function parseChild(key: string, chunk: string, state: ParseState) {
+	const out: TranscriptEvent[] = [];
+	for (const row of jsonLines(chunk)) {
+		if (row.agentId !== key) continue;
+		const ts = toMs(row.time);
+		if (row.type === "turn.prompt") {
+			const text = contentText(row.input);
+			const id = str(row.promptId);
+			if (text && id) out.push({ id, ts, role: "user", kind: "text", text });
+			continue;
+		}
+		const e = row.type === "context.append_loop_event" && obj(row.event);
+		if (!e) continue;
+		const id = str(e.uuid);
+		const callId = str(e.toolCallId);
+		if (e.type === "content.part" && id) {
+			const part = obj(e.part);
+			const text = str(part?.text) ?? str(part?.thinking);
+			if (
+				text &&
+				(part?.type === "text" ||
+					part?.type === "think" ||
+					part?.type === "thinking")
+			)
+				out.push({
+					id,
+					ts,
+					role: "assistant",
+					kind: part.type === "text" ? "text" : "thinking",
+					text,
+				});
+		} else if (e.type === "tool.call" && callId && typeof e.name === "string") {
+			out.push(
+				callEvent(
+					state,
+					{ id: id ?? `call:${callId}`, ts },
+					e.name,
+					callId,
+					e.args,
+				),
+			);
+		} else if (e.type === "tool.result" && callId) {
+			const r = obj(e.result);
+			out.push(
+				...resultEvents(
+					state,
+					{ id: `result:${callId}`, ts },
+					callId,
+					contentText(r?.output),
+					typeof r?.isError === "boolean" ? r.isError : undefined,
+				),
+			);
+		}
+	}
+	return out;
+}
+
+async function nativeChildren(agent: Agent, onlyKey?: string) {
+	const directory = await sessionDir(agent);
+	if (!directory || !agent.sessionId) return [];
+	const roster = await readKimiAgents(directory, agent.sessionId);
+	const canonical = await realpath(directory);
+	const rows: FoundSubagent[] = [];
+	const starts = new Map<string, Record<string, unknown>>();
+	const rootJournal = join(directory, "agents", "main", "wire.jsonl");
+	if (
+		roster.size &&
+		(await realpath(rootJournal).catch(() => null)) ===
+			join(canonical, "agents", "main", "wire.jsonl")
+	) {
+		for (const event of jsonLines(await tailAsync(rootJournal))) {
+			if (
+				event.type === "subagent.spawned" &&
+				typeof event.subagentId === "string" &&
+				event.parentAgentId === roster.get(event.subagentId)?.parentAgentId
+			)
+				starts.set(event.subagentId, event);
+		}
+	}
+	for (const [key, child] of roster) {
+		if (onlyKey && key !== onlyKey) continue;
+		const file = join(directory, "agents", key, "wire.jsonl");
+		if (
+			(await realpath(file).catch(() => null)) !==
+			join(canonical, "agents", key, "wire.jsonl")
+		)
+			continue;
+		const info = await lstat(file).catch(() => null);
+		if (!info?.isFile()) continue;
+		const tail = jsonLines(await tailAsync(file)).filter(
+			(r) => r.agentId === key,
+		);
+		const turn = tail.findLast(
+			(r) => r.type === "turn.ended" || r.type === "turn.prompt",
+		);
+		const finished = turn?.type === "turn.ended";
+		const profile = tail.findLast((r) => r.type === "profile.bind");
+		const start = starts.get(key);
+		rows.push({
+			key,
+			name: child.profileName ?? key,
+			agentType: child.profileName ?? null,
+			kind: "task",
+			description: str(start?.description)?.slice(0, 512) ?? null,
+			state: finished ? "done" : turn ? "running" : "unknown",
+			startedAt: toMs(start?.time, info.birthtimeMs),
+			updatedAt: info.mtimeMs,
+			finishedAt: finished ? toMs(turn.time, info.mtimeMs) : null,
+			callId: str(start?.parentToolCallId) ?? null,
+			parentKey: child.parentAgentId === "main" ? null : child.parentAgentId,
+			file,
+			sessionId: null,
+			model: str(profile?.modelAlias) ?? str(start?.model) ?? null,
+		});
+	}
+	return rows
+		.sort(
+			(a, b) =>
+				Number(a.state === "done") - Number(b.state === "done") ||
+				b.updatedAt - a.updatedAt,
+		)
+		.slice(0, MAX_CHILDREN);
+}
+
+export const kimiManagedChildren: typeof managedAcpSubagentDriver = {
+	label: "Kimi Code",
+	subagents: {
+		async list(agent) {
+			const [protocol, native] = await Promise.all([
+				managedAcpSubagentDriver.subagents!.list(agent),
+				nativeChildren(agent),
+			]);
+			const announced = new Map(
+				protocol.map((row) => [row.sessionId, row.key]),
+			);
+			return [
+				...protocol,
+				...native
+					.filter((row) => !announced.has(row.key))
+					.map((row) => ({
+						...row,
+						parentKey: row.parentKey
+							? (announced.get(row.parentKey) ?? row.parentKey)
+							: null,
+					})),
+			];
+		},
+		async transcript(agent, child) {
+			if (!KIMI_CHILD.test(child.key))
+				return managedAcpSubagentDriver.subagents!.transcript!(agent, child);
+			const current = (await nativeChildren(agent, child.key)).find(
+				(r) => r.key === child.key,
+			);
+			if (!current?.file || current.file !== child.file) return null;
+			return {
+				source: { kind: "file", path: current.file },
+				parse: (chunk, state) => parseChild(child.key, chunk, state),
+			};
+		},
+	},
+};

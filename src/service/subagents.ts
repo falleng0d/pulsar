@@ -4,6 +4,7 @@ import { managedAcpSubagentDriver } from "../harnesses/acp-child-index.ts";
 import { acpTranscriptPath } from "../harnesses/acp-transcript.ts";
 import { nativeChildEdits } from "../harnesses/antigravity-child-edits.ts";
 import { attachedDriver, driverFor, pushFor } from "../harnesses/index.ts";
+import { kimiManagedChildren } from "../harnesses/kimi-children.ts";
 import { ompChildKey, ompRootId } from "../harnesses/omp-child-id.ts";
 import {
 	parentMessageInstruction,
@@ -129,6 +130,8 @@ const antigravityManagedChildren: ChildDriver = {
 };
 
 function childDriver(agent: Agent): ChildDriver | null {
+	if (agent.harness === "kimi" && agent.meta.acp === "1")
+		return kimiManagedChildren;
 	if (
 		agent.harness === "antigravity" &&
 		agent.meta.acp === "1" &&
