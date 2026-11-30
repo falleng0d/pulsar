@@ -17,6 +17,8 @@ import type { Agent, AgentStatus, Priority, Registration } from "../types.ts";
 
 /** A live session found on disk or through a harness API. */
 export interface Scanned {
+	/** Process proving discovery when the session outlives its terminal (OpenCode). */
+	discoveryPid?: number;
 	harness: string;
 	sessionId: string;
 	pid: number | null;

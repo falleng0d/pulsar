@@ -31,6 +31,7 @@ import type {
 } from "../types.ts";
 import { agentIdOf, type Caller, OPERATOR_ID } from "./caller.ts";
 import { ClaudeTurnStops } from "./claude-turn-stops.ts";
+import { foreignDiscoveryPids } from "./discovery-scope.ts";
 import type { EventBus } from "./events.ts";
 import { LIMITS } from "./limits.ts";
 import { NativeHookProofs } from "./native-hook-proofs.ts";
@@ -1056,11 +1057,15 @@ export class Registry {
 		return pushFor(agent) ? "push" : "pull";
 	}
 
+	/** Socket bound by this daemon. Direct service fixtures have no daemon scope. */
+	discoverySocket?: string;
+
 	/**
 	 * Applies one scan. Git info for every folder is read first (async,
 	 * cached), then the whole scan is applied in one synchronous step, so an
 	 * agent is never named or tagged before its project is known.
 	 */
+
 	private async applyScan(
 		found: Scanned[],
 		harnesses: Set<string>,
@@ -1068,6 +1073,17 @@ export class Registry {
 		tracksPid = false,
 		partial = false,
 	) {
+		if (this.discoverySocket) {
+			const foreign = await foreignDiscoveryPids(
+				found
+					.map((row) => row.pid ?? row.discoveryPid ?? 0)
+					.filter((pid) => pid > 0),
+				this.discoverySocket,
+			);
+			found = found.filter(
+				(row) => !foreign.has(row.pid ?? row.discoveryPid ?? 0),
+			);
+		}
 		const gits = await gitFor(found.map((s) => s.cwd));
 		const provenMcpHosts = new Map<Agent, number>();
 		if (!partial && harnesses.has("antigravity") && found.length) {

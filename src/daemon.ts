@@ -137,6 +137,7 @@ export class Daemon {
 			opts.socket ?? socketPath(),
 		);
 		this.lock = opts.lock ?? new DaemonLock(this.transport.path);
+		this.service.registry.discoverySocket = this.transport.path;
 		this.remote = opts.remote ?? { mode: "off" };
 		this.remoteGiven = opts.remote !== undefined;
 		this.serviceMode = opts.serviceMode ?? false;

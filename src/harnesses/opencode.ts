@@ -189,6 +189,7 @@ export async function scanOpencode(): Promise<Scanned[]> {
 		harness: opencode.id,
 		sessionId: id,
 		pid: null,
+		...(meta.tuiPid && { discoveryPid: Number(meta.tuiPid) }),
 		cwd: dirOf(info),
 		status,
 		model: info?.model?.id ?? null,
@@ -239,6 +240,7 @@ export async function scanOpencode(): Promise<Scanned[]> {
 			);
 			if (existing) {
 				existing.meta.tuiPid = String(tui.pid);
+				existing.discoveryPid = tui.pid;
 				existing.meta.sessionFrom = "tab";
 				continue;
 			}
