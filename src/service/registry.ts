@@ -231,7 +231,8 @@ export class Registry {
 	find(id: string): Agent | undefined {
 		const registered = this.agents.get(id);
 		const local = isLocalSubagentId(id)
-			? (this.discoveredSubagent(id) ?? registered)
+			? (this.discoveredSubagent(id) ??
+				(registered?.meta.ompChildRoot ? undefined : registered))
 			: registered;
 		if (local || !isAddress(id)) return local;
 		const parts = splitAddress(id);

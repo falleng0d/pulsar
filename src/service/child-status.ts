@@ -1,3 +1,4 @@
+import { ompRootId } from "../harnesses/omp-child-id.ts";
 import type { Agent, AgentStatus } from "../types.ts";
 import { SUB_MARK } from "./pool.ts";
 
@@ -5,16 +6,19 @@ import { SUB_MARK } from "./pool.ts";
  * a running child without providing any way to send a prompt to that child. */
 export interface ChildStatus {
 	key: string;
+	ompRootId?: string;
 	name: string;
 	status: AgentStatus;
 	needsYou?: boolean;
 }
 
 export function observedAgent(parent: Agent, child: ChildStatus): Agent {
-	const localId = (parent.meta.localId ?? parent.id) + SUB_MARK + child.key;
+	const root = parent.harness === "omp" ? ompRootId(child.ompRootId) : null;
+	const localId =
+		(root ?? parent.meta.localId ?? parent.id) + SUB_MARK + child.key;
 	return {
 		...parent,
-		id: parent.id + SUB_MARK + child.key,
+		id: parent.meta.machineId ? `${parent.meta.machineId}/${localId}` : localId,
 		name: child.name,
 		status: child.status,
 		pid: null,

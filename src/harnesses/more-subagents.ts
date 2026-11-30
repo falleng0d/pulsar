@@ -1,11 +1,12 @@
 import { lstat, readdir, realpath, stat } from "node:fs/promises";
-import { basename, isAbsolute, join } from "node:path";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import { processSnapshot } from "../processes.ts";
 import { jsonLines } from "../transcripts/summary.ts";
 import type { Agent } from "../types.ts";
 import { headAsync, tailAsync } from "../util.ts";
 import { codexControlReady, codexRpc } from "./codex-rpc.ts";
 import { codexTaskAddress } from "./codex-spawn.ts";
+import { ompChildKey, ompRootId } from "./omp-child-id.ts";
 import { opencodeGet, opencodeServiceRunning } from "./opencode-api.ts";
 import { lastPiModel } from "./pi-session-metadata.ts";
 import { hostSessionId, locatePiStyle } from "./pi-sessions.ts";
@@ -137,8 +138,12 @@ export async function listOmpSubagents(
 	const results = new Set(names.filter((n) => n.endsWith(".md")));
 	const parentId = basename(dir).split("_").at(-1);
 	const parentPath = `${dir}.jsonl`;
+	const rootId = ompRootId(`omp:${parentId}`);
+	if (!rootId) return [];
 	let realParent: Promise<string | null> | undefined;
 	const out: FoundSubagent[] = [];
+	const seen = new Set<string>();
+	const ambiguous = new Set<string>();
 	for (const f of names) {
 		if (!f.endsWith(".jsonl")) continue;
 		const key = f.slice(0, -".jsonl".length);
@@ -199,11 +204,19 @@ export async function listOmpSubagents(
 			ompCache.set(file, hit);
 		}
 		if (!hit.sessionId) continue;
+		const childKey = ompChildKey(hit.sessionId);
+		if (seen.has(childKey)) {
+			ambiguous.add(childKey);
+			continue;
+		}
+		seen.add(childKey);
 		const finished =
 			hit.exited || results.has(`${key}.md`) || agent.status === "gone";
 		const done = finished || now - st.mtimeMs >= OMP_QUIET_MS;
 		out.push({
-			key,
+			key: childKey,
+			ompRootId: rootId,
+			ompTaskKey: key,
 			name: key,
 			kind: "task",
 			agentType: null,
@@ -220,17 +233,36 @@ export async function listOmpSubagents(
 			file,
 		});
 	}
-	return out;
+	return out.filter((child) => !ambiguous.has(child.key));
 }
 
 export async function ompSubagentTranscript(
 	_agent: Agent,
 	sub: FoundSubagent,
 ): Promise<SubagentTranscript | null> {
-	if (!sub.file) return null;
-	// omp pads line 1 (the title) and rewrites it in place: never read it.
+	const file = sub.file;
+	if (!file || !sub.sessionId || !sub.ompRootId) return null;
+	const validate = async () => {
+		if (!(await lstat(file).catch(() => null))?.isFile()) return false;
+		const header = jsonLines(await headAsync(file, 8192).catch(() => "")).find(
+			(row) => row.type === "session",
+		);
+		if (header?.id !== sub.sessionId) return false;
+		const parentPath = `${dirname(file)}.jsonl`;
+		const owner = header.parentSession;
+		if (owner === sub.ompRootId!.slice(4) || owner === parentPath) return true;
+		if (typeof owner !== "string" || !isAbsolute(owner) || owner.length > 4096)
+			return false;
+		const canonical = await realpath(parentPath).catch(() => null);
+		return (
+			canonical !== null &&
+			canonical === (await realpath(owner).catch(() => null))
+		);
+	};
+	if (!(await validate())) return null;
+	// OMP rewrites the filename and padded title independently of the child UUID.
 	return {
-		source: { kind: "file", path: sub.file, headerLine: true },
+		source: { kind: "file", path: file, headerLine: true, validate },
 		parse: parsePi,
 	};
 }

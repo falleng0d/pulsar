@@ -1304,12 +1304,13 @@ export class PulsarService {
 		);
 		if (parent && !parent.meta.ompVerifiedKey)
 			await this.verifyOmpSession(parent);
-		const agent = await this.subagents.ompChild(reg.pid, child.key, child.file);
-		if (
-			caller.closed.aborted ||
-			!agent ||
-			(child.sessionId !== undefined && child.sessionId !== agent.sessionId)
-		)
+		const agent = await this.subagents.ompChild(
+			reg.pid,
+			child.key,
+			child.file,
+			child.sessionId,
+		);
+		if (caller.closed.aborted || !agent || child.sessionId !== agent.sessionId)
 			throw new RpcError("not_found", "no live OMP subagent owns that file");
 		if (this.registry.connectedSubagent(agent.id))
 			throw new RpcError(
@@ -1700,6 +1701,7 @@ export class PulsarService {
 					agent.meta.resumeKey = key;
 					agent.meta.ompVerifiedKey = key;
 					this.history.remember(agent);
+					void this.subagents.refresh(agent.id);
 					await this.deliveries.back(agent);
 				}
 				if (hint.reported && hint.reported !== key && !this.registry.closed)

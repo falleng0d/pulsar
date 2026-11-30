@@ -60,6 +60,8 @@ On your phone, open **+ → Skills & Commands**, or type `/` in the message box.
 
 When a pi, OMP, OpenCode or Antigravity agent has no activity summary, Pulsar reads the latest action from its verified session, such as “Ran a command.” The list omits command arguments and message content.
 
+Native OMP child links identify the saved parent and child journals. A link keeps this identity when the parent moves to a different process. If two tasks share a display name, each has its own transcript and inbox. Older links made from a process ID and task name can be ambiguous after a session switch. Open the child from its saved parent to get its exact link. Earlier message receipts keep their original addresses.
+
 Limits:
 
 - **Claude Code** holds a peer message for approval when the session skips permission prompts. `pulsar setup` asks to set `crossSessionInbound: "accept"` in `~/.claude/settings.json` to deliver these. When the session shows a dialog in the terminal, the app shows the agent as needing you.

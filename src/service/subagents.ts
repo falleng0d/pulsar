@@ -4,6 +4,7 @@ import { managedAcpSubagentDriver } from "../harnesses/acp-child-index.ts";
 import { acpTranscriptPath } from "../harnesses/acp-transcript.ts";
 import { nativeChildEdits } from "../harnesses/antigravity-child-edits.ts";
 import { attachedDriver, driverFor, pushFor } from "../harnesses/index.ts";
+import { ompChildKey, ompRootId } from "../harnesses/omp-child-id.ts";
 import {
 	parentMessageInstruction,
 	parentMessageRecipient,
@@ -37,6 +38,7 @@ import {
 	splitSubagentId,
 } from "./pool.ts";
 import type { Registry } from "./registry.ts";
+import { archiveAddress } from "./session-history.ts";
 
 /**
  * Subagents: children an agent's harness runs for it
@@ -229,7 +231,7 @@ function childRow(
 	archived = false,
 ): SubagentRow {
 	const row: SubagentRow = {
-		id: agent.id + SUB_MARK + f.key,
+		id: (f.ompRootId ?? agent.id) + SUB_MARK + f.key,
 		...(f.codexTaskAddress && { codexTaskAddress: f.codexTaskAddress }),
 		...(archived && { archived: true as const }),
 		...(!archived &&
@@ -360,8 +362,24 @@ export class Subagents {
 	}
 
 	/** The local agent that can have subagents, or undefined. */
+	private registeredParent(parentId: string): Agent | undefined {
+		let agent = this.registry.get(parentId);
+		if (!agent && ompRootId(parentId)) {
+			const current = this.registry
+				.live()
+				.filter(
+					(candidate) =>
+						candidate.harness === "omp" &&
+						candidate.meta.acp !== "1" &&
+						archiveAddress(candidate) === parentId,
+				);
+			if (current.length === 1) agent = current[0];
+		}
+		return agent;
+	}
+
 	private parent(parentId: string): Agent | undefined {
-		const agent = this.registry.get(parentId);
+		const agent = this.registeredParent(parentId);
 		return agent && childDriver(agent)?.subagents ? agent : undefined;
 	}
 
@@ -408,7 +426,7 @@ export class Subagents {
 	refresh(parentId: string): Promise<void> {
 		const agent = this.parent(parentId);
 		if (!agent) return Promise.resolve();
-		const e = this.entry(parentId);
+		const e = this.entry(agent.id);
 		if (e.inflight) {
 			e.again ??= e.inflight.then(() => {
 				e.again = null;
@@ -473,7 +491,13 @@ export class Subagents {
 		const hasTranscript = Boolean(
 			driver?.subagents?.transcript || driver?.transcript,
 		);
-		const idOf = (key: string) => `${agent.id}${SUB_MARK}${key}`;
+		const roots = new Map(
+			found.flatMap((row) =>
+				row.ompRootId ? [[row.key, row.ompRootId] as const] : [],
+			),
+		);
+		const idOf = (key: string) =>
+			`${roots.get(key) ?? agent.id}${SUB_MARK}${key}`;
 		const keys = new Set(found.map((f) => f.key));
 		const previous = e.direct;
 		const previousStatuses = this.observations(agent.id);
@@ -620,6 +644,7 @@ export class Subagents {
 			if (listed.has(id) || status === "busy" || status === "idle")
 				e.statuses.set(sub.key, {
 					key: sub.key,
+					...(sub.ompRootId && { ompRootId: sub.ompRootId }),
 					name: e.direct.get(id)?.name ?? sub.name,
 					status,
 					...(waiting.has(id) ? { needsYou: true } : {}),
@@ -791,7 +816,7 @@ export class Subagents {
 		if (
 			parent?.id !== parentId ||
 			parent.status !== "gone" ||
-			this.registry.get(parentId)
+			this.registeredParent(parentId)
 		)
 			return;
 		const driver = childDriver(parent)?.subagents;
@@ -800,7 +825,7 @@ export class Subagents {
 			parent.harness === "pi" && parent.meta.acp !== "1"
 				? await this.piHostRows(parent, key)
 				: await (driver.archive?.(parent, key) ?? driver.list(parent));
-		if (this.registry.get(parentId)) return;
+		if (this.registeredParent(parentId)) return;
 		return {
 			parent,
 			found: found
@@ -831,7 +856,11 @@ export class Subagents {
 		id: string,
 	): { parent: Agent; sub: FoundSubagent } | undefined {
 		const parts = splitSubagentId(id);
-		if (!parts || !isLocalSubagentId(id) || this.registry.get(parts.parentId))
+		if (
+			!parts ||
+			!isLocalSubagentId(id) ||
+			this.registeredParent(parts.parentId)
+		)
 			return;
 		const archive =
 			this.archives.get(id)?.value ?? this.archives.get(parts.parentId)?.value;
@@ -845,15 +874,15 @@ export class Subagents {
 			!parts ||
 			!isLocalSubagentId(id) ||
 			parts.key.length > 200 ||
-			this.registry.get(parts.parentId)
+			this.registeredParent(parts.parentId)
 		)
 			return;
 		const archive = await this.archive(parts.parentId);
-		if (!archive || this.registry.get(parts.parentId)) return;
+		if (!archive || this.registeredParent(parts.parentId)) return;
 		const sub = archive.found.find((item) => item.key === parts.key);
 		if (sub) return { parent: archive.parent, sub };
 		const exact = await this.archive(parts.parentId, parts.key);
-		return !this.registry.get(parts.parentId) && exact?.found[0]
+		return !this.registeredParent(parts.parentId) && exact?.found[0]
 			? { parent: exact.parent, sub: exact.found[0] }
 			: undefined;
 	}
@@ -863,7 +892,7 @@ export class Subagents {
 		const parts = splitSubagentId(id);
 		if (!parts || !isLocalSubagentId(id)) return;
 		const hit = await this.readArchivedChild(id);
-		if (this.registry.get(parts.parentId)) return this.row(id);
+		if (this.registeredParent(parts.parentId)) return this.row(id);
 		return hit ? this.archivedRow(hit.parent, hit.sub) : undefined;
 	}
 
@@ -886,7 +915,7 @@ export class Subagents {
 		as?: Principal,
 		includeOlder = false,
 	): Promise<SubagentList> {
-		const local = this.registry.get(agentId);
+		const local = this.registry.get(agentId) ?? this.parent(agentId);
 		if (!local) {
 			const remote = splitAddress(agentId);
 			if (remote && !remote.localId.includes("/") && this.pool?.subagents)
@@ -902,7 +931,7 @@ export class Subagents {
 			);
 			return { agentId, items, total: items.length, running: 0 };
 		}
-		const e = this.parent(agentId) ? this.entry(agentId) : null;
+		const e = this.parent(agentId) ? this.entry(local.id) : null;
 		if (e) {
 			e.watchedAt = this.now();
 			if (this.now() - e.listedAt >= FRESH_MS) await this.refresh(agentId);
@@ -1003,10 +1032,16 @@ export class Subagents {
 	private found(id: string): { parent: Agent; sub: FoundSubagent } | undefined {
 		const parts = splitSubagentId(id);
 		if (!parts || !isLocalSubagentId(id)) return undefined;
-		const parent = this.registry.get(parts.parentId);
-		const sub = this.entries
-			.get(parts.parentId)
-			?.found.find((f) => f.key === parts.key);
+		const parent = this.parent(parts.parentId);
+		const sub =
+			parent &&
+			this.entries
+				.get(parent.id)
+				?.found.find(
+					(f) =>
+						f.key === parts.key &&
+						(f.ompRootId ?? parent.id) === parts.parentId,
+				);
 		const archived = this.archivedPi.get(id);
 		return archived &&
 			archived.parent === parent &&
@@ -1018,15 +1053,34 @@ export class Subagents {
 	}
 
 	/** Only the primary session's own, currently discovered child file can bind. */
-	async ompChild(pid: number, key: string, file: string) {
+	async ompChild(
+		pid: number,
+		key: string,
+		file: string,
+		sessionId: string | undefined,
+	) {
 		const parentId = this.registry.agentId("omp", null, pid);
 		const parent = this.parent(parentId);
-		if (!parent?.registered || parent.pid !== pid || parent.status === "gone")
+		if (
+			typeof sessionId !== "string" ||
+			!/^[A-Za-z0-9._-]{1,100}$/.test(sessionId) ||
+			!parent?.registered ||
+			parent.pid !== pid ||
+			parent.status === "gone"
+		)
 			return undefined;
 		await this.refresh(parentId);
-		const id = `${parentId}${SUB_MARK}${key}`;
+		const root = ompRootId(archiveAddress(parent));
+		if (!root) return undefined;
+		const id = `${root}${SUB_MARK}${ompChildKey(sessionId)}`;
 		const hit = this.found(id);
-		if (hit?.parent !== parent || !hit.sub.file || hit.sub.state === "done")
+		if (
+			hit?.parent !== parent ||
+			!hit.sub.file ||
+			hit.sub.state === "done" ||
+			hit.sub.ompTaskKey !== key ||
+			hit.sub.sessionId !== sessionId
+		)
 			return undefined;
 		if (hit.sub.file !== file) {
 			const [found, claimed] = await Promise.all(
@@ -1099,6 +1153,7 @@ export class Subagents {
 			meta: {
 				subagentOf: parent.id,
 				subagentKey: sub.key,
+				...(sub.ompRootId && { ompChildRoot: sub.ompRootId }),
 				...(parent.harness === "opencode" &&
 					parent.meta.acp !== "1" &&
 					sub.sessionId === sub.key &&
@@ -1123,7 +1178,7 @@ export class Subagents {
 
 	private statusRow(parentId: string, observation: ChildStatus): ChildStatus {
 		const connected = this.registry.connectedSubagent(
-			parentId + SUB_MARK + observation.key,
+			(observation.ompRootId ?? parentId) + SUB_MARK + observation.key,
 		);
 		const reported =
 			connected && this.registry.childReportsStatus.has(connected);
@@ -1142,8 +1197,8 @@ export class Subagents {
 	observedAgent(id: string): Agent | undefined {
 		const parts = splitSubagentId(id);
 		if (!parts) return;
-		const parent = this.registry.get(parts.parentId);
-		const row = this.entries.get(parts.parentId)?.statuses.get(parts.key);
+		const parent = this.parent(parts.parentId);
+		const row = parent && this.entries.get(parent.id)?.statuses.get(parts.key);
 		if (parent && row)
 			return observedAgent(parent, this.statusRow(parent.id, row));
 	}
@@ -1214,14 +1269,14 @@ export class Subagents {
 	localTarget(id: string): Agent | undefined {
 		const parts = splitSubagentId(id);
 		if (!parts || !isLocalSubagentId(id)) return undefined;
-		const parent = this.registry.get(parts.parentId);
+		const parent = this.parent(parts.parentId);
 		if (!parent || parent.status === "gone") return undefined;
-		const entry = this.entries.get(parts.parentId);
+		const entry = this.entries.get(parent.id);
 		const row = entry?.rows.find((row) => row.id === id);
 		if (row?.state === "done") return undefined;
 		const target = entry?.direct.get(id);
 		const connected = this.registry.connectedSubagent(id);
-		if (connected && row) return connected;
+		if (connected && row && this.found(id)) return connected;
 		if (!target || !this.canAddress(parent, target))
 			return this.registry.verifiedChildInbox(id);
 		const registered = this.registry.get(id);
@@ -1241,7 +1296,8 @@ export class Subagents {
 	async resolveLocalTarget(id: string): Promise<Agent | undefined> {
 		if (!isLocalSubagentId(id)) return undefined;
 		const { parentId } = splitSubagentId(id)!;
-		const entry = this.entries.get(parentId);
+		const parent = this.parent(parentId);
+		const entry = parent && this.entries.get(parent.id);
 		if (entry?.inflight) await entry.inflight;
 		else if (!entry || this.now() - entry.listedAt >= FRESH_MS)
 			await this.refresh(parentId);
@@ -1330,7 +1386,11 @@ export class Subagents {
 				cwd: sub.cwd ?? parent.cwd,
 			};
 		// A native pi child may use only its verified SDK session file.
-		if (parent.harness === "pi" && parent.meta.acp !== "1") return null;
+		if (
+			(parent.harness === "pi" || parent.harness === "omp") &&
+			parent.meta.acp !== "1"
+		)
+			return null;
 		// Codex threads, OpenCode sessions: the harness's own transcript of that session.
 		if (!sub.sessionId || !driver?.transcript) return null;
 		const source = await driver.transcript.locate({

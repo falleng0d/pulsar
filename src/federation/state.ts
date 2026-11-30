@@ -1,4 +1,5 @@
 import { conversationTitle } from "../harnesses/acp-session-info.ts";
+import { OMP_CHILD_KEY, ompRootId } from "../harnesses/omp-child-id.ts";
 import type {
 	Approval,
 	ApprovalState,
@@ -19,6 +20,7 @@ import { cleanAnswer, cleanPrompt, KINDS } from "../service/interactions.ts";
 import {
 	isLocalSubagentId,
 	type PoolMachine,
+	splitAddress,
 	splitSubagentId,
 } from "../service/pool.ts";
 import { clean as cleanText, clip, SUMMARY_MAX } from "../service/push-copy.ts";
@@ -227,6 +229,9 @@ function childStatuses(raw: unknown): ChildStatus[] {
 				key,
 				name,
 				status: item.status,
+				...(OMP_CHILD_KEY.test(key) &&
+					typeof item.ompRootId === "string" &&
+					ompRootId(item.ompRootId) && { ompRootId: item.ompRootId }),
 				...(item.needsYou === true ? { needsYou: true } : {}),
 			});
 	}
@@ -629,6 +634,12 @@ export class PoolState {
 			(c) => c.key === parts.key,
 		);
 		if (parent && child) return observedAgent(parent, child);
+		if (ompRootId(splitAddress(parts.parentId)?.localId)) {
+			const matches = this.observedSubagents().filter(
+				(agent) => agent.id === address,
+			);
+			if (matches.length === 1) return matches[0];
+		}
 	}
 
 	observedSubagents(): Agent[] {

@@ -1,4 +1,5 @@
 /** Pulsar connections and tools for OMP's individually bound child sessions. */
+
 import { basename, isAbsolute } from "node:path";
 import { DaemonClient } from "./client.ts";
 import {
@@ -7,6 +8,7 @@ import {
 	extensionCommands,
 	registerExtensionControls,
 } from "./extension-controls.ts";
+import { ompChildKey, ompRootId } from "./harnesses/omp-child-id.ts";
 import {
 	type InputSchema,
 	type Prop,
@@ -113,7 +115,7 @@ function extensionSchema(t: TypeBox, schema: InputSchema) {
 }
 
 interface Route {
-	sessionId?: string;
+	sessionId: string;
 	file: string;
 	key: string;
 }
@@ -126,7 +128,7 @@ function childRoute(ctx: OmpChildContext | undefined): Route | null {
 		const key = basename(file, ".jsonl");
 		if (!/^[A-Za-z0-9._-]{1,100}$/.test(key)) return null;
 		const sessionId = ctx.sessionManager?.getSessionId?.();
-		return { file, key, sessionId };
+		return sessionId ? { file, key, sessionId } : null;
 	} catch {
 		return null;
 	}
@@ -312,8 +314,9 @@ export function ompChildMessaging(
 		});
 		if (stopped) return client.close();
 		if (
-			!reply.agent?.id?.endsWith(`/sub:${target.key}`) ||
-			(target.sessionId && target.sessionId !== reply.agent.sessionId)
+			!reply.agent?.id?.endsWith(`/sub:${ompChildKey(target.sessionId)}`) ||
+			!ompRootId(reply.agent.id.split("/sub:")[0]) ||
+			target.sessionId !== reply.agent.sessionId
 		) {
 			unsupported = true;
 			throw new Error("Pulsar did not bind the OMP child connection");

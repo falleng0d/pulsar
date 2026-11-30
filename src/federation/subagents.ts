@@ -1,6 +1,7 @@
 import { posix, win32 } from "node:path";
 import { conversationTitle } from "../harnesses/acp-session-info.ts";
 import { codexTaskAddress } from "../harnesses/codex-spawn.ts";
+import { OMP_CHILD_KEY, ompRootId } from "../harnesses/omp-child-id.ts";
 import {
 	parentMessageRecipient,
 	parentMessageSupportsAttachments,
@@ -72,7 +73,7 @@ export function cleanSubagentList(
 		string,
 		unknown
 	>;
-	const prefix = `${localParent}/sub:`;
+	const requested = `${localParent}/sub:`;
 	const items: SubagentRow[] = [];
 	for (const r of Array.isArray(list.items)
 		? list.items.slice(0, MAX_ITEMS)
@@ -81,8 +82,17 @@ export function cleanSubagentList(
 		const x = r as Record<string, unknown>;
 		const archived = x.archived === true;
 		const id = text(x.id, 400);
-		if (!id?.startsWith(prefix) || id.slice(prefix.length).includes("/"))
-			continue;
+		const prefix = id?.startsWith(requested)
+			? requested
+			: x.harness === "omp" &&
+					/^omp:pid:\d+$/.test(localParent) &&
+					x.parentId === localParent &&
+					id &&
+					ompRootId(id.split("/sub:")[0]) &&
+					OMP_CHILD_KEY.test(id.split("/sub:")[1] ?? "")
+				? `${id.split("/sub:")[0]}/sub:`
+				: null;
+		if (!id || !prefix || id.slice(prefix.length).includes("/")) continue;
 		const address =
 			x.harness === "codex" ? codexTaskAddress(x.codexTaskAddress) : undefined;
 		const parentSub = text(x.parentSubId, 400);
@@ -113,7 +123,7 @@ export function cleanSubagentList(
 
 		items.push({
 			id: `${machineId}/${id}`,
-			parentId: `${machineId}/${localParent}`,
+			parentId: `${machineId}/${x.harness === "omp" && typeof x.parentId === "string" && /^omp:pid:\d+$/.test(x.parentId) ? x.parentId : localParent}`,
 			...(x.cwd === undefined ? {} : { cwd: directory(x.cwd) }),
 			name: text(x.name, 80) ?? "Subagent",
 			harness: text(x.harness, 40) ?? "unknown",

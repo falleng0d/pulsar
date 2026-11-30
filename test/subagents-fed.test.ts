@@ -1083,7 +1083,7 @@ describe("subagents across the pool", () => {
 			const child = await home.service.registerOmpChild(childCaller, {
 				...reg,
 				capabilities: ["stop", "commands"],
-				subagent: { file: childLog, key: "Review" },
+				subagent: { file: childLog, key: "Review", sessionId: "child-uuid" },
 			});
 			const sender = viewer.service.registry.upsert({
 				...registration({ name: "review-sender" }),

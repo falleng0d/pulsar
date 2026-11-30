@@ -47,9 +47,12 @@ export interface FoundSubagent {
 	conversationTitle?: string;
 	/**
 	 * Unique under its parent and safe in an id: Claude's agent id, a Codex
-	 * thread id, an omp task name, an OpenCode session id.
+	 * thread id, an OMP child key, an OpenCode session id.
 	 */
 	key: string;
+	/** Verified native OMP root archive and private filename for child registration. */
+	ompRootId?: string;
+	ompTaskKey?: string;
 	name: string;
 	kind: SubagentKind;
 	/** The color the harness gave it (a Claude teammate's), when it gave one. */

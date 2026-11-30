@@ -361,6 +361,8 @@ export type TranscriptSource =
 			kind: "file";
 			path: string;
 			headerLine?: boolean;
+			/** Recheck the source owner when the harness can reuse the pathname. */
+			validate?: () => Promise<boolean>;
 			/**
 			 * A guess (the newest file in a folder, no session id): a live
 			 * watcher never moves to a guessed file while its own file exists.

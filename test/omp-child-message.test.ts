@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DaemonClient } from "../src/client.ts";
+import { ompChildKey } from "../src/harnesses/omp-child-id.ts";
 import { PROTOCOL_VERSION, type Receipt } from "../src/types.ts";
 import {
 	agentClient,
@@ -44,6 +45,12 @@ test("a live OMP child has its own socket, selector, mailbox, and reply identity
 					id: "child-uuid",
 					cwd,
 					parentSession: parentLog,
+				}) +
+				rec({
+					type: "message",
+					id: "old-child-msg",
+					timestamp: new Date().toISOString(),
+					message: { role: "user", content: "FIRST REVIEW JOURNAL" },
 				}),
 		);
 		const base = registration({
@@ -93,7 +100,9 @@ test("a live OMP child has its own socket, selector, mailbox, and reply identity
 				subagent: { key: "Review", file: childLog, sessionId: "child-uuid" },
 			});
 			childClient = child.client;
-			expect(child.agent.id).toBe(`${parent.agent.id}/sub:Review`);
+			expect(child.agent.id).toBe(
+				`omp:${sessionId}/sub:${ompChildKey("child-uuid")}`,
+			);
 			expect(child.agent.capabilities).toMatchObject({
 				inbox: true,
 				commands: false,
@@ -167,6 +176,115 @@ test("a live OMP child has its own socket, selector, mailbox, and reply identity
 			});
 			await until(() => sender.pushes.length === 1);
 			expect(sender.pushes[0]!.message.fromId).toBe(child.agent.id);
+			const nextId = "0000eeee-1111-4222-8333-444455556666";
+			const nextParentLog = parentLog.replace(sessionId, nextId);
+			const nextFolder = nextParentLog.slice(0, -".jsonl".length);
+			const nextChildLog = join(nextFolder, "Review.jsonl");
+			mkdirSync(nextFolder, { recursive: true });
+			writeFileSync(
+				nextParentLog,
+				rec({ type: "title" }) + rec({ type: "session", id: nextId, cwd }),
+			);
+			writeFileSync(
+				nextChildLog,
+				rec({ type: "title" }) +
+					rec({
+						type: "session",
+						id: "other-child-uuid",
+						cwd,
+						parentSession: nextParentLog,
+					}) +
+					rec({
+						type: "message",
+						id: "next-child-msg",
+						timestamp: new Date().toISOString(),
+						message: { role: "user", content: "SECOND REVIEW JOURNAL" },
+					}),
+			);
+			await parent.client.call("resume_key", {
+				key: `omp:${nextId}`,
+				file: nextParentLog,
+			});
+			const nextChild = await agentClient({
+				...base,
+				capabilities: ["acks", "steer", "stop"],
+				subagent: {
+					key: "Review",
+					file: nextChildLog,
+					sessionId: "other-child-uuid",
+				},
+			});
+			try {
+				expect(nextChild.agent.id).toBe(
+					`omp:${nextId}/sub:${ompChildKey("other-child-uuid")}`,
+				);
+				expect(nextChild.agent.name).toBe(child.agent.name);
+				expect(
+					await daemon.service.subagents.readRow(child.agent.id),
+				).toMatchObject({ archived: true });
+				const previous = await daemon.service.transcripts.page(
+					child.agent.id,
+					null,
+				);
+				const current = await daemon.service.transcripts.page(
+					nextChild.agent.id,
+					null,
+				);
+				expect(previous?.events.map((e) => e.text)).toContain(
+					"FIRST REVIEW JOURNAL",
+				);
+				expect(current?.events.map((e) => e.text)).toContain(
+					"SECOND REVIEW JOURNAL",
+				);
+				expect(current?.events.map((e) => e.text)).not.toContain(
+					"FIRST REVIEW JOURNAL",
+				);
+				for (const id of [child.agent.id, `${parent.agent.id}/sub:Review`]) {
+					await expect(
+						sender.client.call("send", { to: id, body: "must not route" }),
+					).rejects.toMatchObject({ code: "no_recipients" });
+				}
+				expect(nextChild.pushes).toHaveLength(0);
+				// OMP may overwrite an existing task journal within the same parent.
+				// A cached discovery must not give the old URL the new child's text.
+				writeFileSync(
+					nextChildLog,
+					rec({ type: "title" }) +
+						rec({
+							type: "session",
+							id: "replacement-at-same-path",
+							cwd,
+							parentSession: nextParentLog,
+						}) +
+						rec({
+							type: "message",
+							id: "new-child-msg",
+							timestamp: new Date().toISOString(),
+							message: { role: "user", content: "REPLACEMENT REVIEW JOURNAL" },
+						}),
+				);
+				const replaced = await daemon.service.transcripts
+					.page(nextChild.agent.id, null)
+					.catch((error: unknown) => {
+						if (
+							error instanceof Error &&
+							"code" in error &&
+							error.code === "not_found"
+						)
+							return null;
+						throw error;
+					});
+				expect(replaced?.events ?? []).toHaveLength(0);
+
+				expect(
+					daemon.store.receipt(child.pushes[0]!.message.id, child.agent.id),
+				).toBeDefined();
+				expect(
+					daemon.store.receipt(child.pushes[0]!.message.id, nextChild.agent.id),
+				).toBeNull();
+			} finally {
+				nextChild.client.close();
+			}
 			child.client.close();
 			await until(
 				() =>

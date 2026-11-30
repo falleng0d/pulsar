@@ -498,7 +498,7 @@ describe("omp subagents", () => {
 			cwd,
 		});
 		const found = await listOmpSubagents(parent);
-		const by = new Map(found.map((f) => [f.key, f]));
+		const by = new Map(found.map((f) => [f.name, f]));
 		expect([...by.keys()].sort()).toEqual(["Builder", "Ghost", "Scout"]);
 		expect(by.get("Scout")?.state).toBe("done");
 		expect(by.get("Ghost")).toMatchObject({
@@ -523,7 +523,7 @@ describe("omp subagents", () => {
 			}),
 		);
 		expect(
-			(await listOmpSubagents(parent)).find((row) => row.key === "Builder")
+			(await listOmpSubagents(parent)).find((row) => row.name === "Builder")
 				?.model,
 		).toBe("fixture-beta");
 		// An in-place replacement with a longer foreign task must lose the old identity.
@@ -540,7 +540,7 @@ describe("omp subagents", () => {
 				}),
 		);
 		expect(
-			(await listOmpSubagents(parent)).find((row) => row.key === "Builder"),
+			(await listOmpSubagents(parent)).find((row) => row.name === "Builder"),
 		).toBeUndefined();
 	});
 });
@@ -595,7 +595,7 @@ describe("omp subagents: which session", () => {
 			await listOmpSubagents(
 				agentRecord({ harness: "omp", sessionId: null, cwd, ...over }),
 			)
-		).map((f) => f.key);
+		).map((f) => f.name);
 
 	test("no session id: the session its process has open, not the newest", async () => {
 		open = [join(mine.slice(0, -".jsonl".length), "MineTask.jsonl"), mine];

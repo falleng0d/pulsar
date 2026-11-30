@@ -4,6 +4,7 @@ import {
 	type OmpChildTool,
 	ompChildMessaging,
 } from "../src/extension-omp.ts";
+import { ompChildKey } from "../src/harnesses/omp-child-id.ts";
 
 const context = (key: string): OmpChildContext => ({
 	agent: { kind: "sub" },
@@ -21,7 +22,9 @@ function fixture(key: string, supported = true, identified = true) {
 	const events = new Map<string, (data: unknown) => void>();
 	const closed = new Set<() => void>();
 	const agent = {
-		id: identified ? `omp:pid:42/sub:${key}` : "omp:pid:42",
+		id: identified
+			? `omp:root/sub:${ompChildKey(`session-${key}`)}`
+			: "omp:pid:42",
 		name: key,
 		sessionId: `session-${key}`,
 		harness: "omp",
@@ -206,7 +209,11 @@ test("OMP children use separate hello identities, delivery and outgoing messages
 				params: {
 					registration: {
 						harness: "omp",
-						subagent: { key, file: `/sessions/parent/${key}.jsonl` },
+						subagent: {
+							key,
+							file: `/sessions/parent/${key}.jsonl`,
+							sessionId: `session-${key}`,
+						},
 					},
 				},
 			});

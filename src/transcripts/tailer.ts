@@ -623,7 +623,13 @@ class Watcher {
 		});
 		try {
 			const text = (await readRange(path, from, this.offset)).toString("utf8");
-			if (text) resolved.parse(text, this.state);
+			if (
+				text &&
+				(resolved.source.kind !== "file" ||
+					!resolved.source.validate ||
+					(await resolved.source.validate()))
+			)
+				resolved.parse(text, this.state);
 		} catch (e) {
 			debugLog(`transcript prime ${path}: ${(e as Error).message}`);
 		}
@@ -709,6 +715,9 @@ class Watcher {
 		}
 		const headerLine =
 			resolved.source.kind === "file" && resolved.source.headerLine;
+		const validate =
+			resolved.source.kind === "file" && resolved.source.validate;
+		if (validate && !(await validate())) return;
 		if (st.ino !== this.ino || st.size < this.offset) {
 			// Truncated or replaced: start over from the first line.
 			this.ino = st.ino;
@@ -757,6 +766,7 @@ class Watcher {
 			}
 		}
 		if (nl < 0) return; // The line is still being written.
+		if (validate && !(await validate())) return;
 		const complete = buf.subarray(0, nl + 1);
 		const base = this.offset;
 		this.offset += complete.length;
@@ -889,6 +899,8 @@ export class TranscriptTailer {
 		const text = (
 			await readRange(at.path, at.offset, at.offset + at.length)
 		).toString("utf8");
+		if (resolved.source.validate && !(await resolved.source.validate()))
+			return missing;
 		const state = newParseState({ cwd: resolved.cwd ?? null });
 		safeParse(resolved.parse, text, state);
 		const source = state.images.get(imageId);
@@ -909,6 +921,9 @@ export class TranscriptTailer {
 		headerLine: boolean | undefined,
 		cursor: string | null | undefined,
 	): Promise<TranscriptPage> {
+		const validate =
+			resolved.source.kind === "file" && resolved.source.validate;
+		if (validate && !(await validate())) return { events: [], cursor: null };
 		const st = await statOrNull(path);
 		const start = st ? await contentStart(path, headerLine) : null;
 		if (!st || start === null) return { events: [], cursor: null };
@@ -941,13 +956,13 @@ export class TranscriptTailer {
 				cwd: resolved.cwd ?? null,
 			});
 			const file = { path, ino: st.ino };
-			const parsed = lines(await readRange(path, from, end), from).map(
-				(line) => {
-					const events = safeParse(resolved.parse, line.text, state);
-					this.images.add(agentId, file, line, state, events);
-					return { offset: line.offset, events };
-				},
-			);
+			const bytes = await readRange(path, from, end);
+			if (validate && !(await validate())) return { events: [], cursor: null };
+			const parsed = lines(bytes, from).map((line) => {
+				const events = safeParse(resolved.parse, line.text, state);
+				this.images.add(agentId, file, line, state, events);
+				return { offset: line.offset, events };
+			});
 			const total = parsed.reduce((n, l) => n + l.events.length, 0);
 			if (total < pageEvents && from > start && window < maxPageBytes) {
 				window *= 2;
