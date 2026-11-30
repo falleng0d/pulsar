@@ -99,6 +99,7 @@ import {
 	recoverAntigravityToolMedia,
 } from "./antigravity-tool-media.ts";
 import { codewhaleMcpConfig } from "./codewhale-mcp.ts";
+import type { KimiKapAgent } from "./kimi-kap-agent.ts";
 import {
 	OPENCODE_CHILD_UPDATES,
 	OpenCodeAcpChildren,
@@ -106,6 +107,7 @@ import {
 import { OPENCODE_SESSION_ID } from "./opencode-ident.ts";
 
 export interface AcpBridgeOptions {
+	kimiKap?: boolean;
 	command: string[];
 	env?: Readonly<Record<string, string>>;
 	harness: string;
@@ -359,6 +361,7 @@ class Bridge {
 
 	private readonly toolScopes?: AcpToolScopes;
 	private readonly piSteering?: PiAcpSteering;
+	private readonly kap?: KimiKapAgent;
 	private readonly steerOwner?: string;
 
 	constructor(
@@ -366,7 +369,9 @@ class Bridge {
 		identityPath: string,
 		toolScopes?: AcpToolScopes,
 		piSteering?: PiAcpSteering,
+		kap?: KimiKapAgent,
 	) {
+		this.kap = kap;
 		this.piSteering = piSteering;
 		if (piSteering || options.harness === "dirac")
 			this.steerOwner = `${process.pid}.${randomUUID()}`;
@@ -533,6 +538,46 @@ class Bridge {
 			const reply = (ok: boolean, uncertain = false, busy = false) =>
 				this.notify("wake_result", { requestId, ok, uncertain, busy });
 			if (
+				this.kap &&
+				this.ready &&
+				!this.stopping &&
+				typeof sessionId === "string" &&
+				typeof text === "string" &&
+				this.children?.announced(sessionId)
+			) {
+				const transport = this.kap;
+				let started = false,
+					confirmed = false;
+				void acpPrompt(text, images)
+					.then(async (content) => {
+						started = true;
+						this.notify("wake_result", { requestId, started: true });
+						const outcome = await transport.child(
+							sessionId,
+							content,
+							urgent === true,
+							() => {
+								confirmed = true;
+								reply(true);
+							},
+						);
+						if (outcome === "busy") {
+							reply(false, false, true);
+							return;
+						}
+						this.children?.finishPrompt(
+							sessionId,
+							outcome === "cancelled" ? "cancelled" : "end_turn",
+						);
+						if (!confirmed) reply(false, true);
+					})
+					.catch(() => {
+						if (!confirmed) reply(false, started);
+					});
+				return;
+			}
+
+			if (
 				this.ready &&
 				!this.stopping &&
 				this.openCodeChildren &&
@@ -580,12 +625,13 @@ class Bridge {
 	}
 
 	async start(
-		stream: Stream,
+		stream: Stream | { open(app: ClientApp): ClientConnection },
 		pid: number,
 		stopSignal: AbortSignal,
 		mcpServers: McpServerStdio[],
 	) {
-		const connection = this.app.connect(stream);
+		const connection =
+			"open" in stream ? stream.open(this.app) : this.app.connect(stream);
 		this.connection = connection;
 		const startup = {
 			cancellationSignal: AbortSignal.any([
@@ -620,7 +666,9 @@ class Bridge {
 			this.options.harness === "antigravity" &&
 			initialized.agentInfo?.name === "Antigravity ACP Server" &&
 			versionAtLeast(initialized.agentInfo.version, [1, 5, 18]);
-		this.steeringProtocol = acpSteeringProtocol(initialized);
+		this.steeringProtocol = this.kap
+			? "host-owned"
+			: acpSteeringProtocol(initialized);
 		this.diracSteering =
 			this.options.harness === "dirac" &&
 			initialized.agentInfo?.name === "dirac" &&
@@ -822,6 +870,7 @@ class Bridge {
 			model: this.controls.model,
 			meta: {
 				acp: "1",
+				...(this.kap && { kimiKap: "1" }),
 				...(this.steerOwner &&
 					(this.options.harness === "pi"
 						? { acpPiOwner: this.steerOwner }
@@ -1800,6 +1849,8 @@ class Bridge {
 		const connection = this.connection;
 		if (!connection) return "not-running";
 		if (childSessionId !== undefined) {
+			if (this.kap && this.children?.announced(childSessionId))
+				return this.kap.stopChild(childSessionId);
 			return (
 				this.children?.cancel(childSessionId, async () => {
 					const sent = connection.agent.notify("session/cancel", {
@@ -2120,11 +2171,17 @@ class Bridge {
 				this.children?.ownedBy(update.sessionId, sessionId)
 			)
 				this.cancelChildInteractions(update.sessionId);
-			return (
+			const used =
 				this.children?.update(sessionId, update, (event) =>
 					this.record(event),
-				) ?? false
-			);
+				) ?? false;
+			if (
+				this.kap &&
+				update.sessionUpdate === "subagent_update" &&
+				this.children?.ownedBy(update.sessionId, sessionId)
+			)
+				this.children.setPromptable(update.sessionId, true);
+			return used;
 		} catch (error) {
 			console.error("ACP child update could not be recorded", error);
 			return (
@@ -2396,6 +2453,15 @@ class Bridge {
 				!this.children?.announced(request.childSessionId)
 			)
 				return { result: "unsupported" };
+			if (
+				this.kap &&
+				(request.kind === "commands" ||
+					(request.kind === "command" && typeof request.line === "string"))
+			)
+				return this.kap.childCommand(
+					request.childSessionId,
+					request.kind === "commands" ? undefined : request.line,
+				);
 			if (request.kind === "commands")
 				return (
 					this.openCodeChildren?.command(request.childSessionId) ?? {
@@ -2954,6 +3020,81 @@ export async function runAcpBridge(options: AcpBridgeOptions): Promise<void> {
 		[ACP_IDENTITY_ENV]:
 			options.harness === "dirac" ? ACP_UNSCOPED_SHELL : identityPath,
 	};
+	const savedKap =
+		options.harness === "kimi" &&
+		options.sessionId &&
+		(await import("./kimi-kap-owner.ts").then((module) =>
+			module.isKimiKapOwner(options.sessionId!),
+		));
+	if (
+		options.harness === "kimi" &&
+		(savedKap || (options.kimiKap && !options.sessionId))
+	) {
+		const controller = new AbortController();
+		const stop = () => controller.abort();
+		process.once("SIGTERM", stop);
+		process.once("SIGINT", stop);
+		process.once("SIGHUP", stop);
+		let client: import("./kimi-kap-client.ts").KimiKapClient | undefined,
+			bridge: Bridge | undefined,
+			kap: KimiKapAgent | undefined;
+		let stopInput: (() => void) | undefined;
+		try {
+			const [{ KimiKapClient }, { KimiKapAgent }] = await Promise.all([
+				import("./kimi-kap-client.ts"),
+				import("./kimi-kap-agent.ts"),
+			]);
+			client = await KimiKapClient.start(
+				binary,
+				cwd,
+				{ ...env, [ACP_IDENTITY_ENV]: ACP_UNSCOPED_SHELL },
+				controller.signal,
+			);
+			kap = new KimiKapAgent(client, cwd);
+			bridge = new Bridge(
+				{ ...options, cwd },
+				identityPath,
+				undefined,
+				undefined,
+				kap,
+			);
+			const { connection, sessionId } = await bridge.start(
+				{ open: (app) => app.connect(kap!.app) },
+				client.pid,
+				controller.signal,
+				[],
+			);
+			if (!options.sessionId)
+				await import("./kimi-kap-owner.ts").then((module) =>
+					module.markKimiKapOwner(sessionId),
+				);
+			console.error(`Kimi KAP session ${sessionId}`);
+			const owner = bridge;
+			if (options.initialPrompt) owner.enqueue({ text: options.initialPrompt });
+			stopInput = readPromptLines((text) => owner.enqueue({ text }));
+			if (!controller.signal.aborted)
+				await Promise.race([
+					client.closed,
+					connection.closed,
+					new Promise<void>((done) =>
+						controller.signal.addEventListener("abort", () => done(), {
+							once: true,
+						}),
+					),
+				]);
+			if (!controller.signal.aborted)
+				throw new Error("Kimi managed owner closed");
+		} finally {
+			stopInput?.();
+			kap?.close();
+			await bridge?.close();
+			await client?.close();
+			for (const event of ["SIGTERM", "SIGINT", "SIGHUP"] as const)
+				process.removeListener(event, stop);
+			await rm(identityDir, { recursive: true, force: true });
+		}
+		return;
+	}
 	let mcpServers = [mcp];
 	if (options.harness === "codewhale") {
 		try {

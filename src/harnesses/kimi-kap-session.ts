@@ -21,6 +21,7 @@ export interface KapItem {
 export interface KapTurn {
 	turn_id: string;
 	ordinal: number;
+	continuation?: "turn" | "background" | "none";
 	status: "running" | "ended";
 	outcome?: "completed" | "failed" | "interrupted";
 	items: KapItem[];
@@ -51,10 +52,11 @@ export class KimiKapSession {
 	readonly path: string;
 	private readonly children = new Map<string, string>();
 	private readonly ambiguous = new Set<string>();
-	private constructor(
-		readonly client: KimiKapClient,
-		readonly id: string,
-	) {
+	readonly client: KimiKapClient;
+	readonly id: string;
+	private constructor(client: KimiKapClient, id: string) {
+		this.client = client;
+		this.id = id;
 		this.path = `/api/v1/sessions/${id}`;
 	}
 

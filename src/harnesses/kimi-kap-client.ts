@@ -26,13 +26,14 @@ async function readyLine(
 }
 
 export class KimiKapError extends Error {
-	constructor(
-		readonly status: number,
-		readonly providerCode?: number,
-	) {
+	readonly status: number;
+	readonly providerCode?: number;
+	constructor(status: number, providerCode?: number) {
 		super(
 			`Kimi server request failed (HTTP ${status}${providerCode ? `, code ${providerCode}` : ""})`,
 		);
+		this.status = status;
+		this.providerCode = providerCode;
 	}
 }
 

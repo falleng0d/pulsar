@@ -1,0 +1,531 @@
+import { setTimeout as delay } from "node:timers/promises";
+import {
+	AgentApp,
+	type AgentContext,
+	type ContentBlock,
+	PROTOCOL_VERSION,
+	type SessionUpdate,
+} from "@agentclientprotocol/sdk";
+import type { KimiKapClient } from "./kimi-kap-client.ts";
+import { KimiKapControls } from "./kimi-kap-controls.ts";
+import {
+	type KapInteraction,
+	type KapItem,
+	type KapTurn,
+	KimiKapSession,
+} from "./kimi-kap-session.ts";
+
+type Receipt = {
+	done(turn: KapTurn, prior?: KapTurn, terminal?: KapTurn): void;
+	fail(e: unknown): void;
+
+	agent: string;
+};
+type State = { previous: Map<string, string>; status?: string; idle: boolean };
+const MAX_CHILDREN = 200;
+
+/** Translate the private owner's public protocol into the shared managed session lifecycle. */
+export class KimiKapAgent {
+	readonly app: AgentApp;
+	private readonly controls: KimiKapControls;
+	private peer?: AgentContext;
+	private session?: KimiKapSession;
+	private readonly abort = new AbortController();
+	private readonly receipts = new Map<string, Receipt>();
+	private readonly states = new Map<string, State>();
+	private readonly pending = new Set<string>();
+	private running?: Promise<void>;
+	private refreshRequested = false;
+	private stopped = false;
+
+	readonly client: KimiKapClient;
+	private readonly cwd: string;
+	constructor(client: KimiKapClient, cwd: string) {
+		this.client = client;
+		this.controls = new KimiKapControls(client);
+		this.cwd = cwd;
+		this.app = new AgentApp()
+			.onConnect(({ client }) => {
+				this.peer = client;
+			})
+			.onRequest("initialize", () => ({
+				protocolVersion: PROTOCOL_VERSION,
+				agentInfo: { name: "Pulsar Kimi KAP", version: "1.0.0" },
+				agentCapabilities: {
+					loadSession: true,
+					promptCapabilities: { image: true },
+					sessionCapabilities: { resume: {} },
+				},
+			}))
+			.onRequest("session/new", async () => this.open())
+			.onRequest("session/load", async ({ params }) =>
+				this.open(params.sessionId, true),
+			)
+			.onRequest("session/resume", async ({ params }) =>
+				this.open(params.sessionId),
+			)
+			.onRequest("session/set_config_option", async ({ params }) => {
+				if (!("value" in params) || typeof params.value !== "string")
+					throw new Error("Invalid Kimi choice");
+				return this.controls.set(
+					this.session!.id,
+					this.native(params.sessionId),
+					params.configId,
+					params.value,
+				);
+			})
+			.onRequest("session/prompt", async ({ params }) => ({
+				stopReason: await this.prompt(params.sessionId, params.prompt),
+			}))
+			.onNotification("session/cancel", async ({ params }) => {
+				const agent = this.native(params.sessionId);
+				await this.session!.cancel(agent);
+			})
+			.onRequest(
+				"_session/steering",
+				(p: unknown) => p as { sessionId: string; prompt: ContentBlock[] },
+				async ({ params }) => {
+					const a = this.native(params.sessionId);
+					const active = (await this.session!.turns(a)).turns.findLast(
+						(t) => t.status === "running",
+					);
+					if (!active)
+						return { outcome: "promptRequired", reason: "noRunningTurn" };
+					await this.submit(a, params.prompt, active.turn_id);
+					return { outcome: "injected" };
+				},
+			);
+		void client.closed.then(() => this.close());
+	}
+
+	private async open(id?: string, replay = false) {
+		if (this.session) throw new Error("Kimi session already open");
+		this.session = await KimiKapSession.open(this.client, this.cwd, id);
+		// Existing transcripts already contain completed turns. Prime their
+		// item offsets before starting live observation or resuming a request.
+		if (id) {
+			await this.restoreHistory(replay);
+			await this.refresh(true);
+		}
+		const state = await this.controls.catalog(this.session.id, "main");
+		await this.notify("main", {
+			sessionUpdate: "available_commands_update",
+			availableCommands: state.availableCommands,
+		});
+		return { sessionId: this.session.id, configOptions: state.configOptions };
+	}
+
+	// Walk provider pages backward to recover prior spawn edges and restore the
+	// archive in chronological order. Keep only cursors during the backward pass.
+	private async restoreHistory(replay: boolean) {
+		const session = this.session!;
+		const agents = ["main"];
+		for (let i = 0; i < agents.length && i <= MAX_CHILDREN; i++) {
+			const agent = agents[i]!,
+				cursors: Array<number | undefined> = [];
+			let before: number | undefined;
+			for (;;) {
+				const page = await session.turns(agent, before, this.abort.signal);
+				cursors.push(before);
+				if (!page.has_more) break;
+				const first = page.turns.at(0)?.ordinal;
+				if (first === undefined || (before !== undefined && first >= before))
+					throw new Error("Kimi returned invalid history pagination");
+				before = first;
+			}
+			if (replay && agent === "main") {
+				const state: State = { idle: true, previous: new Map() };
+				for (const cursor of cursors.reverse()) {
+					const page = await session.turns(agent, cursor, this.abort.signal);
+					for (const turn of page.turns)
+						for (const item of turn.items)
+							await this.item(agent, item, state, undefined, false);
+					state.previous.clear();
+				}
+			}
+			for (const [child, parent] of session.entries())
+				if (
+					parent === agent &&
+					!agents.includes(child) &&
+					agents.length <= MAX_CHILDREN
+				)
+					agents.push(child);
+		}
+	}
+
+	private address(agent: string) {
+		return agent === "main"
+			? this.session!.id
+			: `${this.session!.id}/agents/${agent}`;
+	}
+	private native(id: string) {
+		const session = this.session;
+		if (!session) throw new Error("Kimi session unavailable");
+		if (id === session.id) return "main";
+		const prefix = `${session.id}/agents/`;
+		const agent = id.slice(prefix.length);
+		if (!id.startsWith(prefix) || !session.owns(agent))
+			throw new Error("Unknown Kimi child");
+		return agent;
+	}
+	private notify(agent: string, update: SessionUpdate) {
+		return this.peer!.notify("session/update", {
+			sessionId: this.address(agent),
+			update,
+		});
+	}
+
+	async prompt(id: string, content: ContentBlock[], confirmed?: () => void) {
+		const agent = this.native(id);
+		const first = content[0];
+		const command =
+			content.length === 1 &&
+			first?.type === "text" &&
+			first.text.startsWith("/")
+				? await this.controls.command(this.session!.id, agent, first.text)
+				: null;
+		if (command?.kind === "output") {
+			await this.notify(agent, {
+				sessionUpdate: "agent_message_chunk",
+				content: { type: "text", text: command.text },
+			});
+			return "end_turn" as const;
+		}
+		const turn = await this.submit(
+			agent,
+			content,
+			undefined,
+			confirmed,
+			command?.kind === "skill" ? [command.skill] : undefined,
+		);
+		if (turn.outcome === "failed") throw new Error("Kimi turn failed");
+		return turn.outcome === "interrupted"
+			? ("cancelled" as const)
+			: ("end_turn" as const);
+	}
+
+	async child(
+		id: string,
+		content: ContentBlock[],
+		urgent: boolean,
+		confirmed: () => void,
+	) {
+		const agent = this.native(id);
+		if (agent === "main") throw new Error("A child address is required");
+		const active = (await this.session!.turns(agent)).turns.findLast(
+			(t) => t.status === "running",
+		);
+		if (active && !urgent) return "busy";
+		const turn = await this.submit(agent, content, active?.turn_id, confirmed);
+		return turn.outcome === "interrupted" ? "cancelled" : "received";
+	}
+
+	async childCommand(id: string, line?: string) {
+		const agent = this.native(id),
+			root = this.session!.id;
+		if (agent === "main") return { result: "unsupported" };
+		const catalog = await this.controls.catalog(root, agent);
+		if (line === undefined)
+			return {
+				result: "ok",
+				commands: catalog.availableCommands.map((c) => ({
+					name: c.name,
+					description: c.description,
+				})),
+				runnable: true,
+			};
+		if (!catalog.availableCommands.some((c) => line === `/${c.name}`))
+			return { result: "unsupported" };
+		const result = await this.controls.command(root, agent, line);
+		if (result?.kind !== "output") return { result: "unsupported" };
+		await this.notify(agent, {
+			sessionUpdate: "agent_message_chunk",
+			content: { type: "text", text: result.text },
+		});
+		return { result: "ok" };
+	}
+
+	async stopChild(id: string) {
+		const agent = this.native(id);
+		if (agent === "main") return "unsupported" as const;
+		const session = this.session!;
+		const target = await session.cancel(agent);
+		if (!target) return "not-running" as const;
+		const deadline = AbortSignal.any([
+			this.abort.signal,
+			AbortSignal.timeout(1500),
+		]);
+		try {
+			while (!deadline.aborted) {
+				const turn = (
+					await session.turns(agent, undefined, deadline)
+				).turns.find((t) => t.turn_id === target);
+				if (turn?.status === "ended")
+					return turn.outcome === "interrupted"
+						? ("interrupted" as const)
+						: ("not-running" as const);
+				await delay(100, undefined, { signal: deadline });
+			}
+		} catch {}
+		return "pending" as const;
+	}
+
+	private async submit(
+		agent: string,
+		content: ContentBlock[],
+		expectedTurn?: string,
+		confirmed?: () => void,
+		skills?: Array<{ name: string; args?: string }>,
+	) {
+		if (this.stopped || this.receipts.size >= 64)
+			throw new Error("Kimi delivery unavailable");
+		const id = await this.session!.submit(agent, content, {
+			steer: !!expectedTurn,
+			skills,
+		});
+		return new Promise<KapTurn>((resolve, reject) => {
+			let seen = false;
+			const timeout = setTimeout(() => {
+				this.receipts.delete(id);
+				reject(new Error("Kimi did not confirm prompt placement"));
+			}, 30000);
+			timeout.unref();
+			this.receipts.set(id, {
+				agent,
+
+				fail: (error) => {
+					clearTimeout(timeout);
+					reject(error);
+				},
+				done: (turn, prior, terminal) => {
+					if (!seen) {
+						clearTimeout(timeout);
+						if (
+							expectedTurn &&
+							expectedTurn !== turn.turn_id &&
+							!(
+								prior?.turn_id === expectedTurn &&
+								prior.continuation === "turn" &&
+								turn.ordinal === prior.ordinal + 1
+							)
+						) {
+							this.receipts.delete(id);
+							reject(
+								new Error("Kimi did not confirm delivery in the same turn"),
+							);
+							return;
+						}
+						seen = true;
+						confirmed?.();
+					}
+					if (expectedTurn || terminal) {
+						this.receipts.delete(id);
+						resolve(terminal ?? turn);
+					}
+				},
+			});
+			this.wake();
+		});
+	}
+	private wake() {
+		if (this.running) {
+			this.refreshRequested = true;
+			return;
+		}
+		this.running = this.observe()
+			.catch((error) => {
+				for (const receipt of this.receipts.values()) receipt.fail(error);
+				this.receipts.clear();
+			})
+			.finally(() => {
+				this.running = undefined;
+				if (this.refreshRequested && !this.stopped) {
+					this.refreshRequested = false;
+					this.wake();
+				}
+			});
+	}
+	private async observe() {
+		do {
+			this.refreshRequested = false;
+			await this.refresh(false);
+			if (this.receipts.size || [...this.states.values()].some((s) => !s.idle))
+				await delay(180, undefined, { signal: this.abort.signal });
+			else break;
+		} while (!this.stopped);
+	}
+	private async refresh(baseline: boolean) {
+		const session = this.session!;
+		const agents = ["main"];
+		for (let i = 0; i < agents.length && i <= MAX_CHILDREN; i++) {
+			const agent = agents[i]!;
+			const state = this.states.get(agent) ?? {
+				previous: new Map<string, string>(),
+				idle: false,
+			};
+			this.states.set(agent, state);
+			const { turns } = await session.turns(
+				agent,
+				undefined,
+				this.abort.signal,
+			);
+			const current = turns.at(-1);
+			state.idle = current?.status !== "running";
+			for (const [child, parent] of session.entries())
+				if (
+					parent === agent &&
+					!agents.includes(child) &&
+					agents.length <= MAX_CHILDREN
+				)
+					agents.push(child);
+			if (agent !== "main") {
+				const parent = session.parent(agent)!;
+				const status = state.idle ? "idle" : "running";
+				if (state.status !== status) {
+					await this.notify(parent, {
+						sessionUpdate: "subagent_update",
+						sessionId: this.address(agent),
+						title: agent,
+						cwd: this.cwd,
+						state: { state: status },
+						capabilities: { cancel: {} },
+					});
+					if (state.status === undefined) {
+						const catalog = await this.controls.catalog(session.id, agent);
+						await this.notify(agent, {
+							sessionUpdate: "available_commands_update",
+							availableCommands: catalog.availableCommands,
+						});
+					}
+					state.status = status;
+				}
+			}
+			const keep = new Set<string>();
+			for (const turn of turns) {
+				for (const item of turn.items) {
+					keep.add(item.item_id);
+					const prev = state.previous.get(item.item_id);
+					await this.item(agent, item, state, prev, baseline);
+				}
+			}
+			for (const [i, turn] of turns.entries()) {
+				for (const item of turn.items) {
+					for (const id of item.prompt_ids ?? []) {
+						const receipt = this.receipts.get(id);
+						if (receipt?.agent !== agent) continue;
+						let last = turn;
+						for (
+							let j = i + 1;
+							last.continuation === "turn" && j < turns.length;
+							j++
+						) {
+							const next = turns[j]!;
+							if (next.ordinal !== last.ordinal + 1) break;
+							last = next;
+						}
+						const terminal =
+							last.status === "ended" && last.continuation !== "turn"
+								? last
+								: undefined;
+						receipt.done(turn, turns[i - 1], terminal);
+					}
+				}
+			}
+			for (const k of state.previous.keys())
+				if (!keep.has(k)) state.previous.delete(k);
+		}
+		for (const req of await session.interactions(this.abort.signal)) {
+			if (this.pending.has(req.interaction_id) || this.pending.size >= 16)
+				continue;
+			this.pending.add(req.interaction_id);
+			void this.permission(req)
+				.catch(() => {})
+				.finally(() => this.pending.delete(req.interaction_id));
+		}
+	}
+
+	private async item(
+		agent: string,
+		item: KapItem,
+		state: State,
+		prev: string | undefined,
+		baseline: boolean,
+	) {
+		const id = item.item_id;
+		if (
+			item.type === "assistant_message" ||
+			item.type === "reasoning" ||
+			item.type === "user_message"
+		) {
+			const text = item.text ?? "";
+			const length = Number(prev ?? 0);
+			if (!baseline && text.length > length)
+				await this.notify(agent, {
+					sessionUpdate:
+						item.type === "assistant_message"
+							? "agent_message_chunk"
+							: item.type === "reasoning"
+								? "agent_thought_chunk"
+								: "user_message_chunk",
+					messageId: id,
+					content: { type: "text", text: text.slice(length) },
+				});
+			state.previous.set(id, String(text.length));
+		} else if (item.type === "tool_call") {
+			if (!baseline && prev === undefined)
+				await this.notify(agent, {
+					sessionUpdate: "tool_call",
+					toolCallId: id,
+					title: item.name ?? "Kimi tool",
+					rawInput: item.input,
+					status: "in_progress",
+				});
+			if (!baseline && item.status === "ended" && prev !== "ended")
+				await this.notify(agent, {
+					sessionUpdate: "tool_call_update",
+					toolCallId: id,
+					status: item.error === undefined ? "completed" : "failed",
+					rawOutput: item.error ?? item.output,
+				});
+			state.previous.set(id, item.status ?? "running");
+		}
+	}
+
+	private async permission(req: KapInteraction) {
+		const session = this.session!;
+		if (req.kind !== "approval") return;
+		const result = await this.peer!.request(
+			"session/request_permission",
+			{
+				sessionId: this.address(req.agent_id),
+				toolCall: {
+					toolCallId: req.interaction_id,
+					title: req.request.tool_name ?? "Kimi tool",
+					rawInput: req.request.tool_input_display ?? {
+						action: req.request.action,
+					},
+				},
+				options: [
+					{ kind: "allow_once", optionId: "allow", name: "Allow once" },
+					{ kind: "reject_once", optionId: "deny", name: "Deny" },
+				],
+			},
+			{ cancellationSignal: this.abort.signal, stopWaitingOnCancel: true },
+		);
+		await session.answer(req, {
+			decision:
+				result.outcome.outcome === "selected" &&
+				result.outcome.optionId === "allow"
+					? "approved"
+					: "rejected",
+		});
+	}
+
+	close() {
+		this.stopped = true;
+		this.abort.abort();
+		for (const p of this.receipts.values())
+			p.fail(new Error("Kimi owner closed"));
+		this.receipts.clear();
+	}
+}

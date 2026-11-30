@@ -165,7 +165,18 @@ async function nativeChildren(agent: Agent, onlyKey?: string) {
 export const kimiManagedChildren: typeof managedAcpSubagentDriver = {
 	label: "Kimi Code",
 	subagents: {
-		list: (agent) => listAcpAndNativeChildren(agent, nativeChildren),
+		async list(agent) {
+			const rows = await listAcpAndNativeChildren(agent, nativeChildren);
+			const prefix = `${agent.sessionId}/agents/`;
+			const scoped = new Set(
+				rows.flatMap((row) =>
+					row.sessionId?.startsWith(prefix)
+						? [row.sessionId.slice(prefix.length)]
+						: [],
+				),
+			);
+			return rows.filter((row) => row.sessionId || !scoped.has(row.key));
+		},
 		async transcript(agent, child) {
 			if (!KIMI_CHILD.test(child.key))
 				return managedAcpSubagentDriver.subagents!.transcript!(agent, child);
