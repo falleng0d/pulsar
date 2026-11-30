@@ -46,3 +46,17 @@ test("a provider can withdraw the current model and selector", () => {
 	expect(controls.model).toBeNull();
 	expect(controls.commandChoices("model")).toEqual([]);
 });
+
+test("commands with required input stay out of one-tap Run even without a hint", () => {
+	const controls = new AcpSessionControls();
+	controls.update({
+		sessionUpdate: "available_commands_update",
+		availableCommands: [
+			{ name: "review", description: "Review a change", input: { hint: "" } },
+			{ name: "status", description: "Show status", input: null },
+		],
+	});
+	const [review, status] = controls.catalog();
+	expect(review?.args).toBe("<input>");
+	expect(status?.args).toBeUndefined();
+});

@@ -42,8 +42,8 @@ function commandEntry(command: AvailableCommand): CommandEntry[] {
 			source: "agent",
 			...(command.name.startsWith("skill:") ? { skill: true } : {}),
 			description: command.description.slice(0, 300),
-			...(command.input?.hint
-				? { args: command.input.hint.slice(0, 160) }
+			...(command.input
+				? { args: command.input.hint.trim().slice(0, 160) || "<input>" }
 				: {}),
 		},
 	];
