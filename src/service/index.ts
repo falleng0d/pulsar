@@ -2010,6 +2010,62 @@ export class PulsarService {
 				return { ok: true };
 			case "transcript.read":
 				return await this.readTranscript(caller, p);
+			case "kimi.send.confirm": {
+				const root = registry.self(caller);
+				if (
+					root.harness !== "kimi" ||
+					root.meta.acp !== "1" ||
+					root.meta.kimiKap !== "1" ||
+					caller !== this.sessions.extensionFor(root.id) ||
+					p.rootId !== root.sessionId ||
+					typeof p.ticket !== "string" ||
+					!/^[a-zA-Z0-9]{6}\.[a-f0-9]{32}$/.test(p.ticket) ||
+					typeof p.agent !== "string" ||
+					typeof p.to !== "string" ||
+					typeof p.body !== "string"
+				)
+					throw new RpcError(
+						"forbidden",
+						"A verified send from the owning Kimi session is required.",
+					);
+				const sender =
+					p.agent === "main"
+						? root
+						: /^agent-\d{1,10}$/.test(p.agent)
+							? await this.acpInteractionChild(
+									caller,
+									`${root.sessionId}/agents/${p.agent}`,
+								)
+							: null;
+				const target = registry.find(p.to);
+				if (
+					!sender ||
+					!target ||
+					target.status === "gone" ||
+					target.id === sender.id
+				)
+					throw new RpcError(
+						"no_recipients",
+						"No live recipient with that agent ID.",
+					);
+				if (
+					caller.closed.aborted ||
+					caller !== this.sessions.extensionFor(root.id)
+				)
+					throw new RpcError("forbidden", "The owning Kimi session closed.");
+				return await mailbox.send(
+					sender,
+					{
+						to: p.to,
+						body: p.body,
+						expectReply: false,
+						replyTo: null,
+						priority: "normal",
+					},
+					[target],
+					`m_ks_${p.ticket.slice(7)}`,
+				);
+			}
 			case "acp.tool.bind": {
 				const parent = registry.self(caller),
 					owner = this.sessions.extensionFor(parent.id);

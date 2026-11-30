@@ -1,0 +1,191 @@
+import { expect, spyOn, test } from "bun:test";
+import { randomUUID } from "node:crypto";
+import { mkdir } from "node:fs/promises";
+import { dirname } from "node:path";
+import { AcpChildren } from "../src/harnesses/acp-children.ts";
+import { acpTranscriptPath } from "../src/harnesses/acp-transcript.ts";
+import { stageKapSend } from "../src/harnesses/kimi-kap-send-cli.ts";
+import {
+	KimiKapSender,
+	type KimiSendConfirmation,
+} from "../src/harnesses/kimi-kap-sender.ts";
+import type { Message } from "../src/types.ts";
+import { agentClient, registration, startDaemon } from "./helpers.ts";
+
+test("only a completed Bash receipt in the issuing Kimi prompt can send its sealed content", async () => {
+	const rootId = `session_${randomUUID()}`,
+		prompt = randomUUID(),
+		agent = "agent-0",
+		to = "pi:target",
+		body = "send this",
+		calls: KimiSendConfirmation[] = [];
+	const sender = new KimiKapSender(async (request) => calls.push(request));
+	try {
+		const blocks = await sender.prepare(rootId, agent, prompt, [
+			{ type: "text", text: "Begin" },
+		]);
+		const hint = blocks.at(-1)!;
+		if (hint.type !== "text") throw Error("missing ticket");
+		const ticket = hint.text.match(
+			/agent-send ([a-zA-Z0-9]{6}\.[a-f0-9]{32}) /,
+		)![1]!;
+		const receipt = await stageKapSend(ticket, to, body);
+		const user = { type: "user_message", prompt_ids: [prompt] };
+		const tool = {
+			type: "tool_call",
+			name: "Bash",
+			input: { command: `pulsar agent-send ${ticket} '${to}' '${body}'` },
+			status: "ended",
+			outcome: "completed",
+			output: `${receipt}\n`,
+		};
+		const turn = { items: [user, tool] };
+		await sender.observe(rootId, "agent-1", turn);
+		await sender.observe(`session_${randomUUID()}`, agent, turn);
+		await sender.observe(rootId, agent, {
+			items: [{ ...user, prompt_ids: ["later"] }, tool],
+		});
+		await sender.observe(rootId, agent, {
+			items: [user, { ...tool, name: "Read" }],
+		});
+		await sender.observe(rootId, agent, {
+			items: [user, { ...tool, type: "assistant_message" }],
+		});
+		await sender.observe(rootId, agent, {
+			items: [user, { ...tool, outcome: "failed" }],
+		});
+		await sender.observe(rootId, agent, {
+			items: [user, { ...tool, input: { command: `echo ${receipt}` } }],
+		});
+		await sender.observe(rootId, agent, {
+			items: [
+				user,
+				{
+					...tool,
+					input: {
+						command: tool.input.command.replace("pi:target", "pi:sibling"),
+					},
+				},
+			],
+		});
+		expect(calls).toEqual([]);
+		await Promise.all([
+			sender.observe(rootId, agent, turn),
+			sender.observe(rootId, agent, turn),
+		]);
+		expect(calls).toEqual([{ rootId, agent, ticket, to, body }]);
+		await expect(stageKapSend(ticket, to, body)).rejects.toThrow();
+	} finally {
+		await sender.close();
+	}
+});
+
+test("expired Kimi sends leave no live claim or delivery", async () => {
+	const rootId = `session_${randomUUID()}`,
+		prompt = randomUUID(),
+		calls: KimiSendConfirmation[] = [];
+	const sender = new KimiKapSender(async (request) => calls.push(request));
+	const clock = spyOn(Date, "now");
+	const at = Date.now();
+	try {
+		const [hint] = await sender.prepare(rootId, "main", prompt, []);
+		if (hint?.type !== "text") throw Error("missing ticket");
+		const ticket = hint.text.match(
+			/agent-send ([a-zA-Z0-9]{6}\.[a-f0-9]{32}) /,
+		)![1]!;
+		const output = await stageKapSend(ticket, "pi:test", "one");
+		clock.mockReturnValue(at + 301000);
+		await sender.observe(rootId, "main", {
+			items: [
+				{ type: "user_message", prompt_ids: [prompt] },
+				{
+					type: "tool_call",
+					name: "Bash",
+					status: "ended",
+					outcome: "completed",
+					input: { command: `pulsar agent-send ${ticket} pi:test one` },
+					output,
+				},
+			],
+		});
+		expect(calls).toEqual([]);
+		await expect(stageKapSend(ticket, "pi:test", "two")).rejects.toThrow();
+	} finally {
+		clock.mockRestore();
+		await sender.close();
+	}
+});
+
+test("Kimi's owning connection commits once under the exact child sender and target ID", async () => {
+	const { daemon, cleanup } = await startDaemon();
+	const rootId = `session_${randomUUID()}`,
+		reg = registration({
+			harness: "kimi",
+			sessionId: rootId,
+			meta: { acp: "1", kimiKap: "1" },
+		});
+	const owner = await agentClient(reg),
+		other = await agentClient(registration()),
+		sibling = await agentClient(
+			registration({
+				harness: "kimi",
+				sessionId: `session_${randomUUID()}`,
+				meta: { acp: "1", kimiKap: "1" },
+			}),
+		);
+	try {
+		const children = new AcpChildren("kimi", rootId, () => {});
+		await mkdir(dirname(acpTranscriptPath("kimi", rootId)), {
+			recursive: true,
+		});
+		for (const agent of ["agent-0", "agent-1"])
+			children.update(
+				rootId,
+				{
+					sessionUpdate: "subagent_update",
+					sessionId: `${rootId}/agents/${agent}`,
+					title: agent,
+					state: { state: "running" },
+				},
+				() => {},
+			);
+		await children.flush();
+		await daemon.service.subagents.refresh(owner.agent.id);
+		const rows = (await daemon.service.subagents.list(owner.agent.id)).items;
+		const child = rows.find((r) => r.name === "agent-0")!;
+		const request = {
+			rootId,
+			agent: "agent-0",
+			to: other.agent.id,
+			body: "Sealed message",
+			ticket: `abc123.${"a".repeat(32)}`,
+		};
+		const confirm = (r: typeof request) =>
+			owner.client.call<{ message: Message }>("kimi.send.confirm", r);
+		await expect(
+			sibling.client.call("kimi.send.confirm", request),
+		).rejects.toThrow();
+		await expect(confirm({ ...request, agent: "agent-98" })).rejects.toThrow();
+		const [one, two] = await Promise.all([confirm(request), confirm(request)]);
+		expect(one.message.id).toBe(two.message.id);
+		expect(one.message).toMatchObject({
+			fromId: child.id,
+			to: other.agent.id,
+			body: "Sealed message",
+		});
+		expect(
+			other.pushes.filter((p) => p.message.id === one.message.id),
+		).toHaveLength(1);
+		await expect(confirm({ ...request, body: "Changed" })).rejects.toThrow();
+		await expect(confirm({ ...request, agent: "agent-1" })).rejects.toThrow();
+		await expect(
+			confirm({ ...request, to: sibling.agent.id }),
+		).rejects.toThrow();
+	} finally {
+		owner.client.close();
+		other.client.close();
+		sibling.client.close();
+		await daemon.stop();
+		cleanup();
+	}
+});

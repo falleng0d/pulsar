@@ -73,6 +73,7 @@ describe("authorize matrix", () => {
 		"acp.steer",
 		"claude.subagent.bind",
 		"acp.tool.bind",
+		"kimi.send.confirm",
 		"claude.turn.observe",
 		"claude.subagent.collect",
 		"claude.subagent.confirm",

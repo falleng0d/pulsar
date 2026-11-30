@@ -170,6 +170,7 @@ export class Mailbox {
 		sender: Agent,
 		input: SendInput,
 		resolved?: Agent[],
+		confirmedId?: string,
 	): Promise<{ message: Message; receipts: Receipt[] }> {
 		if (!input.to.trim())
 			throw new RpcError(
@@ -177,6 +178,24 @@ export class Mailbox {
 				"`to` is required: a name, a selector like project=x, or *",
 			);
 		const body = this.checkBody(input.body);
+		if (confirmedId) {
+			const prior = this.store.getMessage(confirmedId);
+			if (prior) {
+				if (
+					prior.fromId !== sender.id ||
+					prior.to !== input.to ||
+					prior.body !== body
+				)
+					throw new RpcError(
+						"forbidden",
+						"This send was already committed with different content.",
+					);
+				return {
+					message: prior,
+					receipts: this.store.receiptsFor(confirmedId),
+				};
+			}
+		}
 		const priority = normalPriority(input.priority);
 		const selector = parseSelector(input.to);
 		const broadcast = isBroadcast(selector);
@@ -234,7 +253,7 @@ export class Mailbox {
 		const tracked = trackLevel(input.expectReply, targets.length, broadcast);
 		const message: Message = {
 			...(input.imageRefs && { imageRefs: input.imageRefs }),
-			id: newId("m"),
+			id: confirmedId ?? newId("m"),
 			threadId: parent?.threadId ?? newId("t"),
 			fromId: sender.id,
 			fromName: sender.name,
