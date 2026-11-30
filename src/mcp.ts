@@ -377,6 +377,20 @@ export async function runMcp() {
 			const registration = await acpRegistration("mcp");
 			if (!registration)
 				throw new Error("The managed ACP session is unavailable");
+			if (registration.harness === "qwen") {
+				if (!tool || !args || typeof args !== "object")
+					throw new Error(
+						"Qwen Code did not identify the invoking conversation.",
+					);
+				const { _pulsarQwen: call, ...rest } = args as Record<string, unknown>,
+					key = process.env[ACP_TOOL_KEY];
+				const proof = key && acpToolProof(key, call, tool, rest);
+				if (!proof || typeof call !== "string")
+					throw new Error(
+						"Qwen Code did not identify the invoking conversation.",
+					);
+				return scopedTool(registration, proof, tool, call);
+			}
 			if (registration.harness === "kilo") {
 				const key = process.env[ACP_TOOL_KEY];
 				const claim =

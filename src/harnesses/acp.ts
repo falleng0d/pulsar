@@ -113,6 +113,7 @@ import { prepareKiloPlugin } from "./kilo-plugin.ts";
 import { kiloLineage } from "./kilo-tool-scope.ts";
 import type { KimiKapAgent } from "./kimi-kap-agent.ts";
 import { OPENCODE_SESSION_ID } from "./opencode-ident.ts";
+import { QwenToolScopes } from "./qwen-tool-scope.ts";
 
 export interface AcpBridgeOptions {
 	command: string[];
@@ -374,6 +375,7 @@ class Bridge {
 
 	private readonly toolScopes?: AcpToolScopes;
 	private readonly kiloEvents?: KiloEvents;
+	private qwenScopes?: QwenToolScopes;
 	private readonly piSteering?: PiAcpSteering;
 	private readonly kap?: KimiKapAgent;
 	private readonly steerOwner?: string;
@@ -385,7 +387,9 @@ class Bridge {
 		piSteering?: PiAcpSteering,
 		kap?: KimiKapAgent,
 		kiloEvents?: KiloEvents,
+		qwenScopes?: QwenToolScopes,
 	) {
+		this.qwenScopes = qwenScopes;
 		this.kap = kap;
 		if (kap) {
 			this.detachedActivity = "quiet";
@@ -911,6 +915,18 @@ class Bridge {
 				true,
 			);
 		}
+		if (this.qwenScopes) {
+			if (
+				initialized.agentInfo?.name === "qwen-code" &&
+				versionAtLeast(initialized.agentInfo.version, [0, 29, 1])
+			)
+				await this.qwenScopes.bind(this.sessionId, this.children);
+			else {
+				await this.qwenScopes.retireBootstrap();
+				this.qwenScopes.close();
+				this.qwenScopes = undefined;
+			}
+		}
 		this.registration = {
 			harness: this.options.harness,
 			sessionId: this.sessionId,
@@ -934,6 +950,7 @@ class Bridge {
 				(initialized.agentInfo?.name ===
 					"@agentclientprotocol/claude-agent-acp" ||
 					this.antigravityPromptSteering ||
+					!!this.qwenScopes ||
 					(kiloScoped && initialized.agentInfo?.name === "Kilo") ||
 					!!this.addressedChildren)
 					? { acpToolScope: "1" }
@@ -2588,6 +2605,16 @@ class Bridge {
 		}
 
 		if (request.kind === "acp.tool.scope") {
+			if (this.options.harness === "qwen") {
+				const sessionId = await this.qwenScopes?.consume(
+					request.callId,
+					request.proof,
+					request.tool,
+				);
+				return sessionId
+					? { result: "ok", sessionId }
+					: { result: "unsupported" };
+			}
 			if (this.options.harness === "kilo") {
 				const path = request.lineage;
 				if (
@@ -3080,6 +3107,7 @@ class Bridge {
 		this.stopping = true;
 		this.piSteering?.close();
 		this.kiloEvents?.close();
+		this.qwenScopes?.close();
 		await this.checkDiracWhisper();
 		this.finishDiracWhisper("uncertain");
 		void this.qwenInput?.item.finish();
@@ -3152,9 +3180,13 @@ export async function runAcpBridge(options: AcpBridgeOptions): Promise<void> {
 		));
 	const identityDir = await mkdtemp(join(tmpdir(), "pulsar-acp-"));
 	const identityPath = join(identityDir, "session.json");
-	const toolKey = ["claude", "antigravity", "opencode", "kilo"].includes(
-		options.harness,
-	)
+	const toolKey = [
+		"claude",
+		"antigravity",
+		"opencode",
+		"kilo",
+		"qwen",
+	].includes(options.harness)
 		? randomUUID()
 		: undefined;
 	const mcp: McpServerStdio = {
@@ -3171,7 +3203,9 @@ export async function runAcpBridge(options: AcpBridgeOptions): Promise<void> {
 		...process.env,
 		...options.env,
 		// These providers share their root shell environment with their children.
-		[ACP_IDENTITY_ENV]: ["dirac", "kimi", "kilo"].includes(options.harness)
+		[ACP_IDENTITY_ENV]: ["dirac", "kimi", "kilo", "qwen"].includes(
+			options.harness,
+		)
 			? ACP_UNSCOPED_SHELL
 			: identityPath,
 	};
@@ -3254,8 +3288,24 @@ export async function runAcpBridge(options: AcpBridgeOptions): Promise<void> {
 		}
 		if (!fallback) return;
 	}
-	// Both providers multiplex an unscoped MCP connection. Kilo can attest its calls via a host plugin.
-	let mcpServers = ["kimi", "kilo"].includes(options.harness) ? [] : [mcp];
+	// Shared transports require a provider hook or plugin to identify each caller.
+	let mcpServers = ["kimi", "kilo", "qwen"].includes(options.harness)
+		? []
+		: [mcp];
+	let qwenScopes: QwenToolScopes | undefined;
+	if (options.harness === "qwen" && toolKey) {
+		const scope = new QwenToolScopes(identityDir, toolKey);
+		try {
+			if (await scope.start(env)) {
+				qwenScopes = scope;
+				mcpServers = [mcp];
+			}
+		} catch (error) {
+			scope.close();
+			await rm(identityDir, { recursive: true, force: true });
+			throw error;
+		}
+	}
 	let scopedKilo = false;
 	let kiloEvents: KiloEvents | undefined;
 	if (options.harness === "kilo" && toolKey) {
@@ -3360,6 +3410,7 @@ export async function runAcpBridge(options: AcpBridgeOptions): Promise<void> {
 		piSteering,
 		undefined,
 		kiloEvents,
+		qwenScopes,
 	);
 	const stopController = new AbortController();
 	let stopInput: (() => void) | undefined;

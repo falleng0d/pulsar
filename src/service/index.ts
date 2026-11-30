@@ -1284,6 +1284,18 @@ export class PulsarService {
 
 	/** Refuses a second MCP connection for a session id that is already served. */
 	checkClaim(caller: Caller, reg: Registration) {
+		if (
+			reg.harness === "qwen" &&
+			reg.role === "mcp" &&
+			(reg.meta?.acp === "1" ||
+				this.registry.get(
+					this.registry.agentId(reg.harness, reg.sessionId, reg.pid),
+				)?.meta.acp === "1")
+		)
+			throw new RpcError(
+				"forbidden",
+				"Qwen MCP requires a scoped tool connection.",
+			);
 		this.registry.checkClaim(caller, reg);
 	}
 
@@ -1818,6 +1830,20 @@ export class PulsarService {
 		);
 		const { registry, mailbox } = this;
 		const claudeChild = this.claudeChildHooks.source(caller, method);
+		const callerId = agentIdOf(caller.principal);
+		if (
+			callerId &&
+			method !== "acp.tool.bind" &&
+			this.sessions.role(caller) === "cli" &&
+			!this.claudeChildHooks.hasBinding(caller)
+		) {
+			const agent = registry.get(callerId);
+			if (agent?.harness === "qwen" && agent.meta.acp === "1")
+				throw new RpcError(
+					"forbidden",
+					"Qwen did not verify this tool's calling session.",
+				);
+		}
 		switch (method) {
 			case "status":
 				return {
@@ -2241,8 +2267,16 @@ export class PulsarService {
 						"forbidden",
 						"The provider did not verify the calling session.",
 					);
-				if (resolved.sessionId === parent.sessionId)
+				if (resolved.sessionId === parent.sessionId) {
+					if (parent.harness === "qwen")
+						this.claudeChildHooks.bindManagedRoot(
+							caller,
+							parent,
+							() => this.sessions.extensionFor(parent.id) === owner,
+							p.tool,
+						);
 					return { agent: this.publicAgent(parent) };
+				}
 				if (parent.harness === "antigravity") {
 					const { waitForAntigravityChild } = await import(
 						"../harnesses/antigravity-children.ts"

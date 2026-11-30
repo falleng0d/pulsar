@@ -381,10 +381,16 @@ export function callEvent(
 	if (
 		args &&
 		(Object.hasOwn(args, "sourceProof") ||
-			Object.hasOwn(args, "_pulsarKilo")) &&
+			Object.hasOwn(args, "_pulsarKilo") ||
+			Object.hasOwn(args, "_pulsarQwen")) &&
 		pulsarTool(name)
 	) {
-		const { sourceProof: _proof, _pulsarKilo: _scope, ...visible } = args;
+		const {
+			sourceProof: _proof,
+			_pulsarKilo: _scope,
+			_pulsarQwen: _qwen,
+			...visible
+		} = args;
 		input = visible;
 	}
 	input = readableToolInput(input);

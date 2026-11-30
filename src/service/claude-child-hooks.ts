@@ -49,6 +49,7 @@ interface SourceProof {
 }
 
 interface BoundSource {
+	root?: boolean;
 	managedActive?: () => boolean;
 	proof: SourceProof;
 	child: Agent;
@@ -284,6 +285,38 @@ export class ClaudeChildHooks {
 	}
 
 	/** An authenticated managed tool call can act only through its declared MCP tool. */
+	hasBinding(caller: Caller) {
+		return this.bound.has(caller);
+	}
+	bindManagedRoot(
+		caller: Caller,
+		parent: Agent,
+		managedActive: () => boolean,
+		tool: unknown,
+	) {
+		if (
+			!parent.pid ||
+			typeof tool !== "string" ||
+			!Object.hasOwn(PULSAR_TOOLS, tool) ||
+			this.bound.has(caller)
+		)
+			throw new RpcError("forbidden", "Invalid managed tool call.");
+		this.bound.set(caller, {
+			root: true,
+			managedActive,
+			proof: {
+				parentId: parent.id,
+				key: "",
+				pid: parent.pid,
+				tool,
+				operations: PULSAR_TOOLS[tool as keyof typeof PULSAR_TOOLS],
+				until: Date.now() + LIVE_MS,
+			},
+			child: parent,
+			wrote: false,
+		});
+	}
+
 	bindManaged(
 		caller: Caller,
 		owner: Caller,
@@ -345,7 +378,9 @@ export class ClaudeChildHooks {
 		)
 			throw new RpcError(
 				"forbidden",
-				"operation is outside this Claude subagent tool proof",
+				bound.managedActive
+					? "operation is outside this session tool proof"
+					: "operation is outside this Claude subagent tool proof",
 			);
 		if (
 			[
@@ -360,11 +395,13 @@ export class ClaudeChildHooks {
 			if (bound.wrote)
 				throw new RpcError(
 					"forbidden",
-					"this Claude subagent tool already sent its update",
+					bound.managedActive
+						? "this session tool already sent its update"
+						: "this Claude subagent tool already sent its update",
 				);
 			bound.wrote = true;
 		}
-		return bound.child;
+		return bound.root ? undefined : bound.child;
 	}
 
 	/** The command flushed its context to Claude. The model has not confirmed reading it. */
