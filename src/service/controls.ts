@@ -3,6 +3,7 @@ import { validAcpModeId } from "../harnesses/acp-controls.ts";
 import { recordedAntigravityMode } from "../harnesses/antigravity-mode.ts";
 import {
 	antigravityPane,
+	submitAntigravityCommand,
 	withAntigravityPane,
 } from "../harnesses/antigravity-pane.ts";
 import { codexControlReady, codexRpc } from "../harnesses/codex-rpc.ts";
@@ -654,17 +655,22 @@ export class Controls {
 					: {}),
 			};
 		}
-		if (s?.recognized && s.mode)
-			return { ...base, current: s.mode, live: true, canSwitch: true };
+		const busyCodex = agent.harness === "codex" && agent.status === "busy";
+		if (s?.recognized && s.mode) {
+			const reason = s.input === "draft"
+				? "Someone has unsent text in the agent's terminal."
+				: busyCodex ? "Codex runs a turn; switch when it is idle." : undefined;
+			return { ...base, current: s.mode, live: true, canSwitch: !reason, ...(reason && {reason}) };
+		}
 
 		if (
-			agent.harness === "codex" &&
+			!pane && agent.harness === "codex" &&
 			agent.sessionId &&
 			(await this.ports.codexReady())
 		)
-			return { ...base, current: await logged(), live: false, canSwitch: true };
+			return { ...base, current: await logged(), live: false, canSwitch: !busyCodex, ...(busyCodex && {reason: "Codex runs a turn; switch when it is idle."}) };
 
-		if (agent.harness === "opencode" && agent.sessionId) {
+		if (!pane && agent.harness === "opencode" && agent.sessionId) {
 			const r = await this.ports.opencode(
 				"GET",
 				`/api/session/${encodeURIComponent(agent.sessionId)}`,
@@ -1012,12 +1018,18 @@ export class Controls {
 			const { commands } = await this.catalogs.list(agent);
 			if (commands.some((c) => c.name === cmd.name && c.terminalOnly)) {
 				const pane = await this.ports.pane(agent);
-				if (pane)
-					return done(
-						await withAntigravityPane(agent.id, () =>
-							this.type(agent, pane, line),
-						),
-					);
+				if (pane) {
+					const receipt = await submitAntigravityCommand(agent, line);
+					return done({
+						result: receipt.ok
+							? "ok"
+							: receipt.uncertain
+								? "failed"
+								: "blocked",
+						via: receipt.via,
+						detail: receipt.detail,
+					});
+				}
 			}
 			return runAntigravityCommand(
 				agent,

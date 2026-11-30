@@ -125,6 +125,23 @@ export function wakeAntigravityPane(
 	agent: Agent,
 	text: string,
 	opts: TmuxOptions = {},
+) {
+	return submitAntigravityInput(agent, text, "message", opts);
+}
+
+export function submitAntigravityCommand(
+	agent: Agent,
+	line: string,
+	opts: TmuxOptions = {},
+) {
+	return submitAntigravityInput(agent, line, "command", opts);
+}
+
+function submitAntigravityInput(
+	agent: Agent,
+	text: string,
+	kind: "command" | "message",
+	opts: TmuxOptions,
 ): Promise<DeliveryResult> {
 	return withAntigravityPane(agent.id, async () => {
 		const via = "tmux";
@@ -138,7 +155,9 @@ export function wakeAntigravityPane(
 			state.busy ||
 			state.input !== "empty" ||
 			CONTROL_BYTES.test(text) ||
-			text.trimStart().startsWith("/")
+			(kind === "command"
+				? !/^\/[a-zA-Z0-9][\w.:-]*(?: [^\r\n\t]*)?$/.test(text)
+				: text.trimStart().startsWith("/"))
 		)
 			return {
 				ok: false,
@@ -172,6 +191,13 @@ export function wakeAntigravityPane(
 					uncertain: true,
 					via,
 					detail: "The terminal did not confirm Enter.",
+				};
+			// Some slash commands replace the composer with a native picker.
+			if (kind === "command")
+				return {
+					ok: true,
+					via,
+					detail: "Submitted to the Antigravity terminal.",
 				};
 			for (let j = 0; j < 12; j++) {
 				await settle();

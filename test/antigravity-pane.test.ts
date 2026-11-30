@@ -57,6 +57,15 @@ describe("native Antigravity terminal", () => {
 		expect(matchesAntigravityDraft("one two", "one\ntwo")).toBe(false);
 		expect(matchesAntigravityDraft("one\ntwo\nextra", "one two")).toBe(false);
 	});
+	test("slash submission matches the whole composer even if history contains the proposed command", () => {
+		const prefix = `/compact ${"A".repeat(90)}`;
+		const line = `${prefix} expected`;
+		const state = read(`> ${prefix} someone else's edit`, idle, `> ${line}\n`);
+		expect(state.recognized).toBe(true);
+		expect(matchesAntigravityDraft(state.draft, line)).toBe(false);
+		expect(matchesAntigravityDraft(read(`> ${line}`).draft, line)).toBe(true);
+	});
+
 	test("Escape cancels only at a confirmed active turn", () => {
 		const cancel = "esc to cancel                        Gemini 3.1 Pro · low";
 		expect(read(">", cancel, "⡿  Generating...\n")).toMatchObject({
