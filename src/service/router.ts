@@ -5,6 +5,7 @@ import { daemonLog } from "../log.ts";
 import { RpcError } from "../rpc.ts";
 import type { Store } from "../store.ts";
 import type { Agent, Message, Receipt } from "../types.ts";
+import type { UploadedImage } from "../upload-images.ts";
 import type { Caller } from "./caller.ts";
 import { LIMITS } from "./limits.ts";
 import { isLocalSubagentId, isRemote } from "./pool.ts";
@@ -59,15 +60,24 @@ export class Router {
 	private readonly waking = new Map<string, Promise<Receipt>>();
 	private readonly wakeRequests = new Map<
 		string,
-		{ caller: Caller; finish: (ok: boolean | null) => void }
+		{
+			caller: Caller;
+			finish: (ok: boolean | null, busy?: boolean) => void;
+			started?: () => void;
+		}
 	>();
 
 	/** Replies belong to the specific relay connection that received the request. */
 	wakeResult(caller: Caller, params: Record<string, unknown>) {
 		const request = this.wakeRequests.get(String(params.requestId));
 		if (!request || request.caller !== caller) return { ok: false };
+		if (params.started === true && request.started) {
+			request.started();
+			return { ok: true };
+		}
 		request.finish(
 			params.ok === true ? true : params.uncertain === false ? false : null,
+			params.busy === true,
 		);
 		return { ok: true };
 	}
@@ -77,23 +87,37 @@ export class Router {
 		target: Agent,
 		message: PushMessage,
 		text: string,
+		images?: UploadedImage[],
 	) {
 		const key = JSON.stringify([target.id, message.id]);
+		const via =
+			target.meta.acpChildPrompt === "1" ? "acp-child" : "native-wake";
 		const pending = this.waking.get(key);
 		if (pending) return pending;
 		const requestId = randomUUID();
 		const result = new Promise<Receipt>((resolve) => {
-			const finish = (ok: boolean | null) => {
+			const finish = (ok: boolean | null, busy = false) => {
 				clearTimeout(timeout);
 				caller.closed.removeEventListener("abort", cancel);
 				this.wakeRequests.delete(requestId);
+				if (via === "acp-child" && sent) {
+					const current = this.store.receipt(message.id, target.id);
+					if (
+						current &&
+						(current.state !== "sent" ||
+							(current.attempt ?? 1) !== (message.attempt ?? 1))
+					) {
+						resolve(current);
+						return;
+					}
+				}
 				if (ok === null) {
 					const receipt = this.receipt(
 						message.id,
 						target,
 						"nacked",
-						"native-wake",
-						"Delivery unknown: the native session did not confirm the message.",
+						via,
+						"Delivery unknown: the session did not confirm the message.",
 					);
 					this.onUncertain(receipt);
 					resolve(receipt);
@@ -104,27 +128,37 @@ export class Router {
 						message.id,
 						target,
 						ok ? "delivered" : "queued",
-						"native-wake",
+						!ok && busy && target.meta.acpChildPrompt === "1" ? NEXT_TURN : via,
 						ok
 							? message.priority === "urgent"
 								? URGENT_HANDOFF
 								: null
-							: "The native conversation could not take the message.",
+							: "The conversation could not take the message.",
 					),
 				);
 			};
 			const cancel = () => finish(null);
 			const timeout = setTimeout(cancel, 15_000);
-			this.wakeRequests.set(requestId, { caller, finish });
+			let sent: Receipt | undefined;
+			// ACP may take minutes to produce a first token. Return the submitted
+			// receipt now and keep the exact connection's final acknowledgement.
+			const started =
+				via === "acp-child"
+					? () => {
+							clearTimeout(timeout);
+							if (sent) resolve(sent);
+						}
+					: undefined;
+			this.wakeRequests.set(requestId, { caller, finish, started });
 			caller.closed.addEventListener("abort", cancel, { once: true });
 			if (caller.closed.aborted) finish(false);
 			else {
-				this.receipt(
+				sent = this.receipt(
 					message.id,
 					target,
 					"sent",
-					"native-wake",
-					"Submitted to the native session",
+					via,
+					"Submitted to the session",
 				);
 				caller.emit("wake", {
 					requestId,
@@ -132,6 +166,7 @@ export class Router {
 					attempt: message.attempt ?? 1,
 					sessionId: target.sessionId,
 					text,
+					...(images?.length && { images }),
 				});
 			}
 		}).finally(() => this.waking.delete(key));
@@ -310,6 +345,14 @@ export class Router {
 		const key = JSON.stringify([target.id, message.id]);
 		const pending = this.pushing.get(key);
 		if (pending) return pending;
+		if (target.meta.acpChildPrompt === "1" && target.status === "busy")
+			return this.receipt(
+				message.id,
+				target,
+				"queued",
+				NEXT_TURN,
+				"Waiting for the child’s current turn to finish",
+			);
 		if (
 			message.priority === "normal" &&
 			(!isLocalSubagentId(target.id) || this.registry.hasNativeHook(target)) &&
@@ -565,26 +608,28 @@ export class Router {
 		const text = this.frame(message, sender);
 		const detail = message.priority === "urgent" ? URGENT_HANDOFF : null;
 		const ext = this.sessions.extensionFor(target.id);
+		const refs = message.imageRefs;
+		const images =
+			refs?.length &&
+			(ext || target.meta.acpChildPrompt === "1") &&
+			target.meta.acpImage === "1"
+				? this.store.uploadedImages(
+						refs,
+						sender.harness === "user"
+							? (sender.meta.localId ?? sender.id).slice("user:".length)
+							: "",
+						target.id,
+					)
+				: [];
+		if (!images)
+			return this.receipt(
+				message.id,
+				target,
+				"failed",
+				"extension",
+				"An uploaded image expired or belongs to a different session. Attach it again.",
+			);
 		if (ext) {
-			const refs = message.imageRefs;
-			const images =
-				refs?.length && target.meta.acpImage === "1"
-					? this.store.uploadedImages(
-							refs,
-							sender.harness === "user"
-								? (sender.meta.localId ?? sender.id).slice("user:".length)
-								: "",
-							target.id,
-						)
-					: [];
-			if (!images)
-				return this.receipt(
-					message.id,
-					target,
-					"failed",
-					"extension",
-					"An uploaded image expired or belongs to a different session. Attach it again.",
-				);
 			ext.emit("push", {
 				...(images.length && { images }),
 				message: { ...delivered(message, sender), ...attemptOf(message) },
@@ -607,7 +652,7 @@ export class Router {
 				NATIVE_STEER,
 				"Waiting for the session’s next message hook",
 			);
-		if (relay) return this.wake(relay, target, message, text);
+		if (relay) return this.wake(relay, target, message, text, images);
 		if (
 			target.meta.subagentPull === "1" ||
 			target.meta.subagentPull === "native-hook"

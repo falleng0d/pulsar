@@ -1,7 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { appendFile, rename, writeFile } from "node:fs/promises";
 import { isAbsolute } from "node:path";
-import type { SessionUpdate, SubagentUpdate } from "@agentclientprotocol/sdk";
+import type {
+	ContentBlock,
+	SessionUpdate,
+	SubagentUpdate,
+} from "@agentclientprotocol/sdk";
+import { parsePush } from "../push-frame.ts";
+import { pushEvent } from "../transcripts/summary.ts";
 import type { TranscriptEvent } from "../transcripts/types.ts";
 import {
 	hash,
@@ -73,6 +79,7 @@ export class AcpChildren {
 				state: "unknown",
 				requiresAction: false,
 				acpCancel: false,
+				acpPrompt: false,
 			});
 	}
 
@@ -86,6 +93,38 @@ export class AcpChildren {
 
 	ownedBy(id: string, parent: string): boolean {
 		return this.children.get(id)?.parent === parent;
+	}
+
+	recordDelivery(
+		id: string,
+		messageId: string,
+		text: string,
+		content: ContentBlock[],
+	) {
+		const child = this.children.get(id);
+		if (!child) return;
+		const base = { id: "acp:delivery:" + messageId, ts: Date.now() };
+		const frame = parsePush(text);
+		const event: ChildEvent =
+			frame?.messageId === messageId
+				? pushEvent(base, frame)
+				: { ...base, role: "user", kind: "text", text };
+		const media = content.flatMap((block) =>
+			block.type === "image" ? (child.media.save(block) ?? []) : [],
+		);
+		this.recordChild(child, {
+			...event,
+			...(media.length && { acpImages: media }),
+		});
+		child.lastChunk = undefined;
+	}
+
+	setPromptable(id: string) {
+		const row = this.children.get(id)?.row;
+		if (row && !row.acpPrompt) {
+			row.acpPrompt = true;
+			this.persist();
+		}
 	}
 
 	canCancel(id: string) {

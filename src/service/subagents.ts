@@ -330,7 +330,10 @@ export class Subagents {
 					this.registry.agentId(agent.harness, sub.sessionId, null),
 				);
 			if (sub.state === "done") continue;
-			if (agent.meta.acp === "1" && this.managedInbox(agent, sub.key)) {
+			const managedInbox =
+				agent.meta.acp === "1" && this.managedInbox(agent, sub.key);
+			if (managedInbox) target.meta.acpChildInbox = "1";
+			if (!relay && managedInbox) {
 				target = this.hookIdentity(target);
 				target.meta.subagentPull = "inbox";
 				target.reach = "pull";
@@ -476,9 +479,11 @@ export class Subagents {
 			this.onObserved(observedAgent(agent, sub)),
 		);
 		if (changed) this.events.emit("subagents", { agentId: agent.id, counts });
-		if (driver?.subagents?.invocationHook)
+		if (driver?.subagents?.invocationHook || agent.meta.acp === "1")
 			for (const child of e.direct.values())
 				if (
+					(driver?.subagents?.invocationHook ||
+						child.meta.acpChildPrompt === "1") &&
 					child.status === "idle" &&
 					previous.get(child.id)?.status === "busy"
 				)
@@ -734,7 +739,14 @@ export class Subagents {
 				subagentOf: parent.id,
 				subagentKey: sub.key,
 				...(parent.meta.acp === "1"
-					? { acpChild: "1", acpChildCancel: sub.acpCancel ? "1" : "0" }
+					? {
+							acpChild: "1",
+							acpChildCancel: sub.acpCancel ? "1" : "0",
+							...(sub.acpPrompt && {
+								acpChildPrompt: "1",
+								acpImage: parent.meta.acpImage ?? "0",
+							}),
+						}
 					: {}),
 			},
 		};

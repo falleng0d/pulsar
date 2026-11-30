@@ -8,6 +8,8 @@ import type { HarnessIdent } from "./types.ts";
 /** `_meta` key OpenCode uses to say which of its sessions made a tool call. */
 const SESSION_KEY = "ai.opencode/sessionID";
 
+export const OPENCODE_SESSION_ID = /^ses_[a-zA-Z0-9]{8,100}$/;
+
 export { opencodeServiceRunning } from "./opencode-api.ts";
 
 export interface OpencodeSessionIdentity {

@@ -84,7 +84,7 @@ test("Antigravity signs host-supplied session metadata and consumes a claim once
 	expect(antigravityToolClaim("key", other, meta, "send")).toBeUndefined();
 	const claim = antigravityToolClaim("key", root, meta, "send")!;
 	expect(
-		new AcpToolScopes("another").consumeAntigravity(
+		new AcpToolScopes("another").consumeHostClaim(
 			root,
 			claim.callId,
 			claim.proof,
@@ -92,10 +92,10 @@ test("Antigravity signs host-supplied session metadata and consumes a claim once
 		),
 	).toBeUndefined();
 	expect(
-		scopes.consumeAntigravity(other, claim.callId, claim.proof, "send"),
+		scopes.consumeHostClaim(other, claim.callId, claim.proof, "send"),
 	).toBeUndefined();
 	expect(
-		scopes.consumeAntigravity(
+		scopes.consumeHostClaim(
 			root,
 			claim.callId.replace(child, other),
 			claim.proof,
@@ -103,13 +103,13 @@ test("Antigravity signs host-supplied session metadata and consumes a claim once
 		),
 	).toBeUndefined();
 	expect(
-		scopes.consumeAntigravity(root, claim.callId, claim.proof, "inbox"),
+		scopes.consumeHostClaim(root, claim.callId, claim.proof, "inbox"),
 	).toBeUndefined();
+	expect(scopes.consumeHostClaim(root, claim.callId, claim.proof, "send")).toBe(
+		child,
+	);
 	expect(
-		scopes.consumeAntigravity(root, claim.callId, claim.proof, "send"),
-	).toBe(child);
-	expect(
-		scopes.consumeAntigravity(root, claim.callId, claim.proof, "send"),
+		scopes.consumeHostClaim(root, claim.callId, claim.proof, "send"),
 	).toBeUndefined();
 	const expired =
 		child +
@@ -118,7 +118,7 @@ test("Antigravity signs host-supplied session metadata and consumes a claim once
 		"_" +
 		crypto.randomUUID();
 	expect(
-		scopes.consumeAntigravity(
+		scopes.consumeHostClaim(
 			root,
 			expired,
 			acpToolProof("key", expired, "send", { root }),
@@ -313,7 +313,7 @@ test("managed Antigravity lists native children and offers a direct inbox after 
 				proof: string;
 				tool: string;
 			};
-			const sessionId = scopes.consumeAntigravity(
+			const sessionId = scopes.consumeHostClaim(
 				root,
 				r.callId,
 				r.proof,

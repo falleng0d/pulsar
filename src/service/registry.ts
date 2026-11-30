@@ -485,6 +485,17 @@ export class Registry {
 	}
 
 	wakeRelay(agent: Agent) {
+		if (
+			agent.meta.acpChildPrompt === "1" &&
+			agent.meta.acpChild === "1" &&
+			splitSubagentId(agent.id)?.parentId === agent.meta.subagentOf &&
+			agent.meta.subagentOf &&
+			agent.sessionId
+		) {
+			const parent = this.get(agent.meta.subagentOf);
+			if (parent?.meta.acp === "1" && parent.sessionId !== agent.sessionId)
+				return this.sessions.extensionFor(parent.id);
+		}
 		const own = this.sessions.wakeFor(agent.id);
 		if (own || !agent.meta.subagentOf || !agent.sessionId) return own;
 		const relay = this.sessions.wakeFor(agent.meta.subagentOf);
@@ -561,7 +572,8 @@ export class Registry {
 				(this.hasNativeHook(agent) ||
 					(acp && ext && agent.meta.acpToolScope === "1") ||
 					(agent.meta.acpChild === "1" &&
-						agent.meta.subagentPull === "inbox" &&
+						(agent.meta.subagentPull === "inbox" ||
+							agent.meta.acpChildInbox === "1") &&
 						!!this.sessions.extensionFor(agent.meta.subagentOf ?? "")) ||
 					(ext &&
 						(this.sessions.supports(ext, "inbox") ||

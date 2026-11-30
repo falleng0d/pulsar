@@ -44,6 +44,15 @@ export function antigravityToolClaim(
 		!ANTIGRAVITY_SESSION_ID.test(id)
 	)
 		return;
+	return hostToolClaim(key, root, id, tool);
+}
+
+export function hostToolClaim(
+	key: string,
+	root: string,
+	id: string,
+	tool: string,
+) {
 	const callId = `${id}_${Date.now().toString(36)}_${lazyCrypto().randomUUID()}`;
 	const proof = acpToolProof(key, callId, tool, { root });
 	return proof ? { callId, proof } : undefined;
@@ -56,21 +65,23 @@ export class AcpToolScopes {
 		{ session: string; proof: string; tool: string; expires: number }
 	>();
 	private readonly claims = new Map<string, number>();
-	consumeAntigravity(
+	consumeHostClaim(
 		root: string,
 		callId: unknown,
 		proof: unknown,
 		tool: unknown,
+		validSession: RegExp = ANTIGRAVITY_SESSION_ID,
 	) {
 		if (typeof callId !== "string" || typeof proof !== "string") return;
 		const parts = callId.split("_");
-		const [session, timestamp, nonce] = parts;
+		const nonce = parts.pop(),
+			timestamp = parts.pop(),
+			session = parts.join("_");
 		if (
-			parts.length !== 3 ||
 			!session ||
 			!timestamp ||
 			!nonce ||
-			!ANTIGRAVITY_SESSION_ID.test(session) ||
+			!validSession.test(session) ||
 			!ANTIGRAVITY_SESSION_ID.test(nonce) ||
 			!/^[a-z0-9]{7,10}$/.test(timestamp)
 		)

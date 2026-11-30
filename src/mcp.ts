@@ -9,10 +9,12 @@ import {
 	ACP_TOOL_KEY,
 	acpToolProof,
 	antigravityToolClaim,
+	hostToolClaim,
 } from "./harnesses/acp-tool-scope.ts";
 import { ANTIGRAVITY_SESSION_ID } from "./harnesses/antigravity-ident.ts";
 import { codexToolThreadId } from "./harnesses/codex-ident.ts";
 import { IDENTS, identFor } from "./harnesses/ident.ts";
+import { OPENCODE_SESSION_ID } from "./harnesses/opencode-ident.ts";
 import { detectRegistration } from "./identity.ts";
 import { McpStdioServer } from "./mcp-server.ts";
 import {
@@ -374,18 +376,24 @@ export async function runMcp() {
 			if (!registration)
 				throw new Error("The managed ACP session is unavailable");
 			if (
-				registration.harness === "antigravity" &&
+				(registration.harness === "antigravity" ||
+					registration.harness === "opencode") &&
 				registration.meta?.acpToolScope === "1"
 			) {
 				const key = process.env[ACP_TOOL_KEY];
+				const source = meta?.["ai.opencode/sessionID"];
 				const claim =
 					key &&
 					tool &&
 					registration.sessionId &&
-					antigravityToolClaim(key, registration.sessionId, meta, tool);
+					(registration.harness === "antigravity"
+						? antigravityToolClaim(key, registration.sessionId, meta, tool)
+						: typeof source === "string" &&
+							OPENCODE_SESSION_ID.test(source) &&
+							hostToolClaim(key, registration.sessionId, source, tool));
 				if (!claim || !tool)
 					throw new Error(
-						"Antigravity did not verify the invoking conversation.",
+						"The provider did not verify the invoking conversation.",
 					);
 				return scopedTool(registration, claim.proof, tool, claim.callId);
 			}

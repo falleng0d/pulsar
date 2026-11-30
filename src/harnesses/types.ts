@@ -76,6 +76,8 @@ export interface FoundSubagent {
 	cwd?: string | null;
 	/** Managed ACP negotiated cancellation for this child on the parent connection. */
 	acpCancel?: boolean;
+	/** The owning bridge successfully attached to this exact child for addressed prompts. */
+	acpPrompt?: boolean;
 	/** This specific child exposes a verified addressed delivery path. */
 	direct?: boolean;
 }

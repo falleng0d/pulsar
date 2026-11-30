@@ -1,0 +1,216 @@
+import type {
+	ClientConnection,
+	ContentBlock,
+	McpServerStdio,
+	SessionUpdate,
+} from "@agentclientprotocol/sdk";
+import type { UploadedImage } from "../upload-images.ts";
+import type { AcpChildren } from "./acp-children.ts";
+import { acpPrompt } from "./acp-prompt.ts";
+import { normalizeAcpToolMedia } from "./acp-tool-media.ts";
+import { OPENCODE_SESSION_ID } from "./opencode-ident.ts";
+
+export const OPENCODE_CHILD_UPDATES = "opencode/child-session-updates";
+
+type State = "running" | "idle";
+type Child = {
+	parent: string;
+	state: State;
+	attached?: Promise<boolean>;
+	active?: { ack: () => void; text: string };
+};
+
+/** The private ACP connection names the root, immediate parent and child on every notification. */
+export class OpenCodeAcpChildren {
+	private readonly sessions = new Map<string, Child>();
+	private readonly root: string;
+	private readonly children: AcpChildren;
+	private readonly connection: ClientConnection;
+	private readonly cwd: string;
+	private readonly servers: McpServerStdio[];
+	constructor(
+		root: string,
+		children: AcpChildren,
+		connection: ClientConnection,
+		cwd: string,
+		servers: McpServerStdio[],
+	) {
+		this.root = root;
+		this.children = children;
+		this.connection = connection;
+		this.cwd = cwd;
+		this.servers = servers;
+	}
+	private state(parent: string, id: string, state: State, title?: string) {
+		this.children.update(
+			parent,
+			{
+				sessionUpdate: "subagent_update",
+				sessionId: id,
+				state: { state },
+				...(title && { title }),
+				capabilities: this.sessions.get(id)?.active ? { cancel: {} } : {},
+			},
+			() => {},
+		);
+	}
+	observe(raw: unknown) {
+		if (!raw || typeof raw !== "object") return;
+		const p = raw as Record<string, unknown>,
+			id = p.childSessionId,
+			parent = p.parentSessionId;
+		if (
+			p.rootSessionId !== this.root ||
+			typeof id !== "string" ||
+			!OPENCODE_SESSION_ID.test(id) ||
+			id === this.root ||
+			id === parent ||
+			typeof parent !== "string" ||
+			(parent !== this.root && !this.children.announced(parent))
+		)
+			return;
+		if (p.type === "status") {
+			if (
+				!["created", "running", "completed", "failed", "cancelled"].includes(
+					String(p.status),
+				)
+			)
+				return;
+			const previous = this.sessions.get(id);
+			if (previous && previous.parent !== parent) return;
+			const state =
+				p.status === "created" || p.status === "running" ? "running" : "idle";
+			this.state(
+				parent,
+				id,
+				previous?.active ? "running" : state,
+				typeof p.title === "string" ? p.title : undefined,
+			);
+			if (!this.children.ownedBy(id, parent)) return;
+			const child: Child = previous ?? { parent, state };
+			child.state = state;
+			this.sessions.set(id, child);
+			if (!child.attached) {
+				child.attached = this.connection.agent
+					.request("session/resume", {
+						sessionId: id,
+						cwd: this.cwd,
+						mcpServers: this.servers,
+					})
+					.then(
+						() => {
+							this.children.setPromptable(id);
+							return true;
+						},
+						() => {
+							delete child.attached;
+							return false;
+						},
+					);
+			}
+			return;
+		}
+		if (this.sessions.get(id)?.active) return;
+		if (
+			p.type !== "update" ||
+			!this.children.ownedBy(id, parent) ||
+			!p.update ||
+			typeof p.update !== "object"
+		)
+			return;
+		const update = p.update as SessionUpdate;
+		// Only the provider's status notification establishes ownership.
+		if (
+			[
+				"agent_message_chunk",
+				"agent_thought_chunk",
+				"user_message_chunk",
+				"tool_call",
+				"tool_call_update",
+				"plan",
+				"plan_update",
+				"plan_removed",
+			].includes(update.sessionUpdate)
+		)
+			this.children.update(id, normalizeAcpToolMedia(update), () => {});
+	}
+	/** Only addressed prompts use ordinary ACP notifications. Autonomous work uses the child stream. */
+	directUpdate(session: string, update: SessionUpdate) {
+		const child = this.sessions.get(session);
+		if (!child) return false;
+		const active = child.active;
+		if (
+			active &&
+			update.sessionUpdate === "user_message_chunk" &&
+			update.content.type === "text" &&
+			update.content.text === active.text
+		) {
+			active.ack();
+			return true;
+		}
+		if (
+			active &&
+			(update.sessionUpdate === "agent_message_chunk" ||
+				update.sessionUpdate === "agent_thought_chunk" ||
+				update.sessionUpdate === "tool_call")
+		)
+			active.ack();
+		if (
+			active ||
+			update.sessionUpdate === "config_option_update" ||
+			update.sessionUpdate === "session_info_update"
+		)
+			this.children.update(session, update, () => {});
+		return true;
+	}
+	async prompt(
+		id: string,
+		messageId: string,
+		text: string,
+		images: UploadedImage[] | undefined,
+		receipt: (ok: boolean, uncertain?: boolean, busy?: boolean) => void,
+		started?: () => void,
+	) {
+		const child = this.sessions.get(id);
+		if (!child || !(await child.attached)) {
+			receipt(false);
+			return;
+		}
+		let content: ContentBlock[];
+		try {
+			content = await acpPrompt(text, images);
+		} catch {
+			receipt(false);
+			return;
+		}
+		if (child.state !== "idle" || child.active) {
+			receipt(false, false, true);
+			return;
+		}
+		let acknowledged = false;
+		const ack = () => {
+			if (!acknowledged) {
+				acknowledged = true;
+				this.children.recordDelivery(id, messageId, text, content);
+				receipt(true);
+			}
+		};
+		child.active = { ack, text };
+		this.state(child.parent, id, "running");
+		try {
+			const pending = this.connection.agent.request("session/prompt", {
+				sessionId: id,
+				prompt: content,
+			});
+			started?.();
+			const response = await pending;
+			if (response.stopReason && response.stopReason !== "cancelled") ack();
+			else if (!acknowledged) receipt(false, true);
+		} catch {
+			if (!acknowledged) receipt(false, true);
+		} finally {
+			delete child.active;
+			this.state(child.parent, id, child.state);
+		}
+	}
+}

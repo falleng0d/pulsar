@@ -1,0 +1,151 @@
+import { expect, test } from "bun:test";
+import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import type { ClientConnection, SessionUpdate } from "@agentclientprotocol/sdk";
+import {
+	hash,
+	indexFile,
+	logFile,
+	readAcpChildren,
+} from "../src/harnesses/acp-child-index.ts";
+import { AcpChildren } from "../src/harnesses/acp-children.ts";
+import { OpenCodeAcpChildren } from "../src/harnesses/opencode-acp-children.ts";
+import { restoreEnv } from "./helpers.ts";
+
+test("OpenCode binds only announced descendants, keeps private transcripts separate, and accepts an addressed prompt once", async () => {
+	const home = await mkdtemp(join(tmpdir(), "pulsar-oc-children-"));
+	const previous = process.env.PULSAR_HOME;
+	process.env.PULSAR_HOME = home;
+	try {
+		const root = "ses_realRoot1",
+			child = "ses_realChild1",
+			sibling = "ses_realChild2",
+			unknown = "ses_unowned123";
+		await mkdir(dirname(indexFile("opencode", root)), { recursive: true });
+		const children = new AcpChildren("opencode", root, () => {});
+		const requested = Promise.withResolvers<void>(),
+			finish = Promise.withResolvers<{ stopReason: "end_turn" }>(),
+			calls: Array<{ method: string; sessionId: string }> = [];
+		const connection = {
+			agent: {
+				request: async (method: string, p: { sessionId: string }) => {
+					calls.push({ method, sessionId: p.sessionId });
+					if (method === "session/prompt") {
+						requested.resolve();
+						return finish.promise;
+					}
+					return {};
+				},
+			},
+		} as unknown as ClientConnection;
+		const oc = new OpenCodeAcpChildren(root, children, connection, home, []);
+		const status = (id: string, parent: string, state: string, from = root) =>
+			oc.observe({
+				rootSessionId: from,
+				parentSessionId: parent,
+				childSessionId: id,
+				title: id,
+				type: "status",
+				status: state,
+			});
+		status(unknown, root, "created", "ses_otherRoot");
+		status(unknown, unknown, "created");
+		status(root, root, "created");
+		status(unknown, sibling, "created");
+		expect(calls).toEqual([]);
+		status(child, root, "created");
+		status(child, root, "running");
+		status(sibling, root, "created");
+		status(child, sibling, "running");
+		expect(calls).toEqual([
+			{ method: "session/resume", sessionId: child },
+			{ method: "session/resume", sessionId: sibling },
+		]);
+		const update: SessionUpdate = {
+			sessionUpdate: "agent_message_chunk",
+			messageId: "first",
+			content: { type: "text", text: "private first turn" },
+		};
+		const custom = (
+			childSessionId: string,
+			parentSessionId: string,
+			u: SessionUpdate,
+		) =>
+			oc.observe({
+				rootSessionId: root,
+				childSessionId,
+				parentSessionId,
+				type: "update",
+				update: u,
+			});
+		custom(child, sibling, update);
+		custom(child, root, update);
+		expect(oc.directUpdate(child, update)).toBeTrue();
+		const receipts: unknown[][] = [];
+		const result = (...values: unknown[]) => {
+			receipts.push(values);
+		};
+		await oc.prompt(unknown, "m_x", "foreign", undefined, result);
+		await oc.prompt(child, "m_x", "busy", undefined, result);
+		expect(receipts).toEqual([[false], [false, false, true]]);
+		status(child, root, "completed");
+		const pending = oc.prompt(
+			child,
+			"m_abc",
+			"private follow-up",
+			undefined,
+			result,
+		);
+		await requested.promise;
+		expect(children.canCancel(child)).toBeTrue();
+		expect(children.canCancel(sibling)).toBeFalse();
+		const reply: SessionUpdate = {
+			sessionUpdate: "agent_message_chunk",
+			messageId: "second",
+			content: { type: "text", text: "private reply" },
+		};
+		custom(child, root, reply);
+		expect(oc.directUpdate(child, reply)).toBeTrue();
+		finish.resolve({ stopReason: "end_turn" });
+		await pending;
+		await children.flush();
+		expect(calls.at(-1)).toEqual({
+			method: "session/prompt",
+			sessionId: child,
+		});
+		expect(receipts).toEqual([[false], [false, false, true], [true]]);
+		expect(children.canCancel(child)).toBeFalse();
+		const events = (
+			await readFile(logFile("opencode", root, hash(child)), "utf8")
+		)
+			.trim()
+			.split("\n")
+			.map((s) => JSON.parse(s).text);
+		expect(events).toEqual([
+			"private first turn",
+			"private follow-up",
+			"private reply",
+		]);
+		expect(
+			await readFile(logFile("opencode", root, hash(sibling)), "utf8"),
+		).toBe("");
+		const rows = await readAcpChildren("opencode", root);
+		expect(rows.find((r) => r.sessionId === child)).toMatchObject({
+			acpPrompt: true,
+			state: "idle",
+			acpCancel: false,
+		});
+		const reopened = new AcpChildren("opencode", root, () => {}, rows);
+		reopened.persist();
+		await reopened.flush();
+		expect(
+			(await readAcpChildren("opencode", root)).find(
+				(r) => r.sessionId === child,
+			),
+		).toMatchObject({ acpPrompt: false, state: "unknown", acpCancel: false });
+	} finally {
+		restoreEnv("PULSAR_HOME", previous);
+		await rm(home, { recursive: true, force: true });
+	}
+});

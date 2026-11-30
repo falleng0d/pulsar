@@ -70,6 +70,11 @@ import {
 	recoverAntigravityToolMedia,
 } from "./antigravity-tool-media.ts";
 import { codewhaleMcpConfig } from "./codewhale-mcp.ts";
+import {
+	OPENCODE_CHILD_UPDATES,
+	OpenCodeAcpChildren,
+} from "./opencode-acp-children.ts";
+import { OPENCODE_SESSION_ID } from "./opencode-ident.ts";
 
 export interface AcpBridgeOptions {
 	command: string[];
@@ -250,6 +255,7 @@ class Bridge {
 	private retryMs = 500;
 	private stopping = false;
 	private ready = false;
+	private openCodeChildren?: OpenCodeAcpChildren;
 	private finishStartup!: () => void;
 	private readonly startupFinished = new Promise<void>((resolve) => {
 		this.finishStartup = resolve;
@@ -276,6 +282,14 @@ class Bridge {
 			home: options.env?.HOME,
 		});
 		this.app = new ClientApp()
+			.onNotification(
+				"opencode/session/child_update",
+				(raw: unknown) => raw,
+				({ params }) => {
+					if (this.ready && !this.stopping)
+						this.openCodeChildren?.observe(params);
+				},
+			)
 			.onRequest("session/request_permission", ({ params: request, signal }) =>
 				this.permission(request, signal),
 			)
@@ -304,6 +318,7 @@ class Bridge {
 						this.children?.announced(sessionId)
 					)
 						this.toolScopes?.observe(sessionId, update);
+					if (this.openCodeChildren?.directUpdate(sessionId, update)) return;
 					if (this.childUpdate(sessionId, update)) return;
 					if (sessionId === this.sessionId) this.sessionUpdate(update);
 				},
@@ -349,6 +364,33 @@ class Bridge {
 				...(message?.priority === "urgent" ? { urgent: true } : {}),
 			});
 		});
+		this.daemon.on("wake", (data) => {
+			const { requestId, sessionId, messageId, text, images } = data as {
+				requestId: string;
+				sessionId: string;
+				messageId: string;
+				text: string;
+				images?: UploadedImage[];
+			};
+			const reply = (ok: boolean, uncertain = false, busy = false) =>
+				this.notify("wake_result", { requestId, ok, uncertain, busy });
+			if (
+				this.ready &&
+				!this.stopping &&
+				this.openCodeChildren &&
+				typeof sessionId === "string" &&
+				typeof text === "string"
+			)
+				void this.openCodeChildren.prompt(
+					sessionId,
+					messageId,
+					text,
+					images,
+					reply,
+					()=>this.notify("wake_result",{requestId,started:true}),
+				);
+			else reply(false);
+		});
 		this.daemon.on("interrupt", (data) => {
 			const { requestId, childSessionId } = data as {
 				requestId: string;
@@ -391,6 +433,9 @@ class Bridge {
 					plan: {},
 					elicitation: { form: {} },
 					subagents: {},
+					...(this.options.harness === "opencode" && {
+						_meta: { [OPENCODE_CHILD_UPDATES]: true },
+					}),
 				},
 				clientInfo: { name: "pulsar", version: VERSION },
 			},
@@ -546,6 +591,19 @@ class Bridge {
 				: undefined,
 			this.media,
 		);
+		if (
+			this.options.harness === "opencode" &&
+			initialized.agentInfo?.name === "OpenCode" &&
+			this.capabilities?._meta?.[OPENCODE_CHILD_UPDATES] === true &&
+			canResume
+		)
+			this.openCodeChildren = new OpenCodeAcpChildren(
+				sessionId,
+				this.children,
+				connection,
+				this.options.cwd,
+				mcpServers,
+			);
 		const usageSession = {
 			harness: this.options.harness,
 			sessionId: this.sessionId,
@@ -575,7 +633,8 @@ class Bridge {
 				...(this.toolScopes &&
 				(initialized.agentInfo?.name ===
 					"@agentclientprotocol/claude-agent-acp" ||
-					this.antigravityPromptSteering)
+					this.antigravityPromptSteering ||
+					!!this.openCodeChildren)
 					? { acpToolScope: "1" }
 					: {}),
 				acpQuestions: "1",
@@ -1713,13 +1772,19 @@ class Bridge {
 				detail: "The ACP session is unavailable.",
 			};
 		if (request.kind === "acp.tool.scope") {
-			if (this.options.harness === "antigravity") {
-				const sessionId = this.toolScopes?.consumeAntigravity(
+			if (this.options.harness === "antigravity" || this.openCodeChildren) {
+				const sessionId = this.toolScopes?.consumeHostClaim(
 					this.sessionId,
 					request.callId,
 					request.proof,
 					request.tool,
+					this.openCodeChildren ? OPENCODE_SESSION_ID : undefined,
 				);
+				if (this.openCodeChildren && sessionId !== this.sessionId) {
+					if (!sessionId || !this.children?.announced(sessionId))
+						return { result: "unsupported" };
+					await this.children.flush();
+				}
 				// The daemon independently resolves an active descendant in the native conversation index.
 				return sessionId
 					? { result: "ok", sessionId }
@@ -2198,7 +2263,9 @@ export async function runAcpBridge(options: AcpBridgeOptions): Promise<void> {
 	const cwd = resolve(options.cwd);
 	const identityDir = await mkdtemp(join(tmpdir(), "pulsar-acp-"));
 	const identityPath = join(identityDir, "session.json");
-	const toolKey = ["claude", "antigravity"].includes(options.harness)
+	const toolKey = ["claude", "antigravity", "opencode"].includes(
+		options.harness,
+	)
 		? randomUUID()
 		: undefined;
 	const mcp: McpServerStdio = {
