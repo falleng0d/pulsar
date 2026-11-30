@@ -89,6 +89,10 @@ test("Kimi child controls require exact roster and session evidence", async () =
 		/Unconfirmed/,
 	);
 	assert.deepEqual(await s.interactions(), [requested]);
+	await assert.rejects(
+		s.answer({ ...requested, agent_id: "agent-1" }, { decision: "approved" }),
+		/Unknown/,
+	);
 	await s.answer(requested, { decision: "rejected" });
 	assert.ok(seen.at(-1)?.path.endsWith("/interactions/approval_1"));
 	assert.equal(await s.cancel("agent-0"), "busy");

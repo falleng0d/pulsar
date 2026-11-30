@@ -53,6 +53,7 @@ export class KimiKapSession {
 	readonly path: string;
 	private readonly children = new Map<string, string>();
 	private readonly ambiguous = new Set<string>();
+	private readonly requests = new WeakSet<KapInteraction>();
 	readonly client: KapRead;
 	readonly id: string;
 	private constructor(client: KapRead, id: string) {
@@ -187,16 +188,19 @@ export class KimiKapSession {
 			undefined,
 			signal,
 		);
-		return res.items.filter(
+		const verified = res.items.filter(
 			(i) =>
 				i.session_id === this.id &&
 				this.owns(i.agent_id) &&
 				/^\w[\w-]{0,160}$/.test(i.interaction_id),
 		);
+		for (const req of verified) this.requests.add(req);
+		return verified;
 	}
 
 	async answer(exact: KapInteraction, answer: Record<string, unknown>) {
 		if (
+			!this.requests.delete(exact) ||
 			!this.owns(exact.agent_id) ||
 			exact.session_id !== this.id ||
 			!/^\w[\w-]{0,160}$/.test(exact.interaction_id)
