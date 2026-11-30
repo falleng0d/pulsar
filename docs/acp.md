@@ -16,6 +16,8 @@ New sessions started from the Pulsar app use managed ACP when the provider's ACP
 
 Use `pulsar acp <provider> --resume <session-id>` when the provider supports reopening ACP sessions. Run it from the original project directory. If Pulsar has no saved transcript and the provider supports loading history, Pulsar imports the provider’s replay. An existing Pulsar transcript keeps its recorded turns. Resume existing native sessions with their harness's own resume command. See [Harness support](adapters.md).
 
+OpenCode 2.2.5 and Antigravity CLI 1.5.20 both restored the original messages and file-read results from a provider session into a fresh Pulsar archive. The session stayed idle throughout. Antigravity CLI 1.5.18 returned the file-read event without its successful result text. Pulsar marks the restored history as partial if a provider entry exceeds the size limit or the import reaches 16 MiB.
+
 The slash menu in a managed Antigravity session includes commands from the provider and skills installed on the session machine. Select a skill and enter any arguments. When the provider has no corresponding slash command, Pulsar asks Antigravity to read and apply the installed skill. [Antigravity skill locations](https://antigravity.google/docs/skills)
 
 Managed sessions can ask questions in the Pulsar app through ACP forms. Supported fields include text, choices, multiple selections, numbers, and yes/no. Pulsar also recognizes older Antigravity question requests. Stop closes any unanswered question for the current turn. [T3 Code Antigravity protocol reference](https://github.com/pingdotgg/t3code/blob/37d3d199/apps/server/src/provider/acp/AntigravityProtocol.ts)
