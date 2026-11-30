@@ -9,6 +9,7 @@ import {
 } from "@agentclientprotocol/sdk";
 import type { KimiKapClient } from "./kimi-kap-client.ts";
 import { KimiKapControls } from "./kimi-kap-controls.ts";
+import { kimiKapQuestion } from "./kimi-kap-questions.ts";
 import type { KimiKapSender } from "./kimi-kap-sender.ts";
 import {
 	type KapInteraction,
@@ -566,6 +567,16 @@ export class KimiKapAgent {
 
 	private async permission(req: KapInteraction) {
 		const session = this.session!;
+		if (req.kind === "question") {
+			const answer = await kimiKapQuestion(
+				req.request,
+				this.address(req.agent_id),
+				this.peer!,
+				this.abort.signal,
+			);
+			if (!this.stopped) await session.answer(req, answer);
+			return;
+		}
 		if (req.kind !== "approval") return;
 		const result = await this.peer!.request(
 			"session/request_permission",
