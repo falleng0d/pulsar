@@ -116,14 +116,22 @@ function versionAtLeast(actual: string | undefined, minimum: number[]) {
 	return difference === -1 || parts[difference]! > minimum[difference]!;
 }
 
-function supportsHostOwnedSteering(initialized: InitializeResponse): boolean {
+type AcpSteeringProtocol = "host-owned" | "omp" | "goose";
+
+function acpSteeringProtocol(
+	initialized: InitializeResponse,
+): AcpSteeringProtocol | undefined {
+	const info = initialized.agentInfo;
+	if (info?.name === "goose" && versionAtLeast(info.version, [1, 61, 1]))
+		return "goose";
 	const steering = initialized._meta?.steering as
 		| { supported?: unknown }
 		| undefined;
-	if (steering?.supported !== true) return false;
+	if (steering?.supported !== true) return undefined;
+	if (info?.name === "omp" && versionAtLeast(info.version, [19, 1, 1]))
+		return "omp";
 	// The general capability also exists in releases that start a detached
 	// turn when steering races with completion. Require a verified version.
-	const info = initialized.agentInfo;
 	const minimum =
 		info?.name === "@agentclientprotocol/codex-acp"
 			? [2, 12, 0]
@@ -132,7 +140,22 @@ function supportsHostOwnedSteering(initialized: InitializeResponse): boolean {
 				: info?.name === "OpenCode"
 					? [2, 3, 0]
 					: undefined;
-	return !!minimum && versionAtLeast(info?.version, minimum);
+	if (minimum && versionAtLeast(info?.version, minimum)) return "host-owned";
+}
+
+/** Goose rejects a stale run before queuing the message. */
+function gooseRunRejected(error: unknown, run: string) {
+	if (!error || typeof error !== "object") return false;
+	const { code, data } = error as { code?: unknown; data?: unknown };
+	if (code !== -32602) return false;
+	if (data === "no active run to steer") return true;
+	if (!data || typeof data !== "object") return false;
+	const { expectedRunId, actualRunId } = data as Record<string, unknown>;
+	return (
+		expectedRunId === run &&
+		typeof actualRunId === "string" &&
+		actualRunId !== run
+	);
 }
 
 type RootReplay = {
@@ -153,6 +176,7 @@ type Turn = {
 	prompt?: Prompt;
 	promptRecorded?: true;
 	providerPromptInFlight?: boolean;
+	gooseRunId?: string;
 	childSessionId?: string;
 	cancelled: boolean;
 	delivered: boolean;
@@ -220,7 +244,7 @@ class Bridge {
 	private detachedSettled = false;
 	private draining?: Promise<void>;
 	private steering?: Promise<void>;
-	private canSteer = false;
+	private steeringProtocol?: AcpSteeringProtocol;
 	private antigravityPromptSteering = false;
 	private reconnect?: ReturnType<typeof setTimeout>;
 	private retryMs = 500;
@@ -381,8 +405,7 @@ class Bridge {
 			this.options.harness === "antigravity" &&
 			initialized.agentInfo?.name === "Antigravity ACP Server" &&
 			versionAtLeast(initialized.agentInfo.version, [1, 5, 18]);
-		this.canSteer =
-			supportsHostOwnedSteering(initialized) || this.antigravityPromptSteering;
+		this.steeringProtocol = acpSteeringProtocol(initialized);
 		if (this.options.harness === "antigravity")
 			this.detachedActivity = "usage-settled";
 		// Vibe forwards scheduled turns and their callbacks via a live ACP
@@ -555,7 +578,8 @@ class Bridge {
 					: {}),
 				acpQuestions: "1",
 				acpImage: this.capabilities?.promptCapabilities?.image ? "1" : "0",
-				acpSteer: this.canSteer ? "1" : "0",
+				acpSteer:
+					this.steeringProtocol || this.antigravityPromptSteering ? "1" : "0",
 				...this.runtimeMeta(),
 			},
 		};
@@ -893,8 +917,9 @@ class Bridge {
 		if (
 			turn &&
 			!turn.cancelled &&
-			this.canSteer &&
-			(!this.antigravityPromptSteering || turn.providerPromptInFlight)
+			(this.steeringProtocol || this.antigravityPromptSteering) &&
+			(!this.antigravityPromptSteering || turn.providerPromptInFlight) &&
+			(this.steeringProtocol !== "goose" || turn.gooseRunId)
 		) {
 			const index = this.queue.findIndex((prompt) => prompt.urgent);
 			if (index >= 0) {
@@ -924,23 +949,44 @@ class Bridge {
 		const { messageId } = prompt;
 		this.queue.splice(index, 1);
 		let deferred = false;
+		const protocol = this.steeringProtocol;
+		const run = protocol === "goose" ? this.turn?.gooseRunId : undefined;
+		const requeue = () => {
+			if (this.stopping) return false;
+			prompt.urgent = undefined;
+			delete prompt.verifiedImages;
+			this.queue.splice(index, 0, prompt);
+			deferred = true;
+			return true;
+		};
 		try {
 			const result = await connection.agent.request<{
 				outcome?: unknown;
 				reason?: unknown;
+				runId?: unknown;
+				messageId?: unknown;
+				queue?: unknown;
 			}>(
-				"_session/steering",
+				run ? "_goose/unstable/session/steer" : "_session/steering",
 				{
 					sessionId,
 					prompt: await this.preparePrompt(prompt),
-					_meta: { steering: { idleBehavior: "promptRequired" } },
+					...(run
+						? { expectedRunId: run }
+						: { _meta: { steering: { idleBehavior: "promptRequired" } } }),
 				},
 				{
 					cancellationSignal: AbortSignal.timeout(SETUP_TIMEOUT_MS),
 					stopWaitingOnCancel: true,
 				},
 			);
-			if (result?.outcome === "injected") {
+			if (
+				run
+					? result?.runId === run &&
+						typeof result.messageId === "string" &&
+						/^steer_[0-9a-f-]{36}$/.test(result.messageId)
+					: result?.outcome === "injected"
+			) {
 				if (this.turn) {
 					this.confirmDelivery(this.turn);
 					this.writeBlock(this.turn);
@@ -949,14 +995,13 @@ class Bridge {
 				this.recordPrompt(prompt);
 				this.receipt(messageId, true, undefined, true);
 			} else if (
-				!this.stopping &&
+				!run &&
 				result?.outcome === "promptRequired" &&
-				result.reason === "noRunningTurn"
+				(result.reason === "noRunningTurn" ||
+					(protocol === "omp" && result.queue === "steering")) &&
+				requeue()
 			) {
-				prompt.urgent = undefined;
-				delete prompt.verifiedImages;
-				this.queue.splice(index, 0, prompt);
-				deferred = true;
+				return;
 			} else {
 				this.receipt(
 					messageId,
@@ -965,7 +1010,8 @@ class Bridge {
 					true,
 				);
 			}
-		} catch {
+		} catch (error) {
+			if (run && gooseRunRejected(error, run) && requeue()) return;
 			// The request may already have been applied. Never replay it.
 			this.receipt(
 				messageId,
@@ -1493,6 +1539,19 @@ class Bridge {
 
 	private sessionUpdate(update: SessionUpdate) {
 		if (update.sessionUpdate === "session_info_update") {
+			if (this.steeringProtocol === "goose" && this.turn?.prompt) {
+				const meta = update._meta?.goose as
+					| { activeRunId?: unknown }
+					| undefined;
+				if (meta?.activeRunId === null) delete this.turn.gooseRunId;
+				else if (
+					typeof meta?.activeRunId === "string" &&
+					/^run_[0-9a-f-]{36}$/.test(meta.activeRunId)
+				) {
+					this.turn.gooseRunId = meta.activeRunId;
+					this.drainQueue();
+				}
+			}
 			if (update.title !== undefined) {
 				const title = conversationTitle(update.title);
 				if (this.conversationTitle !== title) {

@@ -24,6 +24,13 @@ const pdfLink = {
 
 const mode = process.env.ACP_FIXTURE_MODE;
 const openCodeSteeringVersion = mode?.match(/^opencode-steering-(.+)$/)?.[1];
+const steeringFallback =
+	mode === "omp-steer-fallback"
+		? "omp"
+		: mode === "goose-steer-fallback"
+			? "goose"
+			: undefined;
+const fallbackRun = "run_11111111-1111-4111-8111-111111111111";
 const providerArchive = mode?.startsWith("provider-archive");
 const loadOnly = [
 	"load",
@@ -177,6 +184,14 @@ for await (const line of lines) {
 					: {}),
 				...(mode === "antigravity-overlap"
 					? { agentInfo: { name: "Antigravity ACP Server", version: "1.5.20" } }
+					: {}),
+				...(steeringFallback
+					? steeringFallback === "omp"
+						? {
+								agentInfo: { name: "omp", version: "19.1.1" },
+								_meta: { steering: { supported: true } },
+							}
+						: { agentInfo: { name: "goose", version: "1.61.1" } }
 					: {}),
 				...(openCodeSteeringVersion
 					? {
@@ -504,6 +519,27 @@ for await (const line of lines) {
 			});
 			break;
 		case "session/prompt": {
+			if (steeringFallback) {
+				const text = params.prompt[0]?.text as string | undefined;
+				if (text?.includes("fallback-initial")) {
+					promptId = id;
+					if (steeringFallback === "goose")
+						emitUpdate(sessionId, {
+							sessionUpdate: "session_info_update",
+							_meta: { goose: { activeRunId: fallbackRun } },
+						});
+				} else if (
+					text?.includes("fallback-urgent") &&
+					promptId === undefined
+				) {
+					emitUpdate(sessionId, {
+						sessionUpdate: "agent_message_chunk",
+						content: { type: "text", text: "Urgent delivered as new prompt" },
+					});
+					reply(id, { stopReason: "end_turn" });
+				} else throw new Error("Unexpected fallback fixture prompt");
+				break;
+			}
 			if (mode === "antigravity-overlap") {
 				const text = params.prompt[0]?.text as string | undefined;
 				const emitText = (value: string) =>
@@ -1017,7 +1053,43 @@ for await (const line of lines) {
 			}
 			break;
 		}
+		case "_goose/unstable/session/steer":
 		case "_session/steering": {
+			if (steeringFallback) {
+				if (
+					promptId === undefined ||
+					!params.prompt[0]?.text.includes("fallback-urgent")
+				)
+					throw new Error("Fixture expected a run-scoped urgent delivery");
+				if (steeringFallback === "goose") {
+					if (
+						method !== "_goose/unstable/session/steer" ||
+						params.expectedRunId !== fallbackRun
+					)
+						throw new Error("Fixture expected exact Goose run");
+					process.stdout.write(
+						`${JSON.stringify({
+							jsonrpc: "2.0",
+							id,
+							error: {
+								code: -32602,
+								message: "Invalid params",
+								data: "no active run to steer",
+							},
+						})}\n`,
+					);
+				} else {
+					if (
+						method !== "_session/steering" ||
+						params._meta?.steering?.idleBehavior !== "promptRequired"
+					)
+						throw new Error("Fixture expected host-owned OMP fallback");
+					reply(id, { outcome: "promptRequired", queue: "steering" });
+				}
+				reply(promptId, { stopReason: "end_turn" });
+				promptId = undefined;
+				break;
+			}
 			if (
 				mode !== "steer" ||
 				params._meta.steering.idleBehavior !== "promptRequired"

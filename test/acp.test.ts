@@ -1785,3 +1785,65 @@ test("managed OpenCode opens steering only on a compatible advertised release", 
 		env.cleanup();
 	}
 }, 15_000);
+
+test.each(["omp", "goose"] as const)(
+	"managed %s retries as a new prompt only after an explicit idle steering refusal",
+	async (harness) => {
+		const env = await startDaemon();
+		const op = await operator();
+		const cli = new URL("../src/cli.ts", import.meta.url).pathname;
+		const fixture = new URL("./fixtures/acp-agent.ts", import.meta.url)
+			.pathname;
+		const binary = join(env.home, harness);
+		writeFileSync(
+			binary,
+			`#!/bin/sh\nexec "${process.execPath}" "${fixture}" "$@"\n`,
+			{ mode: 0o700 },
+		);
+		const child = spawn(process.execPath, [cli, "acp", harness], {
+			cwd: env.home,
+			env: {
+				...process.env,
+				HOME: env.home,
+				PATH: `${env.home}:${process.env.PATH}`,
+				ACP_FIXTURE_MODE: `${harness}-steer-fallback`,
+			},
+			stdio: ["pipe", "ignore", "ignore"],
+		});
+		const exit = new Promise((resolve) => child.once("close", resolve));
+		const id = `${harness}:fixture%2Facp`;
+		const current = () => env.daemon.service.registry.get(id);
+		try {
+			await until(() => current()?.status === "idle");
+			expect(
+				env.daemon.service.registry.view(current()!).capabilities?.steer,
+			).toBe(true);
+			await op.call("send", { to: id, body: "fallback-initial" });
+			await until(() => current()?.status === "busy");
+			const urgent = await op.call<{ message: { id: string } }>("send", {
+				to: id,
+				body: "fallback-urgent",
+				priority: "urgent",
+			});
+			await until(
+				() =>
+					env.daemon.store.receipt(urgent.message.id, id)?.state ===
+					"delivered",
+			);
+			expect(env.daemon.store.receipt(urgent.message.id, id)?.via).toBe("acp");
+			const page = await env.daemon.service.transcripts.page(id);
+			expect(
+				page.events.filter(
+					(e) => e.role === "peer" && e.text.includes("fallback-urgent"),
+				),
+			).toHaveLength(1);
+		} finally {
+			child.kill("SIGTERM");
+			await exit;
+			op.close();
+			await env.daemon.stop();
+			env.cleanup();
+		}
+	},
+	15_000,
+);
