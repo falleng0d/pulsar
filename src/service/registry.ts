@@ -1359,7 +1359,9 @@ export class Registry {
 		for (const agent of this.live()) {
 			if (
 				!agent.sessionId &&
-				(agent.harness !== "omp" || !agent.pid || agent.model)
+				((agent.harness !== "omp" && agent.harness !== "pi") ||
+					!agent.pid ||
+					agent.model)
 			)
 				continue;
 			const read = attachedDriver(agent)?.model;

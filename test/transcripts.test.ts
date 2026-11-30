@@ -19,7 +19,7 @@ import { RemoteTranscriptReader } from "../src/federation/transcripts.ts";
 import { claudeTranscript } from "../src/harnesses/claude.ts";
 import { codexMissRetry } from "../src/harnesses/codex.ts";
 import { driverFor, extensionHostFor } from "../src/harnesses/index.ts";
-import { ompActivity } from "../src/harnesses/omp-activity.ts";
+import { piStyleActivity } from "../src/harnesses/pi-session-metadata.ts";
 import {
 	hostSessionId,
 	locatePiStyle,
@@ -551,87 +551,94 @@ describe("locate", () => {
 		).toEqual({ kind: "file", path: newer, headerLine: true });
 	});
 
-	test("omp activity appears in app rows for the exact session without transcript details", async () => {
-		const savedHome = process.env.HOME;
-		process.env.HOME = dir;
-		const store = new Store(":memory:");
-		const service = new PulsarService({ store, scan: false, machine: "local" });
-		try {
-			const cwd = join(dir, "tmp");
-			const folder = join(dir, ".omp", "agent", "sessions", "-tmp");
-			mkdirSync(folder, { recursive: true });
-			const file = join(folder, "1_ours.jsonl");
-			const line = (message: unknown) =>
-				`${JSON.stringify({ type: "message", message })}\n`;
-			writeFileSync(
-				file,
-				line({
-					role: "assistant",
-					model: "session-model",
-					content: [
-						{
-							type: "toolCall",
-							name: "bash",
-							arguments: { command: "private command" },
-						},
-					],
-				}),
-			);
-			writeFileSync(
-				join(folder, "2_other.jsonl"),
-				line({ role: "user", content: "private prompt" }),
-			);
-			const register = (sessionId: string) =>
-				service.registry.upsert({
-					...registration({ harness: "omp", sessionId, cwd, branch: null }),
-					meta: {},
+	test.each(["pi", "omp"] as const)(
+		"%s activity appears in app rows for the exact session without transcript details",
+		async (harness) => {
+			const savedHome = process.env.HOME;
+			process.env.HOME = dir;
+			const store = new Store(":memory:");
+			const service = new PulsarService({
+				store,
+				scan: false,
+				machine: "local",
+			});
+			try {
+				const cwd = join(dir, "tmp");
+				const folder = join(dir, `.${harness}`, "agent", "sessions", "-tmp");
+				mkdirSync(folder, { recursive: true });
+				const file = join(folder, "1_ours.jsonl");
+				const line = (message: unknown) =>
+					`${JSON.stringify({ type: "message", message })}\n`;
+				writeFileSync(
+					file,
+					line({
+						role: "assistant",
+						model: "session-model",
+						content: [
+							{
+								type: "toolCall",
+								name: "bash",
+								arguments: { command: "private command" },
+							},
+						],
+					}),
+				);
+				writeFileSync(
+					join(folder, "2_other.jsonl"),
+					line({ role: "user", content: "private prompt" }),
+				);
+				const register = (sessionId: string) =>
+					service.registry.upsert({
+						...registration({ harness, sessionId, cwd, branch: null }),
+						meta: {},
+						registered: true,
+					});
+				let own = register("ours");
+				const missing = register("missing");
+				const pidOnly = service.registry.upsert({
+					...registration({
+						harness,
+						sessionId: null,
+						pid: process.pid,
+						cwd,
+						branch: null,
+					}),
+					meta: { resumeKey: `${harness}:ours` },
 					registered: true,
 				});
-			let own = register("ours");
-			const missing = register("missing");
-			const pidOnly = service.registry.upsert({
-				...registration({
-					harness: "omp",
-					sessionId: null,
-					pid: process.pid,
-					cwd,
-					branch: null,
-				}),
-				meta: { resumeKey: "omp:ours" },
-				registered: true,
-			});
-			await service.registry.refreshModels();
-			expect(own.model).toBe("session-model");
-			expect(missing.model).toBeNull();
-			expect(pidOnly.model).toBe("session-model");
-			service.registry.setIdentity(pidOnly, { model: "new-selection" });
-			await service.registry.refreshModels();
-			expect(pidOnly.model).toBe("new-selection");
-			const row = (id: string) => service.app.agent({ kind: "terminal" }, id);
-			await service.registry.refreshActivity();
-			expect((await row(own.id)).activity).toBe("Requested a command");
-			expect((await row(missing.id)).activity).toBeNull();
-			own = register("ours");
-			expect((await row(own.id)).activity).toBe("Requested a command");
-			appendFileSync(
-				file,
-				line({
-					role: "toolResult",
-					toolName: "bash",
-					content: "private output",
-				}),
-			);
-			await service.registry.refreshActivity();
-			expect((await row(own.id)).activity).toBe("Ran a command");
-			service.registry.setIdentity(own, { activity: "Reviewing the plan" });
-			await service.registry.refreshActivity();
-			expect((await row(own.id)).activity).toBe("Reviewing the plan");
-		} finally {
-			service.stop();
-			store.close();
-			restoreEnv("HOME", savedHome);
-		}
-	});
+				await service.registry.refreshModels();
+				expect(own.model).toBe("session-model");
+				expect(missing.model).toBeNull();
+				expect(pidOnly.model).toBe("session-model");
+				service.registry.setIdentity(pidOnly, { model: "new-selection" });
+				await service.registry.refreshModels();
+				expect(pidOnly.model).toBe("new-selection");
+				const row = (id: string) => service.app.agent({ kind: "terminal" }, id);
+				await service.registry.refreshActivity();
+				expect((await row(own.id)).activity).toBe("Requested a command");
+				expect((await row(missing.id)).activity).toBeNull();
+				own = register("ours");
+				expect((await row(own.id)).activity).toBe("Requested a command");
+				appendFileSync(
+					file,
+					line({
+						role: "toolResult",
+						toolName: "bash",
+						content: "private output",
+					}),
+				);
+				await service.registry.refreshActivity();
+				expect((await row(own.id)).activity).toBe("Ran a command");
+				service.registry.setIdentity(own, { activity: "Reviewing the plan" });
+				await service.registry.refreshActivity();
+				expect((await row(own.id)).activity).toBe("Reviewing the plan");
+			} finally {
+				service.stop();
+				store.close();
+				restoreEnv("HOME", savedHome);
+			}
+		},
+	);
 
 	test("omp backs off missing session activity and retries on time or identity change", async () => {
 		const savedHome = process.env.HOME;
@@ -647,7 +654,7 @@ describe("locate", () => {
 			mkdirSync(folder, { recursive: true });
 			const agent = { harness: "omp", sessionId: "first", cwd: null };
 			const prompt = `${JSON.stringify({ type: "message", message: { role: "user" } })}\n`;
-			expect(await ompActivity(agent, 1_000)).toBeNull();
+			expect(await piStyleActivity(agent, 1_000)).toBeNull();
 			writeFileSync(join(folder, "1_first.jsonl"), prompt);
 			const open = async () => [join(folder, "1_first.jsonl")];
 			expect(
@@ -671,12 +678,12 @@ describe("locate", () => {
 				kind: "file",
 				path: join(folder, "1_first.jsonl"),
 			});
-			expect(await ompActivity(agent, 16_000)).toBeNull();
-			expect(await ompActivity(agent, 61_000)).toBe("Received a prompt");
+			expect(await piStyleActivity(agent, 16_000)).toBeNull();
+			expect(await piStyleActivity(agent, 61_000)).toBe("Received a prompt");
 			agent.sessionId = "missing";
-			expect(await ompActivity(agent, 62_000)).toBeNull();
+			expect(await piStyleActivity(agent, 62_000)).toBeNull();
 			agent.sessionId = "first";
-			expect(await ompActivity(agent, 62_001)).toBe("Received a prompt");
+			expect(await piStyleActivity(agent, 62_001)).toBe("Received a prompt");
 		} finally {
 			restoreEnv("HOME", savedHome);
 		}

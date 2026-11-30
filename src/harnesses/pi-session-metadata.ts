@@ -36,7 +36,7 @@ function lastAction(tail: string): string | null {
 	return null;
 }
 
-interface OmpActivity {
+interface SessionMetadata {
 	path: string;
 	size: number;
 	mtimeMs: number;
@@ -44,11 +44,18 @@ interface OmpActivity {
 	model: string | null;
 }
 
-async function readOmpActivity(
+async function readSessionMetadata(
 	agent: SessionRef,
-	previous?: OmpActivity,
-): Promise<OmpActivity | undefined> {
-	const source = await locatePiStyle("omp", agent, undefined, undefined, true);
+	previous?: SessionMetadata,
+): Promise<SessionMetadata | undefined> {
+	if (agent.harness !== "pi" && agent.harness !== "omp") return;
+	const source = await locatePiStyle(
+		agent.harness,
+		agent,
+		undefined,
+		undefined,
+		true,
+	);
 	// Several sessions can share a working directory. Never project another
 	// session's activity when identity could only be guessed from that folder.
 	if (source?.kind !== "file" || source.guess) return;
@@ -76,7 +83,7 @@ async function readOmpActivity(
 	return { path: source.path, ...info, label, model };
 }
 
-const activityByAgent = new WeakMap<SessionRef, OmpActivity>();
+const activityByAgent = new WeakMap<SessionRef, SessionMetadata>();
 const missingByAgent = new WeakMap<
 	SessionRef,
 	{
@@ -90,7 +97,7 @@ const missingByAgent = new WeakMap<
 async function sessionMetadata(
 	agent: SessionRef,
 	now = Date.now(),
-): Promise<OmpActivity | null> {
+): Promise<SessionMetadata | null> {
 	const sessionId = hostSessionId(agent);
 	const { pid, cwd } = agent;
 	const missed = missingByAgent.get(agent);
@@ -101,7 +108,7 @@ async function sessionMetadata(
 		missed.until > now
 	)
 		return null;
-	const next = await readOmpActivity(agent, activityByAgent.get(agent));
+	const next = await readSessionMetadata(agent, activityByAgent.get(agent));
 	if (
 		hostSessionId(agent) !== sessionId ||
 		agent.pid !== pid ||
@@ -139,12 +146,12 @@ function lastModel(tail: string): string | null {
 	}
 	return null;
 }
-export async function ompActivity(
+export async function piStyleActivity(
 	agent: SessionRef,
 	now = Date.now(),
 ): Promise<string | null> {
 	return (await sessionMetadata(agent, now))?.label ?? null;
 }
-export async function ompModel(agent: SessionRef): Promise<string | null> {
+export async function piStyleModel(agent: SessionRef): Promise<string | null> {
 	return (await sessionMetadata(agent))?.model ?? null;
 }
