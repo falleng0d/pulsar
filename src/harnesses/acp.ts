@@ -576,6 +576,7 @@ class Bridge {
 					replay.bytes,
 					MAX_REPLAY_ARCHIVE_BYTES,
 					replay.media,
+					this.options.env?.HOME,
 				);
 			}
 			// Never replace an archive that appeared during provider startup.

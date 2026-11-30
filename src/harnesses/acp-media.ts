@@ -15,7 +15,7 @@ import {
 	acpImageDirectory,
 } from "../transcripts/acp-images.ts";
 import { sniffImage } from "../transcripts/image-type.ts";
-import { IMAGE_MAX_BYTES } from "../transcripts/types.ts";
+import { IMAGE_MAX_BYTES, type ImageType } from "../transcripts/types.ts";
 
 export type { AcpImageRef } from "../transcripts/acp-images.ts";
 
@@ -82,7 +82,11 @@ export class AcpMediaWriter {
 			!/^[A-Za-z0-9+/]+={0,2}$/.test(block.data)
 		)
 			return null;
-		const data = Buffer.from(block.data, "base64");
+		return this.saveBytes(Buffer.from(block.data, "base64"), mediaType);
+	}
+
+	saveBytes(data: Buffer, mediaType: ImageType): AcpImageRef | null {
+		if (sniffImage(data) !== mediaType) return null;
 		if (!data.length || data.length > IMAGE_MAX_BYTES) return null;
 		const digest = createHash("sha256").update(data).digest("hex");
 		try {
