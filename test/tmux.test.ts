@@ -201,9 +201,7 @@ test("terminal card commands only use validated live pane and process identifier
 		"../web/src/approval/terminal.ts"
 	);
 	const agent = { tmux: "%42", pid: 1234, state: "needs-you" as const };
-	expect(terminalAttachCommand(agent)).toContain(
-		"#{==:#{pane_pid},1234}",
-	);
+	expect(terminalAttachCommand(agent)).toContain("#{==:#{pane_pid},1234}");
 	for (const invalid of [
 		{ tmux: "%42; echo bad" },
 		{ pid: null },
