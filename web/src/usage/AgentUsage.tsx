@@ -15,6 +15,12 @@ import {
 } from "./model.ts";
 import "./usage.css";
 
+function sessionCost(amount: number) {
+	return amount >= 1000
+		? amount.toLocaleString("en-US", { style: "currency", currency: "USD" })
+		: money(amount);
+}
+
 export default function AgentUsage({
 	agentId,
 	expanded = false,
@@ -68,10 +74,10 @@ export default function AgentUsage({
 			: label;
 	const costLabel =
 		u.pricedSubtotal !== undefined
-			? `${money(u.pricedSubtotal)} · Partial API estimate`
+			? `${sessionCost(u.pricedSubtotal)} · Partial API estimate`
 			: u.cost === null
 				? label
-				: `${money(u.cost)} · ${scopeLabel}`;
+				: `${sessionCost(u.cost)} · ${scopeLabel}`;
 	const breakdown = (
 		<>
 			{period && <p>{period}</p>}
@@ -94,14 +100,7 @@ export default function AgentUsage({
 									<td>{row.totalTokens?.toLocaleString() ?? "—"}</td>
 								)}
 								<td>
-									{row.cost === null
-										? "Unpriced"
-										: row.cost >= 1000
-											? row.cost.toLocaleString("en-US", {
-													style: "currency",
-													currency: "USD",
-												})
-											: money(row.cost)}
+									{row.cost === null ? "Unpriced" : sessionCost(row.cost)}
 								</td>
 							</tr>
 						))}

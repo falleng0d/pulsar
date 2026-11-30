@@ -65,6 +65,7 @@ test("More shows the current session's model usage at 375px", async ({
 	).toBeVisible();
 	const sheet = page.getByTestId("session-usage-sheet");
 	await expect(sheet).toBeVisible();
+	await expect(sheet).toContainText("$3,070.94");
 	await expect(sheet.getByRole("row", { name: /claude-opus/ })).toContainText(
 		"$2,637.73",
 	);
