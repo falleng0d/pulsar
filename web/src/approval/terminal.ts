@@ -23,3 +23,21 @@ export function terminalWaitingFor(item: AttentionItem): string | null {
 	const what = d?.replace(/^Waiting in the terminal:\s*/i, "").trim();
 	return what || null;
 }
+
+/** Attach on the session's machine only while its process still owns this tmux pane. */
+export function terminalAttachCommand(
+	agent: Pick<AttentionItem["agent"], "tmux" | "pid" | "state" | "archived">,
+) {
+	const { tmux, pid } = agent;
+	if (
+		agent.archived ||
+		agent.state === "offline" ||
+		!tmux ||
+		!/^%\d{1,9}$/.test(tmux) ||
+		!Number.isSafeInteger(pid) ||
+		!pid ||
+		pid <= 1
+	)
+		return null;
+	return `tmux if-shell -F -t '${tmux}' '#{&&:#{==:#{pane_pid},${pid}},#{&&:#{==:#{pane_dead},0},#{==:#{synchronize-panes},0}}}' 'attach-session -t ${tmux}' 'display-message -p "The agent pane is unavailable."'`;
+}

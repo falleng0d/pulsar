@@ -1921,6 +1921,8 @@
 }
 .prompt-inline .terminal-actions {
 	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
 	margin-top: 12px;
 }
 .prompt-inline .terminal-actions .btn {

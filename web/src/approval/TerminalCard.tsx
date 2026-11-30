@@ -10,7 +10,12 @@ import { CopyIcon, SquareTerminalIcon } from "lucide-react";
 import type { AttentionItem } from "../api/types.ts";
 import { showToast } from "../lib/store.ts";
 import { ApprovalDetails } from "./ApprovalDetails.tsx";
-import { terminalTitle, terminalWaitingFor, terminalWhy } from "./terminal.ts";
+import {
+	terminalAttachCommand,
+	terminalTitle,
+	terminalWaitingFor,
+	terminalWhy,
+} from "./terminal.ts";
 
 async function copy(text: string) {
 	try {
@@ -35,6 +40,7 @@ export default function TerminalCard({
 	const command =
 		ap && typeof ap.input.command === "string" ? ap.input.command : null;
 	const title = terminalTitle(a.machine);
+	const attach = terminalAttachCommand(a);
 	return (
 		<div
 			className={`prompt-inline${mobile ? " prompt-inline--phone" : ""}`}
@@ -63,15 +69,27 @@ export default function TerminalCard({
 						{waiting ? `: ${waiting}` : ""}.
 					</p>
 				)}
-				{command && (
+				{(attach || command) && (
 					<div className="terminal-actions">
-						<button
-							type="button"
-							className="btn"
-							onClick={() => void copy(command)}
-						>
-							<CopyIcon size={14} aria-hidden="true" /> Copy command
-						</button>
+						{attach && (
+							<button
+								type="button"
+								className="btn"
+								onClick={() => void copy(attach)}
+							>
+								<CopyIcon size={14} aria-hidden="true" /> Copy tmux attach
+								command
+							</button>
+						)}
+						{command && (
+							<button
+								type="button"
+								className="btn"
+								onClick={() => void copy(command)}
+							>
+								<CopyIcon size={14} aria-hidden="true" /> Copy command
+							</button>
+						)}
 					</div>
 				)}
 			</article>
