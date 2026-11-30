@@ -62,8 +62,7 @@ export default function InteractionCard({
 		body = (
 			<>
 				<p className={mobile ? "m-ap-note" : "warn"} role="note">
-					Waiting for an answer in the terminal on {a.machine}. {a.harness}{" "}
-					takes this answer only there.
+					Waiting for an answer in the terminal on {a.machine}.
 				</p>
 				{Renderer && prompt ? (
 					<Renderer
