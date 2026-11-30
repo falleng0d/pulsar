@@ -1,45 +1,29 @@
-import { createHash, randomUUID } from "node:crypto";
-import {
-	appendFile,
-	readFile,
-	rename,
-	stat,
-	writeFile,
-} from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { appendFile, rename, writeFile } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import type { SessionUpdate, SubagentUpdate } from "@agentclientprotocol/sdk";
 import type { TranscriptEvent } from "../transcripts/types.ts";
-import type { Agent } from "../types.ts";
+import {
+	hash,
+	indexFile,
+	logFile,
+	MAX_CHILDREN,
+	type Metadata,
+	validId,
+} from "./acp-child-index.ts";
 import { acpContentText, acpMessageChunk } from "./acp-content.ts";
 import { acpReportedModel } from "./acp-controls.ts";
 import { type AcpImageRef, AcpMediaWriter } from "./acp-media.ts";
 import { AcpPlans, isPlanUpdate } from "./acp-plan.ts";
 import { compactionEvent, conversationTitle } from "./acp-session-info.ts";
 import { AcpToolResults, acpToolImages } from "./acp-tool-results.ts";
-import {
-	acpChildrenIndexPath,
-	acpTranscript,
-	acpTranscriptPath,
-} from "./acp-transcript.ts";
-import type { FoundSubagent, HarnessDriver } from "./types.ts";
+import { acpTranscriptPath } from "./acp-transcript.ts";
 
-const MAX_CHILDREN = 200;
 const MAX_TEXT = 16 * 1024;
 const MAX_MESSAGES = 12;
 const MAX_EVENT_IMAGES = 32;
 const MAX_PENDING_TOOLS = 8;
 const MAX_QUEUED_TRANSCRIPT_BYTES = 2 * 1024 * 1024;
-const hash = (value: string) =>
-	createHash("sha256").update(value).digest("hex");
-const validId = (id: string) =>
-	id.length > 0 && id.length <= 512 && !/\p{Cc}/u.test(id);
-const indexFile = (harness: string, rootId: string) =>
-	acpChildrenIndexPath(acpTranscriptPath(harness, rootId));
-const logFile = (harness: string, rootId: string, key: string) =>
-	`${acpTranscriptPath(harness, rootId)}.${key}.jsonl`;
-type Metadata = Omit<FoundSubagent, "file" | "direct"> & {
-	cwd: string | null;
-};
 type ChildEvent = Omit<TranscriptEvent, "ts"> & { acpImages?: AcpImageRef[] };
 type Message = { text: string; from?: string; images: AcpImageRef[] };
 type Child = {
@@ -421,76 +405,3 @@ export class AcpChildren {
 		});
 	}
 }
-
-export async function readAcpChildren(
-	harness: string,
-	session: string,
-): Promise<Metadata[]> {
-	const file = indexFile(harness, session);
-	const size = await stat(file)
-		.then(({ size }) => size)
-		.catch(() => 0);
-	if (!size || size > 2 * 1024 * 1024) return [];
-	try {
-		const rows: unknown = JSON.parse(await readFile(file, "utf8"));
-		if (!Array.isArray(rows)) return [];
-		return rows
-			.slice(0, MAX_CHILDREN)
-			.filter(
-				(row): row is Metadata =>
-					row &&
-					typeof row.sessionId === "string" &&
-					validId(row.sessionId) &&
-					row.sessionId !== session &&
-					hash(row.sessionId) === row.key,
-			);
-	} catch {
-		return [];
-	}
-}
-
-export const managedAcpSubagentDriver: Pick<
-	HarnessDriver,
-	"label" | "subagents" | "transcript"
-> = {
-	label: "ACP",
-	subagents: {
-		async stamp(agent: Agent) {
-			if (!agent.sessionId) return null;
-			const info = await stat(indexFile(agent.harness, agent.sessionId)).catch(
-				() => null,
-			);
-			return info?.isFile() ? String(info.mtimeMs) : null;
-		},
-		async list(agent: Agent): Promise<FoundSubagent[]> {
-			if (!agent.sessionId) return [];
-			const rows = await readAcpChildren(agent.harness, agent.sessionId);
-			const byKey = new Map(rows.map((row) => [row.key, row]));
-			return rows.map((row) => {
-				let cwd = row.cwd;
-				let parentKey = row.parentKey;
-				for (
-					let depth = 0;
-					!cwd && parentKey && depth < MAX_CHILDREN;
-					depth++
-				) {
-					const parent = byKey.get(parentKey);
-					cwd = parent?.cwd ?? null;
-					parentKey = parent?.parentKey ?? null;
-				}
-				return {
-					...row,
-					cwd,
-					file: logFile(agent.harness, agent.sessionId!, row.key),
-				};
-			});
-		},
-		async transcript(_agent, sub) {
-			if (!sub.file) return null;
-			return {
-				source: { kind: "file", path: sub.file },
-				parse: acpTranscript.parse,
-			};
-		},
-	},
-};

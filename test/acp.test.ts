@@ -6,7 +6,8 @@ import { readdir, readFile, rename } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { Daemon } from "../src/daemon.ts";
 import { cleanFedAgent } from "../src/federation/state.ts";
-import { AcpChildren, readAcpChildren } from "../src/harnesses/acp-children.ts";
+import { readAcpChildren } from "../src/harnesses/acp-child-index.ts";
+import { AcpChildren } from "../src/harnesses/acp-children.ts";
 import {
 	acpTranscript,
 	acpTranscriptPath,

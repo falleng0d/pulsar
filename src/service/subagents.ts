@@ -1,6 +1,6 @@
 import { realpath } from "node:fs/promises";
 import { cachedGitInfo, gitInfoAsync } from "../git.ts";
-import { managedAcpSubagentDriver } from "../harnesses/acp-children.ts";
+import { managedAcpSubagentDriver } from "../harnesses/acp-child-index.ts";
 import { attachedDriver, driverFor, pushFor } from "../harnesses/index.ts";
 import type { FoundSubagent, HarnessDriver } from "../harnesses/types.ts";
 import type {

@@ -44,7 +44,8 @@ import {
 import type { UploadedImage } from "../upload-images.ts";
 import { AcpUsageWriter, loadAcpUsage } from "../usage/acp.ts";
 import { VERSION } from "../version.ts";
-import { AcpChildren, readAcpChildren } from "./acp-children.ts";
+import { readAcpChildren } from "./acp-child-index.ts";
+import { AcpChildren } from "./acp-children.ts";
 import { AcpCommandCatalog } from "./acp-commands.ts";
 import { acpMessageChunk, acpTranscriptUpdate } from "./acp-content.ts";
 import { type AcpSelectorCommand, AcpSessionControls } from "./acp-controls.ts";
@@ -562,6 +563,21 @@ class Bridge {
 					replay,
 					true,
 				);
+			else if (
+				this.options.harness === "antigravity" &&
+				this.options.sessionId
+			) {
+				const { restoreAntigravityReplayMedia } = await import(
+					"./antigravity-replay-media.ts"
+				);
+				await restoreAntigravityReplayMedia(
+					this.options.sessionId,
+					replay.path,
+					replay.bytes,
+					MAX_REPLAY_ARCHIVE_BYTES,
+					replay.media,
+				);
+			}
 			// Never replace an archive that appeared during provider startup.
 			signal.throwIfAborted();
 			try {
