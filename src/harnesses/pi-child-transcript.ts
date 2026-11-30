@@ -25,6 +25,7 @@ export async function verifyPiChildTranscript(
 	parent: SessionRef,
 	id: unknown,
 	file: unknown,
+	expectedParentFile?: string,
 ): Promise<string | undefined> {
 	const parentId = hostSessionId(parent);
 	if (
@@ -62,6 +63,7 @@ export async function verifyPiChildTranscript(
 	)
 		return;
 	const owner = await realpath(child.parentSession).catch(() => null);
+	if (expectedParentFile && owner !== expectedParentFile) return;
 	if (owner) {
 		if (
 			!inRoot(owner, parentId) ||
@@ -153,7 +155,12 @@ async function savedChildren(
 		const sid = /_([0-9a-f-]{36})\.jsonl$/i.exec(
 			basename(record.sessionFile),
 		)?.[1];
-		const file = await verifyPiChildTranscript(parent, sid, record.sessionFile);
+		const file = await verifyPiChildTranscript(
+			parent,
+			sid,
+			record.sessionFile,
+			path,
+		);
 		if (!file || !sid) continue;
 		const name =
 			typeof record.type === "string" ? record.type.trim().slice(0, 120) : "";
