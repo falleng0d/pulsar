@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { ClientConnection, SessionUpdate } from "@agentclientprotocol/sdk";
+import { AcpAddressedChildren } from "../src/harnesses/acp-addressed-children.ts";
 import {
 	hash,
 	indexFile,
@@ -10,7 +11,6 @@ import {
 	readAcpChildren,
 } from "../src/harnesses/acp-child-index.ts";
 import { AcpChildren } from "../src/harnesses/acp-children.ts";
-import { OpenCodeAcpChildren } from "../src/harnesses/opencode-acp-children.ts";
 import { restoreEnv } from "./helpers.ts";
 
 test("OpenCode binds only announced descendants, keeps private transcripts separate, and accepts an addressed prompt once", async () => {
@@ -41,7 +41,7 @@ test("OpenCode binds only announced descendants, keeps private transcripts separ
 				},
 			},
 		} as unknown as ClientConnection;
-		const oc = new OpenCodeAcpChildren(
+		const oc = new AcpAddressedChildren(
 			root,
 			children,
 			connection,
@@ -274,6 +274,87 @@ test("OpenCode binds only announced descendants, keeps private transcripts separ
 			state: "unknown",
 			acpCancel: false,
 		});
+	} finally {
+		restoreEnv("PULSAR_HOME", previous);
+		await rm(home, { recursive: true, force: true });
+	}
+});
+
+test("a child with native history attaches when idle and records each Pulsar delivery once", async () => {
+	const home = await mkdtemp(join(tmpdir(), "pulsar-kilo-address-"));
+	const previous = process.env.PULSAR_HOME;
+	process.env.PULSAR_HOME = home;
+	const root = "ses_kiloRoot123",
+		child = "ses_kiloChild123";
+	try {
+		await mkdir(dirname(indexFile("kilo", root)), { recursive: true });
+		const children = new AcpChildren("kilo", root, () => {});
+		const resume = Promise.withResolvers<void>(),
+			turn = Promise.withResolvers<{ stopReason: "end_turn" }>(),
+			started = Promise.withResolvers<void>();
+		const methods: string[] = [];
+		const connection = {
+			agent: {
+				request(method: string, params: { sessionId: string }) {
+					expect(params.sessionId).toBe(child);
+					methods.push(method);
+					return method === "session/resume" ? resume.promise : turn.promise;
+				},
+			},
+		} as unknown as ClientConnection;
+		const peers = new AcpAddressedChildren(
+			root,
+			children,
+			connection,
+			home,
+			[],
+			false,
+			true,
+		);
+		const status = (value: string) =>
+			peers.observe({
+				type: "status",
+				rootSessionId: root,
+				childSessionId: child,
+				parentSessionId: root,
+				status: value,
+			});
+		status("running");
+		expect(methods).toEqual([]);
+		status("completed");
+		expect(methods).toEqual(["session/resume"]);
+		resume.resolve();
+		const text =
+			"[human operator - Test] Check the queue\n— via Pulsar from phone · reply: respond m_123456789";
+		const receipts: boolean[] = [];
+		const sent = peers.prompt(
+			child,
+			"m_123456789",
+			text,
+			undefined,
+			(ok) => receipts.push(ok),
+			() => started.resolve(),
+		);
+		await started.promise;
+		expect(peers.deliveryEcho(root, text)).toBe(false);
+		expect(peers.deliveryEcho(child, "another prompt")).toBe(false);
+		expect(peers.deliveryEcho(child, text)).toBe(true);
+		peers.directUpdate(child, {
+			sessionUpdate: "agent_message_chunk",
+			content: { type: "text", text: "Duplicate assistant content" },
+		});
+		turn.resolve({ stopReason: "end_turn" });
+		await sent;
+		expect(peers.deliveryEcho(child, text)).toBe(true);
+		expect(receipts).toEqual([true]);
+		await children.flush();
+		const log = await readFile(logFile("kilo", root, hash(child)), "utf8");
+		expect(
+			log
+				.trim()
+				.split("\n")
+				.map((line) => JSON.parse(line).text),
+		).toEqual(["Check the queue"]);
 	} finally {
 		restoreEnv("PULSAR_HOME", previous);
 		await rm(home, { recursive: true, force: true });

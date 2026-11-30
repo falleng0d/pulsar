@@ -54,6 +54,10 @@ import { AcpUsageWriter, loadAcpUsage } from "../usage/acp.ts";
 import { acpTurnUsage, supportsAcpTurnUsage } from "../usage/acp-turn.ts";
 import { VibeAcpUsage } from "../usage/acp-vibe.ts";
 import { VERSION } from "../version.ts";
+import {
+	AcpAddressedChildren,
+	OPENCODE_CHILD_UPDATES,
+} from "./acp-addressed-children.ts";
 import { readAcpChildren } from "./acp-child-index.ts";
 import { AcpChildren } from "./acp-children.ts";
 import { AcpCommandCatalog } from "./acp-commands.ts";
@@ -103,10 +107,6 @@ import { KiloEvents } from "./kilo-events.ts";
 import { prepareKiloPlugin } from "./kilo-plugin.ts";
 import { kiloLineage } from "./kilo-tool-scope.ts";
 import type { KimiKapAgent } from "./kimi-kap-agent.ts";
-import {
-	OPENCODE_CHILD_UPDATES,
-	OpenCodeAcpChildren,
-} from "./opencode-acp-children.ts";
 import { OPENCODE_SESSION_ID } from "./opencode-ident.ts";
 
 export interface AcpBridgeOptions {
@@ -350,7 +350,7 @@ class Bridge {
 	private retryMs = 500;
 	private stopping = false;
 	private ready = false;
-	private openCodeChildren?: OpenCodeAcpChildren;
+	private addressedChildren?: AcpAddressedChildren;
 	private finishStartup!: () => void;
 	private readonly startupFinished = new Promise<void>((resolve) => {
 		this.finishStartup = resolve;
@@ -404,8 +404,12 @@ class Bridge {
 				"opencode/session/child_update",
 				(raw: unknown) => raw,
 				({ params }) => {
-					if (this.ready && !this.stopping)
-						this.openCodeChildren?.observe(params);
+					if (
+						this.options.harness === "opencode" &&
+						this.ready &&
+						!this.stopping
+					)
+						this.addressedChildren?.observe(params);
 				},
 			)
 			.onRequest("session/request_permission", ({ params: request, signal }) =>
@@ -436,7 +440,7 @@ class Bridge {
 						this.children?.announced(sessionId)
 					)
 						this.toolScopes?.observe(sessionId, update);
-					if (this.openCodeChildren?.directUpdate(sessionId, update)) return;
+					if (this.addressedChildren?.directUpdate(sessionId, update)) return;
 					if (this.childUpdate(sessionId, update)) return;
 					if (sessionId === this.sessionId) this.sessionUpdate(update);
 				},
@@ -591,11 +595,11 @@ class Bridge {
 			if (
 				this.ready &&
 				!this.stopping &&
-				this.openCodeChildren &&
+				this.addressedChildren &&
 				typeof sessionId === "string" &&
 				typeof text === "string"
 			)
-				void this.openCodeChildren.prompt(
+				void this.addressedChildren.prompt(
 					sessionId,
 					messageId,
 					text,
@@ -839,7 +843,7 @@ class Bridge {
 			this.capabilities?._meta?.[OPENCODE_CHILD_UPDATES] === true &&
 			canResume
 		)
-			this.openCodeChildren = new OpenCodeAcpChildren(
+			this.addressedChildren = new AcpAddressedChildren(
 				sessionId,
 				this.children,
 				connection,
@@ -876,6 +880,22 @@ class Bridge {
 				() => false,
 				(e: NodeJS.ErrnoException) => e.code === "ENOENT",
 			));
+		if (
+			kiloScoped &&
+			canResume &&
+			initialized.agentInfo?.name === "Kilo" &&
+			initialized.agentInfo.version === "7.8.38"
+		) {
+			this.addressedChildren = new AcpAddressedChildren(
+				sessionId,
+				this.children,
+				connection,
+				this.options.cwd,
+				mcpServers,
+				false,
+				true,
+			);
+		}
 		this.registration = {
 			harness: this.options.harness,
 			sessionId: this.sessionId,
@@ -900,7 +920,7 @@ class Bridge {
 					"@agentclientprotocol/claude-agent-acp" ||
 					this.antigravityPromptSteering ||
 					(kiloScoped && initialized.agentInfo?.name === "Kilo") ||
-					!!this.openCodeChildren)
+					!!this.addressedChildren)
 					? { acpToolScope: "1" }
 					: {}),
 				acpQuestions: "1",
@@ -2460,6 +2480,28 @@ class Bridge {
 		this.drainQueue();
 	}
 
+	/** Feed only lifecycle events whose native parent chain the Kilo plugin verified. */
+	kiloChildStatus(
+		parent: string,
+		id: string,
+		status: "created" | "running" | "completed" | "failed" | "cancelled",
+		title?: string,
+	) {
+		if (this.options.harness === "kilo" && this.children?.ownedBy(id, parent))
+			this.addressedChildren?.observe({
+				type: "status",
+				rootSessionId: this.sessionId,
+				parentSessionId: parent,
+				childSessionId: id,
+				status,
+				title,
+			});
+	}
+
+	kiloDeliveryEcho(id: string, text: string) {
+		return this.addressedChildren?.deliveryEcho(id, text) === true;
+	}
+
 	private async control(request: {
 		lineage?: unknown;
 		callId?: unknown;
@@ -2499,13 +2541,13 @@ class Bridge {
 				);
 			if (request.kind === "commands")
 				return (
-					this.openCodeChildren?.command(request.childSessionId) ?? {
+					this.addressedChildren?.command(request.childSessionId) ?? {
 						result: "unsupported",
 					}
 				);
 			if (request.kind === "command" && typeof request.line === "string")
 				return (
-					this.openCodeChildren?.command(
+					this.addressedChildren?.command(
 						request.childSessionId,
 						request.line,
 					) ?? { result: "unsupported" }
@@ -2548,15 +2590,15 @@ class Bridge {
 				if (path.length > 1) await this.children.flush();
 				return { result: "ok", sessionId: path.at(-1) };
 			}
-			if (this.options.harness === "antigravity" || this.openCodeChildren) {
+			if (this.options.harness === "antigravity" || this.addressedChildren) {
 				const sessionId = this.toolScopes?.consumeHostClaim(
 					this.sessionId,
 					request.callId,
 					request.proof,
 					request.tool,
-					this.openCodeChildren ? OPENCODE_SESSION_ID : undefined,
+					this.addressedChildren ? OPENCODE_SESSION_ID : undefined,
 				);
-				if (this.openCodeChildren && sessionId !== this.sessionId) {
+				if (this.addressedChildren && sessionId !== this.sessionId) {
 					if (!sessionId || !this.children?.announced(sessionId))
 						return { result: "unsupported" };
 					await this.children.flush();

@@ -5,7 +5,9 @@ import type {
 	McpServerStdio,
 	SessionUpdate,
 } from "@agentclientprotocol/sdk";
+import { parsePush } from "../push-frame.ts";
 import type { UploadedImage } from "../upload-images.ts";
+import { hash } from "./acp-child-index.ts";
 import type { AcpChildren } from "./acp-children.ts";
 import { acpPrompt } from "./acp-prompt.ts";
 import { normalizeAcpToolMedia } from "./acp-tool-media.ts";
@@ -18,11 +20,12 @@ type Child = {
 	parent: string;
 	state: State;
 	attached?: Promise<boolean>;
-	active?: { ack: () => void; text: string };
+	deliveries?: Set<string>;
+	active?: { ack: () => void; text: string; frame: boolean };
 };
 
 /** The private ACP connection names the root, immediate parent and child on every notification. */
-export class OpenCodeAcpChildren {
+export class AcpAddressedChildren {
 	private readonly sessions = new Map<string, Child>();
 	private readonly root: string;
 	private readonly children: AcpChildren;
@@ -30,6 +33,7 @@ export class OpenCodeAcpChildren {
 	private readonly cwd: string;
 	private readonly servers: McpServerStdio[];
 	private readonly steering: boolean;
+	private readonly nativeTranscript: boolean;
 	constructor(
 		root: string,
 		children: AcpChildren,
@@ -37,6 +41,7 @@ export class OpenCodeAcpChildren {
 		cwd: string,
 		servers: McpServerStdio[],
 		steering = false,
+		nativeTranscript = false,
 	) {
 		this.root = root;
 		this.children = children;
@@ -44,6 +49,7 @@ export class OpenCodeAcpChildren {
 		this.cwd = cwd;
 		this.servers = servers;
 		this.steering = steering;
+		this.nativeTranscript = nativeTranscript;
 	}
 	private state(parent: string, id: string, state: State, title?: string) {
 		this.children.update(
@@ -94,7 +100,7 @@ export class OpenCodeAcpChildren {
 			const child: Child = previous ?? { parent, state };
 			child.state = state;
 			this.sessions.set(id, child);
-			if (!child.attached) {
+			if (!child.attached && (!this.nativeTranscript || state === "idle")) {
 				child.attached = this.connection.agent
 					.request("session/resume", {
 						sessionId: id,
@@ -160,13 +166,18 @@ export class OpenCodeAcpChildren {
 		)
 			active.ack();
 		if (
-			active ||
+			(active && !this.nativeTranscript) ||
 			update.sessionUpdate === "available_commands_update" ||
 			update.sessionUpdate === "config_option_update" ||
 			update.sessionUpdate === "session_info_update"
 		)
 			this.children.update(session, update, () => {});
 		return true;
+	}
+	deliveryEcho(id: string, text: string) {
+		const child = this.sessions.get(id);
+		if (child?.active?.frame && child.active.text === text) child.active.ack();
+		return child?.deliveries?.has(hash(text)) === true;
 	}
 	async command(id: string, line?: string) {
 		const child = this.sessions.get(id);
@@ -217,7 +228,7 @@ export class OpenCodeAcpChildren {
 							: {
 									result: busy ? "busy" : "failed",
 									detail: uncertain
-										? "OpenCode did not confirm the command."
+										? "The child did not confirm the command."
 										: "The child did not accept the command.",
 								},
 					),
@@ -302,15 +313,27 @@ export class OpenCodeAcpChildren {
 				return;
 			}
 		}
+		// Native transcripts retain ordinary user prompts. Only replace the exact
+		// Pulsar frame with the corresponding attributed delivery event.
+		const frame =
+			this.nativeTranscript && parsePush(text)?.messageId === messageId;
+
 		let acknowledged = false;
 		const ack = () => {
 			if (!acknowledged) {
 				acknowledged = true;
-				this.children.recordDelivery(id, messageId, text, content);
+				if (frame) {
+					child.deliveries ??= new Set();
+					child.deliveries.add(hash(text));
+					if (child.deliveries.size > 64)
+						child.deliveries.delete(child.deliveries.values().next().value!);
+				}
+				if (!this.nativeTranscript || frame)
+					this.children.recordDelivery(id, messageId, text, content);
 				receipt(true);
 			}
 		};
-		child.active = { ack, text };
+		child.active = { ack, text, frame };
 		this.state(child.parent, id, "running");
 		try {
 			const pending = this.connection.agent.request("session/prompt", {
