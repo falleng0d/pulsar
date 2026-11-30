@@ -1,5 +1,6 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { boundedCommands } from "../command-choices.ts";
 import type { CommandEntry } from "../http/wire.ts";
 import { projectDirs, skillFilesIn } from "../service/catalog-files.ts";
 import { antigravityCommands } from "./antigravity-commands.ts";
@@ -11,7 +12,7 @@ type Command = {
 	revalidateSkill?: true;
 };
 const SKILL_REFRESH_MS = 5000;
-const SKILL_CATALOG_LIMIT = 500;
+const RETIRED_SKILLS_LIMIT = 500;
 
 /** ACP commands are authoritative except for Antigravity's native skill catalog. */
 export class AcpCommandCatalog {
@@ -32,15 +33,15 @@ export class AcpCommandCatalog {
 		if (!force && Date.now() - this.checkedAt < SKILL_REFRESH_MS) return;
 		this.refreshing ??= this.installedSkills()
 			.then((skills) => {
-				this.skills = skills.slice(0, SKILL_CATALOG_LIMIT);
-				if (harness === "antigravity")
+				this.skills = boundedCommands(skills);
+				if (harness === "antigravity") {
 					for (const skill of this.skills) {
 						const descriptions =
 							this.knownAntigravitySkills.get(skill.name) ?? new Set<string>();
 						if (descriptions.size < 4) descriptions.add(skill.description);
-						if (this.knownAntigravitySkills.size < SKILL_CATALOG_LIMIT)
-							this.knownAntigravitySkills.set(skill.name, descriptions);
+						this.knownAntigravitySkills.set(skill.name, descriptions);
 					}
+				}
 			})
 			.catch(() => {
 				this.skills = [];
@@ -76,6 +77,17 @@ export class AcpCommandCatalog {
 	}
 
 	list(advertised: CommandEntry[]): Map<string, Command> {
+		// Keep withdrawn files recognizable while the provider still lists them.
+		if (
+			this.knownAntigravitySkills.size >
+			this.skills.length + advertised.length + RETIRED_SKILLS_LIMIT
+		) {
+			const relevant = new Set(this.skills.map(({ name }) => name));
+			for (const entry of advertised)
+				relevant.add(entry.name.replace(/^skill:/, ""));
+			for (const name of this.knownAntigravitySkills.keys())
+				if (!relevant.has(name)) this.knownAntigravitySkills.delete(name);
+		}
 		const entries = new Map<string, Command>();
 		for (const entry of advertised) {
 			if (entries.has(entry.name)) continue;

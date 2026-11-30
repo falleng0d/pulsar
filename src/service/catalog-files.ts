@@ -2,7 +2,6 @@ import { open, readdir, stat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import type { CommandEntry, CommandSource } from "../http/wire.ts";
 
-export const MAX_ENTRIES = 500;
 const MAX_FILE = 64 * 1024;
 
 /** A SKILL.md or command file's front matter: flat `key: value` pairs. */
@@ -59,7 +58,7 @@ export async function readText(path: string): Promise<string | null> {
 
 export async function entries(dir: string): Promise<string[]> {
 	try {
-		return (await readdir(dir)).slice(0, MAX_ENTRIES);
+		return await readdir(dir);
 	} catch {
 		return [];
 	}

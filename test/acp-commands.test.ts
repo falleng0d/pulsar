@@ -100,3 +100,48 @@ test("Dirac annotates only provider-advertised skills matching its native roots"
 		await rm(home, { recursive: true, force: true });
 	}
 });
+
+test("native and managed Antigravity keep installed skills past entry 500 and recheck withdrawn skills", async () => {
+	const { mkdtemp, mkdir, rm, writeFile } = await import("node:fs/promises");
+	const { tmpdir } = await import("node:os");
+	const { join } = await import("node:path");
+	const { antigravityCommands } = await import(
+		"../src/harnesses/antigravity-commands.ts"
+	);
+	const { AcpCommandCatalog } = await import(
+		"../src/harnesses/acp-commands.ts"
+	);
+	const home = await mkdtemp(join(tmpdir(), "pulsar-large-skills-"));
+	try {
+		const skills = join(home, ".gemini", "skills");
+		const names = Array.from(
+			{ length: 520 },
+			(_, i) => `custom-${String(i).padStart(3, "0")}`,
+		);
+		for (const name of names) {
+			const folder = join(skills, name);
+			await mkdir(folder, { recursive: true });
+			await writeFile(
+				join(folder, "SKILL.md"),
+				`---\nname: ${name}\ndescription: Test command\n---\nTest`,
+			);
+		}
+		expect((await antigravityCommands(home, home)).length).toBe(520);
+		const catalog = new AcpCommandCatalog({
+			harness: "antigravity",
+			cwd: home,
+			home,
+		});
+		const name = "custom-519";
+		const advertised = [
+			{ name, source: "agent" as const, description: "Test command" },
+		];
+		await catalog.refresh();
+		expect(catalog.list(advertised).get(name)?.revalidateSkill).toBe(true);
+		await rm(join(skills, name), { recursive: true });
+		await catalog.refresh(true);
+		expect(catalog.list(advertised).has(name)).toBe(false);
+	} finally {
+		await rm(home, { recursive: true, force: true });
+	}
+});
