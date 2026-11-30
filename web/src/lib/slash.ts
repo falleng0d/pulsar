@@ -57,7 +57,6 @@ export function rankCommands(
 	list: CommandEntry[],
 	q: string,
 	recent: string[] = [],
-	limit = 50,
 ): CommandEntry[] {
 	const query = q.toLowerCase();
 	const scored: Array<[CommandEntry, number]> = [];
@@ -78,7 +77,7 @@ export function rankCommands(
 		scored.push([c, s]);
 	}
 	scored.sort((a, b) => a[1] - b[1] || a[0].name.localeCompare(b[0].name));
-	return scored.slice(0, limit).map(([c]) => c);
+	return scored.map(([c]) => c);
 }
 
 /** What the menu inserts for an entry: `/name ` with room for arguments. */

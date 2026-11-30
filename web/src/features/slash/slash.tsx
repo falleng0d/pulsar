@@ -18,7 +18,7 @@ import {
 	SquareSlashIcon,
 	TerminalIcon,
 } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type {
 	AgentModes,
@@ -118,9 +118,14 @@ function SlashMenuImpl(p: ComposerSlotProps) {
 		agent,
 		open !== null || text.startsWith("/"),
 	);
-	const items = cat
-		? rankCommands(cat.commands, open?.q ?? "", recentFor(cat.harness))
-		: [];
+	const query = open?.q;
+	const items = useMemo(
+		() =>
+			cat && query !== undefined
+				? rankCommands(cat.commands, query, recentFor(cat.harness))
+				: [],
+		[cat, query],
+	);
 	const state = useRef({ open, items, active });
 	state.current = { open, items, active };
 	const list = useRef<HTMLDivElement>(null);
@@ -414,9 +419,7 @@ function CommandSheet({
 	const { cat, error } = useCatalog(agent, true);
 	if (!Sheet) return null;
 	const recent = cat ? recentFor(cat.harness) : [];
-	const items = cat
-		? rankCommands(cat.commands, q, recent, cat.commands.length)
-		: [];
+	const items = cat ? rankCommands(cat.commands, q, recent) : [];
 	return (
 		<Sheet.CommandSheetView
 			open={open}

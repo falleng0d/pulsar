@@ -44,3 +44,31 @@ test("switching a mode without a passkey session asks for Prove Human; cancel ke
 	await expect(prove).toHaveCount(0);
 	await expect(chip).toHaveText("Manual");
 });
+
+test("the keyboard reaches the last skill in a large catalog", async ({
+	page,
+	request,
+}) => {
+	const composer = await openAgent(page, request, "name=apparish-auth");
+	await page.route("**/api/v1/agents/*/commands", async (route) => {
+		const response = await route.fetch();
+		const catalog = await response.json();
+		catalog.commands = Array.from({ length: 220 }, (_, i) => ({
+			name: `skill-${String(i).padStart(3, "0")}`,
+			skill: true,
+			description: "Project skill",
+			source: "project",
+		}));
+		await route.fulfill({ response, json: catalog });
+	});
+	const field = composer.locator(".composer-input");
+	await field.fill("/");
+	const options = page
+		.getByRole("listbox", { name: "Commands" })
+		.getByRole("option");
+	await expect(options).toHaveCount(220);
+	await field.press("ArrowUp");
+	await expect(options.last()).toHaveAttribute("aria-selected", "true");
+	await field.press("Tab");
+	await expect(field).toHaveValue("/skill-219 ");
+});
