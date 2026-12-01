@@ -7,7 +7,7 @@ diagnosticsSuite("desktop");
 test("Cmd-K opens Diagnostics", async ({ page }) => {
 	await ready(page);
 	await page.getByRole("button", { name: "Search", exact: true }).click();
-	await page.getByRole("textbox", { name: "Search" }).fill("doctor");
+	await page.getByRole("combobox", { name: "Search" }).fill("doctor");
 	await page
 		.getByRole("listbox", { name: "Results" })
 		.getByRole("option", { name: /Diagnostics/ })

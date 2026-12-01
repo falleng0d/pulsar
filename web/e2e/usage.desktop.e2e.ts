@@ -86,7 +86,7 @@ test.describe("usage page", () => {
 	test("Cmd-K opens it", async ({ page }) => {
 		await ready(page);
 		await page.getByRole("button", { name: "Search", exact: true }).click();
-		await page.getByRole("textbox", { name: "Search" }).fill("tokens");
+		await page.getByRole("combobox", { name: "Search" }).fill("tokens");
 		await page
 			.getByRole("listbox", { name: "Results" })
 			.getByRole("option", { name: /Usage/ })

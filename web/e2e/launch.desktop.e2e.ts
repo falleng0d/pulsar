@@ -245,12 +245,12 @@ test("Cmd-K and a project's menu open the draft", async ({ page }) => {
 	await open(page);
 	await page.getByRole("button", { name: "Search", exact: true }).click();
 	const list = page.getByRole("listbox", { name: "Results" });
-	await page.getByRole("textbox", { name: "Search" }).fill("new agent");
+	await page.getByRole("combobox", { name: "Search" }).fill("new agent");
 	await list.getByRole("option", { name: "New agent", exact: true }).click();
 	await expect(page).toHaveURL(/#\/new$/);
 
 	await page.getByRole("button", { name: "Search", exact: true }).click();
-	await page.getByRole("textbox", { name: "Search" }).fill("atlas");
+	await page.getByRole("combobox", { name: "Search" }).fill("atlas");
 	await list.getByRole("option", { name: "New agent in atlas" }).click();
 	await expect(page.getByTestId("launch-project")).toHaveAccessibleName(
 		"Project: atlas",

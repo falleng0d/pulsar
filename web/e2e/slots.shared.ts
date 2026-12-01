@@ -142,7 +142,7 @@ export function slotsSuite(platform: "desktop" | "phone") {
 				await page.evaluate(() => (window as { ran?: string[] }).ran),
 			).toEqual(["command"]);
 			await page.getByRole("button", { name: "Search", exact: true }).click();
-			await page.getByRole("textbox", { name: "Search" }).fill("zebra");
+			await page.getByRole("combobox", { name: "Search" }).fill("zebra");
 			await expect(
 				list.getByRole("option", { name: "E2E command" }),
 			).toBeVisible();
