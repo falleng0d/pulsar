@@ -209,11 +209,15 @@ export interface PaletteResult {
 	run: () => void;
 }
 
+export type PaletteSearch =
+	| PaletteResult[]
+	| { items: PaletteResult[]; missing?: string[] };
+
 export interface PaletteProvider extends Entry {
 	/** The group heading its results show under ("In messages"). */
 	group: string;
 	/** Results for a query (debounced; aborted when the query changes). */
-	search: (q: string, signal: AbortSignal) => Promise<PaletteResult[]>;
+	search: (q: string, signal: AbortSignal) => Promise<PaletteSearch>;
 }
 
 export const paletteCommands = new Registry<PaletteCommand>();

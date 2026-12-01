@@ -5,7 +5,7 @@
  */
 import { AgentAvatar } from "../../ds/index.ts";
 import { ago } from "../../lib/format.ts";
-import type { PaletteResult } from "../../lib/registry.tsx";
+import type { PaletteResult, PaletteSearch } from "../../lib/registry.tsx";
 import { navigate } from "../../lib/router.ts";
 import { can } from "../../lib/store.ts";
 import {
@@ -21,11 +21,11 @@ import "./search.css";
 export async function messageResults(
 	q: string,
 	signal: AbortSignal,
-): Promise<PaletteResult[]> {
+): Promise<PaletteSearch> {
 	if (!can("search") || !searchable(q)) return [];
 	const res = await searchMessages(q, { signal });
 	const rows = new Map(res.agents.map((a) => [a.id, a]));
-	return res.hits.map((hit) => {
+	const items = res.hits.map((hit) => {
 		const a = rows.get(hit.agentId);
 		return {
 			key: `${hit.agentId}#${hit.eventId}`,
@@ -40,6 +40,12 @@ export async function messageResults(
 			run: () => openHit(hit, q),
 		};
 	});
+	return {
+		items,
+		missing: res.partial
+			? (res.missing ?? ["one or more machines"])
+			: undefined,
+	};
 }
 
 export async function savedResults(

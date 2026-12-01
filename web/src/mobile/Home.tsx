@@ -452,7 +452,6 @@ function HomeListImpl() {
 				})}
 				{noMatch(rows, q) && (
 					<div className="p-empty is-search">
-						<h3>No results</h3>
 						<p>No machines, projects or agents match “{q}”.</p>
 					</div>
 				)}

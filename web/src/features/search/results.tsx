@@ -5,6 +5,7 @@
  */
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
+import { defs } from "../../data/queries.ts";
 import { queryClient } from "../../data/runtime.ts";
 import { AgentAvatar } from "../../ds/index.ts";
 import { ago } from "../../lib/format.ts";
@@ -25,34 +26,112 @@ import "./search.css";
 export type Result =
 	| { kind: "idle" }
 	| { kind: "loading" }
-	| { kind: "error" }
-	| { kind: "done"; res: MessageSearchResponse };
+	| { kind: "error"; retry: () => void }
+	| { kind: "done"; res: MessageSearchResponse; retry: () => void };
 
 /** The pool's message hits for `q` (idle under 3 letters or when `off`). */
 export function useMessageSearch(q: string, off: boolean): Result {
-	const [result, setResult] = useState<Result>({ kind: "idle" });
+	const [request, setRequest] = useState(0);
+	const retry = () => setRequest((n) => n + 1);
+	const [result, setResult] = useState<{
+		q: string;
+		request: number;
+		res?: MessageSearchResponse;
+	}>();
 	useEffect(() => {
-		if (off || !searchable(q)) {
-			setResult({ kind: "idle" });
-			return;
-		}
+		if (off || !searchable(q)) return;
 		const ctrl = new AbortController();
-		setResult({ kind: "loading" });
 		const t = setTimeout(() => {
+			const finish = (res?: MessageSearchResponse) => {
+				if (!ctrl.signal.aborted) setResult({ q, request, res });
+			};
 			searchMessages(q, { signal: ctrl.signal })
-				.then((res) => {
-					if (!ctrl.signal.aborted) setResult({ kind: "done", res });
-				})
-				.catch(() => {
-					if (!ctrl.signal.aborted) setResult({ kind: "error" });
-				});
+				.then(finish)
+				.catch(() => finish());
 		}, 200);
 		return () => {
 			clearTimeout(t);
 			ctrl.abort();
 		};
-	}, [q, off]);
-	return result;
+	}, [q, off, request]);
+	if (off || !searchable(q)) return { kind: "idle" };
+	if (!result || result.q !== q || result.request !== request)
+		return { kind: "loading" };
+	return result.res
+		? { kind: "done", res: result.res, retry }
+		: { kind: "error", retry };
+}
+
+export function SearchRetry({
+	children,
+	retry,
+}: {
+	children: string;
+	retry: () => void;
+}) {
+	return (
+		<span role="status" className="msr-state is-row">
+			{children}
+			<button type="button" className="msr-all" onClick={retry}>
+				Retry
+			</button>
+		</span>
+	);
+}
+
+export function SessionMatches({
+	query,
+	titlesOnly,
+}: {
+	query: string;
+	titlesOnly?: boolean;
+}) {
+	const at = useQuery(
+		{ ...defs.search(query), enabled: !!query, retry: false },
+		queryClient,
+	);
+	if (!query) return null;
+	if (at.isError)
+		return (
+			<p className="msr-state">
+				<SearchRetry retry={() => void at.refetch()}>
+					Could not search agents and conversations.
+				</SearchRetry>
+			</p>
+		);
+	if (at.isPending && titlesOnly) return null;
+	if (at.isPending)
+		return (
+			<p className="msr-state" role="status">
+				Searching agents and conversations…
+			</p>
+		);
+	const agents = titlesOnly
+		? at.data.agents.filter(
+				(a) => a.conversationTitle && a.conversationTitle !== a.name,
+			)
+		: at.data.agents;
+	if (!agents.length) return null;
+	return (
+		<GroupedList title="Agents and conversations">
+			{agents.map((agent) => (
+				<ListItem
+					key={agent.id}
+					className="msr-row"
+					link
+					linkComponent="button"
+					title={agent.conversationTitle || agent.name}
+					text={
+						agent.conversationTitle
+							? `${agent.name} · ${agent.machine}`
+							: agent.machine
+					}
+					media={<AgentAvatar harness={agent.harness} size="sm" />}
+					onClick={() => navigate({ view: "agent", id: agent.id })}
+				/>
+			))}
+		</GroupedList>
+	);
 }
 
 /** One hit: the agent's mark, its name and when, then the snippet. Opens its session at the match. */
@@ -109,6 +188,14 @@ function SavedGroup({ q, scope }: { q: string; scope: SavedScope }) {
 		},
 		queryClient,
 	);
+	if (q && saved.isError)
+		return (
+			<p className="msr-state">
+				<SearchRetry
+					retry={() => void saved.refetch()}
+				>{`Could not search ${savedScopes[scope].toLowerCase()}.`}</SearchRetry>
+			</p>
+		);
 	if (!saved.data?.length) return null;
 	return (
 		<GroupedList title={savedScopes[scope]}>

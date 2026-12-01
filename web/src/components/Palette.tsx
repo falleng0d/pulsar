@@ -9,7 +9,7 @@ import {
 	SettingsIcon,
 	SmartphoneIcon,
 } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { api } from "../api/client.ts";
 import type { SearchResponse } from "../api/types.ts";
 import { openPrompt } from "../approval/focus.ts";
@@ -17,7 +17,7 @@ import { AgentAvatar, AgentStatus, Kbd } from "../ds/index.ts";
 import { plural } from "../lib/format.ts";
 import {
 	matchingCommands,
-	type PaletteResult,
+	type PaletteSearch,
 	paletteProviders,
 } from "../lib/registry.tsx";
 import { navigate } from "../lib/router.ts";
@@ -44,47 +44,45 @@ const ICO = "d-pal-ico";
  */
 export default function Palette({ onClose }: { onClose: () => void }) {
 	const [q, setQ] = useState("");
-	const [res, setRes] = useState<SearchResponse | null>(null);
-	const [idx, setIdx] = useState(0);
+	const [res, setRes] = useState<SearchResponse | null>();
+	const [found, setFound] = useState<Record<string, PaletteSearch | null>>({});
+	const [selected, setSelected] = useState<string>();
+	const [attempt, retry] = useState(0);
 	const input = useRef<HTMLInputElement>(null);
 	const list = useRef<HTMLDivElement>(null);
+	const listId = useId();
+	const providers = paletteProviders.list();
+	const reset = () => {
+		setRes(undefined);
+		setFound({});
+		setSelected(undefined);
+	};
 	useEffect(() => {
-		if (!q.trim()) {
-			setRes(null);
-			return;
-		}
+		if (!q.trim()) return;
 		const ctrl = new AbortController();
 		const t = setTimeout(() => {
 			api
 				.search(q, ctrl.signal)
-				.then(setRes)
-				.catch(() => {});
-		}, 120);
-		return () => {
-			clearTimeout(t);
-			ctrl.abort();
-		};
-	}, [q]);
-	// Results of the providers features registered (lib/registry.tsx).
-	const [found, setFound] = useState<Record<string, PaletteResult[]>>({});
-	useEffect(() => {
-		const providers = paletteProviders.list();
-		setFound({});
-		if (!q.trim() || providers.length === 0) return;
-		const ctrl = new AbortController();
-		const t = setTimeout(() => {
-			for (const p of providers)
+				.then((data) => {
+					if (!ctrl.signal.aborted) setRes(data);
+				})
+				.catch(() => {
+					if (!ctrl.signal.aborted) setRes(null);
+				});
+			for (const p of providers) {
+				const finish = (data: PaletteSearch | null) => {
+					if (!ctrl.signal.aborted) setFound((f) => ({ ...f, [p.id]: data }));
+				};
 				p.search(q, ctrl.signal)
-					.then((r) => {
-						if (!ctrl.signal.aborted) setFound((f) => ({ ...f, [p.id]: r }));
-					})
-					.catch(() => {});
+					.then(finish)
+					.catch(() => finish(null));
+			}
 		}, 150);
 		return () => {
 			clearTimeout(t);
 			ctrl.abort();
 		};
-	}, [q]);
+	}, [q, attempt, providers]);
 
 	const done = (fn: () => void) => () => {
 		onClose();
@@ -182,9 +180,17 @@ export default function Palette({ onClose }: { onClose: () => void }) {
 		for (const a of res.agents)
 			items.push({
 				key: a.id,
-				group: "Agents",
-				label: a.name,
-				sub: [a.machine, a.activity ?? a.branch].filter(Boolean).join(" · "),
+				group: "Agents and conversations",
+				label: a.conversationTitle || a.name,
+				sub: [
+					a.conversationTitle && a.conversationTitle !== a.name
+						? a.name
+						: undefined,
+					a.machine,
+					a.activity ?? a.branch,
+				]
+					.filter(Boolean)
+					.join(" · "),
 				icon: <AgentAvatar harness={a.harness} size="sm" />,
 				trail: (
 					<AgentStatus
@@ -229,8 +235,9 @@ export default function Palette({ onClose }: { onClose: () => void }) {
 	}
 	if (q.trim()) {
 		items.push(...commandItems);
-		for (const p of paletteProviders.list())
-			for (const r of found[p.id] ?? [])
+		for (const p of providers) {
+			const result = found[p.id];
+			for (const r of Array.isArray(result) ? result : (result?.items ?? []))
 				items.push({
 					key: `${p.id}:${r.key}`,
 					group: p.group,
@@ -240,8 +247,23 @@ export default function Palette({ onClose }: { onClose: () => void }) {
 					trail: r.trail,
 					go: done(r.run),
 				});
+		}
 	}
-	const sel = Math.min(idx, Math.max(0, items.length - 1));
+	const sel = Math.max(
+		0,
+		items.findIndex((it) => it.key === selected),
+	);
+	const active = items[sel];
+	const loading =
+		q.trim() && (res === undefined || providers.some((p) => !(p.id in found)));
+	const failed = res === null || Object.values(found).includes(null);
+	const partial = [
+		...new Set(
+			Object.values(found).flatMap((r) =>
+				r && !Array.isArray(r) ? (r.missing ?? []) : [],
+			),
+		),
+	];
 
 	useEffect(() => {
 		list.current
@@ -252,10 +274,10 @@ export default function Palette({ onClose }: { onClose: () => void }) {
 	const onKey = (e: React.KeyboardEvent) => {
 		if (e.key === "ArrowDown") {
 			e.preventDefault();
-			setIdx(Math.min(items.length - 1, sel + 1));
+			setSelected(items[Math.min(items.length - 1, sel + 1)]?.key);
 		} else if (e.key === "ArrowUp") {
 			e.preventDefault();
-			setIdx(Math.max(0, sel - 1));
+			setSelected(items[Math.max(0, sel - 1)]?.key);
 		} else if (e.key === "Enter" && !e.nativeEvent.isComposing) {
 			e.preventDefault();
 			items[sel]?.go();
@@ -280,13 +302,18 @@ export default function Palette({ onClose }: { onClose: () => void }) {
 				<input
 					ref={input}
 					value={q}
-					placeholder="Search agents, machines, projects…"
+					placeholder="Search agents, conversations, messages…"
+					role="combobox"
+					aria-expanded="true"
+					aria-controls={listId}
+					aria-autocomplete="list"
+					aria-activedescendant={active ? `${listId}-${sel}` : undefined}
 					aria-label="Search"
 					autoComplete="off"
 					spellCheck={false}
 					onChange={(e) => {
 						setQ((e.target as HTMLInputElement).value);
-						setIdx(0);
+						reset();
 					}}
 					onKeyDown={onKey}
 				/>
@@ -295,6 +322,7 @@ export default function Palette({ onClose }: { onClose: () => void }) {
 				<div
 					className="d-pal-list palette-list"
 					ref={list}
+					id={listId}
 					role="listbox"
 					aria-label="Results"
 				>
@@ -307,11 +335,13 @@ export default function Palette({ onClose }: { onClose: () => void }) {
 								<button
 									type="button"
 									role="option"
+									id={`${listId}-${i}`}
+									tabIndex={-1}
 									aria-selected={i === sel}
 									data-idx={i}
 									className={`d-pal-row row${i === sel ? " focused" : ""}`}
 									onClick={it.go}
-									onMouseMove={() => i !== sel && setIdx(i)}
+									onMouseMove={() => i !== sel && setSelected(it.key)}
 								>
 									{it.icon}
 									<span className="d-pal-text">
@@ -323,10 +353,33 @@ export default function Palette({ onClose }: { onClose: () => void }) {
 							</div>
 						);
 					})}
-					{res && items.length === 0 && (
-						<div className="d-pal-empty">No matches for “{q}”.</div>
-					)}
 				</div>
+				{loading ? (
+					<div className="d-pal-empty" role="status">
+						Searching…
+					</div>
+				) : failed || partial.length ? (
+					<div className="d-pal-empty" role="status">
+						{failed
+							? "Some results could not load."
+							: `Could not search ${partial.join(", ")}.`}{" "}
+						<button
+							type="button"
+							className="d-btn sm"
+							onClick={() => {
+								reset();
+								retry((n) => n + 1);
+								input.current?.focus();
+							}}
+						>
+							Retry
+						</button>
+					</div>
+				) : q.trim() && items.length === 0 ? (
+					<div className="d-pal-empty" role="status">
+						No matches for “{q}”.
+					</div>
+				) : null}
 			</div>
 			<footer className="d-pal-foot" aria-hidden="true">
 				<span>

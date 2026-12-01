@@ -106,6 +106,129 @@ export function searchSuite(platform: "desktop" | "phone") {
 			.toBe(`#/a/${remote}`);
 	});
 
+	test(`search matches and opens a live conversation by its title (${platform})`, async ({
+		page,
+		request,
+	}) => {
+		const id = await agentId(request, "name=apparish-auth");
+		const res = await request.get(`/api/v1/agents/${encodeURIComponent(id)}`, {
+			headers: { "X-Pulsar": "1" },
+		});
+		const agent = await res.json();
+		const title = "Nightly release investigation";
+		await page.route("**/api/v1/search?*", (route) =>
+			route.fulfill({
+				json: {
+					agents: [{ ...agent, conversationTitle: title }],
+					machines: [],
+					projects: [],
+					tags: [],
+				},
+			}),
+		);
+		await ready(page);
+		if (phone) {
+			await page
+				.getByLabel("Search agents and messages")
+				.fill("nightly release");
+			const matches = page.getByRole("region", {
+				name: "Agents and conversations",
+			});
+			await matches.getByRole("button", { name: new RegExp(title) }).click();
+		} else {
+			await page.locator("button.d-nav-item", { hasText: "Search" }).click();
+			const dialog = page.getByRole("dialog", { name: "Search the pool" });
+			const input = dialog.getByRole("combobox", { name: "Search" });
+			await input.fill("nightly release");
+			const option = dialog.getByRole("option", { name: new RegExp(title) });
+			await expect(option).toBeVisible();
+			await expect(input).toHaveAttribute(
+				"aria-activedescendant",
+				(await option.getAttribute("id")) ?? "",
+			);
+			await input.press("Enter");
+		}
+		await expect
+			.poll(() => decodeURIComponent(new URL(page.url()).hash))
+			.toBe(`#/a/${id}`);
+	});
+
+	test(`search shows incomplete message results and retries (${platform})`, async ({
+		page,
+	}) => {
+		let complete = false;
+		await page.route("**/api/v1/search/messages?*", (route) =>
+			route.fulfill({
+				json: {
+					q: "nevermatchesanylocalmessage",
+					hits: [],
+					agents: [],
+					...(!complete ? { partial: true, missing: ["mbp-test"] } : {}),
+				},
+			}),
+		);
+		await ready(page);
+		const q = "nevermatchesanylocalmessage";
+		if (phone) await page.getByLabel("Search agents and messages").fill(q);
+		else {
+			await page.locator("button.d-nav-item", { hasText: "Search" }).click();
+			await page.getByRole("combobox", { name: "Search" }).fill(q);
+		}
+		await expect(page.getByText("Could not search mbp-test.")).toBeVisible();
+		await expect(
+			page.getByText(/No matches for|No messages match/),
+		).toHaveCount(0);
+		complete = true;
+		await page.getByRole("button", { name: "Retry", exact: true }).click();
+		await expect(
+			page.getByText(/No matches for|No messages match/),
+		).toBeVisible();
+	});
+
+	if (!phone)
+		test("pressing Enter during a new query cannot open the former result (desktop)", async ({
+			page,
+			request,
+		}) => {
+			const id = await agentId(request, "name=apparish-auth");
+			const res = await request.get(
+				`/api/v1/agents/${encodeURIComponent(id)}`,
+				{ headers: { "X-Pulsar": "1" } },
+			);
+			const agent = await res.json();
+			const reply = Promise.withResolvers<void>();
+			await page.route("**/api/v1/search?*", async (route) => {
+				const old =
+					new URL(route.request().url()).searchParams.get("q") === "oldtest";
+				if (!old) await reply.promise;
+				await route.fulfill({
+					json: {
+						agents: old
+							? [{ ...agent, conversationTitle: "Former result" }]
+							: [],
+						machines: [],
+						projects: [],
+						tags: [],
+					},
+				});
+			});
+			await ready(page);
+			await page.locator("button.d-nav-item", { hasText: "Search" }).click();
+			const dialog = page.getByRole("dialog", { name: "Search the pool" });
+			const input = dialog.getByRole("combobox", { name: "Search" });
+			await input.fill("oldtest");
+			await expect(
+				dialog.getByRole("option", { name: /Former result/ }),
+			).toBeVisible();
+			await input.fill("newtest");
+			await input.press("Enter");
+			await expect(dialog).toBeVisible();
+			await expect(
+				dialog.getByRole("option", { name: /Former result/ }),
+			).toHaveCount(0);
+			reply.resolve();
+		});
+
 	test(`a message hit opens its session at the match with the find bar (${platform})`, async ({
 		page,
 	}) => {
@@ -226,7 +349,7 @@ export function searchSuite(platform: "desktop" | "phone") {
 			await expect(section.locator(".msr-row").first()).toBeVisible();
 			await section.locator(".msr-all").click();
 			await expect(page).toHaveURL(/#\/search\?q=fake(\+|%20)timers$/);
-			const box = page.getByLabel("Search messages");
+			const box = page.getByLabel("Search conversations and messages");
 			await expect(box).toHaveValue("fake timers");
 			await expect(
 				page

@@ -6,16 +6,28 @@
  */
 import { Searchbar } from "konsta/react";
 import { LoaderCircleIcon, MessageSquareTextIcon } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { PageProps } from "../../lib/registry.tsx";
 import { can } from "../../lib/store.ts";
 import { GroupedList } from "../../mobile/ui/GroupedList.tsx";
 import { PageShell } from "../../mobile/ui/PageShell.tsx";
-import { HitRow, SavedSessions, useMessageSearch } from "./results.tsx";
+import {
+	HitRow,
+	SavedSessions,
+	SearchRetry,
+	SessionMatches,
+	useMessageSearch,
+} from "./results.tsx";
 import "../../mobile/home.css";
 
 export default function SearchPage({ params }: PageProps) {
 	const [q, setQ] = useState(params.q ?? "");
+	const [query, setQuery] = useState(q.trim());
+	useEffect(() => {
+		const t = setTimeout(() => setQuery(q.trim()), 180);
+		return () => clearTimeout(t);
+	}, [q]);
+	const current = query === q.trim();
 	const off = !can("search");
 	const result = useMessageSearch(q, off);
 	return (
@@ -26,7 +38,7 @@ export default function SearchPage({ params }: PageProps) {
 			below={
 				<div role="search" className="p-home-search" data-testid="page-search">
 					<label htmlFor="p-search-q" className="sr-only">
-						Search messages
+						Search conversations and messages
 					</label>
 					<Searchbar
 						inputId="p-search-q"
@@ -40,7 +52,12 @@ export default function SearchPage({ params }: PageProps) {
 				</div>
 			}
 		>
-			<SavedSessions query={q} />
+			{current && (
+				<>
+					<SessionMatches query={query} />
+					<SavedSessions query={query} />
+				</>
+			)}
 			{result.kind === "idle" && (
 				<div className="p-empty msr-empty">
 					<MessageSquareTextIcon />
@@ -59,17 +76,21 @@ export default function SearchPage({ params }: PageProps) {
 				</p>
 			)}
 			{result.kind === "error" && (
-				<p className="msr-state is-error" role="alert">
-					Couldn't search messages
+				<p className="msr-state is-error">
+					<SearchRetry retry={result.retry}>
+						Could not search messages.
+					</SearchRetry>
 				</p>
 			)}
-			{result.kind === "done" && result.res.hits.length === 0 && (
-				<p className="msr-state" role="status">
-					No matching messages
-				</p>
-			)}
+			{result.kind === "done" &&
+				!result.res.partial &&
+				result.res.hits.length === 0 && (
+					<p className="msr-state" role="status">
+						No matching messages
+					</p>
+				)}
 			{result.kind === "done" && result.res.hits.length > 0 && (
-				<GroupedList label="Messages">
+				<GroupedList title="Messages">
 					{result.res.hits.map((hit) => (
 						<HitRow
 							key={`${hit.agentId}#${hit.eventId}`}
@@ -82,7 +103,9 @@ export default function SearchPage({ params }: PageProps) {
 			)}
 			{result.kind === "done" && result.res.partial && (
 				<p className="msr-state is-partial">
-					{result.res.missing?.join(", ")} didn't answer
+					<SearchRetry retry={result.retry}>
+						{`Could not search ${result.res.missing?.join(", ") || "one or more machines"}.`}
+					</SearchRetry>
 				</p>
 			)}
 		</PageShell>
