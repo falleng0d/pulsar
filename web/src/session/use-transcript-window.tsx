@@ -15,7 +15,9 @@ export function useTranscriptWindow(
 	const { events, cursor } = t;
 	const sectionRef = useRef<HTMLElement>(null);
 	const [anchor, setAnchor] = useState<string | undefined>();
-	const [anchorError, setAnchorError] = useState(false);
+	const [anchorState, setAnchorState] = useState<"idle" | "loading" | "error">(
+		"idle",
+	);
 	const [anchorRetry, setAnchorRetry] = useState(0);
 	useEffect(() => {
 		const readAnchor = () => {
@@ -30,9 +32,10 @@ export function useTranscriptWindow(
 		return route.subscribe(readAnchor);
 	}, [id]);
 	useEffect(() => {
-		setAnchorError(false);
+		setAnchorState("idle");
 		const root = sectionRef.current;
 		if (!root || !anchor) return;
+		setAnchorState("loading");
 		const abort = new AbortController();
 		let target: HTMLElement | null = null;
 		let visibility: IntersectionObserver | undefined;
@@ -41,7 +44,8 @@ export function useTranscriptWindow(
 			.then(({ reveal }) => reveal(root, id, anchor, abort.signal))
 			.then((el) => {
 				if (abort.signal.aborted) return;
-				if (!el) return setAnchorError(true);
+				if (!el) return setAnchorState("error");
+				setAnchorState("idle");
 				target = el;
 				addedTabIndex = !el.hasAttribute("tabindex");
 				el.setAttribute("data-turn-anchor", "");
@@ -64,7 +68,7 @@ export function useTranscriptWindow(
 				visibility.observe(el);
 			})
 			.catch(() => {
-				if (!abort.signal.aborted) setAnchorError(true);
+				if (!abort.signal.aborted) setAnchorState("error");
 			});
 		return () => {
 			abort.abort();
@@ -200,18 +204,25 @@ export function useTranscriptWindow(
 		windowed,
 		streaming,
 		sectionRef,
-		anchorNotice: anchorError && (
-			<p className="ds-banner banner" role="alert">
-				Couldn't load the linked message.{" "}
-				<button
-					type="button"
-					className="link"
-					onClick={() => setAnchorRetry((n) => n + 1)}
-				>
-					Retry
-				</button>
-			</p>
-		),
+		anchorNotice:
+			anchorState === "loading" ? (
+				<p className="ds-banner banner" role="status">
+					Opening linked message…
+				</p>
+			) : (
+				anchorState === "error" && (
+					<p className="ds-banner banner" role="alert">
+						Couldn't load the linked message.{" "}
+						<button
+							type="button"
+							className="link"
+							onClick={() => setAnchorRetry((n) => n + 1)}
+						>
+							Retry
+						</button>
+					</p>
+				)
+			),
 		earlier: !!(begin || cursor) && (
 			<>
 				{earlierState === "error" && (

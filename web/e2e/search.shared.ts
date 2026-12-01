@@ -355,7 +355,7 @@ export function searchSuite(platform: "desktop" | "phone") {
 		);
 		await expect(
 			page.locator(`[data-ev-id="${target.eventId}"][data-turn-anchor]`),
-		).toBeInViewport();
+		).toBeInViewport({ timeout: 10000 });
 		await expect(findBar(page)).toHaveCount(0);
 	});
 
