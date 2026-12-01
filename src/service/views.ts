@@ -354,10 +354,13 @@ export class Views {
 	}
 
 	/** Rows for every live agent in the pool, each computed once (one inbox query for all). */
-	rows(priority: Priority = "normal"): AgentRow[] {
+	rows(priority: Priority = "normal", includeSubagents = false): AgentRow[] {
 		const full = this.store.fullInboxes(LIMITS.inboxCap);
-		const local = this.registry.live().map((a) => this.row(a, priority, full));
-		const remote = this.registry.remoteAgents();
+		const local = this.registry
+			.live(includeSubagents)
+			.filter((a) => a.status !== "gone")
+			.map((a) => this.row(a, priority, full));
+		const remote = this.registry.remoteAgents(includeSubagents);
 		if (remote.length === 0) return local;
 		for (const a of remote)
 			if (a.status !== "gone") local.push(this.remoteRow(a, priority));

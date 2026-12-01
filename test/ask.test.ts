@@ -20,7 +20,10 @@ import {
 } from "../src/service/ask-core.ts";
 import { PulsarService } from "../src/service/index.ts";
 import { Store } from "../src/store.ts";
-import { newParseState } from "../src/transcripts/types.ts";
+import {
+	newParseState,
+	type TranscriptEvent,
+} from "../src/transcripts/types.ts";
 import { HttpTransport } from "../src/transport/http.ts";
 
 const FIX = join(import.meta.dir, "fixtures", "transcripts");
@@ -52,6 +55,42 @@ describe("touched files from transcript tool calls", () => {
 		const w = workFrom(parsed("codex", CODEX_LOG), "/work/demo");
 		expect(w.touches.map((t) => [t.verb, t.path])).toEqual([
 			["Patched", "/work/demo/src/net.ts"],
+		]);
+	});
+
+	test("a sibling's success cannot confirm a denied edit in another checkout", () => {
+		const events: TranscriptEvent[] = ["left", "right"].flatMap(
+			(sidechain, i) => {
+				const tool = {
+					name: "edit",
+					callId: "1",
+					cwd: `/checkout/${sidechain}`,
+					input: { path: "same.ts" },
+				};
+				return [
+					{
+						id: `call-${i}`,
+						sidechain,
+						ts: 1,
+						role: "assistant",
+						kind: "tool_call",
+						tool,
+						text: "",
+					},
+					{
+						id: `result-${i}`,
+						sidechain,
+						ts: 2,
+						role: "tool",
+						kind: "tool_result",
+						tool: { ...tool, detail: { denied: i === 0 } },
+						text: "",
+					},
+				];
+			},
+		);
+		expect(workFrom(events, "/parent").touches.map((t) => t.path)).toEqual([
+			"/checkout/right/same.ts",
 		]);
 	});
 

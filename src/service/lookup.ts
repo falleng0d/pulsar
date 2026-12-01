@@ -80,7 +80,7 @@ export class Lookup {
 	 * paths on the same machine, and report sessions whose history was unavailable. */
 	async overlaps(project: string, machine: string | undefined, as: Principal) {
 		const rows = this.views
-			.matching("*")
+			.rows("normal", true)
 			.filter(
 				(r) => r.project === project && (!machine || r.machineId === machine),
 			);
@@ -154,7 +154,11 @@ export class Lookup {
 		} catch {
 			return null;
 		}
-		const work = workFrom(events, row.cwd);
+		// The child has its own row. Its sidechain in a parent log is not a second author.
+		const work = workFrom(
+			row.id.includes("/sub:") ? events : events.filter((e) => !e.sidechain),
+			row.cwd,
+		);
 		this.cache.delete(row.id);
 		this.cache.set(row.id, { stamp, work });
 		while (this.cache.size > MAX_CACHED) {
