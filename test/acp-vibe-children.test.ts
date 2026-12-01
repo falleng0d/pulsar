@@ -82,6 +82,10 @@ test("Vibe uses its native child IDs for equal titles, restores public messages 
 				children,
 				replay,
 			);
+			applyVibeChild(root, root, notices(id, "running"), children, replay);
+			await children.flush();
+			const active = await readFile(logFile(harness, root, hash(id)), "utf8");
+			expect(JSON.parse(active.trim())).toMatchObject({ text: id });
 			applyVibeChild(root, root, notices(id, "idle"), children, replay);
 		}
 		await children.flush();

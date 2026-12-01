@@ -48,7 +48,8 @@ if __version__ == "3.1.5":
             await self.client.session_update(session_id=session.id, update=SessionInfoUpdate(
                 session_update="session_info_update", field_meta={"pulsar.vibe.child": data}
             ))
-            if child.status.type not in ("idle", "archived", "failed"):
+            # Running children already have committed public messages in history.
+            if child.status.type not in ("running", "blocked", "idle", "archived", "failed"):
                 return
             try:
                 async with asyncio.timeout(2):
