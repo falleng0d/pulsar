@@ -4,6 +4,7 @@
  * took, so call sites only swap the call. ActionsHost (PhoneApp) renders the
  * open sheet; its Konsta chunk loads with the first sheet.
  */
+import { holdOverlayBack } from "../../lib/router.ts";
 import { signal } from "../../lib/signals.ts";
 
 export interface ActionButton {
@@ -32,16 +33,19 @@ let next = 0;
 
 /** Show an action sheet; resolves once it is dismissed. */
 export function showActions(opts: ActionsOptions): Promise<void> {
-	actionsRequest.peek()?.done();
+	const previous = actionsRequest.peek();
 	return new Promise((resolve) => {
 		const id = ++next;
+		const releaseBack = holdOverlayBack(() => actionsRequest.peek()?.done());
 		actionsRequest.value = {
 			...opts,
 			id,
 			done: () => {
 				if (actionsRequest.peek()?.id === id) actionsRequest.value = null;
+				releaseBack();
 				resolve();
 			},
 		};
+		previous?.done();
 	});
 }

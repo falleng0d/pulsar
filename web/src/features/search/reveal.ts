@@ -100,6 +100,13 @@ export async function reveal(
 	);
 	const el = await whenElement(root, () => eventElement(root, eventId), 3000);
 	if (!el || signal.aborted) return null;
+	// A match may sit inside a folded run of tools. Reveal the containing rows first.
+	for (
+		let parent = el.parentElement;
+		parent && parent !== root;
+		parent = parent.parentElement
+	)
+		if (parent instanceof HTMLDetailsElement) parent.open = true;
 	// The conversation stops following its end, so new events don't pull it away.
 	el.dispatchEvent(new CustomEvent("pulsar:stop-follow", { bubbles: true }));
 	el.scrollIntoView({ block: "center" });

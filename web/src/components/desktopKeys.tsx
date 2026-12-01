@@ -208,6 +208,7 @@ export function installDesktopKeys(
 				return;
 			}
 			if (e.key === "Escape") {
+				if (t.closest(".msr-find")) return;
 				if (showPalette.value || showHelp.value || showQr.value) {
 					showPalette.value = showHelp.value = showQr.value = false;
 					return;

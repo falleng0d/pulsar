@@ -20,7 +20,7 @@ import { isMaterial } from "./platform.ts";
 import { useMessageMenu } from "./use-message-menu.ts";
 
 function SubagentPageImpl({ id }: { id: string }) {
-	const { handlers, messageActions } = useMessageMenu();
+	const { handlers, messageActions } = useMessageMenu(id);
 	const sub = useSubagent(id).data;
 	const content = useRef<HTMLIonContentElement | null>(null);
 	useUnderGlass(content);

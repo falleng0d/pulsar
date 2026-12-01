@@ -33,6 +33,9 @@ function pageOf(r: Route): Route | null {
 					id: r.id,
 				};
 	if (r.view === "node" || r.view === "broadcast") return null;
+	// An event anchor changes where the active conversation scrolls, not its page identity.
+	if ((r.view === "agent" || r.view === "subagent") && r.event)
+		return { view: r.view, id: r.id };
 	return r;
 }
 

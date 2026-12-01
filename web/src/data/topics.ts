@@ -88,7 +88,10 @@ export function deriveSubscription(mounted: Mounted[]): {
 	const receipts: string[] = [];
 	for (const m of of("receipts")) {
 		const id = m.key[1] as string;
-		if (!receipts.includes(id)) receipts.push(id);
+		if (!receipts.includes(id)) {
+			if (receipts.length >= 50) continue;
+			receipts.push(id);
+		}
 		cover(m);
 	}
 

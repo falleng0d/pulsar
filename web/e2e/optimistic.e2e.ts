@@ -126,6 +126,17 @@ test.describe("optimistic sends", () => {
 				),
 			)
 			.toBe(true);
+		// Reopening the composer while the first POST is pending must not make
+		// the submitted checkpoint editable with a second client id.
+		const other = await agentId(request, "name=apparish-auth");
+		for (const target of [other, id]) {
+			await page.evaluate((target) => {
+				location.hash = `#/a/${encodeURIComponent(target)}`;
+			}, target);
+			await expect(page.locator(".composer-input")).toHaveValue("");
+			if (target === other) await expect(bubbles(page, text)).toHaveCount(0);
+		}
+		await expect(bubbles(page, text)).toHaveCount(1);
 		const nextDraft = "A separate unsent draft";
 		await page.locator(".composer-input").fill(nextDraft);
 		// The response: Sending… ends; the echo is not in yet.
@@ -147,6 +158,40 @@ test.describe("optimistic sends", () => {
 		await expect(note).toHaveText(/^(Sent|Delivered|Read|Replied)/);
 		await expect(page.locator(".ds-delivery")).toHaveCount(1);
 		await expect(page.locator(".ds-send-state")).toHaveCount(0);
+	});
+
+	test("an earlier delivery failure stays with its bubble after a newer send", async ({
+		page,
+		request,
+	}) => {
+		const id = await agentId(request, "name=codex@apparish");
+		await openSession(page, id);
+		const first = `first delivery ${Date.now()}`;
+		const second = `second delivery ${Date.now()}`;
+		const sent = page.waitForResponse(
+			(r) =>
+				new URL(r.url()).pathname === "/api/v1/send" &&
+				r.request().method() === "POST",
+		);
+		await send(page, first);
+		const {
+			message: { id: messageId },
+		} = await (await sent).json();
+		await expect(echoed(page, first)).toHaveCount(1);
+		await send(page, second);
+		await expect(echoed(page, second)).toHaveCount(1);
+		const fail = await request.post("/api/v1/__mock/realtime", {
+			headers: { "X-Pulsar": "1" },
+			data: { action: "receipt", messageId, state: "failed" },
+		});
+		expect(fail.ok()).toBe(true);
+		await expect(
+			echoed(page, first).getByRole("button", { name: "Retry" }),
+		).toBeVisible();
+		await page.reload();
+		await expect(
+			echoed(page, first).getByRole("button", { name: "Retry" }),
+		).toBeVisible();
 	});
 
 	test("an echo that lands before the response leaves one bubble", async ({

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef } from "react";
+import { turnLink } from "../lib/hash.ts";
 import { showToast } from "../lib/store.ts";
 import type { MessageAction } from "../session/Transcript.tsx";
 import { showActions } from "./ui/actions.ts";
@@ -8,13 +9,13 @@ import { showActions } from "./ui/actions.ts";
  * every turn). Transcript reports each turn's text through
  * `messageActions`; the menu finds the pressed turn by its `data-msg-id`.
  */
-export function useMessageMenu() {
-	const texts = useRef(new Map<string, string>());
+export function useMessageMenu(id: string) {
+	const messages = useRef(new Map<string, MessageAction>());
 	const t = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 	useEffect(() => () => clearTimeout(t.current), []);
 	const at = useRef<{ x: number; y: number } | null>(null);
 	const messageActions = useCallback((m: MessageAction) => {
-		texts.current.set(m.id, m.text);
+		messages.current.set(m.id, m);
 		return null;
 	}, []);
 	const open = async (target: EventTarget | null) => {
@@ -22,19 +23,27 @@ export function useMessageMenu() {
 			target instanceof Element
 				? target.closest<HTMLElement>("[data-msg-id]")
 				: null;
-		const text = el ? texts.current.get(el.dataset.msgId ?? "") : undefined;
-		if (!el || !text) return;
+		const message = el
+			? messages.current.get(el.dataset.msgId ?? "")
+			: undefined;
+		if (!el || !message) return;
+		const copy = (text: string) =>
+			void navigator.clipboard.writeText(text).then(
+				() => showToast("Copied"),
+				() => showToast("Couldn't copy", "warn"),
+			);
 		el.classList.add("p-pressed");
 		await showActions({
 			buttons: [
-				{
-					text: "Copy",
-					handler: () =>
-						void navigator.clipboard.writeText(text).then(
-							() => showToast("Copied"),
-							() => showToast("Couldn't copy", "warn"),
-						),
-				},
+				{ text: "Copy", handler: () => copy(message.text) },
+				...(!message.eventId.startsWith("local:")
+					? [
+							{
+								text: "Copy Message Link",
+								handler: () => copy(turnLink(id, message.eventId)),
+							},
+						]
+					: []),
 				{ text: "Cancel", role: "cancel" },
 			],
 		});

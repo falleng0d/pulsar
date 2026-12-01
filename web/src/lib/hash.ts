@@ -1,9 +1,9 @@
 /** Hash routes: parsing and building `#/a/<id>`-style URLs (no DOM access). */
 export type Route =
 	| { view: "home" }
-	| { view: "agent"; id: string }
+	| { view: "agent"; id: string; event?: string }
 	/** A subagent: its transcript, under its parent agent (`#/s/<id>`). */
-	| { view: "subagent"; id: string }
+	| { view: "subagent"; id: string; event?: string }
 	| { view: "node"; id: string }
 	| { view: "ids"; ids: string[] }
 	| { view: "broadcast"; selector: string }
@@ -77,11 +77,15 @@ export function parseHash(hash: string): Route {
 	}
 	switch (parts[0]) {
 		case "a":
-			return arg
-				? { view: arg.includes("/sub:") ? "subagent" : "agent", id: arg }
-				: { view: "home" };
-		case "s":
-			return arg ? { view: "subagent", id: arg } : { view: "home" };
+		case "s": {
+			if (!arg) return { view: "home" };
+			const event = params.get("event");
+			return {
+				view: parts[0] === "s" || arg.includes("/sub:") ? "subagent" : "agent",
+				id: arg,
+				...(event ? { event } : {}),
+			};
+		}
 		case "n":
 			return arg ? { view: "node", id: arg } : { view: "home" };
 		case "ids":
@@ -133,9 +137,10 @@ export function hrefFor(r: Route): string {
 		case "home":
 			return "#/";
 		case "agent":
-			return `#/${r.id.includes("/sub:") ? "s" : "a"}/${e(r.id)}`;
-		case "subagent":
-			return `#/s/${e(r.id)}`;
+		case "subagent": {
+			const kind = r.view === "subagent" || r.id.includes("/sub:") ? "s" : "a";
+			return `#/${kind}/${e(r.id)}${r.event ? `?event=${e(r.event)}` : ""}`;
+		}
 		case "node":
 			return `#/n/${e(r.id)}`;
 		case "ids":
@@ -163,4 +168,9 @@ export function hrefFor(r: Route): string {
 			return `#/${e(r.name)}${r.arg ? `/${e(r.arg)}` : ""}${qs ? `?${qs}` : ""}`;
 		}
 	}
+}
+
+/** The absolute current-app URL for one permanent transcript event. */
+export function turnLink(id: string, event: string): string {
+	return new URL(hrefFor({ view: "agent", id, event }), location.href).href;
 }

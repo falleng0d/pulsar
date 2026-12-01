@@ -1,17 +1,16 @@
 /**
- * Under the operator's last sent bubble, iMessage-style: "Delivered",
+ * Under the operator’s sent bubbles: "Delivered",
  * "Read", "Replied", or a red "Not delivered" with Retry. Reads the
  * message's receipts live. Loaded lazily by Transcript.tsx (it uses the
  * data layer, which the renderer itself must not import).
  */
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { receiptLabel } from "../../../src/receipt-label.ts";
-import { api } from "../api/client.ts";
-import type { ReceiptsPage } from "../api/types.ts";
 import { sendConfirmed } from "../components/Composer.tsx";
+import { useLive } from "../data/hooks.ts";
+import { defs } from "../data/queries.ts";
 import { RECEIPT_WORDS } from "../lib/format.ts";
 import { noteSent, sentHere } from "../lib/sent.ts";
-import { onReceipts, watchReceipts } from "../lib/store.ts";
 
 const WORD: Record<string, string> = {
 	queued: "Queued",
@@ -24,45 +23,32 @@ const WORD: Record<string, string> = {
 	failed: "Not delivered",
 };
 
-/**
- * The last receipts seen per message: the optimistic bubble's note and the
- * echo's (a new element, same message id) show the same state, no flash.
- */
-const lastSeen = new Map<string, ReceiptsPage>();
+const NEEDS_STATUS = new Set([
+	"queued",
+	"sent",
+	"held",
+	"failed",
+	"refused",
+	"nacked",
+	"expired",
+	"withdrawn",
+]);
 
-export function DeliveryNote({ messageId }: { messageId: string }) {
-	const [r, setSeen] = useState<ReceiptsPage | null>(
-		() => lastSeen.get(messageId) ?? null,
-	);
-	const setR = (x: ReceiptsPage) => {
-		lastSeen.set(messageId, x);
-		if (lastSeen.size > 50) lastSeen.delete(lastSeen.keys().next().value!);
-		setSeen(x);
-	};
+export function DeliveryNote({
+	messageId,
+	latest,
+}: {
+	messageId: string;
+	latest: boolean;
+}) {
 	const [retrying, setRetrying] = useState(false);
 	const [retried, setRetried] = useState(false);
 	const [retryError, setRetryError] = useState("");
 	const mine = sentHere(messageId);
-	useEffect(() => {
-		if (!mine) return;
-		let live = true;
-		api
-			.receipts(messageId)
-			.then((x) => live && setR(x))
-			.catch(() => {});
-		const unwatch = watchReceipts(messageId);
-		const off = onReceipts((x) => {
-			if (x.message.id === messageId) setR(x);
-		});
-		return () => {
-			live = false;
-			unwatch();
-			off();
-		};
-	}, [messageId, mine]);
+	const { data: r } = useLive(defs.receipts(messageId), { enabled: mine });
 	// Accepted, receipts not loaded yet: the first step.
 	if (!r)
-		return mine ? (
+		return mine && latest ? (
 			<p className="ds-delivery" aria-live="polite" data-state="sent">
 				Sent
 			</p>
@@ -72,7 +58,16 @@ export function DeliveryNote({ messageId }: { messageId: string }) {
 	const one = r.items[0];
 	if (!one) return null;
 	const label = receiptLabel(one);
-	const bad = one.state === "failed" || one.state === "refused";
+	const bad = ["failed", "refused", "nacked", "expired"].includes(one.state);
+	if (
+		!latest &&
+		!NEEDS_STATUS.has(one.state) &&
+		!(
+			r.message.expectReply &&
+			["delivered", "read", "acked"].includes(one.state)
+		)
+	)
+		return null;
 	return (
 		<p
 			className={`ds-delivery${bad ? " is-failed" : ""}`}

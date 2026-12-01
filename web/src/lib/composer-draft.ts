@@ -31,12 +31,18 @@ type SavedDraft = {
 	revision: string;
 	text: string;
 	files: AttachmentSaved[];
+	unfinished?: Pick<DraftFile, "key" | "name" | "size" | "image">[];
 	mentions: string[];
 	asText: boolean;
 };
 
 const prefix = "pulsar:draft:";
 const selectorDrafts = new Map<string, SavedDraft>();
+const submitted = new Map<string, SavedDraft>();
+const unattendedUploads = new Map<
+	string,
+	{ draft: ComposerDraft; stop: () => void }
+>();
 let nextRevision = 0;
 
 function read(key: string): SavedDraft | null {
@@ -80,49 +86,84 @@ export class ComposerDraft {
 	private kept = true;
 	private readonly storageKey: string;
 
+	static open(storageKey: string, legacyKey: string | null) {
+		return (
+			unattendedUploads.get(storageKey)?.draft ??
+			new ComposerDraft(storageKey, legacyKey)
+		);
+	}
+
 	constructor(storageKey: string, legacyKey: string | null) {
 		this.storageKey = storageKey;
 		const saved = read(storageKey);
-		this.text = saved?.text ?? (legacyKey && takeKeptDraft(legacyKey)) ?? "";
-		if (saved) this.restore(saved);
+		this.detached = !!saved && submitted.has(saved.revision);
+		this.text = this.detached
+			? ""
+			: (saved?.text ?? (legacyKey && takeKeptDraft(legacyKey)) ?? "");
+		if (saved && !this.detached) this.restore(saved);
+	}
+
+	/** While the chat is closed, keep a local file and checkpoint its upload result. */
+	retainUploads() {
+		if (!this.files.peek().some((f) => !f.saved)) return;
+		const stop = this.watch(() => {
+			this.checkpoint();
+			if (this.files.peek().every((f) => f.saved)) this.resumeUploads();
+		});
+		unattendedUploads.set(this.storageKey, { draft: this, stop });
+	}
+
+	resumeUploads() {
+		const held = unattendedUploads.get(this.storageKey);
+		if (held?.draft !== this) return;
+		held.stop();
+		unattendedUploads.delete(this.storageKey);
 	}
 
 	private restore(saved: SavedDraft) {
 		this.text = saved.text;
 		this.revision = saved.revision;
-		this.files.value = saved.files.map((file, index) => ({
-			key: `saved-${index}`,
-			name: file.name,
-			size: file.size,
-			image: file.type.startsWith("image/"),
-			preview: null,
-			state: "done",
-			progress: 1,
-			error: null,
-			saved: file,
-		}));
+		this.files.value = [
+			...saved.files.map(
+				(file, index): DraftFile => ({
+					key: `saved-${index}`,
+					name: file.name,
+					size: file.size,
+					image: file.type.startsWith("image/"),
+					preview: null,
+					state: "done",
+					progress: 1,
+					error: null,
+					saved: file,
+				}),
+			),
+			...(saved.unfinished ?? []).map(
+				(file): DraftFile => ({
+					...file,
+					preview: null,
+					state: "failed",
+					progress: 0,
+					error: "Attachment interrupted. Remove it and choose the file again.",
+					saved: null,
+				}),
+			),
+		];
 		this.mentions.value = saved.mentions;
 		this.asText.value = saved.asText;
-		this.content = this.fingerprint(this.snapshot());
+		this.content = JSON.stringify(this.snapshot());
 	}
 
 	private snapshot() {
 		return {
 			text: this.text,
 			files: this.ready(),
+			unfinished: this.files
+				.peek()
+				.filter((f) => !f.saved)
+				.map(({ key, name, size, image }) => ({ key, name, size, image })),
 			mentions: this.mentions.peek(),
 			asText: this.asText.peek(),
 		};
-	}
-
-	private fingerprint(snapshot: ReturnType<ComposerDraft["snapshot"]>) {
-		return JSON.stringify([
-			snapshot,
-			this.files
-				.peek()
-				.filter((f) => !f.saved)
-				.map((f) => f.key),
-		]);
 	}
 
 	checkpoint(): { revision: string; saved: boolean } {
@@ -132,7 +173,7 @@ export class ComposerDraft {
 				return { revision: "", saved: true };
 			}
 			this.detached = false;
-			const content = this.fingerprint(snapshot);
+			const content = JSON.stringify(snapshot);
 			if (this.content === content && this.kept)
 				return { revision: this.revision, saved: true };
 			if (this.content !== content) {
@@ -141,7 +182,7 @@ export class ComposerDraft {
 			}
 			write(
 				this.storageKey,
-				snapshot.text || snapshot.files.length
+				snapshot.text || snapshot.files.length || snapshot.unfinished.length
 					? { ...snapshot, revision: this.revision }
 					: null,
 			);
@@ -155,20 +196,32 @@ export class ComposerDraft {
 
 	/** Free the visible box while its submitted snapshot waits for a receipt. */
 	detach() {
+		submitted.set(this.revision, {
+			...this.snapshot(),
+			revision: this.revision,
+		});
 		this.detached = true;
 		this.content = "";
 		this.text = "";
 	}
 
-	restoreDetached() {
-		if (!this.detached) return;
-		const saved = read(this.storageKey);
-		if (saved) this.restore(saved);
+	restoreDetached(revision: string) {
+		const saved = submitted.get(revision);
+		submitted.delete(revision);
+		const current = read(this.storageKey);
+		if (!this.detached || !saved || (current && current.revision !== revision))
+			return false;
+		this.restore(saved);
 		this.detached = false;
+		// A newer blank checkpoint may have replaced the old persisted draft.
+		this.kept = false;
+		this.checkpoint();
+		return true;
 	}
 
 	/** Ignore a late receipt if this target has since gained a new draft. */
 	accept(revision: string) {
+		submitted.delete(revision);
 		try {
 			if (read(this.storageKey)?.revision === revision)
 				write(this.storageKey, null);
@@ -219,7 +272,9 @@ export class ComposerDraft {
 		if (fs.some((f) => f.state === "preparing" || f.state === "uploading"))
 			return "Wait for the files to finish uploading";
 		if (fs.some((f) => f.state === "failed"))
-			return "Remove or retry the file that failed";
+			return fs.some((f) => f.state === "failed" && !f.file)
+				? "Remove the interrupted attachment and choose it again"
+				: "Remove or retry the file that failed";
 		return null;
 	}
 
@@ -265,7 +320,7 @@ export function addAgentDraftText(
 	const key = directDraftKey([id], viaParent);
 	const open = openComposers.get(key);
 	const field = open?.field();
-	const draft = open?.draft ?? new ComposerDraft(key, `agent:${id}`);
+	const draft = open?.draft ?? ComposerDraft.open(key, `agent:${id}`);
 	const prior = field?.value ?? draft.text;
 	const value = prior ? `${prior}\n\n${quote}` : quote;
 	if (draft.body(value).length > 64 * 1024)

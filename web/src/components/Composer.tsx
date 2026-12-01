@@ -282,13 +282,14 @@ function ComposerImpl({
 			? legacyKey
 			: directDraftKey(targetRequest(target).ids, viaParent);
 	const draft = useMemo(
-		() => new ComposerDraft(key, target.kind === "ids" ? null : legacyKey),
+		() => ComposerDraft.open(key, target.kind === "ids" ? null : legacyKey),
 		[key, legacyKey, target.kind],
 	);
 	const active = useRef<ComposerDraft | null>(null);
 	useEffect(() => {
 		const field = ta.current;
 		if (!field) return;
+		draft.resumeUploads();
 		const sync = () => {
 			draft.text = field.value;
 			setHasText(!!field.value.trim());
@@ -317,8 +318,10 @@ function ComposerImpl({
 			field.removeEventListener("input", sync);
 			unwatch();
 			if (active.current === draft) active.current = null;
-			if (openComposers.get(key) === open) openComposers.delete(key);
-			draft.clear();
+			if (openComposers.get(key) === open) {
+				openComposers.delete(key);
+				draft.retainUploads();
+			}
 		};
 	}, [draft, key, target.kind]);
 
@@ -397,8 +400,18 @@ function ComposerImpl({
 			setPhase("idle");
 		}
 
+		const restore = () => {
+			const open = openComposers.get(key);
+			const current = open?.draft ?? draft;
+			const field = open?.field();
+			if (current.restoreDetached(revision) && field && !field.value) {
+				field.value = current.text;
+				field.dispatchEvent(new Event("input", { bubbles: true }));
+			}
+		};
 		try {
 			const r = await p;
+			if (shown && (r.drift || r.reconfirm)) restore();
 			if (active.current !== draft || pending.current !== attempt) return;
 			if (r.drift || r.reconfirm) {
 				setDry(r);
@@ -412,17 +425,12 @@ function ComposerImpl({
 			setLast({ id: r.messageId!, req, total: r.total });
 			onSent?.(r, req);
 		} catch (err) {
-			if (active.current !== draft || pending.current !== attempt) return;
-			setPhase("idle");
 			if (err instanceof ProveCancelled && shown) {
-				const field = ta.current;
-				if (field && !field.value && !draft.files.peek().length) {
-					draft.restoreDetached();
-					field.value = draft.text;
-					field.dispatchEvent(new Event("input", { bubbles: true }));
-				}
+				restore();
 				return;
 			}
+			if (active.current !== draft || pending.current !== attempt) return;
+			setPhase("idle");
 			if (err instanceof ProveCancelled || shown) return;
 			setError(err instanceof ApiError ? err.message : "Send failed");
 			setFailed(req);

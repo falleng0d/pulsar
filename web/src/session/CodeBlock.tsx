@@ -85,10 +85,12 @@ export function CopyButton({
 	text,
 	label = "Copy",
 	className,
+	icon,
 }: {
 	text: string;
 	label?: string;
 	className?: string;
+	icon?: React.ReactNode;
 }) {
 	const [done, setDone] = useState(false);
 	return (
@@ -107,7 +109,7 @@ export function CopyButton({
 			{done ? (
 				<CheckIcon aria-hidden="true" />
 			) : (
-				<CopyIcon aria-hidden="true" />
+				(icon ?? <CopyIcon aria-hidden="true" />)
 			)}
 		</button>
 	);

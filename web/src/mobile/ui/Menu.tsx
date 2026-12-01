@@ -4,7 +4,13 @@
  * sheets use `showActions` (ui/actions.ts).
  */
 import { MenuList, MenuListItem, Popover } from "konsta/react";
-import type { ReactNode, RefObject } from "react";
+import {
+	type KeyboardEvent,
+	type ReactNode,
+	type RefObject,
+	useEffect,
+	useRef,
+} from "react";
 import { createPortal } from "react-dom";
 
 // Pulsar's tokens: an opaque-enough glass on iOS (labels stay AA over the
@@ -48,14 +54,60 @@ export function Menu({
 	items: MenuItem[];
 	label: string;
 }) {
+	const layer = useRef<HTMLDivElement>(null);
+	const enabled = () => [
+		...(layer.current?.querySelectorAll<HTMLButtonElement>(
+			'button[role="menuitem"]:not(:disabled)',
+		) ?? []),
+	];
+	useEffect(() => {
+		if (!open) return;
+		const frame = requestAnimationFrame(() =>
+			enabled()[0]?.focus({ preventScroll: true }),
+		);
+		return () => cancelAnimationFrame(frame);
+	}, [open]);
+	const close = () => {
+		onClose();
+		target.current?.focus({ preventScroll: true });
+	};
+	const onKeyDown = (e: KeyboardEvent) => {
+		if (e.nativeEvent.isComposing) return;
+		if (e.key === "Escape" || e.key === "Tab") {
+			close();
+			if (e.key === "Escape") {
+				e.preventDefault();
+				e.stopPropagation();
+			}
+			return;
+		}
+		const items = enabled();
+		const active = (items as Element[]).indexOf(document.activeElement!);
+		const next =
+			e.key === "ArrowDown"
+				? (active + 1) % items.length
+				: e.key === "ArrowUp"
+					? active < 0
+						? items.length - 1
+						: (active + items.length - 1) % items.length
+					: e.key === "Home"
+						? 0
+						: e.key === "End"
+							? items.length - 1
+							: null;
+		if (next === null) return;
+		e.preventDefault();
+		items[next]?.focus();
+	};
 	// Portaled into ion-app: inside a toolbar it would be clipped, and its
 	// backdrop would cover the toolbar only.
 	return createPortal(
-		<div className="p-menu-layer">
+		<div className="p-menu-layer" ref={layer}>
 			<Popover
 				opened={open}
 				target={target.current ?? undefined}
-				onBackdropClick={onClose}
+				onBackdropClick={close}
+				onKeyDown={onKeyDown}
 				className="p-menu"
 				colors={POPOVER}
 				// Closed, it stays mounted (scaled to nothing) for its animation:
@@ -73,14 +125,23 @@ export function Menu({
 							title={it.label}
 							media={it.icon}
 							active={it.active}
-							role="menuitem"
-							// MenuListItem passes colors to its ListItem (not in its types).
-							{...({ colors: ITEM } as object)}
-							aria-disabled={it.disabled || undefined}
+							role="presentation"
+							// Konsta forwards these ListItem props at runtime.
+							{...({
+								colors: ITEM,
+								linkComponent: "button",
+								linkProps: {
+									type: "button",
+									role: "menuitem",
+									tabIndex: -1,
+									disabled: it.disabled,
+									"aria-current": it.active || undefined,
+								},
+							} as object)}
 							className={it.destructive ? "p-menu-danger" : undefined}
 							onClick={() => {
 								if (it.disabled) return;
-								onClose();
+								close();
 								it.onSelect();
 							}}
 						/>

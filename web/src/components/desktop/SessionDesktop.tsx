@@ -1,4 +1,4 @@
-import { CopyIcon } from "lucide-react";
+import { CopyIcon, LinkIcon } from "lucide-react";
 import {
 	type ReactNode,
 	useCallback,
@@ -20,6 +20,7 @@ import {
 	useSubagents,
 } from "../../data/index.ts";
 import { CopyButton, type MessageAction } from "../../ds/conversation.ts";
+import { turnLink } from "../../lib/hash.ts";
 import { observer } from "../../lib/signals.ts";
 import { findAgent } from "../../lib/store.ts";
 import { orderSubagents, subagentsLabel } from "../../lib/subagents.ts";
@@ -56,7 +57,7 @@ function SessionDesktopImpl({
 		if (approval && pending) focusPrompt(id);
 	}, [approval, id, pending]);
 	return (
-		<DesktopConversation key={id}>
+		<DesktopConversation key={id} id={id}>
 			{(messageActions) => (
 				<>
 					<DesktopSessionHeader
@@ -117,23 +118,35 @@ function SavedChildren({ id, label }: { id: string; label: string }) {
 }
 
 function DesktopConversation({
+	id,
 	children,
 }: {
+	id: string;
 	children: (actions: (message: MessageAction) => ReactNode) => ReactNode;
 }) {
 	// Each turn's text, for the right-click menu (filled as turns render).
-	const texts = useRef(new Map<string, string>());
+	const messages = useRef(new Map<string, MessageAction>());
 	// Stable: the transcript memoizes on it.
-	const messageActions = useCallback((m: MessageAction) => {
-		texts.current.set(m.id, m.text);
-		return m.kind === "assistant" ? (
-			<CopyButton text={m.text} label="Copy message" />
-		) : null;
-	}, []);
+	const messageActions = useCallback(
+		(m: MessageAction) => {
+			messages.current.set(m.id, m);
+			return m.kind === "assistant" ? (
+				<>
+					<CopyButton text={m.text} label="Copy message" />
+					<CopyButton
+						text={turnLink(id, m.eventId)}
+						label="Copy message link"
+						icon={<LinkIcon aria-hidden="true" />}
+					/>
+				</>
+			) : null;
+		},
+		[id],
+	);
 	const [menu, setMenu] = useState<{
 		x: number;
 		y: number;
-		text: string;
+		message: MessageAction;
 	} | null>(null);
 	const onContextMenu = (e: React.MouseEvent) => {
 		// Leave the browser's menu for selected text and links.
@@ -145,10 +158,10 @@ function DesktopConversation({
 		const turn = (e.target as HTMLElement).closest<HTMLElement>(
 			"[data-msg-id]",
 		);
-		const text = turn && texts.current.get(turn.dataset.msgId ?? "");
-		if (!text) return;
+		const message = turn && messages.current.get(turn.dataset.msgId ?? "");
+		if (!message) return;
 		e.preventDefault();
-		setMenu({ x: e.clientX, y: e.clientY, text });
+		setMenu({ x: e.clientX, y: e.clientY, message });
 	};
 	useEffect(() => {
 		if (!menu) return;
@@ -176,7 +189,9 @@ function DesktopConversation({
 						type="button"
 						role="menuitem"
 						onClick={() => {
-							void navigator.clipboard?.writeText(menu.text).catch(() => {});
+							void navigator.clipboard
+								?.writeText(menu.message.text)
+								.catch(() => {});
 							setMenu(null);
 						}}
 					>
@@ -203,7 +218,7 @@ export const SubagentDesktop = observer(function SubagentDesktop({
 	const supported = !!child?.canReadChanges;
 	const panel = useChangesPanel(supported ? id : "", supported && !!changes);
 	return (
-		<DesktopConversation key={id}>
+		<DesktopConversation key={id} id={id}>
 			{(messageActions) => (
 				<ChangesCursor.Provider value={changes?.cursor}>
 					<ChangesSplit

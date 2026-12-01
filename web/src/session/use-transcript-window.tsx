@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useStickToBottomContext } from "use-stick-to-bottom";
 import { useLiveEvent, type useTranscript } from "../data/index.ts";
+import { route } from "../lib/router.ts";
 import { JumpToLatest } from "./ConversationView.tsx";
 
 const NONE: ReadonlySet<string> = new Set();
@@ -12,12 +13,76 @@ export function useTranscriptWindow(
 	t: ReturnType<typeof useTranscript>,
 ) {
 	const { events, cursor } = t;
+	const sectionRef = useRef<HTMLElement>(null);
+	const [anchor, setAnchor] = useState<string | undefined>();
+	const [anchorError, setAnchorError] = useState(false);
+	const [anchorRetry, setAnchorRetry] = useState(0);
+	useEffect(() => {
+		const readAnchor = () => {
+			const r = route.peek();
+			setAnchor(
+				(r.view === "agent" || r.view === "subagent") && r.id === id
+					? r.event
+					: undefined,
+			);
+		};
+		readAnchor();
+		return route.subscribe(readAnchor);
+	}, [id]);
+	useEffect(() => {
+		setAnchorError(false);
+		const root = sectionRef.current;
+		if (!root || !anchor) return;
+		const abort = new AbortController();
+		let target: HTMLElement | null = null;
+		let visibility: IntersectionObserver | undefined;
+		let addedTabIndex = false;
+		void import("../features/search/reveal.ts")
+			.then(({ reveal }) => reveal(root, id, anchor, abort.signal))
+			.then((el) => {
+				if (abort.signal.aborted) return;
+				if (!el) return setAnchorError(true);
+				target = el;
+				addedTabIndex = !el.hasAttribute("tabindex");
+				el.setAttribute("data-turn-anchor", "");
+				if (addedTabIndex) el.tabIndex = -1;
+				el.focus({ preventScroll: true });
+				visibility = new IntersectionObserver(([entry]) => {
+					if (
+						abort.signal.aborted ||
+						!entry?.isIntersecting ||
+						entry.intersectionRect.height <= 0
+					)
+						return;
+					visibility?.disconnect();
+					dispatchEvent(
+						new CustomEvent("pulsar:event-visible", {
+							detail: { agentId: id, eventId: anchor },
+						}),
+					);
+				});
+				visibility.observe(el);
+			})
+			.catch(() => {
+				if (!abort.signal.aborted) setAnchorError(true);
+			});
+		return () => {
+			abort.abort();
+			visibility?.disconnect();
+			target?.removeAttribute("data-turn-anchor");
+			if (addedTabIndex) target?.removeAttribute("tabindex");
+		};
+	}, [anchor, id, anchorRetry]);
 	const [start, setStart] = useState(() => Math.max(0, events.length - WINDOW));
 	// Text a live event replaced in place is still streaming; it settles
 	// once no update has come for a moment.
 	const [streaming, setStreaming] = useState<ReadonlySet<string>>(NONE);
 	const settle = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 	const atEnd = useRef(true);
+	const earlierInFlight = useRef(false);
+	const [earlierState, setEarlierState] = useState<
+		"idle" | "loading" | "error"
+	>("idle");
 	/** Ids shown at the last render: a live event with one of them grew. */
 	const known = useRef<ReadonlySet<string>>(NONE);
 	known.current = useMemo(() => new Set(events.map((e) => e.id)), [events]);
@@ -87,6 +152,9 @@ export function useTranscriptWindow(
 		sc: HTMLElement;
 	} | null>(null);
 	const loadEarlier = async (e: React.MouseEvent<HTMLButtonElement>) => {
+		if (earlierInFlight.current) return;
+		earlierInFlight.current = true;
+		setEarlierState("loading");
 		atEnd.current = false;
 		const sc = e.currentTarget.closest<HTMLElement>(".ds-scroller > div");
 		if (sc) {
@@ -102,11 +170,16 @@ export function useTranscriptWindow(
 		try {
 			if (begin > 0) setStart(Math.max(0, begin - 100));
 			else if (cursor) setStart(Math.max(0, (await t.loadEarlier()) - 100));
+			setEarlierState("idle");
+		} catch {
+			setEarlierState("error");
 		} finally {
+			earlierInFlight.current = false;
 			// Content above settles over a few frames (code, images): hold the
 			// place until then.
+			const anchor = keep.current;
 			setTimeout(() => {
-				keep.current = null;
+				if (keep.current === anchor) keep.current = null;
 			}, 1000);
 		}
 	};
@@ -126,8 +199,40 @@ export function useTranscriptWindow(
 	return {
 		windowed,
 		streaming,
-		loadEarlier,
-		hasEarlier: !!(begin || cursor),
+		sectionRef,
+		anchorNotice: anchorError && (
+			<p className="ds-banner banner" role="alert">
+				Couldn't load the linked message.{" "}
+				<button
+					type="button"
+					className="link"
+					onClick={() => setAnchorRetry((n) => n + 1)}
+				>
+					Retry
+				</button>
+			</p>
+		),
+		earlier: !!(begin || cursor) && (
+			<>
+				{earlierState === "error" && (
+					<p className="ds-banner banner" role="alert">
+						Couldn't load earlier messages.
+					</p>
+				)}
+				<button
+					type="button"
+					className="ds-load-earlier load-earlier"
+					disabled={earlierState === "loading"}
+					onClick={loadEarlier}
+				>
+					{earlierState === "loading"
+						? "Loading earlier messages…"
+						: earlierState === "error"
+							? "Retry loading earlier messages"
+							: "Load earlier messages"}
+				</button>
+			</>
+		),
 		pill: (
 			<FollowTracker
 				atEnd={atEnd}

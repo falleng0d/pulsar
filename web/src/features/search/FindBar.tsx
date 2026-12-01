@@ -56,7 +56,13 @@ function FindButtonImpl({
 				null,
 		);
 	}, [open, agent.id]);
-	const toggle = () => (open ? closeFind() : openFind(agent.id));
+	const close = () => {
+		closeFind();
+		ref.current
+			?.querySelector<HTMLElement>("button, ion-button")
+			?.focus({ preventScroll: true });
+	};
+	const toggle = () => (open ? close() : openFind(agent.id));
 	const off = !can("search");
 	const disabled = off || !agent.hasTranscript;
 	const why = off
@@ -108,7 +114,13 @@ function FindButtonImpl({
 				state &&
 				root &&
 				createPortal(
-					<Bar key={state.seq} state={state} root={root} mobile={mobile} />,
+					<Bar
+						key={state.seq}
+						state={state}
+						root={root}
+						mobile={mobile}
+						onClose={close}
+					/>,
 					root,
 				)}
 		</>
@@ -121,21 +133,27 @@ function Bar({
 	state,
 	root,
 	mobile,
+	onClose,
 }: {
 	state: FindState;
 	root: Element;
 	mobile: boolean;
+	onClose: () => void;
 }) {
 	const [q, setQ] = useState(state.q);
 	const [partial, setPartial] = useState(false);
-	const [hits, setHits] = useState<MessageHit[]>([]);
+	const [hits, setHits] = useState<MessageHit[]>(() =>
+		state.hit ? [state.hit] : [],
+	);
 	const [status, setStatus] = useState<Status>("idle");
-	const [idx, setIdx] = useState(-1);
+	const [idx, setIdx] = useState(state.hit ? 0 : -1);
 	const [retry, setRetry] = useState(0);
+	const [jumpRetry, setJumpRetry] = useState(0);
+	const [jumpError, setJumpError] = useState(false);
 	const bar = useRef<HTMLDivElement>(null);
 	const input = useRef<HTMLInputElement>(null);
 	/** The hit to land on, once (the one chosen in search results). */
-	const target = useRef(state.eventId);
+	const target = useRef(state.hit);
 	const words = useMemo(() => queryWords(q), [q]);
 	const ok = searchable(q);
 	// The phone's nav bar overlays the conversation: sit just below it.
@@ -179,8 +197,11 @@ function Bar({
 				findSessionMessages(q, state.agentId, ctrl.signal)
 					.then(({ hits, partial }) => {
 						if (ctrl.signal.aborted) return;
-						const at = target.current
-							? hits.findIndex((h) => h.eventId === target.current)
+						const selected = q === state.q ? target.current : null;
+						if (selected && !hits.some((h) => h.eventId === selected.eventId))
+							hits = [...hits, selected].sort((a, b) => a.ts - b.ts);
+						const at = selected
+							? hits.findIndex((h) => h.eventId === selected.eventId)
 							: -1;
 						target.current = null;
 						setPartial(partial);
@@ -190,9 +211,17 @@ function Bar({
 					})
 					.catch(() => {
 						if (ctrl.signal.aborted) return;
-						setHits([]);
-						setIdx(-1);
-						setStatus("error");
+						const selected = q === state.q ? target.current : null;
+						if (selected) {
+							setPartial(true);
+							setHits([selected]);
+							setIdx(0);
+							setStatus("ready");
+						} else {
+							setHits([]);
+							setIdx(-1);
+							setStatus("error");
+						}
 					});
 			},
 			target.current ? 0 : 200,
@@ -206,6 +235,7 @@ function Bar({
 	// Show the current match, then mark the words on screen.
 	const hit = idx >= 0 ? hits[idx] : undefined;
 	useEffect(() => {
+		setJumpError(false);
 		if (!hit) {
 			// No matches (or an error): nothing stays marked.
 			clearHighlight();
@@ -216,10 +246,12 @@ function Bar({
 			// Older pages failed to load: as if the match isn't on screen.
 			.catch(() => null)
 			.then((el) => {
-				if (!ctrl.signal.aborted) highlight(root, el, words, bar.current);
+				if (ctrl.signal.aborted) return;
+				setJumpError(!el);
+				highlight(root, el, words, bar.current);
 			});
 		return () => ctrl.abort();
-	}, [hit?.eventId, root, state.agentId, words]);
+	}, [hit?.eventId, root, state.agentId, words, jumpRetry]);
 
 	const n = hits.length;
 	const step = (d: 1 | -1) => {
@@ -240,13 +272,15 @@ function Bar({
 							: "No matches"
 						: `${idx + 1} of ${n}${partial ? "+" : ""}`;
 	const spoken =
-		status === "ready"
-			? partial && n
-				? `${label}, search incomplete`
-				: label
-			: status === "error"
-				? "Couldn't search messages"
-				: "";
+		jumpError && !busy
+			? `Could not load match ${label}.`
+			: status === "ready"
+				? partial && n
+					? `${label}, search incomplete`
+					: label
+				: status === "error"
+					? "Couldn't search messages"
+					: "";
 	const navOff = n === 0 || busy;
 	return (
 		<div
@@ -256,6 +290,12 @@ function Bar({
 			role="search"
 			aria-label="Find in messages"
 			aria-busy={busy}
+			onKeyDown={(e) => {
+				if (e.key !== "Escape" || e.nativeEvent.isComposing) return;
+				e.preventDefault();
+				e.stopPropagation();
+				onClose();
+			}}
 		>
 			<SearchIcon className="msr-find-ico" aria-hidden="true" />
 			<input
@@ -274,9 +314,6 @@ function Bar({
 					if (e.key === "Enter") {
 						e.preventDefault();
 						step(e.shiftKey ? -1 : 1);
-					} else if (e.key === "Escape") {
-						e.preventDefault();
-						closeFind();
 					}
 				}}
 			/>
@@ -290,6 +327,15 @@ function Bar({
 			>
 				{label}
 			</span>
+			{jumpError && !busy && (
+				<button
+					type="button"
+					className="msr-btn msr-retry"
+					onClick={() => setJumpRetry((r) => r + 1)}
+				>
+					Couldn't load match. Retry
+				</button>
+			)}
 			{status === "error" && (
 				<button
 					type="button"
@@ -324,7 +370,7 @@ function Bar({
 				className="msr-btn"
 				aria-label="Close find"
 				title="Close (Esc)"
-				onClick={closeFind}
+				onClick={onClose}
 			>
 				<XIcon aria-hidden="true" />
 			</button>

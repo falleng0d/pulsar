@@ -48,8 +48,24 @@ onPageName(() => {
 let pendingPop: "pop" | "none" | null = null;
 /** backBy ran out of entries: show Home on the first one when it lands. */
 let pendingHome = false;
+let overlayBack: (() => void) | null = null;
+
+/** Give browser Back to an open sheet without adding a page to the nav stack. */
+export function holdOverlayBack(onBack: () => void): () => void {
+	if (!history.state?.pulsarOverlay)
+		history.pushState({ ...history.state, depth, pulsarOverlay: true }, "");
+	overlayBack = onBack;
+	return () => {
+		if (overlayBack !== onBack) return;
+		overlayBack = null;
+		if (history.state?.pulsarOverlay) history.back();
+	};
+}
 
 addEventListener("popstate", (e) => {
+	const closeOverlay = overlayBack;
+	overlayBack = null;
+	closeOverlay?.();
 	const next = parseHash(location.hash);
 	// `PopStateEvent` without naming it: the bun-typed tests reach this file too.
 	const state = (e as Event & { state?: unknown }).state;
@@ -101,6 +117,8 @@ export function navigate(
 		animated?: boolean;
 	} = {},
 ) {
+	if (r.view === "agent" && r.id.includes("/sub:"))
+		r = { ...r, view: "subagent" };
 	const href = hrefFor(r);
 	if (href === location.hash || (href === "#/" && !location.hash)) {
 		route.value = r;
@@ -123,16 +141,22 @@ export function navigate(
 				? history.state?.reviewChild
 				: null);
 	const origin = reviewChild ? { reviewChild } : {};
-	if (opts.replace) {
+	const fromOverlay = history.state?.pulsarOverlay === true;
+	const closeOverlay = overlayBack;
+	overlayBack = null;
+	if (opts.replace && !fromOverlay) {
 		history.replaceState({ depth, ...origin }, "", href);
 		stack.value = [...stack.value.slice(0, -1), r];
 		motion.value = "none";
 	} else {
-		history.pushState({ depth: ++depth, ...origin }, "", href);
+		const state = { depth: ++depth, ...origin };
+		if (fromOverlay) history.replaceState(state, "", href);
+		else history.pushState(state, "", href);
 		stack.value = [...stack.value, r];
 		motion.value = opts.animated === false ? "none" : "push";
 	}
 	route.value = r;
+	closeOverlay?.();
 }
 
 /**

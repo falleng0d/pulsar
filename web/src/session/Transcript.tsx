@@ -130,6 +130,7 @@ export interface TranscriptProps {
 /** What a message action gets: the turn, who wrote it, its exact text. */
 export interface MessageAction {
 	id: string;
+	eventId: string;
 	kind: "assistant" | "user" | "peer";
 	/** Markdown for assistant turns, the message body otherwise. */
 	text: string;
@@ -284,7 +285,7 @@ const sentKey = (ev: TranscriptEvent): string | undefined =>
  * The one line under a sent bubble, one state machine: an optimistic send
  * (data/pending.ts) says "Sending…", or "Not sent" with Retry and Delete
  * (it never reached the daemon); once the daemon accepted it (the message id is known), the
- * operator's last sent bubble shows its receipts (DeliveryNote: Sent →
+ * operator's sent bubble shows its receipt while it needs attention (DeliveryNote: Sent →
  * Delivered → Read → Replied). The echo that replaces the optimistic line
  * keeps the same message id, so the note carries over.
  */
@@ -314,10 +315,10 @@ function BubbleState({ ev, last }: { ev: TranscriptEvent; last: boolean }) {
 		);
 	const mid = ev.pulsar?.messageId;
 	// Only this tab's own sends: an old or foreign message's receipts may be gone.
-	if (!last || !mid || !sentHere(mid)) return null;
+	if (!mid || !sentHere(mid)) return null;
 	return (
-		<Suspense fallback={<SentPlaceholder />}>
-			<DeliveryNote key={mid} messageId={mid} />
+		<Suspense fallback={last ? <SentPlaceholder /> : null}>
+			<DeliveryNote key={mid} messageId={mid} latest={last} />
 		</Suspense>
 	);
 }
@@ -406,7 +407,14 @@ function MessageView({
 						<EventMedia ev={m.ev} />
 					</div>
 					<BubbleState ev={m.ev} last={sentKey(m.ev) === lastSentId} />
-					<Actions msg={{ id: m.id, kind: "user", text: textOf(m.ev) }} />
+					<Actions
+						msg={{
+							id: m.id,
+							eventId: m.ev.id,
+							kind: "user",
+							text: textOf(m.ev),
+						}}
+					/>
 				</div>
 			);
 		}
@@ -418,7 +426,11 @@ function MessageView({
 				return (
 					<NoticeCard
 						ev={m.ev}
-						actions={<Actions msg={{ id: m.id, kind: "peer", text }} />}
+						actions={
+							<Actions
+								msg={{ id: m.id, eventId: m.ev.id, kind: "peer", text }}
+							/>
+						}
 					/>
 				);
 			return (
@@ -467,7 +479,7 @@ function MessageView({
 					{m.ev.relatedChildKey && (
 						<ChildLink childKey={m.ev.relatedChildKey} />
 					)}
-					<Actions msg={{ id: m.id, kind: "peer", text }} />
+					<Actions msg={{ id: m.id, eventId: m.ev.id, kind: "peer", text }} />
 				</div>
 			);
 		}
@@ -505,7 +517,15 @@ function MessageView({
 							/>
 						</Suspense>
 					)}
-					<Actions msg={{ id: m.id, kind: "assistant", text }} />
+					<Actions
+						msg={{
+							id: m.id,
+							eventId: (m.parts.find((part) => part.t === "msg") ?? m.parts[0])!
+								.key,
+							kind: "assistant",
+							text,
+						}}
+					/>
 				</div>
 			);
 		}

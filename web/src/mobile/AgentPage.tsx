@@ -156,7 +156,7 @@ const MoreMenu = observer(function MoreMenu({ a }: { a: AgentRow | null }) {
 });
 
 function AgentPageImpl({ id }: { id: string }) {
-	const { handlers: messageMenu, messageActions } = useMessageMenu();
+	const { handlers: messageMenu, messageActions } = useMessageMenu(id);
 	const content = useRef<HTMLIonContentElement | null>(null);
 	useUnderGlass(content);
 	const a = useAgent(id).data ?? findAgent(id);

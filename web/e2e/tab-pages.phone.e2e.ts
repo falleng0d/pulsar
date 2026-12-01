@@ -38,6 +38,31 @@ test.describe("tab pages", () => {
 		);
 	});
 
+	test("the activity action sheet owns keyboard focus and the first Back", async ({
+		page,
+	}) => {
+		await ready(page);
+		await page.getByTestId("tab-settings").tap();
+		const opener = page.locator('[data-setting="agent-activity"]');
+		await opener.focus();
+		await page.keyboard.press("Enter");
+		const sheet = page.getByRole("dialog", {
+			name: "When an agent finishes or fails",
+		});
+		await expect(sheet.getByRole("button").first()).toBeFocused();
+		await page.keyboard.press("Shift+Tab");
+		await expect(sheet.getByRole("button", { name: "Cancel" })).toBeFocused();
+		await page.goBack();
+		await expect(sheet).toHaveCount(0);
+		await expect(page).toHaveURL(/#\/settings$/);
+		await expect(opener).toBeFocused();
+		await page.goBack();
+		await expect(page.getByTestId("tab-agents")).toHaveAttribute(
+			"aria-current",
+			"page",
+		);
+	});
+
 	test("Needs You: the time ends the name's line, the chevron after it", async ({
 		page,
 	}) => {

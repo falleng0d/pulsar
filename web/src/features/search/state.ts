@@ -10,7 +10,7 @@ export interface FindState {
 	agentId: string;
 	q: string;
 	/** Land on this event first (else the newest match). */
-	eventId: string | null;
+	hit: MessageHit | null;
 	/** Bumps on every open, so opening the same hit again lands again. */
 	seq: number;
 }
@@ -23,9 +23,9 @@ let seq = 0;
 export function openFind(
 	agentId: string,
 	q = "",
-	eventId: string | null = null,
+	hit: MessageHit | null = null,
 ) {
-	find.value = { agentId, q, eventId, seq: ++seq };
+	find.value = { agentId, q, hit, seq: ++seq };
 }
 
 export function closeFind() {
@@ -35,5 +35,5 @@ export function closeFind() {
 /** Opens a hit: its agent's session, the find bar prefilled, at the hit. */
 export function openHit(hit: MessageHit, q: string) {
 	navigate({ view: "agent", id: hit.agentId });
-	openFind(hit.agentId, q, hit.eventId);
+	openFind(hit.agentId, q, hit);
 }

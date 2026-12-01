@@ -157,6 +157,65 @@ export function searchSuite(platform: "desktop" | "phone") {
 		await expect(findBar(page)).toBeHidden();
 	});
 
+	test(`opens a linked older event without opening Find (${platform})`, async ({
+		page,
+		request,
+	}) => {
+		const id = await agentId(request, "name=apparish-auth");
+		const response = await request.get(
+			`/api/v1/search/messages?q=fake+timers&agent=${encodeURIComponent(id)}`,
+			{ headers: { "X-Pulsar": "1" } },
+		);
+		const target = (await response.json()).hits[0];
+		expect(target.cursor).not.toBeNull();
+		await page.goto(
+			`/#/a/${encodeURIComponent(id)}?event=${encodeURIComponent(target.eventId)}`,
+		);
+		await expect(
+			page.locator(`[data-ev-id="${target.eventId}"][data-turn-anchor]`),
+		).toBeInViewport();
+		await expect(findBar(page)).toHaveCount(0);
+	});
+
+	test(`global result jumps to the chosen message outside the scoped list (${platform})`, async ({
+		page,
+		request,
+	}) => {
+		const id = await agentId(request, "name=apparish-auth");
+		const response = await request.get(
+			`/api/v1/search/messages?q=fake+timers&agent=${encodeURIComponent(id)}`,
+			{ headers: { "X-Pulsar": "1" } },
+		);
+		const { hits } = await response.json();
+		const [chosen, ...other] = hits;
+		expect(chosen.cursor).not.toBeNull();
+		await page.route("**/search/messages?**", (route) => {
+			const local = new URL(route.request().url()).searchParams.has("agent");
+			return route.fulfill({
+				json: { q: "fake timers", agents: [], hits: local ? other : [chosen] },
+			});
+		});
+		await ready(page);
+		if (phone) {
+			await page.getByLabel("Search agents and messages").fill("fake timers");
+			await page
+				.getByRole("region", { name: "In messages" })
+				.locator(".msr-row")
+				.click();
+		} else {
+			await page.locator("button.d-nav-item", { hasText: "Search" }).click();
+			const dialog = page.getByRole("dialog", { name: "Search the pool" });
+			await dialog.getByLabel("Search").fill("fake timers");
+			await dialog
+				.getByRole("option")
+				.filter({ has: page.locator(".msr-snip") })
+				.click();
+		}
+		await expect(
+			page.locator(`[data-ev-id="${chosen.eventId}"][data-find-current]`),
+		).toBeInViewport();
+	});
+
 	if (phone)
 		test("Home's In messages opens the search page with the query (phone)", async ({
 			page,
@@ -350,7 +409,7 @@ export function searchSuite(platform: "desktop" | "phone") {
 		).toHaveCount(1);
 	});
 
-	test(`an older match whose page fails to load leaves nothing marked and no error (${platform})`, async ({
+	test(`an older match whose page fails can retry the same hit (${platform})`, async ({
 		page,
 		request,
 		errors,
@@ -360,8 +419,11 @@ export function searchSuite(platform: "desktop" | "phone") {
 			`/api/v1/search/messages?q=${encodeURIComponent("fake timers")}&agent=${encodeURIComponent(id)}`,
 			{ headers: { "X-Pulsar": "1" } },
 		);
-		const oldest = ((await res.json()) as { hits: { cursor: string | null }[] })
-			.hits[0]!;
+		const oldest = (
+			(await res.json()) as {
+				hits: { cursor: string | null; eventId: string }[];
+			}
+		).hits[0]!;
 		// The oldest match is behind "load earlier", so stepping to it needs a page.
 		expect(oldest.cursor).not.toBeNull();
 		await ready(page);
@@ -386,6 +448,16 @@ export function searchSuite(platform: "desktop" | "phone") {
 		await bar.getByRole("searchbox").press("Enter");
 		await expect(bar).toContainText(`1 of ${n}`);
 		await expect(page.locator("[data-find-current]")).toHaveCount(0);
+		const retry = bar.getByRole("button", {
+			name: "Couldn't load match. Retry",
+		});
+		await expect(retry).toBeVisible();
+		await page.unroute("**/transcript?cursor=**");
+		await retry.click();
+		await expect(
+			page.locator(`[data-ev-id="${oldest.eventId}"][data-find-current]`),
+		).toBeVisible();
+		await expect(retry).toHaveCount(0);
 		// Stepping back to a match on screen still lands.
 		await bar.getByRole("button", { name: "Previous match" }).click();
 		await expect(bar).toContainText(`${n} of ${n}`);
@@ -399,6 +471,29 @@ export function searchSuite(platform: "desktop" | "phone") {
 			...errors.filter((e) => !/status of 503/.test(e)),
 		);
 	});
+
+	if (!phone)
+		test("Escape on a Find button closes Find and keeps the session", async ({
+			page,
+			request,
+		}) => {
+			const id = await agentId(request, "name=apparish-auth");
+			await ready(page);
+			await page.evaluate((id) => {
+				location.hash = `#/a/${encodeURIComponent(id)}`;
+			}, id);
+			await openFind(page);
+			const bar = findBar(page);
+			await bar.getByRole("searchbox").fill("fake timers");
+			const previous = bar.getByRole("button", { name: "Previous match" });
+			await previous.click();
+			await previous.press("Escape");
+			await expect(bar).toHaveCount(0);
+			await expect(page).toHaveURL(
+				new RegExp(`#/a/${encodeURIComponent(id)}$`),
+			);
+			await expect(findButton(page)).toBeFocused();
+		});
 
 	test(`the current match stays on screen when the conversation changes size, until the operator scrolls (${platform})`, async ({
 		page,

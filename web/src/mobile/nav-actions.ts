@@ -15,7 +15,12 @@ export function openApproval(agentId: string) {
 		return;
 	}
 	const r = route.peek();
-	if (!((r.view === "agent" || r.view === "approval") && r.id === agentId))
+	if (
+		!(
+			(r.view === "agent" || r.view === "subagent" || r.view === "approval") &&
+			r.id === agentId
+		)
+	)
 		navigate({ view: "agent", id: agentId });
 	focusPrompt(agentId);
 }

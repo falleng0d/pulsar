@@ -518,7 +518,12 @@ function Tile({
 					{status}
 				</span>
 			)}
-			{f.state === "failed" && (
+			{f.state === "failed" && !f.file && (
+				<span className="att-status" role="status">
+					Choose again
+				</span>
+			)}
+			{f.state === "failed" && f.file && (
 				<button
 					type="button"
 					className="att-retry"

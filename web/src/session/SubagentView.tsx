@@ -83,7 +83,7 @@ export function SubagentView({
 			focusPrompt(id);
 	}, [id, pending]);
 	const missing = t.missing && settled ? ("unsupported" as const) : t.missing;
-	const { windowed, streaming, loadEarlier, hasEarlier, pill } =
+	const { windowed, streaming, sectionRef, anchorNotice, earlier, pill } =
 		useTranscriptWindow(id, t);
 	const gone =
 		q.error instanceof ApiError && q.error.code === "not_found" && !sub;
@@ -94,6 +94,7 @@ export function SubagentView({
 
 	return (
 		<section
+			ref={sectionRef}
 			className={`session subagent${mobile ? " mobile" : ""}`}
 			aria-label={`Subagent ${sub?.name ?? ""}`}
 			data-subagent-page={id}
@@ -109,20 +110,13 @@ export function SubagentView({
 			{bare && sub?.conversationTitle && (
 				<p className="session-conversation-title">{sub.conversationTitle}</p>
 			)}
+			{anchorNotice}
 			<ConversationView
 				variant={variant}
 				pill={pill}
 				label={`Transcript of subagent ${sub?.name ?? ""}`}
 			>
-				{hasEarlier && (
-					<button
-						type="button"
-						className="ds-load-earlier load-earlier"
-						onClick={loadEarlier}
-					>
-						Load earlier messages
-					</button>
-				)}
+				{earlier}
 				{gone && (
 					<div className="ds-banner banner" role="status">
 						This subagent is gone (its parent ended or its log was removed).

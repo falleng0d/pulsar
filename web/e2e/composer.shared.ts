@@ -373,6 +373,55 @@ export function composerSuite(platform: "desktop" | "phone") {
 		await expect(shown.getByTestId("attachment")).toHaveCount(0);
 	});
 
+	test(`an upload finishes while its draft is out of view (${platform})`, async ({
+		page,
+		request,
+	}) => {
+		const selector = "name=apparish-auth";
+		const id = await agentId(request, selector);
+		const other = await agentId(request, "name=codex@apparish");
+		const composer = await openAgent(page, request, selector);
+		const release = Promise.withResolvers<void>();
+		const called = Promise.withResolvers<void>();
+		const shown = page.locator(".composer:visible").last();
+		await page.route("**/attachments/**", async (route) => {
+			if (route.request().method() !== "PUT") return route.continue();
+			called.resolve();
+			await release.promise;
+			await route.continue();
+		});
+		await shown.locator(".composer-input").fill("Review the attachment");
+		await composer.getByTestId("attach-files").setInputFiles({
+			name: "upload-in-progress.txt",
+			mimeType: "text/plain",
+			buffer: Buffer.from("review me"),
+		});
+		await called.promise;
+		try {
+			for (const target of [other, id]) {
+				await page.evaluate((target) => {
+					location.hash = `#/a/${encodeURIComponent(target)}`;
+				}, target);
+				await expect(shown.locator(".composer-input")).toHaveValue(
+					target === other ? "" : "Review the attachment",
+				);
+			}
+			await expect(shown.getByTestId("attachment")).toHaveAttribute(
+				"data-state",
+				"uploading",
+			);
+			await expect(
+				shown.getByRole("button", { name: "Send", exact: true }),
+			).toBeDisabled();
+		} finally {
+			release.resolve();
+		}
+		await expect(shown.getByTestId("attachment")).toHaveAttribute(
+			"data-state",
+			"done",
+		);
+	});
+
 	test(`retrying an image from its delivery note preserves the upload (${platform})`, async ({
 		page,
 		request,
@@ -486,6 +535,27 @@ export function composerSuite(platform: "desktop" | "phone") {
 		).toBeVisible();
 		await expect(stop).toBeVisible();
 	});
+	if (phone)
+		test("the composer menu supports keyboard navigation and Escape", async ({
+			page,
+			request,
+		}) => {
+			const composer = await openAgent(page, request, "name=apparish-auth");
+			const trigger = composer.getByRole("button", {
+				name: /^Message options/,
+			});
+			await trigger.focus();
+			await page.keyboard.press("Enter");
+			const menu = page.getByRole("menu", { name: "Message options" });
+			const items = menu.getByRole("menuitem");
+			await expect(items.first()).toBeFocused();
+			await page.keyboard.press("ArrowDown");
+			await expect(items.nth(1)).toBeFocused();
+			await page.keyboard.press("Escape");
+			await expect(menu).toHaveCount(0);
+			await expect(trigger).toBeFocused();
+		});
+
 	if (phone)
 		test("the row is +, the field and the mic; + holds the rest (phone)", async ({
 			page,

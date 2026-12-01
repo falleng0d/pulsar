@@ -313,6 +313,11 @@
 	opacity: 0;
 	transition: opacity var(--ds-dur) ease;
 }
+[data-turn-anchor] {
+	outline: 2px solid var(--ds-focus);
+	outline-offset: 3px;
+	border-radius: var(--ds-radius-sm);
+}
 .ds-turn--assistant:hover .ds-msg-actions,
 .ds-msg-actions:focus-within {
 	opacity: 1;

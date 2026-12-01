@@ -169,10 +169,12 @@ export function subagentTranscriptTests() {
 		} else {
 			await turn.hover();
 			await expect(
-				turn.getByRole("button", { name: "Copy message" }),
+				turn.getByRole("button", { name: "Copy message", exact: true }),
 			).toBeVisible();
 			await turn.click({ button: "right" });
-			await page.getByRole("menuitem", { name: "Copy message" }).click();
+			await page
+				.getByRole("menuitem", { name: "Copy message", exact: true })
+				.click();
 		}
 		await expect
 			.poll(() => copies(page))

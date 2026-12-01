@@ -118,7 +118,10 @@ test.describe("desktop", () => {
 			.last()
 			.getAttribute("data-msg-id");
 		const turn = page.locator(`[data-msg-id=${JSON.stringify(messageId)}]`);
-		const copy = turn.getByRole("button", { name: "Copy message" });
+		const copy = turn.getByRole("button", {
+			name: "Copy message",
+			exact: true,
+		});
 		await expect(copy).toBeAttached();
 		await expect
 			.poll(async () => {
@@ -129,11 +132,11 @@ test.describe("desktop", () => {
 		await expect(copy).toBeVisible();
 		await turn.click({ button: "right", position: { x: 40, y: 10 } });
 		await expect(
-			page.getByRole("menuitem", { name: "Copy message" }),
+			page.getByRole("menuitem", { name: "Copy message", exact: true }),
 		).toBeVisible();
 		await page.keyboard.press("Escape");
 		await expect(
-			page.getByRole("menuitem", { name: "Copy message" }),
+			page.getByRole("menuitem", { name: "Copy message", exact: true }),
 		).toHaveCount(0);
 		await page.screenshot({ path: `${SHOTS}desktop-session.png` });
 	});

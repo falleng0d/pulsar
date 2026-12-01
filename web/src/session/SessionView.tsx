@@ -64,7 +64,7 @@ function SessionViewImpl({
 	useEffect(() => {
 		if (row) rememberAgent(row);
 	}, [row]);
-	const { windowed, streaming, loadEarlier, hasEarlier, pill } =
+	const { windowed, streaming, sectionRef, anchorNotice, earlier, pill } =
 		useTranscriptWindow(id, t);
 	const att = approvalItem(id);
 	// The prompt card: at the call that raised it, else after the last turn.
@@ -85,26 +85,20 @@ function SessionViewImpl({
 
 	return (
 		<section
+			ref={sectionRef}
 			className={`session${mobile ? " mobile" : ""}`}
 			aria-label={`Session ${agent?.name ?? ""}`}
 		>
 			{agent?.conversationTitle && agent.conversationTitle !== agent.name && (
 				<p className="session-conversation-title">{agent.conversationTitle}</p>
 			)}
+			{anchorNotice}
 			<ConversationView
 				variant={mobile ? "phone" : "desktop"}
 				label={`Conversation with ${agent?.name ?? "agent"}`}
 				pill={pill}
 			>
-				{hasEarlier && (
-					<button
-						type="button"
-						className="ds-load-earlier load-earlier"
-						onClick={loadEarlier}
-					>
-						Load earlier messages
-					</button>
-				)}
+				{earlier}
 				{loading && events.length === 0 && (
 					<TranscriptSkeleton variant={mobile ? "phone" : "desktop"} />
 				)}
