@@ -36,11 +36,17 @@ The sidebar (the Agents tab on a phone) lists every agent as a tree: machines, t
 - **Pin** a machine, project or agent to keep it at the top.
 - Select several agents (`x` or Cmd/Shift-click) and press `b` to message only them.
 
+### Catch up
+
+Open **Catch up** from Agents on a phone or from Home on a computer. It shows pending requests and one unread result per conversation. The first visit starts with the latest result. Open a linked result or select **Mark read** to advance to the next unread turn. Closed sessions keep their unread results. Your phone and computer share this position when they connect to the same Pulsar machine with the same login.
+
 ## A session
 
 In a managed ACP session or a native Pi or OMP session with the Pulsar extension, type `/model ` or `/effort ` to see the choices the current session supports. Select a value, then send the command. A busy provider may require the current turn to finish first.
 
 Open an agent to watch its session live: your prompts, its replies and thinking (collapsed), tool calls as one line each (Edit and Write expand to a diff), code with highlighting, math, Mermaid diagrams, tables and images. Older events load with "Load earlier". Agent text is shown as text: raw HTML, scripts and remote images never run or load. Web links open in a new tab. A link to a file path (`/Users/…/report.html`, `./src/a.ts`, `file://…`) is not a web page: click it to open the file in Changes when the agent changed it, or to copy the path.
+
+After a turn finishes, open **Worked for…** to inspect its routine tool calls. Errors and requests stay visible. Use the message menu to copy a link to the exact point in the conversation.
 
 A turn that edited files ends with "Changed 3 files +42 −7". Open it to list the files with their lines added and removed; click a file for its diff, or **Show all diffs** for the whole turn. It is built from the turn's edit tool calls (subagents' edits included), not from git, and shows once the turn ends.
 
@@ -62,6 +68,8 @@ Receipts follow each send: handed over, in its conversation, read, replied. Repl
 | Retrying | A push failed, or Pulsar delivers it again soon |
 | Machine offline | The agent's machine can't be reached; your machine sends it when it is back |
 | Sending | On its way to the agent's machine |
+
+Select a queued message to read its full text before you act.
 
 - **Cancel** withdraws it before the agent sees it. Its receipt says "Withdrawn". An agent that waits for an answer to it stops waiting and gets a note.
 - **Send now** promotes the waiting message to urgent. For an offline recipient, it retries the machine.
@@ -127,6 +135,8 @@ Limits: Codex lists descendants across worktrees while its app server runs. Puls
 - Binary files and diffs over 512 KB show a note instead. The list shows at most 500 files.
 - It updates as the agent works (after each edit or command, and every few seconds while open) and keeps your place.
 
+On a phone, **Mark reviewed** saves your place for that file and revision. **Next unreviewed file** advances to the next file that needs review. A changed revision becomes unreviewed. File links include the comparison mode.
+
 To discuss a file, open **Review lines**. In a diff, select a line number on the side you want to quote. Set the first and last lines, then choose **Add to chat**. This adds the path, line range and source to your draft. For a diff, the quote identifies the old or new side. To put the quote in a different agent’s draft, select **Choose another chat**, select the agent, then choose **Add to chat**. You can add several quotes before sending.
 
 In a subagent chat, **Changes** shows the edits that the child’s tools recorded as successful in its Git workspace. This keeps sibling edits separate even when both children edit the same file. For a long conversation, select **Earlier edits** to see the preceding part of its history. A file link keeps the selected part. If the history changes and the link expires, select **Latest edits** to start again. Select lines and choose **Add to chat** to quote them in that child’s conversation. For an edit recorded as a snippet, line numbers refer to the excerpt. **Files** opens the child’s workspace, including when it shares the parent’s folder.
@@ -137,7 +147,7 @@ The main session’s Changes view reads the worktree with git and never writes t
 
 **Files** shows the files in the agent's folder, read-only. On a computer, the folder button in the session header opens it in the main pane: a folder tree on the left, the open file on the right, and the path above (click a folder in the path to list it). Esc goes back. On a phone, **Files** in the agent's ••• menu opens it, and so does a file link; each folder and file opens as a page.
 
-- Text files show with highlighting and line numbers (the first 1 MB; no highlighting past 256 KB). PNG, JPEG, GIF and WebP images show as images. Other files say what they are and their size.
+- Text files show with highlighting and line numbers (the first 1 MB; no highlighting past 256 KB). PNG, JPEG, GIF and WebP images show as images. Workspace PDFs offer preview and download. Other files show their type and size.
 - In a text file, use **Find** (Cmd/Ctrl+F) or **Go to line** (Cmd/Ctrl+G). With the code focused, Up and Down move by line. Home and End select the first and last line.
 - **Copy path** copies the file's full path on the agent's machine.
 - **Open in Changes** opens the file’s uncommitted diff in a main session. In a child chat it opens that child’s recorded edits to the file.
@@ -256,7 +266,9 @@ Cmd-Shift-B (or Broadcast… on a phone) opens the builder. Pick values in the f
 
 ## Search messages
 
-To reopen a closed conversation, search for its session name, project, or harness. Choose it under **Saved conversations on this machine** or **Saved conversations on other machines**. Other machines must be online and support saved conversation search. This uses saved session metadata and also works when transcript text indexing is off.
+Select **Search saved messages on this machine** to search the two most recent transcript pages of up to 12 saved conversations. Results open at the matching message.
+
+To reopen a closed conversation, search for its conversation title, session name, project, or harness. Choose it under **Saved conversations on this machine** or **Saved conversations on other machines**. Other machines must be online and support saved conversation search. This uses saved session metadata and also works when transcript text indexing is off.
 
 Open a saved conversation and select **Find** to search its transcript, including on an online home machine that supports archived message search. Find reads only that conversation. Its messages stay out of the pool-wide index when you search the archive.
 
