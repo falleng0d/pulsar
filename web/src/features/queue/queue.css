@@ -115,11 +115,27 @@
 }
 .q-body {
 	grid-column: 1;
-	margin: 0;
+	min-width: 0;
+	color: var(--ds-text-2);
+}
+.q-body summary {
+	cursor: pointer;
+}
+.q-body summary span {
+	display: inline-block;
+	max-width: calc(100% - 1.5em);
+	vertical-align: top;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
-	color: var(--ds-text-2);
+}
+.q-body[open] {
+	grid-column: 1 / -1;
+	grid-row: 3;
+}
+.q-body[open] summary span {
+	overflow-wrap: anywhere;
+	white-space: pre-wrap;
 }
 .q-actions {
 	display: flex;

@@ -65,6 +65,11 @@ export async function checkListing(page: Page) {
 	const other = row(page, "Pause refresh() changes");
 	await expect(other.locator(".q-from")).toHaveText("apparish-auth");
 	await expect(other.locator(".q-chip")).toHaveText("Held");
+	const body = other.locator(".q-body");
+	await body.locator("summary").click();
+	await expect(body).toHaveAttribute("open", "");
+	await expect(body.locator("span")).toHaveCSS("white-space", "pre-wrap");
+	await body.locator("summary").click();
 	// Not the operator's: no Edit.
 	await expect(other.getByRole("button", { name: /^Edit/ })).toHaveCount(0);
 	const handed = row(page, "Then rebase on main");

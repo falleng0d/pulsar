@@ -239,7 +239,11 @@ function Row({ item }: { item: QueueItem }) {
 				</span>
 			</div>
 			{draft === null ? (
-				<p className="q-body">{item.body}</p>
+				<details className="q-body">
+					<summary title="Read full message">
+						<span>{item.body}</span>
+					</summary>
+				</details>
 			) : (
 				// Inside the composer's own form: no nested <form>.
 				<div className="q-edit">
