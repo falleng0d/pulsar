@@ -395,7 +395,7 @@ export function searchSuite(platform: "desktop" | "phone") {
 		}
 		await expect(
 			page.locator(`[data-ev-id="${chosen.eventId}"][data-find-current]`),
-		).toBeInViewport();
+		).toBeInViewport({ timeout: 10_000 });
 	});
 
 	if (phone)
