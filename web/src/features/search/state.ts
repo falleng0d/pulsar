@@ -11,6 +11,8 @@ export interface FindState {
 	q: string;
 	/** Land on this event first (else the newest match). */
 	hit: MessageHit | null;
+	/** The More button that opened Find when the header's Find button is hidden. */
+	opener?: HTMLElement;
 	/** Bumps on every open, so opening the same hit again lands again. */
 	seq: number;
 }
@@ -24,8 +26,9 @@ export function openFind(
 	agentId: string,
 	q = "",
 	hit: MessageHit | null = null,
+	opener?: HTMLElement | null,
 ) {
-	find.value = { agentId, q, hit, seq: ++seq };
+	find.value = { agentId, q, hit, opener: opener ?? undefined, seq: ++seq };
 }
 
 export function closeFind() {

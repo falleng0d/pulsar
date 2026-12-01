@@ -69,7 +69,10 @@ export function Menu({
 	}, [open]);
 	const close = () => {
 		onClose();
-		target.current?.focus({ preventScroll: true });
+		const opener = target.current;
+		(opener?.shadowRoot?.querySelector("button") ?? opener)?.focus({
+			preventScroll: true,
+		});
 	};
 	const onKeyDown = (e: KeyboardEvent) => {
 		if (e.nativeEvent.isComposing) return;

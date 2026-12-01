@@ -654,28 +654,27 @@ export function searchSuite(platform: "desktop" | "phone") {
 		);
 	});
 
-	if (!phone)
-		test("Escape on a Find button closes Find and keeps the session", async ({
-			page,
-			request,
-		}) => {
-			const id = await agentId(request, "name=apparish-auth");
-			await ready(page);
-			await page.evaluate((id) => {
-				location.hash = `#/a/${encodeURIComponent(id)}`;
-			}, id);
-			await openFind(page);
-			const bar = findBar(page);
-			await bar.getByRole("searchbox").fill("fake timers");
-			const previous = bar.getByRole("button", { name: "Previous match" });
-			await previous.click();
-			await previous.press("Escape");
-			await expect(bar).toHaveCount(0);
-			await expect(page).toHaveURL(
-				new RegExp(`#/a/${encodeURIComponent(id)}$`),
-			);
-			await expect(findButton(page)).toBeFocused();
-		});
+	test(`Escape on a Find button closes Find and restores its opener (${platform})`, async ({
+		page,
+		request,
+	}) => {
+		const id = await agentId(request, "name=apparish-auth");
+		await ready(page);
+		await page.evaluate((id) => {
+			location.hash = `#/a/${encodeURIComponent(id)}`;
+		}, id);
+		await openFind(page);
+		const bar = findBar(page);
+		await bar.getByRole("searchbox").fill("fake timers");
+		const previous = bar.getByRole("button", { name: "Previous match" });
+		await previous.click();
+		await previous.press("Escape");
+		await expect(bar).toHaveCount(0);
+		await expect(page).toHaveURL(new RegExp(`#/a/${encodeURIComponent(id)}$`));
+		await expect(
+			findInMore(page) ? moreButton(page) : findButton(page),
+		).toBeFocused();
+	});
 
 	test(`the current match stays on screen when the conversation changes size, until the operator scrolls (${platform})`, async ({
 		page,

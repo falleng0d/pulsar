@@ -116,7 +116,7 @@ const MoreMenu = observer(function MoreMenu({ a }: { a: AgentRow | null }) {
 			label: "Find in Messages",
 			icon: menuIcon(SearchIcon),
 			disabled: !can("search") || !a.hasTranscript,
-			onSelect: () => openFind(a.id),
+			onSelect: () => openFind(a.id, "", null, btn.current),
 		});
 	if (a)
 		for (const b of agentButtons(a, inRepo))

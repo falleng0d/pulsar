@@ -58,9 +58,12 @@ function FindButtonImpl({
 	}, [open, agent.id]);
 	const close = () => {
 		closeFind();
-		ref.current
-			?.querySelector<HTMLElement>("button, ion-button")
-			?.focus({ preventScroll: true });
+		const target = state?.opener?.isConnected
+			? state.opener
+			: ref.current?.querySelector<HTMLElement>("button, ion-button");
+		(target?.shadowRoot?.querySelector("button") ?? target)?.focus({
+			preventScroll: true,
+		});
 	};
 	const toggle = () => (open ? close() : openFind(agent.id));
 	const off = !can("search");
