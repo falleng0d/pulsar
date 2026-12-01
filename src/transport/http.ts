@@ -1036,20 +1036,28 @@ export class HttpTransport {
 			const me = who(c);
 			const service = this.service;
 			const requests = svc.attention(me).items;
-			await service.catchUp.seed(
-				[
-					...service.registry.live(),
-					...service.registry
-						.discoveredSubagents()
-						.filter((a) => a.status !== "gone"),
-					...service.registry
-						.remoteAgents(true)
-						.filter((a) => a.status !== "gone"),
-				],
-				service.transcripts,
-				me,
-			);
-			return c.json({ items: service.catchUp.list(me.login), requests });
+			void service.catchUp
+				.seed(
+					[
+						...service.registry.live(),
+						...service.registry.observedSubagents(),
+						...(service.registry.pool?.observedSubagents?.() ?? []),
+						...service.registry
+							.discoveredSubagents()
+							.filter((a) => a.status !== "gone"),
+						...service.registry
+							.remoteAgents(true)
+							.filter((a) => a.status !== "gone"),
+					],
+					service.transcripts,
+					me,
+				)
+				.catch(() => {});
+			return c.json({
+				items: service.catchUp.list(me.login),
+				requests,
+				loading: service.catchUp.loading,
+			});
 		});
 		api.post("/catch-up/read", async (c) => {
 			const me = who(c);

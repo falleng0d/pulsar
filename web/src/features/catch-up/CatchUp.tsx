@@ -32,31 +32,37 @@ export function Feed() {
 	const query = useLive({
 		queryKey: ["catch-up"],
 		queryFn: () =>
-			request<{ items: CatchUpItem[]; requests: AttentionItem[] }>("/catch-up"),
+			request<{
+				items: CatchUpItem[];
+				requests: AttentionItem[];
+				loading?: boolean;
+			}>("/catch-up"),
 		poll: 5000,
 	});
-	const [error, setError] = useState("");
+	const [retryItem, setRetryItem] = useState<CatchUpItem>();
 	async function mark(item: CatchUpItem) {
 		try {
 			await saveRead(item);
-			setError("");
+			setRetryItem(undefined);
 			await query.refetch();
 		} catch {
-			setError("Couldn’t save your read position. Try again.");
+			setRetryItem(item);
 		}
 	}
 	const data = query.data;
 	return (
-		<section className="d-page">
-			{(query.isError || error) && (
+		<section className="d-page catch-up">
+			{(query.isError || retryItem) && (
 				<p role="alert">
-					{error || "Couldn’t load updates."}{" "}
+					{retryItem
+						? "Couldn’t save your read position."
+						: "Couldn’t load updates."}{" "}
 					<button
 						type="button"
 						className="d-link"
 						onClick={() => {
-							setError("");
-							void query.refetch();
+							if (retryItem) void mark(retryItem);
+							else void query.refetch();
 						}}
 					>
 						Retry
@@ -76,7 +82,9 @@ export function Feed() {
 											className="d-card-row"
 											type="button"
 											onClick={() =>
-												void openPrompt(r.approval?.agentId ?? r.agent.id)
+												r.kind === "approval"
+													? void openPrompt(r.approval?.agentId ?? r.agent.id)
+													: navigate({ view: "agent", id: r.agent.id })
 											}
 										>
 											<span className="d-card-text">
@@ -96,7 +104,7 @@ export function Feed() {
 							<h2>Unread results</h2>
 							<ul className="d-card">
 								{data.items.map((item) => (
-									<li key={item.id}>
+									<li key={item.id} data-conversation={item.id}>
 										<button
 											type="button"
 											className="d-card-row"
@@ -142,7 +150,8 @@ export function Feed() {
 							</ul>
 						</>
 					)}
-					{!data.items.length && !data.requests.length && (
+					{data.loading && <p role="status">Checking conversations…</p>}
+					{!data.loading && !data.items.length && !data.requests.length && (
 						<p>No unread results or pending requests.</p>
 					)}
 				</>
