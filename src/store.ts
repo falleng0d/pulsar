@@ -312,8 +312,7 @@ CREATE TABLE IF NOT EXISTS usage_seen (
 `),
 	},
 	// 9: finish and fail notifications: what each push subscription wants
-	// (`turns`: off, notify, sound, both; NULL until the browser says, while
-	// subscriptions made before this step get notify; `in_app`), and the
+	// (`turns`: NULL until the browser chooses a mode; `in_app`), and the
 	// agents the operator recently started, messaged or opened; `previews`
 	// (names and text in notifications, default on). Additive, ensure-style.
 	{
@@ -322,7 +321,6 @@ CREATE TABLE IF NOT EXISTS usage_seen (
 				db.exec(
 					"ALTER TABLE push_subscriptions ADD COLUMN turns TEXT DEFAULT NULL",
 				);
-				db.exec("UPDATE push_subscriptions SET turns = 'notify'");
 			}
 			if (!hasColumn(db, "push_subscriptions", "in_app"))
 				db.exec(

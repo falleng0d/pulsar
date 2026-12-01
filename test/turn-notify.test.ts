@@ -88,7 +88,7 @@ describe("failed turns, per harness", () => {
 });
 
 describe("migration", () => {
-	test("subscriptions made before finish/fail notifications get Notifications only", () => {
+	test("subscriptions made before activity settings inherit the current default", () => {
 		const dir = mkdtempSync(join(tmpdir(), "pulsar-turns-db-"));
 		try {
 			const file = join(dir, "pulsar.db");
@@ -104,8 +104,8 @@ describe("migration", () => {
 			store = new Store(file);
 			const row = store.db
 				.prepare("SELECT turns, in_app FROM push_subscriptions")
-				.get() as { turns: string; in_app: number };
-			expect(row).toEqual({ turns: "notify", in_app: 1 });
+				.get() as { turns: string | null; in_app: number };
+			expect(row).toEqual({ turns: null, in_app: 1 });
 			store.close();
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
@@ -332,7 +332,7 @@ describe("turn pushes", () => {
 				previews: true,
 			});
 		}
-		// A new subscription that never said gets no finish/fail pushes.
+		// A fresh subscription receives failures and skips routine completions.
 		const fresh = browser();
 		service.push.subscribe(user, {
 			endpoint: "https://web.push.apple.com/fresh",
@@ -348,13 +348,13 @@ describe("turn pushes", () => {
 			at: Date.now(),
 			summary: { error: "API Error: 500 upstream" },
 		});
-		await until(() => sent.length === 2, 2000);
+		await until(() => sent.length === 3, 2000);
 		await sleep(20);
-		expect(sent).toHaveLength(2);
+		expect(sent).toHaveLength(3);
 		const payloads = sent.map((s) => {
 			expect(s.headers.Topic).toMatch(/^[\w-]{22}$/);
 			expect(s.headers.Urgency).toBe("high");
-			for (const ua of Object.values(subs))
+			for (const ua of [...Object.values(subs), fresh])
 				try {
 					return JSON.parse(
 						decrypt(Buffer.from(s.body), ua.priv, ua.auth).toString(),
@@ -419,7 +419,7 @@ describe("turn pushes", () => {
 		).toEqual({
 			subscribed: true,
 			chosen: false,
-			turns: "notify",
+			turns: "errors",
 			inApp: false,
 			previews: true,
 		});
