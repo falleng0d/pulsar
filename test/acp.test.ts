@@ -15,6 +15,7 @@ import {
 import type { AttachmentUpload, InteractionAnswer } from "../src/http/wire.ts";
 import { SessionHistory } from "../src/service/session-history.ts";
 import type { TranscriptPageResult } from "../src/service/transcripts.ts";
+import { dedupe } from "../src/transcripts/tailer.ts";
 import { newParseState } from "../src/transcripts/types.ts";
 import type { PublicAgent } from "../src/types.ts";
 import { JPEG_BASE64, PNG_BASE64 } from "./fixtures/acp-image-samples.ts";
@@ -707,6 +708,19 @@ test("managed ACP sends prompts, renders transcript, binds MCP tools, denies per
 			cost: 0.003,
 		});
 		await until(async () => (await current())?.capabilities?.usage === true);
+		const cancelled = await op.call<{ message: { id: string } }>("send", {
+			to: agentId,
+			body: "fixture-unobserved-cancel",
+		});
+		const cancelledReceipt = () =>
+			daemon.service.store.receipt(cancelled.message.id, agentId);
+		await until(() => cancelledReceipt()?.state === "nacked");
+		expect(cancelledReceipt()?.detail).toContain("before confirming delivery");
+		expect(
+			(await daemon.service.transcripts.page(agentId)).events.some(
+				(event) => event.text === "fixture-unobserved-cancel",
+			),
+		).toBe(false);
 		await prompt("fixture-tools");
 		await until(() => Boolean(bridge?.output().includes(agentId)));
 		await prompt("fixture-permission");
@@ -728,6 +742,20 @@ test("managed ACP sends prompts, renders transcript, binds MCP tools, denies per
 			authenticator.register(registration),
 		);
 		const pending = () => approvals.pendingFor(agentId)[0];
+		await prompt("fixture-permission-id");
+		await until(() => pending()?.kind === "permission");
+		expect(pending()?.input).toMatchObject({
+			arguments: { command: "fixture-only" },
+		});
+		const bufferedId = pending()!.requestId;
+		const denied = (await approvals.options(user, rp, bufferedId, "deny")) as {
+			options: { challenge: string };
+		};
+		await approvals.decide(user, rp, bufferedId, {
+			decision: "deny",
+			assertion: authenticator.assert(denied.options),
+		});
+		await until(() => !pending());
 		await prompt("fixture-permission-diff");
 		await until(() => pending()?.kind === "permission");
 		const diffRequest = pending()!;
@@ -938,6 +966,8 @@ test("managed ACP sends prompts, renders transcript, binds MCP tools, denies per
 			"Temporary provider warning",
 		);
 		expect(grandchild.parentSubId).toBe(childAgent.id);
+		expect(childAgent.cwd?.endsWith("/child-worktree")).toBe(true);
+		expect(grandchild.cwd).toBe(childAgent.cwd);
 		expect(childAgent.messaging.mode).toBe("parent");
 		expect(childAgent.canStop).toBe(true);
 		expect(childAgent).toMatchObject({ state: "running", needsYou: true });
@@ -1002,12 +1032,18 @@ test("managed ACP sends prompts, renders transcript, binds MCP tools, denies per
 		await until(
 			() =>
 				Boolean(childApproval("Fixture child permission")) &&
+				Boolean(childApproval("Fixture child cancellable permission")) &&
 				approvals.pendingFor(grandchild.id)[0]?.kind === "question",
 		);
 		expect(approvals.pendingFor(agentId)).toEqual([]);
 		expect(daemon.service.registry.needingYou().map(({ id }) => id)).toContain(
 			childAgent.id,
 		);
+		expect(
+			childApproval("Fixture child cancellable permission")?.input,
+		).toMatchObject({
+			arguments: { operation: "exact-child" },
+		});
 		const childRequestId = childApproval("Fixture child permission")!.requestId;
 		const allow = (await approvals.options(
 			user,
@@ -1537,8 +1573,15 @@ test("managed ACP sends prompts, renders transcript, binds MCP tools, denies per
 			}),
 		]);
 		const savedHistory = await readFile(importedPath, "utf8");
-		const events = acpTranscript.parse(savedHistory, newParseState());
-		expect(events).toHaveLength(460);
+		const events = dedupe(acpTranscript.parse(savedHistory, newParseState()));
+		expect(events).toHaveLength(461);
+		expect(events.slice(2, 4)).toEqual([
+			expect.objectContaining({ text: "Provider archive answer" }),
+			expect.objectContaining({
+				subtype: "compacted",
+				compactionSummary: "Archive context",
+			}),
+		]);
 		const savedPhoto = await imageMessage(importedAgent, "Saved photo");
 		await expectPdf(importedAgent, savedPhoto.documents?.[0]);
 		expect(savedHistory).not.toContain(

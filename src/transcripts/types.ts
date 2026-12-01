@@ -200,6 +200,9 @@ export interface TranscriptEvent {
 	ts: number;
 	role: TranscriptRole;
 	kind: TranscriptKind;
+	/** Public detail reported with a provider compaction event. */
+	compactionSummary?: string;
+	compactionError?: string;
 	text: string;
 	tool?: TranscriptTool;
 	/** An empty checklist clears the previous snapshot at this event ID. */

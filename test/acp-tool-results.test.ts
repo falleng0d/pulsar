@@ -316,3 +316,43 @@ test("distinct long provider IDs cannot pair an edit with a neighboring completi
 		).toBe(path);
 	}
 });
+
+test("ACP null input and output patches preserve the recorded operation and result", () => {
+	const tools = new AcpToolResults(1000);
+	const scope = Symbol();
+	const other = Symbol();
+	const input = { path: "fixture.txt" };
+	tools.apply(
+		{
+			sessionUpdate: "tool_call",
+			toolCallId: "read",
+			title: "Read fixture",
+			rawInput: input,
+			rawOutput: "fixture text",
+		},
+		"fixture",
+		false,
+		scope,
+	);
+	tools.apply(
+		{ sessionUpdate: "tool_call_update", toolCallId: "read", rawInput: null },
+		"fixture",
+		false,
+		scope,
+	);
+	expect(tools.permissionInput("read", other)).toBeUndefined();
+	expect(tools.permissionInput("read", scope)?.input).toEqual(input);
+	expect(
+		tools.apply(
+			{
+				sessionUpdate: "tool_call_update",
+				toolCallId: "read",
+				status: "completed",
+				rawOutput: null,
+			},
+			"fixture",
+			false,
+			scope,
+		),
+	).toMatchObject([{ kind: "tool_result", text: "fixture text" }]);
+});

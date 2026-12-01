@@ -84,7 +84,11 @@ import { AcpPlans, isPlanUpdate, planKey } from "./acp-plan.ts";
 import { acpPrompt } from "./acp-prompt.ts";
 import { antigravityQuestion, elicitationQuestions } from "./acp-questions.ts";
 import { QwenSteeringInput } from "./acp-qwen-steering.ts";
-import { compactionEvent, conversationTitle } from "./acp-session-info.ts";
+import {
+	AcpCompactions,
+	conversationTitle,
+	isCompactionUpdate,
+} from "./acp-session-info.ts";
 import { AcpTurnStop } from "./acp-stop.ts";
 import { normalizeAcpToolMedia } from "./acp-tool-media.ts";
 import { AcpToolResults, acpToolMedia } from "./acp-tool-results.ts";
@@ -261,6 +265,7 @@ type RootReplay = {
 	fd: number;
 	bytes: number;
 	partial: boolean;
+	partialChildren?: boolean;
 	full: boolean;
 	error?: Error;
 	tools: AcpToolResults;
@@ -296,6 +301,8 @@ class Bridge {
 	private readonly controls = new AcpSessionControls();
 	private readonly commands: AcpCommandCatalog;
 	private readonly plans = new AcpPlans();
+	private readonly compactions = new AcpCompactions();
+	private readonly partialSetup = new Set<string>();
 	private readonly tools = new AcpToolResults(MAX_TEXT);
 	private readonly setupUpdates: Array<{
 		sessionId: string;
@@ -1058,7 +1065,7 @@ class Bridge {
 			const { replay } = turn;
 			if (replay.error) throw replay.error;
 			this.writeBlock(turn);
-			if (replay.partial)
+			if (replay.partial || replay.partialChildren)
 				this.record(
 					{
 						role: "system",
@@ -1068,7 +1075,8 @@ class Bridge {
 					replay,
 					true,
 				);
-			else if (
+			if (
+				!replay.partial &&
 				this.options.harness === "antigravity" &&
 				this.options.sessionId
 			) {
@@ -1922,9 +1930,17 @@ class Bridge {
 						: usage,
 				);
 				turn.stop?.ended(result.stopReason);
-				this.confirmDelivery(turn);
-				if (prompt.messageId && !turn.confirmLaunch)
-					this.receipt(prompt.messageId, true);
+				if (result.stopReason === "cancelled" && !turn.delivered) {
+					if (prompt.messageId)
+						this.unconfirmedHandoff(
+							prompt.messageId,
+							"ACP cancelled the prompt before confirming delivery",
+						);
+				} else {
+					this.confirmDelivery(turn);
+					if (prompt.messageId && !turn.confirmLaunch)
+						this.receipt(prompt.messageId, true);
+				}
 				this.writeBlock(turn);
 				if (result.stopReason === "cancelled") {
 					this.record({
@@ -2093,10 +2109,15 @@ class Bridge {
 					: undefined;
 			return selected ? select(selected) : cancelled;
 		}
-		const pending = this.tools.permissionInput(
-			request.toolCall.toolCallId,
-			turn.permissionScope,
-		);
+		const pending = turn.childSessionId
+			? this.children?.permissionInput(
+					turn.childSessionId,
+					request.toolCall.toolCallId,
+				)
+			: this.tools.permissionInput(
+					request.toolCall.toolCallId,
+					turn.permissionScope,
+				);
 		const args = permissionArguments(request.toolCall) ?? pending?.input;
 		if (!allow || args == null) return deny ? select(deny.optionId) : cancelled;
 		const result = await this.interaction(turn, signal, {
@@ -2282,8 +2303,27 @@ class Bridge {
 				}
 				break;
 			}
-			case "notice":
 			case "compaction_update":
+			case "compaction_summary_chunk": {
+				const turn = this.rootReplay;
+				if (sessionId !== this.options.sessionId) break;
+				if (
+					this.readingRootReplay &&
+					turn &&
+					!turn.replay.error &&
+					!turn.replay.full
+				) {
+					try {
+						this.recordCompaction(sessionId, update, turn);
+					} catch (error) {
+						turn.replay.error = new Error("ACP history replay write failed", {
+							cause: error,
+						});
+					}
+				}
+				return;
+			}
+			case "notice":
 			case "subagent_update":
 			case "session_message":
 			case "session_message_chunk":
@@ -2291,9 +2331,25 @@ class Bridge {
 			default:
 				return;
 		}
-		if (budget.count >= 200) return;
 		const bytes = Buffer.byteLength(JSON.stringify(update));
-		if (budget.bytes + bytes > MAX_SETUP_NOTIFICATION_BYTES) return;
+		if (
+			budget.count >= 200 ||
+			budget.bytes + bytes > MAX_SETUP_NOTIFICATION_BYTES
+		) {
+			if (budget === this.setupBudget.history && this.readingRootReplay) {
+				const owner =
+					update.sessionUpdate === "subagent_update"
+						? update.sessionId
+						: sessionId;
+				if (this.partialSetup.size < 200) this.partialSetup.add(owner);
+				if (this.rootReplay) {
+					if (owner === this.options.sessionId)
+						this.rootReplay.replay.partial = true;
+					else this.rootReplay.replay.partialChildren = true;
+				}
+			}
+			return;
+		}
 		budget.count++;
 		budget.bytes += bytes;
 		this.bufferedMediaBytes += pendingMediaBytes;
@@ -2318,6 +2374,8 @@ class Bridge {
 				else this.controls.update(pending.update);
 			}
 		}
+		for (const id of this.partialSetup) this.children?.markReplayPartial(id);
+		this.partialSetup.clear();
 	}
 
 	private childUpdate(sessionId: string, update: SessionUpdate): boolean {
@@ -2480,9 +2538,8 @@ class Bridge {
 				this.turn.block = undefined;
 			}
 			this.record(event);
-		} else if (update.sessionUpdate === "compaction_update") {
-			const event = compactionEvent(update);
-			if (event) this.record(event);
+		} else if (isCompactionUpdate(update) && this.sessionId) {
+			this.recordCompaction(this.sessionId, update, this.turn);
 		} else if (this.controls.update(update)) {
 			this.refreshCapabilities();
 		} else if (update.sessionUpdate === "usage_update") {
@@ -2519,6 +2576,23 @@ class Bridge {
 				this.updateTool(update);
 			}
 		}
+	}
+
+	private recordCompaction(
+		sessionId: string,
+		update: Extract<
+			SessionUpdate,
+			{ sessionUpdate: "compaction_update" | "compaction_summary_chunk" }
+		>,
+		turn?: Turn,
+	) {
+		const event = this.compactions.apply(sessionId, update);
+		if (!event) return;
+		if (turn) {
+			this.writeBlock(turn);
+			turn.block = undefined;
+		}
+		this.record(event, turn?.replay);
 	}
 
 	private turnForInteraction(
@@ -3032,8 +3106,7 @@ class Bridge {
 				this.record(event, turn.replay);
 			return;
 		}
-		if (this.detachedActivity === "quiet" && !turn.childSessionId)
-			turn.permissionScope ??= Symbol();
+		turn.permissionScope ??= Symbol();
 		this.updateTool(update, turn.permissionScope);
 	}
 

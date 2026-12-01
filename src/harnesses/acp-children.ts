@@ -22,7 +22,7 @@ import { acpContentText, acpMessageChunk } from "./acp-content.ts";
 import { acpCommandEntries, acpReportedModel } from "./acp-controls.ts";
 import { type AcpMediaRef, AcpMediaWriter } from "./acp-media.ts";
 import { AcpPlans, isPlanUpdate } from "./acp-plan.ts";
-import { compactionEvent, conversationTitle } from "./acp-session-info.ts";
+import { AcpCompactions, conversationTitle } from "./acp-session-info.ts";
 import { AcpTurnStop } from "./acp-stop.ts";
 import { AcpToolResults, acpToolMedia } from "./acp-tool-results.ts";
 import { acpTranscriptPath } from "./acp-transcript.ts";
@@ -47,6 +47,7 @@ type Child = {
 	canCancel: boolean;
 	stop?: AcpTurnStop;
 	tools: AcpToolResults;
+	permissionScope: symbol;
 	commands?: CommandEntry[];
 	messages: Map<string, Message>;
 	lastChunk?: {
@@ -59,6 +60,7 @@ type Child = {
 
 export class AcpChildren {
 	private readonly plans = new AcpPlans();
+	private readonly compactions = new AcpCompactions();
 	private readonly rootMedia: AcpMediaWriter;
 	private readonly rootMessages = new Map<string, Message>();
 	private readonly history = new Map<string, Metadata>();
@@ -166,6 +168,11 @@ export class AcpChildren {
 			row.acpCommands = !!this.children.get(id)?.commands?.length;
 			this.persist();
 		}
+	}
+
+	permissionInput(session: string, callId: string) {
+		const child = this.children.get(session);
+		return child?.tools.permissionInput(callId, child.permissionScope);
 	}
 
 	commands(id: string): CommandEntry[] {
@@ -285,9 +292,13 @@ export class AcpChildren {
 				}
 				break;
 			}
-			case "compaction_update": {
-				const event = compactionEvent(update);
-				if (event) record(event);
+			case "compaction_update":
+			case "compaction_summary_chunk": {
+				const event = this.compactions.apply(session, update);
+				if (event) {
+					child.lastChunk = undefined;
+					record(event);
+				}
 				break;
 			}
 			case "agent_message_chunk":
@@ -341,13 +352,24 @@ export class AcpChildren {
 					update,
 					this.harness,
 					true,
-					undefined,
+					child.permissionScope,
 					acpToolMedia(update, child.media),
 				))
 					record(event);
 				break;
 		}
 		return true;
+	}
+
+	markReplayPartial(session: string) {
+		const child = this.children.get(session);
+		if (child)
+			this.recordChild(child, {
+				id: `acp:partial-history:${child.row.key}`,
+				role: "system",
+				kind: "system",
+				text: "Provider history is partial. Some entries exceeded Pulsar’s replay size limits.",
+			});
 	}
 
 	private recordChild(child: Child, event: ChildEvent, at = Date.now()) {
@@ -518,6 +540,7 @@ export class AcpChildren {
 				},
 				canCancel: false,
 				tools: new AcpToolResults(MAX_TEXT, MAX_PENDING_TOOLS),
+				permissionScope: Symbol(),
 				messages: new Map(),
 			};
 			this.children.set(id, child);
@@ -550,6 +573,7 @@ export class AcpChildren {
 						? "idle"
 						: "unknown";
 			if (row.state !== "running") {
+				child.permissionScope = Symbol();
 				child.lastChunk = undefined;
 				this.finishPrompt(
 					id,

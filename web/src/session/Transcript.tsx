@@ -993,6 +993,21 @@ export function SystemRow({ ev }: { ev: TranscriptEvent }) {
 		);
 	}
 	if (hasNotice(ev)) return <NoticeCard ev={ev} />;
+	if (ev.compactionSummary || ev.compactionError)
+		return (
+			<details className="ev ds-job-result" data-ev-id={ev.id}>
+				<summary>
+					<FoldVerticalIcon aria-hidden="true" />
+					{visibleSystemTitle(ev) ?? ev.text}
+					<ChevronRightIcon className="ds-job-chevron" aria-hidden="true" />
+				</summary>
+				<pre>
+					{[ev.compactionSummary, ev.compactionError]
+						.filter(Boolean)
+						.join("\n\n")}
+				</pre>
+			</details>
+		);
 	if (isGap(ev))
 		return (
 			<div data-ev-id={ev.id} className="ev gap ds-divider" role="separator">

@@ -260,6 +260,16 @@ for await (const line of lines) {
 						messageId,
 						content: { type: "text", text },
 					});
+				emitUpdate(sessionId, {
+					sessionUpdate: "compaction_summary_chunk",
+					compactionId: "archive-summary",
+					content: { type: "text", text: "Archive context" },
+				});
+				emitUpdate(sessionId, {
+					sessionUpdate: "compaction_update",
+					compactionId: "archive-summary",
+					status: "completed",
+				});
 				for (const content of [
 					{
 						type: "resource",
@@ -603,7 +613,10 @@ for await (const line of lines) {
 			const attachment = /^Attached: (.+) \(text\/plain, \d+ B\)$/m.exec(
 				text,
 			)?.[1];
-			if (text.includes("fixture-return-preview")) {
+			if (text.includes("fixture-unobserved-cancel")) {
+				promptId = undefined;
+				reply(id, { stopReason: "cancelled" });
+			} else if (text.includes("fixture-return-preview")) {
 				for (const content of [
 					{ type: "text", text: "Photo from ACP" },
 					pdfResource,
@@ -712,6 +725,7 @@ for await (const line of lines) {
 					sessionUpdate: "subagent_update",
 					sessionId: childSessionId,
 					title: "Fixture child",
+					cwd: `${process.cwd()}/child-worktree`,
 					capabilities: { cancel: {} },
 					state: { state: "requires_action" },
 				});
@@ -819,6 +833,12 @@ for await (const line of lines) {
 					{ optionId: "child-allow", name: "Allow once", kind: "allow_once" },
 					{ optionId: "child-deny", name: "Deny", kind: "reject_once" },
 				];
+				emitUpdate(childSessionId, {
+					sessionUpdate: "tool_call",
+					toolCallId: String(childWaitingPermissionId),
+					title: "Buffered child action",
+					rawInput: { operation: "exact-child" },
+				});
 				for (const [id, target, title] of [
 					[childPermissionId, childSessionId, "Fixture child permission"],
 					[
@@ -843,7 +863,9 @@ for await (const line of lines) {
 									id === childPermissionId
 										? `${target}:22222222-2222-4222-8222-222222222222`
 										: String(id),
-								rawInput: { operation: "fixture-only" },
+								...(id === childWaitingPermissionId
+									? {}
+									: { rawInput: { operation: "fixture-only" } }),
 							},
 						},
 						id,
@@ -1022,6 +1044,14 @@ for await (const line of lines) {
 				update("Normal turn ran separately");
 				reply(id, { stopReason: "end_turn" });
 			} else if (text.includes("fixture-permission")) {
+				const byId = text.includes("fixture-permission-id");
+				if (byId)
+					emitUpdate(sessionId, {
+						sessionUpdate: "tool_call",
+						toolCallId: "test",
+						title: "Buffered root action",
+						rawInput: { command: "fixture-only" },
+					});
 				emit(
 					"session/request_permission",
 					{
@@ -1041,7 +1071,9 @@ for await (const line of lines) {
 											},
 										],
 									}
-								: { rawInput: { command: "true" } }),
+								: byId
+									? {}
+									: { rawInput: { command: "true" } }),
 						},
 						options: [
 							{ optionId: "allow", kind: "allow_once", name: "Allow" },

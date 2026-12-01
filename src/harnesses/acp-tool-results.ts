@@ -133,7 +133,7 @@ export class AcpToolResults {
 		if (update.title) state.title = update.title.slice(0, 500);
 		if (update.kind) state.kind = update.kind;
 		const name = state.name || state.title.slice(0, 200) || "ACP tool";
-		if (update.rawInput !== undefined) {
+		if (update.rawInput != null) {
 			state.inputTruncated =
 				Buffer.byteLength(JSON.stringify(update.rawInput)) > this.limit;
 			state.rawInput = state.inputTruncated ? undefined : update.rawInput;
@@ -144,7 +144,7 @@ export class AcpToolResults {
 			state.attachments = attachments;
 			state.changes = snapshotChanges(update.content, this.limit);
 		}
-		if (update.rawOutput !== undefined) {
+		if (update.rawOutput != null) {
 			const raw = update.rawOutput;
 			const shell = state.kind === "execute" || name === "run_command";
 			const structured =
@@ -200,7 +200,7 @@ export class AcpToolResults {
 			update.name ||
 			update.title ||
 			update.kind ||
-			update.rawInput !== undefined ||
+			update.rawInput != null ||
 			update.locations
 		) {
 			let input =

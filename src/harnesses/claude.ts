@@ -593,18 +593,22 @@ export const claude: HarnessDriver = {
 			return agent.pid !== null;
 		},
 		async deliver(agent, text, priority, fromName) {
-			const pid = agent.pid!;
-			const socketFile =
-				// Claude's own session file first: a registration's meta is only a
-				// fallback (another client could have claimed the session).
-				(await readClaudeSessionAsync(pid))?.messagingSocketPath ??
-				agent.meta.socket;
-			if (!socketFile)
-				return {
-					ok: false,
-					via: "claude-socket",
-					detail: "session has no inbox socket",
-				};
+			const { pid, sessionId } = agent;
+			const via = "claude-socket";
+			const changed = {
+				ok: false,
+				via,
+				detail: "Claude no longer reports this exact conversation and inbox.",
+			};
+			if (!pid || !sessionId) return changed;
+			const currentInbox = async () => {
+				const record = await readClaudeSessionAsync(pid);
+				return record?.pid === pid && record.sessionId === sessionId
+					? record.messagingSocketPath
+					: undefined;
+			};
+			const socketFile = await currentInbox();
+			if (!socketFile) return changed;
 			const token = await claudePeerToken(pid);
 			// `next` lands between tool calls; `later` waits for the turn to end and wakes an idle session.
 			const claudePriority = priority === "urgent" ? "next" : "later";
@@ -619,25 +623,36 @@ export const claude: HarnessDriver = {
 			return new Promise<DeliveryResult>((resolve) => {
 				const socket = connect(socketFile);
 				let settled = false;
+				let submitted = false;
 				const done = (r: DeliveryResult) => {
 					if (settled) return;
 					settled = true;
 					resolve(r);
 				};
+				const failed = (detail: string) =>
+					done({ ok: false, via, detail, uncertain: submitted });
 				socket.setTimeout(5000, () => {
 					socket.destroy();
-					done({ ok: false, via: "claude-socket", detail: "timed out" });
+					failed("timed out");
 				});
-				socket.on("error", (e) =>
-					done({ ok: false, via: "claude-socket", detail: e.message }),
-				);
+				socket.on("error", (e) => failed(e.message));
 				socket.on("connect", () => {
-					socket.write(`${lines.join("\n")}\n`, () => {
-						// Give the receiver a moment to read before closing (macOS drops unread data on close).
-						setTimeout(() => {
-							socket.end();
-							done({ ok: true, via: "claude-socket" });
-						}, 150);
+					void currentInbox().then((current) => {
+						if (settled) return;
+						if (current !== socketFile) {
+							socket.destroy();
+							done(changed);
+							return;
+						}
+						submitted = true;
+						socket.write(`${lines.join("\n")}\n`, (error) => {
+							if (error) return failed(error.message);
+							// Give the receiver time to read before closing on macOS.
+							setTimeout(() => {
+								socket.end();
+								done({ ok: true, via });
+							}, 150);
+						});
 					});
 				});
 			});
