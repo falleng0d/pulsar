@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { lazy, Suspense, useEffect, useState } from "react";
 import type { TreeNode } from "../api/types.ts";
+import { attentionType } from "../approval/attention.ts";
 import {
 	mobileRows,
 	noMatch,
@@ -490,7 +491,9 @@ function NeedsSummaryImpl() {
 	const n = attention.value.length;
 	// While searching, the list is the results.
 	if (!n || filter.value.trim()) return null;
-	const approvals = attention.value.filter((i) => i.kind === "approval").length;
+	const permissions = attention.value.filter(
+		(item) => attentionType(item) === "permission",
+	).length;
 	return (
 		<div className="p-vrow is-summary gf gl">
 			<div className="p-cell">
@@ -516,9 +519,10 @@ function NeedsSummaryImpl() {
 							</>
 						}
 						trail={
-							approvals ? (
+							permissions ? (
 								<span className="p-quiet">
-									{num(approvals)} {approvals === 1 ? "approval" : "approvals"}
+									{num(permissions)}{" "}
+									{permissions === 1 ? "permission" : "permissions"}
 								</span>
 							) : undefined
 						}
