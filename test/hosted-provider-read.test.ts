@@ -59,6 +59,31 @@ test("Cursor list uses one read and distinguishes durable agent state from run s
 	);
 });
 
+test("Cursor lists older tasks with the exact opaque cursor and stops at the last page", async () => {
+	const cursor = "page+/=";
+	let reads = 0;
+	await withCursor(
+		(url) => {
+			if (++reads === 1) {
+				expect(url).toBe(`${base}?limit=20`);
+				return Response.json({ items: [active], nextCursor: cursor });
+			}
+			expect(new URL(url).searchParams.get("cursor")).toBe(cursor);
+			return Response.json({ items: [archived] });
+		},
+		async () => {
+			expect(await readHosted("cursor")).toMatchObject({ nextCursor: cursor });
+			const page = await readHosted("cursor", cursor);
+			expect(page).toMatchObject({
+				state: "ready",
+				tasks: [{ id: archived.id }],
+			});
+			expect(page).not.toHaveProperty("nextCursor");
+		},
+	);
+	expect(reads).toBe(2);
+});
+
 test("Cursor detail reads the latest run and returns only safe metadata", async () => {
 	const signals: (AbortSignal | null | undefined)[] = [];
 	const updatedAt = "2026-04-13T18:45:00.000Z";

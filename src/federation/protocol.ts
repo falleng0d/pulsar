@@ -361,6 +361,7 @@ export type FedAction =
 	  }
 	/** The receiver's own token usage (unpriced), and one of its agents'. */
 	| { op: "hosted.list"; fresh?: boolean }
+	| { op: "hosted.older"; provider: "codex" | "cursor"; cursor: string }
 	| { op: "hosted.detail"; provider: HostedProvider; id: string }
 	| { op: "usage.rows"; period: UsagePeriod; tz: number }
 	| { op: "usage.agent"; agent: string }

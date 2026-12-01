@@ -2,8 +2,13 @@ import {
 	cleanHostedDetail,
 	unavailableHostedDetail,
 } from "../hosted/details.ts";
-import type { HostedProvider } from "../hosted/wire.ts";
-import { type HostedMachine, hostedObservations } from "../hosted/wire.ts";
+import {
+	type HostedMachine,
+	type HostedPage,
+	type HostedProvider,
+	hostedObservations,
+	hostedPage,
+} from "../hosted/wire.ts";
 import type { Principal } from "../service/caller.ts";
 import type { Federation } from "./index.ts";
 
@@ -46,6 +51,32 @@ export class RemoteHosted {
 		} catch {
 			return unavailableHostedDetail(request, "source-unreachable");
 		}
+	}
+
+	async older(
+		{
+			provider,
+			machine,
+			cursor,
+		}: { provider: "codex" | "cursor"; machine: string; cursor: string },
+		as: Principal,
+	): Promise<HostedPage> {
+		if (
+			this.fed
+				.machines()
+				.some((m) => m.machineId === machine && m.link === "tailnet")
+		) {
+			try {
+				const result = await this.fed.act(
+					`${machine}/`,
+					{ op: "hosted.older", provider, cursor },
+					as,
+					12_000,
+				);
+				return hostedPage.parse(result.page);
+			} catch {}
+		}
+		return { state: "unavailable", detail: "source-unreachable" };
 	}
 
 	async observe(as: Principal, fresh = false): Promise<HostedMachine[]> {

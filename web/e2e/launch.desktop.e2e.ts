@@ -148,6 +148,7 @@ test("reload recovers the launch after its response was lost", async ({
 	page,
 	request,
 	context,
+	errors,
 }) => {
 	await open(page, "#/new");
 	await withPasskey(page, request, context);
@@ -178,6 +179,41 @@ test("reload recovers the launch after its response was lost", async ({
 		headers: { "X-Pulsar": "1" },
 	});
 	await expect(page).toHaveURL(/#\/a\//);
+	const aborted = errors.indexOf("Failed to load resource: net::ERR_FAILED");
+	if (aborted >= 0) errors.splice(aborted, 1);
+});
+
+test("managed sign-in failure offers native launch without sending the draft", async ({
+	page,
+	request,
+	context,
+}) => {
+	await open(page, "#/new");
+	await withPasskey(page, request, context);
+	await usePath(page, "~/Projects/auth-required");
+	const attempts: { native?: true; prompt?: string }[] = [];
+	page.on("request", (r) => {
+		if (r.url().endsWith("/api/v1/agents/launch"))
+			attempts.push(r.postDataJSON().params);
+	});
+	const box = draft(page).getByRole("textbox", { name: "First message" });
+	await box.fill("Keep this first message.");
+	await page.getByRole("button", { name: "Start agent" }).click();
+	await proveInSheet(page);
+	await expect(draft(page).getByRole("alert")).toContainText("needs sign-in");
+	await expect(box).toHaveValue("Keep this first message.");
+	expect(attempts).toHaveLength(1);
+	await page
+		.getByRole("button", { name: "Use native terminal on studio" })
+		.click();
+	await expect(page).toHaveURL(/#\/a\//);
+	expect(attempts).toEqual([
+		expect.objectContaining({ prompt: "Keep this first message." }),
+		expect.objectContaining({
+			native: true,
+			prompt: "Keep this first message.",
+		}),
+	]);
 });
 
 test("another machine: its own passkey check, no Prove Human sheet", async ({

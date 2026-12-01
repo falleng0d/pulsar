@@ -4,6 +4,7 @@ import { pidAlive } from "../processes.ts";
 import type { Registration } from "../types.ts";
 
 export const ACP_IDENTITY_ENV = "PULSAR_ACP_IDENTITY";
+export const ACP_LAUNCH_AUTH_ENV = "PULSAR_ACP_LAUNCH_AUTH";
 // A provider shell can run for several private conversations in one process.
 // This marker carries no identity and prevents fallback to an operator login.
 export const ACP_UNSCOPED_SHELL = devNull;

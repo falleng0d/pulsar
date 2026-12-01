@@ -21,12 +21,36 @@ const hostedTask = z.object({
 
 export type HostedTask = z.infer<typeof hostedTask>;
 
+export const hostedCursor = z
+	.string()
+	.min(1)
+	.max(2048)
+	.regex(/^[^\p{Cc}]+$/u);
+export const hostedPageParams = z.strictObject({
+	provider: z.enum(["codex", "cursor"]),
+	machine: z.string().regex(/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,199}$/),
+	cursor: hostedCursor,
+});
+export const hostedPage = z.discriminatedUnion("state", [
+	z.object({
+		state: z.literal("ready"),
+		tasks: z.array(hostedTask).max(30),
+		nextCursor: hostedCursor.optional(),
+	}),
+	z.object({
+		state: z.literal("unavailable"),
+		detail: z.enum(["not-configured", "read-failed", "source-unreachable"]),
+	}),
+]);
+export type HostedPage = z.infer<typeof hostedPage>;
+
 export const hostedObservation = z.object({
 	provider: hostedProvider,
 	state: z.enum(["ready", "stale", "unavailable"]),
 	observedAt: z.number().int().nonnegative().nullable(),
 	detail: z.enum(["not-configured", "read-failed"]).nullable(),
 	tasks: z.array(hostedTask).max(30),
+	nextCursor: hostedCursor.optional(),
 });
 
 export const hostedObservations = z

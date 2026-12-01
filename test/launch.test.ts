@@ -76,7 +76,7 @@ const USER = { kind: "human" as const, login: OWNER, node: "phone" };
 const VERIFIED = { ...USER, verified: true as const };
 
 /** What the next launch's fake harness does. */
-let mode: "plain" | "trust" | "exit" = "plain";
+let mode: "plain" | "trust" | "exit" | "auth" = "plain";
 let logN = 0;
 const logs: string[] = [];
 const resumedArgs: string[][] = [];
@@ -88,6 +88,10 @@ writeFileSync(
 # $1: plain | trust | exit; $2: where typed lines go
 pwd -P > "$2.cwd"
 if [ "$1" = exit ]; then echo "fake: no such thing"; exit 3; fi
+if [ "$1" = auth ]; then
+  [ -n "$PULSAR_ACP_LAUNCH_AUTH" ] && : > "$PULSAR_ACP_LAUNCH_AUTH"
+  exit 3
+fi
 if [ "$1" = trust ]; then
   echo "Do you trust the files in this folder?"
   read answer
@@ -839,6 +843,52 @@ describe.skipIf(!HAS_TMUX)("launching on this node", () => {
 			id: started.id,
 			step: "failed",
 		});
+	});
+
+	test("managed auth failures only offer a verified native alternative and never send automatically", async () => {
+		mode = "auth";
+		const p = {
+			nonce: nonce(),
+			cwd: project,
+			harness: "codex",
+			workspace: "current",
+			prompt: "keep this draft",
+		};
+		const initial = await home.service.launches.launch(VERIFIED, null, p);
+		await until(() => now(home, initial.id).step === "failed", 5000);
+		expect(now(home, initial.id)).toMatchObject({
+			nativeFallback: true,
+			sent: false,
+		});
+		expect(sends.some(({ body }) => body.includes(p.prompt))).toBe(false);
+
+		const managedOnly = await home.service.launches.launch(VERIFIED, null, {
+			...p,
+			nonce: nonce(),
+			harness: "antigravity",
+		});
+		await until(() => now(home, managedOnly.id).step === "failed", 5000);
+		expect(now(home, managedOnly.id).nativeFallback).toBeUndefined();
+		expect(now(home, managedOnly.id).error).toContain("needs sign-in");
+
+		mode = "plain";
+		const native = await home.service.launches.launch(VERIFIED, null, {
+			...p,
+			nonce: nonce(),
+			native: true,
+		});
+		await until(() => now(home, native.id).step === "waiting", 5000);
+		const { agent, close } = register(home, now(home, native.id), "codex");
+		try {
+			home.service.registry.setStatus(agent, "idle");
+			await until(() => now(home, native.id).step === "done", 5000);
+			expect(sends.filter(({ body }) => body.includes(p.prompt))).toHaveLength(
+				1,
+			);
+		} finally {
+			close();
+			tmux("kill-session", "-t", `=${native.session}`);
+		}
 	});
 
 	test("a repeated press starts nothing new", async () => {

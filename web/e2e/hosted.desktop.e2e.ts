@@ -1,6 +1,56 @@
 import { expect, localhostBase, test, withPasskey } from "./fixtures.ts";
 import { hostedFixture, inspectHosted, openHosted } from "./hosted.shared.ts";
 
+test("older tasks use the original source and appear in search", async ({
+	page,
+}) => {
+	await hostedFixture(page);
+	await page.route("**/api/v1/hosted/cursor/older?*", async (route) => {
+		const query = new URL(route.request().url()).searchParams;
+		expect(query.get("machine")).toBe("remote");
+		expect(query.get("cursor")).toBe("opaque+/=");
+		await route.fulfill({
+			json: {
+				state: "ready",
+				tasks: [
+					{
+						id: "bc-123",
+						title: "Duplicate",
+						status: "ACTIVE",
+						url: null,
+						context: null,
+						updatedAt: 1,
+					},
+					{
+						id: "bc-older",
+						title: "Earlier experiment",
+						status: "ARCHIVED",
+						url: null,
+						context: null,
+						updatedAt: 1,
+					},
+				],
+			},
+		});
+	});
+	await page.goto(`${localhostBase()}/`);
+	await openHosted(page);
+	const cursor = page.getByRole("region", { name: "Cursor Cloud" });
+	await cursor
+		.getByRole("button", { name: "Load older tasks from Remote" })
+		.click();
+	await expect(cursor.getByText("Earlier experiment")).toBeVisible();
+	await expect(cursor.getByText("Duplicate")).toHaveCount(0);
+	await expect(
+		cursor.getByRole("button", { name: "Load older tasks from Remote" }),
+	).toHaveCount(0);
+	await page
+		.getByRole("searchbox", { name: "Search hosted tasks" })
+		.fill("bc-older");
+	await expect(cursor.getByText("Earlier experiment")).toBeVisible();
+	await expect(cursor.getByText("Cursor background task")).toBeHidden();
+});
+
 test("hosted tasks show every observer and remote writes prove their exact target", async ({
 	page,
 	request,
@@ -85,6 +135,7 @@ test("a hosted request with a lost response can be checked after reload", async 
 	page,
 	request,
 	context,
+	errors,
 }) => {
 	await hostedFixture(page);
 	await page.goto(`${localhostBase()}/`);
@@ -116,7 +167,7 @@ test("a hosted request with a lost response can be checked after reload", async 
 		.getByLabel("Prompt", { exact: true })
 		.fill("Private task prompt");
 	await copilot.getByRole("button", { name: "Start task" }).click();
-	await expect(copilot.getByText(/offline/i)).toBeVisible();
+	await expect(copilot.getByText(/^offline \(0\)$/i)).toBeVisible();
 	await page.reload();
 	await page.getByText("Recent requests", { exact: true }).click();
 	await expect(page.getByText("Outcome unknown")).toBeVisible();
@@ -127,6 +178,8 @@ test("a hosted request with a lost response can be checked after reload", async 
 		["receipt", intents[0]!.nonce],
 	]);
 	expect(
-		await page.evaluate(() => sessionStorage.getItem("pulsar:hosted-requests")),
+		await page.evaluate(() => localStorage.getItem("pulsar:hosted-requests")),
 	).not.toContain("Private task prompt");
+	const aborted = errors.indexOf("Failed to load resource: net::ERR_FAILED");
+	if (aborted >= 0) errors.splice(aborted, 1);
 });

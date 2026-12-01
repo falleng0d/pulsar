@@ -4,10 +4,12 @@ import { platform, tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import { exec } from "../exec.ts";
 import {
+	type HostedPage,
 	type HostedProvider,
 	type HostedTask,
 	type HostedWrite,
 	type HostedWriteReceipt,
+	hostedCursor,
 	hostedId,
 } from "./wire.ts";
 
@@ -16,10 +18,6 @@ const MAX_BODY = 512 * 1024;
 const FIELDS = "id,name,state,repository,pullRequestUrl,updatedAt";
 
 type Data = Record<string, unknown>;
-type Result =
-	| { state: "ready"; tasks: HostedTask[] }
-	| { state: "unavailable"; detail: "not-configured" | "read-failed" };
-
 const object = (v: unknown): Data | null =>
 	v && typeof v === "object" && !Array.isArray(v) ? (v as Data) : null;
 
@@ -223,8 +221,9 @@ interface TaskNormalization {
 interface ProviderDefinition<P extends HostedProvider>
 	extends TaskNormalization {
 	credential(): string | null | Promise<string | null>;
-	list(credential: string): Promise<unknown>;
+	list(credential: string, cursor?: string): Promise<unknown>;
 	listItems(value: unknown): unknown;
+	nextCursor?(value: unknown): unknown;
 	view(
 		this: TaskNormalization,
 		credential: string,
@@ -346,12 +345,20 @@ const providers = {
 	}),
 	codex: register("codex", {
 		credential: () => which("codex"),
-		async list(bin) {
+		async list(bin, cursor) {
 			return JSON.parse(
-				await cliOutput(bin, ["cloud", "list", "--limit", "20", "--json"]),
+				await cliOutput(bin, [
+					"cloud",
+					"list",
+					"--limit",
+					"20",
+					"--json",
+					...(cursor ? [`--cursor=${cursor}`] : []),
+				]),
 			);
 		},
 		listItems: (value) => object(value)?.tasks,
+		nextCursor: (value) => object(value)?.cursor,
 		updatedAt: "updated_at",
 		normalize(row, id) {
 			return {
@@ -388,8 +395,13 @@ const providers = {
 	}),
 	cursor: register("cursor", {
 		credential: () => process.env.CURSOR_API_KEY ?? null,
-		list: (key) => readCursor("?limit=20", key),
+		list: (key, cursor) =>
+			readCursor(
+				`?${new URLSearchParams({ limit: "20", ...(cursor && { cursor }) })}`,
+				key,
+			),
 		listItems: (value) => object(value)?.items,
+		nextCursor: (value) => object(value)?.nextCursor,
 		updatedAt: "updatedAt",
 		normalize(row, id) {
 			const url = safeUrl(row.url, "cursor.com", "/agents/");
@@ -496,13 +508,24 @@ export function decodeHosted(
 	return tasks;
 }
 
-export async function readHosted(provider: HostedProvider): Promise<Result> {
+export async function readHosted(
+	provider: HostedProvider,
+	cursor?: string,
+): Promise<HostedPage> {
 	const registration = providers[provider];
 	const credential = await registration.credential();
 	if (!credential) return { state: "unavailable", detail: "not-configured" };
 	try {
-		const tasks = decodeHosted(provider, await registration.list(credential));
-		if (tasks) return { state: "ready", tasks };
+		const raw = await registration.list(credential, cursor);
+		const tasks = decodeHosted(provider, raw);
+		if (tasks) {
+			const next = hostedCursor.safeParse(registration.nextCursor?.(raw));
+			return {
+				state: "ready",
+				tasks,
+				...(next.success && next.data !== cursor && { nextCursor: next.data }),
+			};
+		}
 	} catch {
 		// Provider errors can include local paths, credentials or response bodies.
 	}

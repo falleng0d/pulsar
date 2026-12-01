@@ -26,7 +26,8 @@ import {
 	unavailableHostedDetail,
 	viewHostedDetail,
 } from "../hosted/details.ts";
-import { hostedDetailParams } from "../hosted/wire.ts";
+import { readHosted } from "../hosted/providers.ts";
+import { hostedDetailParams, hostedPageParams } from "../hosted/wire.ts";
 import { HostedWrites } from "../hosted/writes.ts";
 import type {
 	AgentUsage,
@@ -920,6 +921,21 @@ export class PulsarService {
 			},
 			...remote,
 		]);
+	}
+
+	async olderHostedTasks(as: Principal, params: unknown) {
+		authorize(as, "hosted");
+		const parsed = hostedPageParams.safeParse(params);
+		if (!parsed.success)
+			throw new RpcError("bad_request", "Invalid hosted page or source");
+		const { provider, machine, cursor } = parsed.data;
+		if (machine === this.machineId) return readHosted(provider, cursor);
+		return (
+			this.registry.pool?.hosted?.older?.(parsed.data, as) ?? {
+				state: "unavailable",
+				detail: "source-unreachable",
+			}
+		);
 	}
 
 	/** The pool's token usage, priced on this node (`GET /usage`). */

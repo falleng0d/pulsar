@@ -65,7 +65,14 @@ export class HostedCatalog {
 				)
 					return { ...previous, state: "stale", detail: read.detail };
 				if (current) this.last.delete(provider);
-				return { ...read, provider, tasks: [], observedAt: null };
+				return {
+					...read,
+					detail:
+						read.detail === "not-configured" ? read.detail : "read-failed",
+					provider,
+					tasks: [],
+					observedAt: null,
+				};
 			});
 		this.cache.set(provider, { expires: Infinity, result });
 		return result;

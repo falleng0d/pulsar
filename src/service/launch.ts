@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import { realpath, stat } from "node:fs/promises";
-import { homedir as osHome, userInfo } from "node:os";
+import { mkdtemp, realpath, rm, stat } from "node:fs/promises";
+import { homedir as osHome, tmpdir, userInfo } from "node:os";
 import { basename, dirname, isAbsolute, join, relative } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { canonicalJson, sha256hex } from "../canonical.ts";
@@ -8,6 +8,7 @@ import { exec } from "../exec.ts";
 import { runGit, worktreeRoot } from "../git-write.ts";
 import { ACP_PROVIDERS } from "../harnesses/acp-catalog.ts";
 import { validAcpModeId } from "../harnesses/acp-controls.ts";
+import { ACP_LAUNCH_AUTH_ENV } from "../harnesses/acp-identity.ts";
 import { launchable } from "../harnesses/catalog.ts";
 import { driverFor } from "../harnesses/index.ts";
 import type {
@@ -73,6 +74,7 @@ function preferredAcpBinary(id: LaunchHarness) {
 export function harnessCommand(
 	h: LaunchHarness,
 	resumeArgs?: string[],
+	forceNative = false,
 ): string {
 	// A provider session ID is opaque. Quote each argument for the login shell.
 	if (resumeArgs)
@@ -81,6 +83,7 @@ export function harnessCommand(
 	const acp = `exec pulsar acp ${entry.id}`;
 	if ("managed" in entry) return acp;
 	const native = `exec ${entry.bin}`;
+	if (forceNative) return native;
 	const binary = preferredAcpBinary(h);
 	// Use this pane's PATH so launch remains correct after a cached options
 	// probe or when the login shell chooses a different PATH in this folder.
@@ -183,6 +186,7 @@ export function parseLaunchParams(raw: unknown): LaunchParams {
 		"base",
 		"prompt",
 		"name",
+		"native",
 		"model",
 		"effort",
 	]);
@@ -218,6 +222,19 @@ export function parseLaunchParams(raw: unknown): LaunchParams {
 	const name = str(o, "name", 80)?.trim() || undefined;
 	const model = str(o, "model", 128);
 	const effort = str(o, "effort", 128);
+	const native = o.native === true;
+	if (
+		o.native !== undefined &&
+		(!native ||
+			"managed" in LAUNCH_HARNESSES[harness as LaunchHarness] ||
+			o.resumeSessionId !== undefined ||
+			model ||
+			effort)
+	)
+		throw new RpcError(
+			"bad_request",
+			"Native fallback needs a native harness without managed settings",
+		);
 	for (const [key, value] of Object.entries({ model, effort })) {
 		if (
 			value !== undefined &&
@@ -253,6 +270,7 @@ export function parseLaunchParams(raw: unknown): LaunchParams {
 		cwd,
 		harness: harness as LaunchHarness,
 		workspace,
+		...(native && { native: true }),
 		...(resumeSessionId ? { resumeSessionId } : {}),
 		...(branch ? { branch } : {}),
 		...(base ? { base } : {}),
@@ -402,10 +420,10 @@ export class Launches {
 		return sh && isAbsolute(sh) ? sh : "/bin/sh";
 	}
 
-	private command(h: LaunchHarness, args?: string[]): string {
+	private command(h: LaunchHarness, args?: string[], native?: boolean): string {
 		if (this.d.command) return this.d.command(h, args);
 
-		return harnessCommand(h, args);
+		return harnessCommand(h, args, native);
 	}
 
 	/**
@@ -638,6 +656,11 @@ export class Launches {
 		this.prune();
 
 		const cwd = await this.folder(p.cwd);
+		if (p.native && !(await this.verifyNative(p.harness, cwd)))
+			throw new RpcError(
+				"bad_request",
+				"The native harness is unavailable in this folder",
+			);
 		const resume = p.resumeSessionId
 			? await this.prepareResume(p.harness, p.resumeSessionId, cwd)
 			: undefined;
@@ -710,12 +733,23 @@ export class Launches {
 			updatedAt: now,
 		};
 		const run: Running = { state, params: p, digest, resume };
+		const authDir =
+			!p.native && !resume && preferredAcpBinary(p.harness)
+				? await mkdtemp(join(tmpdir(), "pulsar-launch-auth-")).catch(() => null)
+				: null;
+		const authMarker = authDir ? join(authDir, "required") : null;
 		this.persist(run);
 		this.runs.set(id, run);
 		this.emit(run);
-		void this.drive(run, user, worktree).catch((e: unknown) =>
-			this.fail(run, user, (e as Error).message || "launch failed"),
-		);
+		void this.drive(run, user, worktree, authMarker)
+			.catch((e: unknown) =>
+				this.fail(run, user, (e as Error).message || "launch failed"),
+			)
+			.finally(
+				() =>
+					authDir &&
+					rm(authDir, { recursive: true, force: true }).catch(() => {}),
+			);
 		return { ...state };
 	}
 
@@ -751,6 +785,7 @@ export class Launches {
 			branch: string;
 			base: string;
 		} | null,
+		authMarker: string | null,
 	) {
 		const s = run.state;
 		const label = LAUNCH_HARNESSES[s.harness].label;
@@ -792,7 +827,14 @@ export class Launches {
 		const started = await newSession(
 			s.session!,
 			s.cwd,
-			[this.shell(), "-lic", this.command(s.harness, args)],
+			[
+				...(authMarker
+					? ["/usr/bin/env", `${ACP_LAUNCH_AUTH_ENV}=${authMarker}`]
+					: []),
+				this.shell(),
+				"-lic",
+				this.command(s.harness, args, run.params.native),
+			],
 			this.d.tmux,
 		);
 		if (!started.ok)
@@ -811,7 +853,17 @@ export class Launches {
 		for (;;) {
 			await new Promise((r) => setTimeout(r, this.t.pollMs));
 			const text = await capture(pane, { ...this.d.tmux, lines: 0 });
-			if (text === null || !(await panePid(pane, this.d.tmux))) {
+			const paneGone = text === null || !(await panePid(pane, this.d.tmux));
+			if (authMarker && (await exists_(authMarker))) {
+				const native = await this.verifyNative(s.harness, s.cwd);
+				return this.fail(
+					run,
+					user,
+					`${label} needs sign-in for managed ACP on ${s.machine}.${s.prompt ? " Your first message is still in the draft." : ""}`,
+					native ? { nativeFallback: true } : undefined,
+				);
+			}
+			if (paneGone) {
 				const tail = last.trim().split("\n").slice(-3).join(" ").trim();
 				return this.fail(
 					run,
@@ -826,7 +878,7 @@ export class Launches {
 				shellPid,
 				t0,
 				run.params.resumeSessionId,
-				configured ? true : run.resume?.acp,
+				configured ? true : run.params.native ? false : run.resume?.acp,
 				run.resume,
 			);
 			if (agent) {
@@ -918,7 +970,7 @@ export class Launches {
 					run,
 					user,
 					`Couldn't confirm your first message: ${(e as Error).message}`,
-					true,
+					{ uncertain: true },
 				);
 			}
 			// Only a message handed to the session counts as sent.
@@ -927,7 +979,9 @@ export class Launches {
 					run,
 					user,
 					`Couldn't confirm your first message (${state ?? "no receipt"})`,
-					state === null || state === "queued" || state === "held",
+					state === null || state === "queued" || state === "held"
+						? { uncertain: true }
+						: undefined,
 				);
 			this.set(run, { sent: true });
 		}
@@ -954,7 +1008,7 @@ export class Launches {
 				(a) =>
 					a.harness === s.harness &&
 					a.status !== "gone" &&
-					(managed !== true || a.meta.acp === "1") &&
+					(managed === undefined || (a.meta.acp === "1") === managed) &&
 					(!resumeSessionId ||
 						(archiveAddress(a) ===
 							this.d.registry.agentId(s.harness, resumeSessionId, null) &&
@@ -1073,13 +1127,13 @@ export class Launches {
 		run: Running,
 		user: Principal,
 		error: string,
-		uncertain = false,
+		flags?: Pick<LaunchState, "uncertain" | "nativeFallback">,
 	) {
 		if (FINAL.has(run.state.step)) return;
 		this.set(run, {
 			step: "failed",
 			error: error.slice(0, 500),
-			...(uncertain && { uncertain: true }),
+			...flags,
 		});
 		this.audit(user, run, false, error);
 	}
@@ -1391,17 +1445,32 @@ export class Launches {
 	}
 
 	private async probe(): Promise<Set<string> | null> {
+		const ids = await this.probeAt(homedir());
+		if (ids) this.harnessCache = { at: Date.now(), ids };
+		return ids;
+	}
+
+	private async verifyNative(harness: LaunchHarness, cwd: string) {
+		const entry = LAUNCH_HARNESSES[harness];
+		return (
+			!("managed" in entry) &&
+			!!(await this.probeAt(cwd, this.t.probeWaitMs))?.has(entry.bin)
+		);
+	}
+
+	private async probeAt(
+		cwd: string,
+		timeoutMs = this.t.probeMs,
+	): Promise<Set<string> | null> {
 		const r = await exec(this.shell(), ["-lic", PROBE_SCRIPT], {
 			lane: "user",
-			timeoutMs: this.t.probeMs,
-			cwd: homedir(),
+			timeoutMs,
+			cwd,
 		});
 		// Only a probe that finished is kept: a timed-out or failed one is
 		// asked again next time.
 		if (!r.ok || r.timedOut) return null;
-		const ids = parseProbe(r.stdout);
-		this.harnessCache = { at: Date.now(), ids };
-		return ids;
+		return parseProbe(r.stdout);
 	}
 
 	/** Branches of the repo that holds `cwd` (newest first). */

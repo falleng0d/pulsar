@@ -1652,6 +1652,16 @@ export class HttpTransport {
 				),
 			);
 		});
+		api.get("/hosted/:provider/older", async (c) => {
+			c.header("Cache-Control", "no-store");
+			return c.json(
+				await this.service.olderHostedTasks(who(c), {
+					provider: c.req.param("provider"),
+					machine: c.req.query("machine"),
+					cursor: c.req.query("cursor"),
+				}),
+			);
+		});
 		api.post("/hosted", async (c) => {
 			const body = parse(LaunchBody, await jsonBody(c));
 			parse(hostedRequest, body.params);

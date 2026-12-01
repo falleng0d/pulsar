@@ -205,7 +205,11 @@ export function useLaunchAttempt(key: string) {
 	}
 
 	async function run(machine: string, params: LaunchParams) {
-		const value = { machine, params, at: attempt?.at ?? Date.now() };
+		const value = {
+			machine,
+			params,
+			at: attempt?.params.nonce === params.nonce ? attempt.at : Date.now(),
+		};
 		let posted = false;
 		setId(null);
 		setError("");

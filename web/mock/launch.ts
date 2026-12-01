@@ -126,6 +126,12 @@ function advance(id: string, ctx: LaunchCtx) {
 		case "worktree":
 			return next("starting");
 		case "starting":
+			if (r.params.cwd.includes("auth-required") && !r.params.native)
+				return next("failed", {
+					error:
+						"Managed ACP needs sign-in. Your first message is still in the draft.",
+					nativeFallback: true,
+				});
 			if (
 				(r.params.model && r.params.model !== `${s.machine}-model`) ||
 				(r.params.effort && r.params.effort !== "high")

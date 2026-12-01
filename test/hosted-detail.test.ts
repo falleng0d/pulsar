@@ -6,6 +6,7 @@ import { RemoteHosted } from "../src/federation/hosted.ts";
 import { Federation } from "../src/federation/index.ts";
 import { PoolMembers } from "../src/federation/members.ts";
 import { cleanHostedDetail, viewHostedDetail } from "../src/hosted/details.ts";
+import type { HostedReport } from "../src/hosted/wire.ts";
 import { StaticIdentity } from "../src/http/identity.ts";
 import { PulsarService } from "../src/service/index.ts";
 import type { PoolMachine } from "../src/service/pool.ts";
@@ -125,7 +126,50 @@ test("remote hosted detail uses the requested machine and validates the response
 	expect(calls).toBe(2);
 });
 
-test("hosted task HTTP detail follows catalog authorization and never caches the response", async () => {
+test("older hosted pages keep the requested credential source across federation", async () => {
+	let link: PoolMachine["link"] = "tailnet";
+	let called = 0;
+	const remote = new RemoteHosted({
+		machines: () => [{ machineId: "remote", name: "Remote", link, agents: 0 }],
+		act: async (target, action, as) => {
+			called++;
+			expect(target).toBe("remote/");
+			expect(action).toEqual({
+				op: "hosted.older",
+				provider: "cursor",
+				cursor: "one+/=",
+			});
+			expect(as).toEqual(user);
+			return {
+				ok: true,
+				page: {
+					state: "ready",
+					tasks: [task],
+					nextCursor: "two",
+					secret: "private",
+				},
+			};
+		},
+	});
+	const params = {
+		provider: "cursor" as const,
+		machine: "remote",
+		cursor: "one+/=",
+	};
+	expect(await remote.older(params, user)).toEqual({
+		state: "ready",
+		tasks: [task],
+		nextCursor: "two",
+	});
+	link = "asleep";
+	expect(await remote.older(params, user)).toEqual({
+		state: "unavailable",
+		detail: "source-unreachable",
+	});
+	expect(called).toBe(1);
+});
+
+test("hosted task HTTP detail and pages require catalog authorization and never cache the response", async () => {
 	const dir = await mkdtemp(join(tmpdir(), "pulsar-hosted-detail-"));
 	const path = process.env.PATH;
 	const store = new Store(join(dir, "db"));
@@ -140,9 +184,26 @@ test("hosted task HTTP detail follows catalog authorization and never caches the
 	try {
 		await writeFile(
 			join(dir, "codex"),
-			'#!/bin/sh\n[ "$1 $2 $3" = "cloud status cloud-test" ] || exit 1\nprintf "Test status\\n"\n',
+			`#!/bin/sh
+case "$1 $2" in
+  "cloud status")
+    [ "$3" = "cloud-test" ] || exit 1
+    printf "Test status\\n";;
+  "cloud list")
+    [ "$5" = "--json" ] || exit 1
+    case "$6" in
+      "") printf '%s' '{"tasks":[],"cursor":"page+/="}';;
+      --cursor=page+/=) printf '%s' '{"tasks":[{"id":"cloud-older"}],"cursor":null}';;
+      *) exit 1;;
+    esac;;
+  *) exit 1;;
+esac
+`,
 			{ mode: 0o700 },
 		);
+		await writeFile(join(dir, "gh"), "#!/bin/sh\nprintf '[]'\n", {
+			mode: 0o700,
+		});
 		process.env.PATH = [dir, path].filter(Boolean).join(delimiter);
 		await http.listen();
 		const get = (url: string) =>
@@ -160,6 +221,36 @@ test("hosted task HTTP detail follows catalog authorization and never caches the
 			detail: { kind: "text", text: "Test status" },
 		});
 		expect((await get("/codex/tasks/-invalid")).status).toBe(400);
+		const first = (await (await get("")).json()) as HostedReport;
+		expect(first.providers).toContainEqual(
+			expect.objectContaining({
+				provider: "codex",
+				machineId: service.machineId,
+				nextCursor: "page+/=",
+			}),
+		);
+		const older = await get(
+			`/codex/older?machine=${service.machineId}&cursor=page%2B%2F%3D`,
+		);
+		expect(older.status).toBe(200);
+		expect(older.headers.get("cache-control")).toBe("no-store");
+		const page = await older.json();
+		expect(page).toMatchObject({
+			state: "ready",
+			tasks: [{ id: "cloud-older" }],
+		});
+		expect(page).not.toHaveProperty("nextCursor");
+		expect(
+			(await get(`/copilot/older?machine=${service.machineId}&cursor=next`))
+				.status,
+		).toBe(400);
+		expect(
+			(await get(`/codex/older?machine=${service.machineId}&cursor=%0A`))
+				.status,
+		).toBe(400);
+		await expect(
+			service.olderHostedTasks({ kind: "terminal" }, {}),
+		).rejects.toMatchObject({ code: "forbidden" });
 		expect((await get("/junk/tasks/cloud-test")).status).toBe(400);
 		expect(
 			(await get("/codex/tasks/cloud-test?machine=invalid%2Fmachine")).status,

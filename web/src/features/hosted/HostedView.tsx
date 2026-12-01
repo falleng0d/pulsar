@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import { useRef, useState } from "react";
 import type {
+	HostedPage,
 	HostedProvider,
 	HostedReport,
 } from "../../../../src/hosted/wire.ts";
@@ -22,6 +23,44 @@ import "./hosted.css";
 const providerIds = Object.keys(providers) as HostedProvider[];
 type Task = HostedReport["tasks"][number];
 type Machine = HostedReport["machines"][number];
+type Observation = HostedReport["providers"][number];
+type Page = Extract<HostedPage, { state: "ready" }>;
+
+const sourceKey = (source: Observation) =>
+	`${source.provider}:${source.machineId}`;
+
+function withOlderTasks(
+	recent: Task[],
+	sources: Observation[],
+	machines: Map<string, Machine>,
+	pages: Map<string, Page>,
+): Task[] {
+	const tasks = new Map(recent.map((task) => [task.id, task]));
+	for (const source of sources) {
+		const { provider, machineId } = source;
+		const state = machines.get(machineId)?.state;
+		const origin = {
+			machineId,
+			state:
+				state === "reachable" && source.state !== "ready"
+					? ("stale" as const)
+					: (state ?? "offline"),
+		};
+		for (const task of pages.get(sourceKey(source))?.tasks ?? []) {
+			const existing = tasks.get(task.id);
+			if (!existing)
+				tasks.set(task.id, { ...task, provider, sources: [origin] });
+			else if (!existing.sources.some((s) => s.machineId === machineId))
+				tasks.set(task.id, {
+					...existing,
+					sources: [...existing.sources, origin],
+				});
+		}
+	}
+	return [...tasks.values()].sort(
+		(a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0),
+	);
+}
 
 function timestamp(ms: number | null) {
 	if (ms === null || !Number.isFinite(new Date(ms).getTime())) return null;
@@ -221,6 +260,9 @@ function ProviderSources({
 export function HostedView() {
 	const [filter, setFilter] = useState<HostedProvider | "all">("all");
 	const [search, setSearch] = useState("");
+	const [pages, setPages] = useState(new Map<string, Page>());
+	const [loading, setLoading] = useState("");
+	const [pageError, setPageError] = useState("");
 	const forceRefresh = useRef(false);
 	const query = useQuery(
 		{
@@ -242,6 +284,30 @@ export function HostedView() {
 	const machines = new Map(report?.machines.map((m) => [m.machineId, m]));
 	const canWrite = !!report && !query.isError;
 	const needle = search.trim().toLowerCase();
+
+	async function older(source: Observation, cursor: string) {
+		const key = sourceKey(source);
+		setLoading(key);
+		setPageError("");
+		try {
+			const query = new URLSearchParams({ machine: source.machineId, cursor });
+			const page = await request<HostedPage>(
+				`/hosted/${source.provider}/older?${query}`,
+			);
+			if (page.state !== "ready") throw new Error();
+			setPages((previous) =>
+				new Map(previous).set(key, {
+					...page,
+					tasks: [...(previous.get(key)?.tasks ?? []), ...page.tasks],
+				}),
+			);
+		} catch {
+			setPageError(key);
+		} finally {
+			setLoading("");
+		}
+	}
+
 	return (
 		<div className="hosted-view">
 			<div className="hosted-toolbar">
@@ -299,11 +365,14 @@ export function HostedView() {
 			)}
 			{report &&
 				providerIds.map((provider) => {
-					const items = report.tasks.filter(
-						(task) => task.provider === provider,
-					);
 					const observations = report.providers.filter(
 						(o) => o.provider === provider,
+					);
+					const items = withOlderTasks(
+						report.tasks.filter((task) => task.provider === provider),
+						observations,
+						machines,
+						pages,
 					);
 					const available = observations.flatMap((o) => {
 						const machine = machines.get(o.machineId);
@@ -372,6 +441,36 @@ export function HostedView() {
 											: "No task list available."}
 								</p>
 							)}
+							{canWrite &&
+								observations.map((source) => {
+									const key = sourceKey(source);
+									const machine = available.find(
+										(m) => m.machineId === source.machineId,
+									);
+									const cursor = pages.has(key)
+										? pages.get(key)?.nextCursor
+										: source.nextCursor;
+									if (!machine || !cursor) return null;
+									return (
+										<div key={key}>
+											<button
+												type="button"
+												className="hosted-button"
+												disabled={!!loading}
+												onClick={() => void older(source, cursor)}
+											>
+												{loading === key
+													? "Loading…"
+													: `Load older tasks from ${machine.name}`}
+											</button>
+											{pageError === key && (
+												<p role="status">
+													Could not load older tasks. Try again.
+												</p>
+											)}
+										</div>
+									);
+								})}
 							<ProviderSources
 								observations={observations}
 								machines={machines}

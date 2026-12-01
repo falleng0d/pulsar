@@ -1885,6 +1885,8 @@ export interface LaunchParams extends LaunchSettings {
 	/** An absolute folder on that machine (`~/` is its home). */
 	cwd: string;
 	harness: LaunchHarness;
+	/** Explicitly use this harness's native local terminal. */
+	native?: true;
 	/** `worktree`: a new git worktree next to the repo, on a new branch. */
 	workspace: "current" | "worktree";
 	/** The new branch (worktree only); Pulsar names one when absent. */
@@ -1933,6 +1935,8 @@ export interface LaunchState {
 	uncertain?: true;
 	/** The relay has lost contact with the home daemon. */
 	reconnecting?: true;
+	/** The managed integration requires sign-in and the native executable was verified. */
+	nativeFallback?: true;
 	/** The terminal's dialog, or how far a step got. */
 	detail: string | null;
 	/** Why it failed (`step: "failed"`). */

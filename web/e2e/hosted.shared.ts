@@ -34,6 +34,7 @@ const report: HostedReport = {
 			machineId: "remote",
 			provider: "cursor",
 			state: "ready",
+			nextCursor: "opaque+/=",
 			detail: null,
 			observedAt: 123,
 		},

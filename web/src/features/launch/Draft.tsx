@@ -203,7 +203,7 @@ function DraftImpl({
 			run.clear();
 			navigate({ view: "agent", id: launch.agentId }, { replace: true });
 		} else if (launch.step === "failed") {
-			if (!launch.uncertain) run.clear();
+			if (!launch.uncertain && !launch.nativeFallback) run.clear();
 			setError(launch.error ?? "Couldn't start the agent");
 			restore();
 		}
@@ -310,6 +310,23 @@ function DraftImpl({
 				: {}),
 		};
 		if (!(await run.run(machine, p))) restore();
+	}
+
+	async function useNative() {
+		if (!launch?.nativeFallback || !run.attempt || busy) return;
+		const prompt = ta.current?.value ?? pending.current;
+		pending.current = prompt;
+		if (
+			!(await run.run(run.attempt.machine, {
+				nonce: newNonce(),
+				cwd: launch.cwd,
+				harness: launch.harness,
+				workspace: "current",
+				native: true,
+				...(prompt.trim() && { prompt }),
+			}))
+		)
+			restore();
 	}
 
 	const hero = (
@@ -534,7 +551,15 @@ function DraftImpl({
 				{error && (
 					<p className="ld-error" role="alert">
 						{error}{" "}
-						{run.attempt && !launch?.uncertain ? (
+						{launch?.nativeFallback && run.attempt ? (
+							<button
+								type="button"
+								className="link"
+								onClick={() => void useNative()}
+							>
+								Use native terminal on {launch.machine}
+							</button>
+						) : run.attempt && !launch?.uncertain ? (
 							<button
 								type="button"
 								className="link"

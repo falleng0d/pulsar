@@ -26,7 +26,7 @@ const KEEP = 7 * 24 * 60 * 60_000;
 
 function recent(): Entry[] {
 	try {
-		const entries: Entry[] = JSON.parse(sessionStorage.getItem(KEY) ?? "[]");
+		const entries: Entry[] = JSON.parse(localStorage.getItem(KEY) ?? "[]");
 		return entries.filter(
 			(entry) => entry?.provider in providers && Date.now() - entry.at < KEEP,
 		);
@@ -56,7 +56,7 @@ export function rememberHostedRequest(
 	].slice(0, 30);
 	entries.value = next;
 	try {
-		sessionStorage.setItem(KEY, JSON.stringify(next));
+		localStorage.setItem(KEY, JSON.stringify(next));
 	} catch {}
 }
 

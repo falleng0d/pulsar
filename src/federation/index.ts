@@ -3091,6 +3091,15 @@ export class Federation implements PoolView {
 						action.id,
 					),
 				};
+			case "hosted.older":
+				return {
+					ok: true,
+					page: await this.service.olderHostedTasks(user, {
+						provider: action.provider,
+						cursor: action.cursor,
+						machine: this.service.machineId,
+					}),
+				};
 			case "usage.rows": {
 				authorize(user, "usage");
 				const period = USAGE_PERIODS.includes(action.period)

@@ -216,6 +216,8 @@ Start an agent on any machine from the app: the pen button in the sidebar header
 
 For managed ACP sessions, open **First-turn settings** to choose the model and reasoning effort. Leave either field empty to use the provider default. If the provider rejects a setting, Pulsar keeps your first message in the draft.
 
+If managed ACP requires sign-in before it receives your first message, Pulsar keeps the draft. When the same machine finds the native executable, choose **Use native terminal** to start there with the native CLI’s settings. A native CLI can still ask you to sign in.
+
 Starting needs a proven human (another machine asks for its own passkey check). Pulsar starts the harness in a new tmux session on that machine through your login shell, with its normal command and no extra flags, then shows each step: setting up the worktree, starting, waiting for the agent. Your first message goes out once the agent is connected and ready; nothing is typed earlier. If the new terminal asks something first (Claude Code's or Codex's "trust this folder"), the draft shows **Waiting in the terminal**: answer it on that machine (`tmux attach -t pulsar-…`), and the message goes out after that. Once the agent is up, its session replaces the draft, and Stop works on it. If it can't start, the draft says why and keeps your message. If the connection drops while the agent starts, use **Check launch status** to look up the same request. Reloading the tab checks it again. A home daemon restart can leave the result uncertain. In that case the draft points to the original session or terminal.
 
 ## Approvals

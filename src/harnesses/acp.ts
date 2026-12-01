@@ -124,6 +124,7 @@ import { OPENCODE_SESSION_ID } from "./opencode-ident.ts";
 import { QwenToolScopes } from "./qwen-tool-scope.ts";
 
 export interface AcpBridgeOptions {
+	onAuthenticationRequired?: () => Promise<void>;
 	command: string[];
 	env?: Readonly<Record<string, string>>;
 	harness: string;
@@ -3628,11 +3629,13 @@ export async function runAcpBridge(options: AcpBridgeOptions): Promise<void> {
 			"code" in error &&
 			error.code === -32000 &&
 			/auth|missing api key/i.test(error.message)
-		)
+		) {
+			await options.onAuthenticationRequired?.();
 			throw new Error(
 				`${options.harness} requires authentication. ${options.harness === "antigravity" ? "Run agy acp --login" : "Sign in with its CLI"}, then start the ACP session again.`,
 				{ cause: error },
 			);
+		}
 		throw error;
 	} finally {
 		process.removeListener("SIGTERM", stop);

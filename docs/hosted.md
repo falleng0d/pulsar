@@ -2,7 +2,7 @@
 
 Open **Hosted agents** from the Agents header. Pulsar reads up to 20 recent tasks per provider from each connected machine. It combines rows with the same provider and task ID. When a machine disconnects or a provider read fails, Pulsar can show its last observation with the corresponding status.
 
-Search tasks by title, ID, or repository, or filter the list by provider. Open a task to read details from a selected machine. **Refresh** requests a new list from reachable machines. Each source shows when it was last checked.
+Search tasks by title, ID, or repository, or filter the list by provider. Use **Load older tasks** when Codex Cloud or Cursor returns another page. Each page comes from the same machine as the first page. Open a task to read details from a selected machine. **Refresh** requests a new list from reachable machines. Each source shows when it was last checked.
 
 Set up provider access on the Pulsar machine that will make the requests:
 

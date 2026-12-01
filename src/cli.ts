@@ -173,12 +173,25 @@ async function main(argv: string[]) {
 			const effort = values.get("--effort");
 			if (sessionId && (model || effort)) fail(usage);
 			const { runAcpBridge } = await import("./harnesses/acp.ts");
+			const { ACP_LAUNCH_AUTH_ENV } = await import(
+				"./harnesses/acp-identity.ts"
+			);
+			const authMarker = process.env[ACP_LAUNCH_AUTH_ENV];
+			delete process.env[ACP_LAUNCH_AUTH_ENV];
 			await runAcpBridge({
 				command: [provider.binary, ...provider.args],
 				...("env" in provider ? { env: provider.env } : {}),
 				harness: provider.id,
 				cwd: process.cwd(),
 				sessionId,
+				...(authMarker && {
+					onAuthenticationRequired: async () => {
+						const { writeFile } = await import("node:fs/promises");
+						await writeFile(authMarker, "", { flag: "wx", mode: 0o600 }).catch(
+							() => {},
+						);
+					},
+				}),
 				...(model || effort ? { settings: { model, effort } } : {}),
 			});
 			return;
