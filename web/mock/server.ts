@@ -2038,6 +2038,7 @@ function realtime(raw: unknown) {
 				if (a)
 					Object.assign(a, saved, {
 						approval: saved.approval,
+						attentionSummaryId: saved.attentionSummaryId,
 						needs: saved.needs,
 					});
 			}

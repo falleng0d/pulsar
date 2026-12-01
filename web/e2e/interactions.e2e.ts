@@ -10,6 +10,7 @@ import {
 	test,
 	withPasskey,
 } from "./fixtures.ts";
+import { softAuthenticator } from "./soft-webauthn.ts";
 
 /**
  * Interactions answered from the app, on the
@@ -58,6 +59,7 @@ test.describe("interactions", () => {
 	});
 
 	test("Needs You groups typed requests and checks the next request after answering", async ({
+		browserName,
 		page,
 		request,
 		context,
@@ -104,8 +106,13 @@ test.describe("interactions", () => {
 				});
 			await route.fulfill({ response, json: { items, total: items.length } });
 		});
-		await page.goto(localhostBase());
-		await withPasskey(page, request, context);
+		if (browserName === "webkit") {
+			await resetPasskeys(request);
+			await softAuthenticator(page);
+		} else {
+			await page.goto(localhostBase());
+			await withPasskey(page, request, context);
+		}
 		await page.goto(`${localhostBase()}/#/needs`);
 		const needs = page.locator(".needs-list").or(page.getByTestId("needs"));
 		for (const name of ["Permissions", "Plans", "Questions"]) {
