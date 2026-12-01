@@ -124,6 +124,7 @@ export async function hostedFixture(page: Page) {
 					task: {
 						...report.tasks.find((task) => task.id === "bc-123"),
 						status: cursorStatus,
+						canFollowUp: cursorStatus === "FINISHED",
 					},
 				},
 			},

@@ -18,9 +18,11 @@ import { checksSummary } from "../git/PrCard.tsx";
 import { asChanged, openThreads, useReview } from "./data.ts";
 import {
 	Checks,
+	EMPTY_REVIEW_DRAFT,
 	FileReview,
 	noPrText,
 	PrHead,
+	type ReviewDraft,
 	ReviewForm,
 	Summary,
 	ThreadsTruncated,
@@ -143,6 +145,7 @@ function Files({ agent, r }: { agent: AgentRow; r: GitPrReview }) {
 
 function SubmitReview({ agent, r }: { agent: AgentRow; r: GitPrReview }) {
 	const [open, setOpen] = useState(false);
+	const [draft, setDraft] = useState<ReviewDraft>(EMPTY_REVIEW_DRAFT);
 	return (
 		<Popover.Root open={open} onOpenChange={setOpen}>
 			<Popover.Trigger asChild>
@@ -162,6 +165,8 @@ function SubmitReview({ agent, r }: { agent: AgentRow; r: GitPrReview }) {
 							agentId={agent.id}
 							r={r}
 							mobile={false}
+							draft={draft}
+							onDraft={setDraft}
 							onDone={() => setOpen(false)}
 						/>
 					)}
@@ -223,7 +228,7 @@ function ReviewDesktopImpl({ arg, params }: PageProps) {
 			<header className="prv-head">
 				{back}
 				<PrHead r={r} />
-				<SubmitReview agent={agent} r={r} />
+				<SubmitReview key={`${agent.id}:${r.pr.url}`} agent={agent} r={r} />
 			</header>
 			<div className="prv-tabs" role="tablist" aria-label="Review">
 				{TABS.map((t) => (

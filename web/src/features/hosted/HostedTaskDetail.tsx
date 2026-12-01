@@ -17,12 +17,14 @@ export function HostedTaskDetail({
 	listedUrl,
 	sources,
 	onAccepted,
+	active,
 }: {
 	provider: HostedProvider;
 	id: string;
 	listedUrl?: string;
 	sources: HostedReport["machines"];
 	onAccepted: () => void;
+	active: boolean;
 }) {
 	const [machine, setMachine] = useState(sources[0]?.machineId ?? "");
 	const [requested, setRequested] = useState("");
@@ -40,8 +42,15 @@ export function HostedTaskDetail({
 		};
 	}
 
+	const sourceLost =
+		!!requested && !sources.some((s) => s.machineId === requested);
+	const shown = !!requested && requested === machine && !sourceLost;
 	const query = useQuery(
-		{ ...detailQuery(requested), enabled: false },
+		{
+			...detailQuery(requested),
+			enabled: shown && active,
+			refetchInterval: shown && active ? 30_000 : false,
+		},
 		queryClient,
 	);
 	const detail = query.data;
@@ -49,15 +58,12 @@ export function HostedTaskDetail({
 		detail?.state === "ready" && detail.detail.kind === "task"
 			? taskUrl(detail.detail.task.url, provider)
 			: undefined;
-	const sourceLost =
-		!!requested && !sources.some((s) => s.machineId === requested);
-	const shown = requested === machine && !sourceLost;
 	const ready =
 		shown && !query.isFetching && !query.isError && detail?.state === "ready";
 	const followUp =
 		ready &&
 		detail.detail.kind === "task" &&
-		/^idle$/i.test(detail.detail.task.status);
+		detail.detail.task.canFollowUp === true;
 	const followUpSources = sources.filter(
 		(source) => followUp && source.machineId === requested,
 	);
@@ -161,9 +167,10 @@ export function HostedTaskDetail({
 						onAccepted();
 						void query.refetch();
 					}}
+					onRejected={() => void query.refetch()}
 					unavailable={
 						ready && !followUp
-							? "Follow-up is available when the task is idle."
+							? "Follow-up is available after an active task’s current run finishes."
 							: undefined
 					}
 				/>

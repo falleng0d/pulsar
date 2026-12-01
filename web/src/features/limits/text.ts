@@ -89,7 +89,7 @@ const STALE_MS = 3_600_000;
  * Code's is as old as the operator's last `/usage`), else null.
  */
 export function asOfText(l: LimitState, now = Date.now()): string | null {
-	if (l.reached || now - l.at <= STALE_MS) return null;
+	if ((l.reached && !l.cached) || now - l.at <= STALE_MS) return null;
 	const d = new Date(l.at);
 	const time = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 	if (new Date(now).toDateString() === d.toDateString()) return `As of ${time}`;

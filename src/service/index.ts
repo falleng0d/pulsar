@@ -1253,6 +1253,7 @@ export class PulsarService {
 		this.registry.clearHeld();
 		this.waiters.clear();
 		this.transcripts.close();
+		this.launches.stopFollowing();
 		this.serverPrompts?.stop();
 		this.presence.stop();
 		this.approvals.stop();

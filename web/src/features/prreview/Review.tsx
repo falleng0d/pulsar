@@ -620,32 +620,58 @@ const EVENTS: {
 	},
 ];
 
+export const EMPTY_REVIEW_DRAFT = {
+	event: "comment",
+	body: "",
+} satisfies Pick<GitReviewParams, "event" | "body">;
+
+export type ReviewDraft = Pick<GitReviewParams, "event" | "body">;
+
 /** Submit a review: Comment, Approve or Request changes, with a summary. */
 export function ReviewForm({
 	agentId,
 	r,
 	mobile,
 	onDone,
+	draft,
+	onDraft,
 }: {
 	agentId: string;
 	r: GitPrReview;
 	mobile: boolean;
 	onDone: () => void;
+	draft: ReviewDraft;
+	onDraft: (draft: ReviewDraft) => void;
 }) {
-	const [event, setEvent] = useState<GitReviewParams["event"]>("comment");
-	const [body, setBody] = useState("");
+	const [target] = useState(() => ({
+		number: r.pr!.number,
+		url: r.pr!.url,
+		head: r.head,
+	}));
+	const { event, body } = draft;
 	const [busy, setBusy] = useState(false);
+	const stale = r.pr?.url !== target.url || r.head !== target.head;
 	const own = r.ownPr;
 	const needsText = event !== "approve" && !body.trim();
 	return (
 		<div className={`prv-form${mobile ? " mobile" : ""}`}>
+			{stale && (
+				<p className="prv-note warn" role="alert">
+					The pull request changed. Review the latest code before submitting.
+				</p>
+			)}
+			{!target.head && (
+				<p className="prv-note warn" role="status">
+					The commit to review is unavailable.
+				</p>
+			)}
 			<textarea
 				className={mobile ? "g-textarea" : "d-input g-textarea"}
 				aria-label="Review summary"
 				placeholder="Leave a summary…"
 				value={body}
 				rows={mobile ? 5 : 4}
-				onChange={(e) => setBody(e.target.value)}
+				onChange={(e) => onDraft({ ...draft, body: e.target.value })}
 			/>
 			<div className="prv-events" role="radiogroup" aria-label="Verdict">
 				{EVENTS.map((e) => {
@@ -666,7 +692,7 @@ export function ReviewForm({
 								value={e.event}
 								checked={event === e.event}
 								disabled={off}
-								onChange={() => setEvent(e.event)}
+								onChange={() => onDraft({ ...draft, event: e.event })}
 							/>
 							<span>
 								<strong>{e.label}</strong>
@@ -691,17 +717,24 @@ export function ReviewForm({
 					<button
 						type="button"
 						className={mobile ? "m-btn" : "d-btn primary"}
-						disabled={needsText}
+						disabled={
+							needsText || stale || !target.head || (own && event !== "comment")
+						}
 						title={needsText ? "Write a summary first." : undefined}
 						onClick={async () => {
+							if (!target.head || stale) return;
 							setBusy(true);
 							const ok = await write(agentId, "review", {
-								number: r.pr!.number,
+								number: target.number,
+								head: target.head,
 								event,
 								body,
 							});
 							setBusy(false);
-							if (ok) onDone();
+							if (ok) {
+								onDraft(EMPTY_REVIEW_DRAFT);
+								onDone();
+							}
 						}}
 					>
 						Submit review

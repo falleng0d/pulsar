@@ -2945,12 +2945,17 @@ export class Federation implements PoolView {
 				return { ok: true, result };
 			}
 			case "launch.status":
+			case "launch.receipt":
 			case "launch.options":
 			case "launch.refs": {
 				// Reads for the human operator only (checked by the service).
 				const result = await this.service.launches.readHere(user, {
 					op: action.op,
 					id: String((action as { id?: unknown }).id ?? ""),
+					nonce: String((action as { nonce?: unknown }).nonce ?? "").slice(
+						0,
+						65,
+					),
 					cwd: String((action as { cwd?: unknown }).cwd ?? ""),
 				} as LaunchRead);
 				return { ok: true, result };

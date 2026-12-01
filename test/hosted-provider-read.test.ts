@@ -87,6 +87,7 @@ test("Cursor detail reads the latest run and returns only safe metadata", async 
 			expect(task).toMatchObject({
 				id: active.id,
 				status: "FINISHED",
+				canFollowUp: true,
 				updatedAt: Date.parse(updatedAt),
 				context: "example/repo",
 			});

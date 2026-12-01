@@ -12,6 +12,7 @@ import type {
 } from "../../../../src/hosted/wire.ts";
 import { ApiError, api, ProveCancelled, request } from "../../api/client.ts";
 import { hello } from "../../lib/store.ts";
+import { rememberHostedRequest } from "./HostedReceipts.tsx";
 import { providers, taskUrl } from "./providers.ts";
 
 export function HostedAction({
@@ -19,12 +20,14 @@ export function HostedAction({
 	machines,
 	id,
 	onAccepted,
+	onRejected,
 	unavailable,
 }: {
 	provider: HostedProvider;
 	machines: { machineId: string; name: string }[];
 	id?: string;
 	onAccepted: () => void;
+	onRejected?: () => void;
 	unavailable?: string;
 }) {
 	const [busy, setBusy] = useState(false);
@@ -83,8 +86,15 @@ export function HostedAction({
 			? { action: "receipt" as const, nonce: params.nonce }
 			: params;
 		const target = machine === hello.peek()?.machineId ? {} : { machine };
-		setSubmission({ machine, params });
-		if (!checking) setReceipt(null);
+		const source = {
+			machine,
+			name:
+				machines.find((entry) => entry.machineId === machine)?.name ?? machine,
+			provider,
+			nonce: params.nonce,
+			taskId: id,
+		};
+		let posted = false;
 		setBusy(true);
 		setError("");
 		try {
@@ -92,18 +102,29 @@ export function HostedAction({
 				"hosted.write",
 				target,
 				intent,
-				(assertion) =>
-					request<HostedWriteReceipt>("/hosted", {
+				(assertion) => {
+					posted = true;
+					if (!checking) {
+						setSubmission({ machine, params });
+						setReceipt(null);
+						rememberHostedRequest(source, { state: "unknown" });
+					}
+					return request<HostedWriteReceipt>("/hosted", {
 						method: "POST",
 						body: {
 							...target,
 							params: intent,
 							...(assertion !== undefined ? { assertion } : {}),
 						},
-					}),
+					});
+				},
 			);
 			setReceipt(result);
-			if (result.state === "rejected") setSubmission(null);
+			rememberHostedRequest(source, result);
+			if (result.state === "rejected") {
+				setSubmission(null);
+				onRejected?.();
+			}
 			if (result.state === "accepted") {
 				form.reset();
 				setSubmission(null);
@@ -112,10 +133,18 @@ export function HostedAction({
 		} catch (e) {
 			if (
 				!checking &&
-				(e instanceof ProveCancelled ||
-					(e instanceof ApiError && e.code === "bad_request"))
-			)
+				posted &&
+				e instanceof ApiError &&
+				e.code === "bad_request"
+			) {
 				setSubmission(null);
+				rememberHostedRequest(source, { state: "rejected", status: e.status });
+			}
+			if (
+				e instanceof ProveCancelled ||
+				(!posted && e instanceof Error && e.name === "NotAllowedError")
+			)
+				return;
 			setError(
 				e instanceof Error ? e.message : "Could not get a task receipt.",
 			);
@@ -239,7 +268,9 @@ export function HostedAction({
 				)}
 				{receipt?.state === "rejected" && (
 					<p role="status">
-						The provider rejected this request (HTTP {receipt.status}).
+						{id && receipt.status === 409
+							? "The provider cannot start another run for this task right now. Your prompt is still here."
+							: `The provider rejected this request (HTTP ${receipt.status}).`}
 					</p>
 				)}
 				{receipt?.state !== "accepted" && (

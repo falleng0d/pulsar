@@ -4,10 +4,12 @@
  * the page and its tests share it.
  */
 import {
+	billableTokens,
 	cacheWrites,
 	isLocalModel,
 	priceFor,
 	processed,
+	tokenCosts,
 } from "../../../src/usage/prices.ts";
 
 export {
@@ -274,11 +276,18 @@ export function costByType(rows: UsageRow[], prices: UsagePrice[]) {
 		if (r.cost === null) continue;
 		const p = priceFor(r.model, table, r.harness);
 		if (!p) continue;
-		out.input += (r.input * p.input) / 1e6;
-		out.cacheRead += (r.cacheRead * p.cacheRead) / 1e6;
-		out.cacheWrite +=
-			(r.cacheWrite5m * p.cacheWrite5m + r.cacheWrite1h * p.cacheWrite1h) / 1e6;
-		out.output += (r.output * p.output) / 1e6;
+		const counts = billableTokens(
+			r,
+			r.harness,
+			r.model,
+			p === table.get("claude-haiku-5-5") &&
+				table.get("claude-haiku-5-5")?.source === "default",
+		);
+		const costs = tokenCosts(counts, p);
+		out.input += costs.input;
+		out.cacheRead += costs.cacheRead;
+		out.cacheWrite += costs.cacheWrite;
+		out.output += costs.output;
 	}
 	return out;
 }
@@ -290,7 +299,15 @@ export function cacheSavings(rows: UsageRow[], prices: UsagePrice[]) {
 	for (const r of rows) {
 		if (r.cost === null) continue;
 		const p = priceFor(r.model, table, r.harness);
-		if (p) saved += (r.cacheRead * (p.input - p.cacheRead)) / 1e6;
+		if (!p) continue;
+		const counts = billableTokens(
+			r,
+			r.harness,
+			r.model,
+			p === table.get("claude-haiku-5-5") &&
+				table.get("claude-haiku-5-5")?.source === "default",
+		);
+		saved += (counts.cacheRead * (p.input - p.cacheRead)) / 1e6;
 	}
 	return Math.max(0, saved);
 }

@@ -1212,10 +1212,19 @@ export class HttpTransport {
 				),
 			);
 		});
+		api.get("/launches/receipt", async (c) => {
+			c.header("Cache-Control", "no-store");
+			return c.json({
+				launch: await launches.read(who(c), c.req.query("machine") ?? null, {
+					op: "launch.receipt",
+					nonce: c.req.query("nonce") ?? "",
+				}),
+			});
+		});
 		api.get("/launches/:id{.+}", async (c) => {
 			const id = c.req.param("id");
 			const held = launches.get(id);
-			if (held) return c.json(held);
+			if (held && !held.reconnecting) return c.json(held);
 			const slash = id.indexOf("/");
 			if (slash < 0) throw new RpcError("not_found", `no launch ${id}`);
 			return c.json(

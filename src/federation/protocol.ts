@@ -359,6 +359,7 @@ export type FedAction =
 	| { op: "usage.agent"; agent: string }
 	/** Launch reads on the receiver itself (src/service/launch.ts). */
 	| { op: "launch.status"; id: string }
+	| { op: "launch.receipt"; nonce: string }
 	| { op: "launch.options" }
 	| { op: "launch.refs"; cwd: string }
 	/** The receiver's own `pulsar doctor` report, redacted (src/diagnostics/local.ts). */

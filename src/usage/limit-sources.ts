@@ -93,6 +93,7 @@ export function claudeCachedLimits(state: unknown): LimitState[] {
 			label: claudeWindow(key).label,
 			usedPercent: pct,
 			reached: pct >= 100,
+			cached: true,
 			resetsAt: time(w.resets_at),
 			at,
 			plan,

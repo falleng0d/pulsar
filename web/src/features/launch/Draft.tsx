@@ -8,14 +8,13 @@ import {
 	TerminalIcon,
 } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { api, ProveCancelled } from "../../api/client.ts";
+import { api } from "../../api/client.ts";
 import type {
 	LaunchHarness,
 	LaunchOptions,
 	LaunchParams,
 	LaunchRefs,
 	LaunchSettings,
-	LaunchState,
 } from "../../api/types.ts";
 import {
 	PromptInput,
@@ -35,12 +34,11 @@ import { Picker, type PickerOption } from "./Picker.tsx";
 import {
 	HARNESS_LABEL,
 	launchError,
-	launches,
 	launchOptions,
 	launchRefs,
 	newNonce,
-	startLaunch,
 	stepText,
+	useLaunchAttempt,
 } from "./state.ts";
 import "./launch.css";
 
@@ -89,30 +87,39 @@ function DraftImpl({
 	mobile: boolean;
 }) {
 	const h = hello.value;
-	const [machine, setMachine] = useState(params.machine || h?.machine || "");
+	const run = useLaunchAttempt(
+		JSON.stringify(["new", params.machine, params.project, params.cwd]),
+	);
+	const [initial] = useState(run.attempt);
+	const [machine, setMachine] = useState(
+		initial?.machine || params.machine || h?.machine || "",
+	);
 	const [machines, setMachines] = useState<string[]>([]);
 	const [opts, setOpts] = useState<LaunchOptions | null>(null);
 	const [optsError, setOptsError] = useState<string | null>(null);
-	const [cwd, setCwd] = useState<string | null>(params.cwd || null);
+	const [cwd, setCwd] = useState<string | null>(
+		initial?.params.cwd || params.cwd || null,
+	);
 	const [extraPaths, setExtraPaths] = useState<string[]>([]);
-	const [harness, setHarness] = useState<LaunchHarness | null>(null);
-	const [settings, setSettings] = useState<LaunchSettings>({});
+	const [harness, setHarness] = useState<LaunchHarness | null>(
+		initial?.params.harness ?? null,
+	);
+	const [settings, setSettings] = useState<LaunchSettings>({
+		model: initial?.params.model,
+		effort: initial?.params.effort,
+	});
 	const settingsId = useId();
-	const [workspace, setWorkspace] = useState<"current" | "worktree">("current");
+	const [workspace, setWorkspace] = useState<"current" | "worktree">(
+		initial?.params.workspace ?? "current",
+	);
 	const [refs, setRefs] = useState<LaunchRefs | null>(null);
 	const [refsLoading, setRefsLoading] = useState(false);
 	const [refsError, setRefsError] = useState<string | null>(null);
-	const [base, setBase] = useState<string | null>(null);
-	const [hasText, setHasText] = useState(false);
-	const [phase, setPhase] = useState<"idle" | "starting">("idle");
-	const [launchId, setLaunchId] = useState<string | null>(null);
-	const [error, setError] = useState<string | null>(null);
+	const [base, setBase] = useState<string | null>(initial?.params.base ?? null);
+	const [hasText, setHasText] = useState(!!initial?.params.prompt);
 	const ta = useRef<HTMLTextAreaElement>(null);
-	const pending = useRef("");
-	const nonce = useRef(newNonce());
-	const launch: LaunchState | null = launchId
-		? (launches.value.get(launchId) ?? null)
-		: null;
+	const pending = useRef(initial?.params.prompt ?? "");
+	const { launch, error, setError } = run;
 	const elapsed = useElapsed(launch ? launch.startedAt : null);
 
 	// Older daemons only expose machines through agent facets.
@@ -193,9 +200,10 @@ function DraftImpl({
 	useEffect(() => {
 		if (!launch) return;
 		if (launch.step === "done" && launch.agentId) {
+			run.clear();
 			navigate({ view: "agent", id: launch.agentId }, { replace: true });
 		} else if (launch.step === "failed") {
-			setPhase("idle");
+			if (!launch.uncertain) run.clear();
 			setError(launch.error ?? "Couldn't start the agent");
 			restore();
 		}
@@ -206,7 +214,6 @@ function DraftImpl({
 			ta.current.value = pending.current;
 			setHasText(!!pending.current.trim());
 		}
-		nonce.current = newNonce();
 	};
 
 	const home = opts?.home;
@@ -282,15 +289,14 @@ function DraftImpl({
 	const settingsOptions = opts?.harnesses.find(
 		(entry) => entry.id === harness,
 	)?.settings;
-	const busy = phase === "starting" || (!!launch && launch.step !== "failed");
+	const busy = run.busy || (!!launch && launch.step !== "failed");
+	const awaitingReceipt = !!run.attempt && (!launch || !!launch.uncertain);
 
 	async function submit(text: string) {
-		if (why || busy || !cwd || !harness) return;
+		if (why || busy || awaitingReceipt || !cwd || !harness) return;
 		pending.current = text;
-		setError(null);
-		setPhase("starting");
 		const p: LaunchParams = {
-			nonce: nonce.current,
+			nonce: newNonce(),
 			cwd,
 			harness,
 			workspace,
@@ -303,14 +309,7 @@ function DraftImpl({
 				? { effort: settings.effort.trim() }
 				: {}),
 		};
-		try {
-			const s = await startLaunch(machine, p);
-			setLaunchId(s.id);
-		} catch (e) {
-			setPhase("idle");
-			if (!(e instanceof ProveCancelled)) setError(launchError(e, machine));
-			restore();
-		}
+		if (!(await run.run(machine, p))) restore();
 	}
 
 	const hero = (
@@ -441,7 +440,7 @@ function DraftImpl({
 				className={`send-btn${mobile ? " m-send" : ""}`}
 				status="ready"
 				aria-label="Start agent"
-				disabled={!!why}
+				disabled={!!why || awaitingReceipt}
 			>
 				{mobile ? (
 					<ArrowUpIcon className="size-[18px]" strokeWidth={2.6} />
@@ -452,7 +451,7 @@ function DraftImpl({
 
 	const timeline = launch && launch.step !== "failed" && (
 		<div className="ld-timeline" aria-live="polite">
-			{launch.step === "terminal" ? (
+			{launch.step === "terminal" && !launch.reconnecting ? (
 				<div className="ld-terminal">
 					<AgentStatus
 						state="needs-you"
@@ -526,16 +525,61 @@ function DraftImpl({
 				)}
 
 				{timeline}
+				{launch?.uncertain && launch.session && (
+					<p className="ld-attach">
+						<TerminalIcon aria-hidden="true" />
+						<code>tmux attach -t {launch.session}</code>
+					</p>
+				)}
 				{error && (
 					<p className="ld-error" role="alert">
 						{error}{" "}
-						<button
-							type="button"
-							className="link"
-							onClick={() => setError(null)}
-						>
-							<RotateCcwIcon aria-hidden="true" /> Try again
-						</button>
+						{run.attempt && !launch?.uncertain ? (
+							<button
+								type="button"
+								className="link"
+								disabled={run.busy}
+								onClick={() => {
+									if (run.missing && run.attempt)
+										void run.run(run.attempt.machine, run.attempt.params);
+									else void run.check();
+								}}
+							>
+								{run.missing ? "Retry same launch" : "Check launch status"}
+							</button>
+						) : launch?.uncertain ? (
+							<>
+								{launch.agentId && (
+									<button
+										type="button"
+										className="link"
+										onClick={() =>
+											navigate({ view: "agent", id: launch.agentId! })
+										}
+									>
+										Open original session
+									</button>
+								)}{" "}
+								<button
+									type="button"
+									className="link"
+									onClick={() => {
+										run.clear();
+										setError("");
+									}}
+								>
+									Dismiss recovery
+								</button>
+							</>
+						) : (
+							<button
+								type="button"
+								className="link"
+								onClick={() => setError("")}
+							>
+								<RotateCcwIcon aria-hidden="true" /> Try again
+							</button>
+						)}
 					</p>
 				)}
 			</div>
@@ -549,6 +593,7 @@ function DraftImpl({
 							ref={ta}
 							className="composer-input"
 							placeholder="Ask anything"
+							defaultValue={initial?.params.prompt}
 							aria-label="First message"
 							disabled={busy}
 							onChange={(e) => setHasText(!!e.currentTarget.value.trim())}

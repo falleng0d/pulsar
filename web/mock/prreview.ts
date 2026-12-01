@@ -387,6 +387,12 @@ export function prReviewAct(
 			return { ok: true, resolved: p.resolved };
 		}
 		case "review": {
+			if (p.head !== r.head)
+				throw new GitMockError(
+					409,
+					"git_refused",
+					"The PR has new commits. Review the latest code before submitting.",
+				);
 			const event = p.event;
 			if (
 				event !== "comment" &&

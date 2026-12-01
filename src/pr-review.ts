@@ -634,10 +634,10 @@ export async function resolveThread(
 	return { ok: true, resolved: p.resolved };
 }
 
-const EVENT_FLAG: Record<GitReviewParams["event"], string> = {
-	comment: "--comment",
-	approve: "--approve",
-	request_changes: "--request-changes",
+const REVIEW_EVENT: Record<GitReviewParams["event"], string> = {
+	comment: "COMMENT",
+	approve: "APPROVE",
+	request_changes: "REQUEST_CHANGES",
 };
 
 export async function submitReview(
@@ -645,21 +645,27 @@ export async function submitReview(
 	p: GitReviewParams,
 ): Promise<{ ok: true }> {
 	const at = await current(cwd, p.number);
+	if (at.head !== p.head) {
+		forgetReview(at.root);
+		refuse("The PR has new commits. Review the latest code before submitting.");
+	}
 	const r = await gh(
 		at.cwd,
 		[
-			"pr",
-			"review",
-			String(p.number),
-			"--repo",
-			at.repos.base,
-			EVENT_FLAG[p.event],
-			// One argv word: a body that starts with "-" stays the body.
-			`--body=${p.body}`,
+			"api",
+			"-X",
+			"POST",
+			`repos/${at.repos.base}/pulls/${p.number}/reviews`,
+			"-f",
+			`commit_id=${p.head}`,
+			"-f",
+			`event=${REVIEW_EVENT[p.event]}`,
+			"-f",
+			`body=${p.body}`,
 		],
 		true,
 	);
-	if (!r.ok) failed(r, "gh pr review");
+	if (!r.ok) failed(r, "gh api");
 	forgetReview(at.root);
 	return { ok: true };
 }

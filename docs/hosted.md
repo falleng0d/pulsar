@@ -12,7 +12,7 @@ Set up provider access on the Pulsar machine that will make the requests:
 | Codex Cloud | Sign in with `codex login` using an account with Codex Cloud access. | List, view, start in a configured cloud environment on an explicit branch. |
 | Cursor Cloud | Set `CURSOR_API_KEY` in the Pulsar daemon environment for the machine that will call Cursor. Use an API key with Cloud Agents access. | List, view, start on a GitHub repository and branch, send a follow-up to an idle agent. |
 
-For a Cursor follow-up, load details from the machine you want to use. The follow-up form appears when that source reports the agent is idle.
+For a Cursor follow-up, load details from the machine you want to use. The follow-up form appears when that source verifies the current run has finished. If another run starts first, the prompt stays in the form.
 
 Each machine uses its own provider credentials. The pool exchanges task summaries, requested task details, and request receipts. The selected machine verifies your passkey before it submits a task or follow-up. The prompt goes to the selected provider.
 
@@ -24,7 +24,7 @@ pulsar hosted codex view TASK_ID
 pulsar hosted cursor list
 ```
 
-If a submission returns an uncertain result, inspect the provider before submitting another request. Use **Check receipt** to read the stored result for the same request on the selected machine. Pulsar keeps uncertain requests in its local database and blocks another identical submission there. Check the original machine and provider before moving the request to a different machine. An explicit Cursor rejection such as an already active run allows a new request.
+If a submission returns an uncertain result, inspect the provider before submitting another request. Use **Check receipt** to read the stored result for the same request on the selected machine. After reloading the tab, use **Recent requests** to check again. Pulsar keeps uncertain requests in its local database and blocks another identical submission there. Check the original machine and provider before moving the request to a different machine. An explicit Cursor rejection such as an already active run allows a new request.
 
 Provider references: [GitHub CLI agent tasks](https://cli.github.com/manual/gh_agent-task), [Codex Cloud CLI](https://github.com/openai/codex/tree/main/codex-rs/cloud-tasks), [Cursor Cloud Agents API](https://cursor.com/docs/cloud-agent/api/endpoints).
 

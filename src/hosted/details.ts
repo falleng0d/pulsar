@@ -82,6 +82,8 @@ export function cleanHostedDetail(
 			kind: "task",
 			task: {
 				...task,
+				canFollowUp:
+					source.provider === "cursor" ? task.canFollowUp : undefined,
 				title: clean(task.title) || task.id,
 				status: clean(task.status) || "Unknown",
 				context: task.context ? clean(task.context) || null : null,

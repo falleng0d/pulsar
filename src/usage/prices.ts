@@ -321,12 +321,41 @@ export const processed = (t: TokenCounts) =>
 
 /** Dollars for some tokens at a price. */
 export function costOf(t: TokenCounts, p: Price): number {
-	return (
-		(t.input * p.input +
-			t.output * p.output +
-			t.cacheRead * p.cacheRead +
-			t.cacheWrite5m * p.cacheWrite5m +
-			t.cacheWrite1h * p.cacheWrite1h) /
-		1_000_000
-	);
+	const cost = tokenCosts(t, p);
+	return cost.input + cost.output + cost.cacheRead + cost.cacheWrite;
+}
+
+export function tokenCosts(t: TokenCounts, p: Price) {
+	return {
+		input: (t.input * p.input) / 1_000_000,
+		output: (t.output * p.output) / 1_000_000,
+		cacheRead: (t.cacheRead * p.cacheRead) / 1_000_000,
+		cacheWrite:
+			(t.cacheWrite5m * p.cacheWrite5m + t.cacheWrite1h * p.cacheWrite1h) /
+			1_000_000,
+	};
+}
+
+/** Adds the long-context billing weight without changing the recorded token counts. */
+export function billableTokens(
+	t: TokenCounts & { longContext?: TokenCounts },
+	harness: string,
+	model: string,
+	defaultPrice: boolean,
+): TokenCounts {
+	const long = t.longContext;
+	if (
+		!long ||
+		harness !== "claude" ||
+		!defaultPrice ||
+		!hasHaikuContextTier(model)
+	)
+		return t;
+	return {
+		input: t.input + 4 * long.input,
+		output: t.output + 4 * long.output,
+		cacheRead: t.cacheRead + 4 * long.cacheRead,
+		cacheWrite5m: t.cacheWrite5m + 4 * long.cacheWrite5m,
+		cacheWrite1h: t.cacheWrite1h + 4 * long.cacheWrite1h,
+	};
 }

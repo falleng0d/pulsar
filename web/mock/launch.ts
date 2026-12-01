@@ -194,6 +194,10 @@ export async function launchRoute(
 		if (!cwd) throw ctx.error(400, "bad_request", "cwd: required");
 		return refs(cwd);
 	}
+	if (GET && seg[0] === "launches" && seg[1] === "receipt") {
+		const id = nonces.get(url.searchParams.get("nonce") ?? "");
+		return { launch: (id && runs.get(id)?.state) || null };
+	}
 	if (GET && seg[0] === "launches" && seg.length >= 2) {
 		const r = runs.get(seg.slice(1).join("/"));
 		if (!r) throw ctx.error(404, "not_found", "no such launch");

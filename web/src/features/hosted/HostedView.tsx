@@ -14,6 +14,7 @@ import type {
 import { request } from "../../api/client.ts";
 import { queryClient } from "../../data/hooks.ts";
 import { HostedAction } from "./HostedAction.tsx";
+import { HostedReceipts } from "./HostedReceipts.tsx";
 import { HostedTaskDetail } from "./HostedTaskDetail.tsx";
 import { providers, taskUrl } from "./providers.ts";
 import "./hosted.css";
@@ -75,6 +76,7 @@ function TaskRow({
 	canWrite: boolean;
 }) {
 	const [hasOpened, setHasOpened] = useState(false);
+	const [open, setOpen] = useState(false);
 	const href = taskUrl(task.url, task.provider);
 	const current =
 		canWrite &&
@@ -92,6 +94,7 @@ function TaskRow({
 		<li className="hosted-task" hidden={hidden}>
 			<details
 				onToggle={(event) => {
+					setOpen(event.currentTarget.open);
 					if (event.currentTarget.open) setHasOpened(true);
 				}}
 			>
@@ -158,6 +161,7 @@ function TaskRow({
 							listedUrl={href}
 							sources={canWrite ? origins : []}
 							onAccepted={refresh}
+							active={open && !hidden}
 						/>
 					)}
 				</div>
@@ -269,6 +273,10 @@ export function HostedView() {
 					onClick={() => {
 						forceRefresh.current = true;
 						refresh();
+						void queryClient.refetchQueries({
+							queryKey: ["hosted-task"],
+							type: "active",
+						});
 					}}
 					disabled={query.isFetching}
 				>
@@ -276,6 +284,7 @@ export function HostedView() {
 					{query.isFetching ? "Refreshing…" : "Refresh"}
 				</button>
 			</div>
+			<HostedReceipts />
 			{query.isPending && (
 				<p className="hosted-notice" role="status">
 					Loading hosted agents…

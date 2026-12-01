@@ -19,9 +19,11 @@ import { checksSummary } from "../git/PrCard.tsx";
 import { asChanged, openThreads, useReview } from "./data.ts";
 import {
 	Checks,
+	EMPTY_REVIEW_DRAFT,
 	FileReview,
 	noPrText,
 	PrHead,
+	type ReviewDraft,
 	ReviewForm,
 	Summary,
 	ThreadsTruncated,
@@ -57,6 +59,7 @@ function ReviewSheet({
 	open: boolean;
 	onClose: () => void;
 }) {
+	const [draft, setDraft] = useState<ReviewDraft>(EMPTY_REVIEW_DRAFT);
 	return (
 		<SheetShell
 			open={open}
@@ -69,7 +72,14 @@ function ReviewSheet({
 		>
 			<div className="p-sheet-pad">
 				{open && (
-					<ReviewForm agentId={agent.id} r={r} mobile onDone={onClose} />
+					<ReviewForm
+						agentId={agent.id}
+						r={r}
+						mobile
+						draft={draft}
+						onDraft={setDraft}
+						onDone={onClose}
+					/>
 				)}
 			</div>
 		</SheetShell>
@@ -245,6 +255,7 @@ function ReviewPhoneImpl({ arg, params }: PageProps) {
 			</PageShell>
 			{ready && !file && (
 				<ReviewSheet
+					key={`${agent!.id}:${r!.pr!.url}`}
 					agent={agent!}
 					r={r!}
 					open={sheet}

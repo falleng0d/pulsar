@@ -225,6 +225,12 @@ export function mergeLimits(
 const NO_RESET_MS = DAY;
 /** Only a reading this recent warns (old session files replay on a new database). */
 const WARN_RECENT_MS = 6 * HOUR;
+function freshness(s: LimitState): number {
+	return s.harness === "claude" && (s.cached || !s.reached)
+		? HOUR
+		: WARN_RECENT_MS;
+}
+
 /** Codex's reset time moves by a second between events: same window within this. */
 const SAME_WINDOW_MS = 30 * MIN;
 
@@ -251,6 +257,7 @@ export function cleanLimits(v: unknown): LimitState[] {
 			label: text(o.label, 60),
 			usedPercent: used === null ? null : Math.max(0, Math.min(100, used)),
 			reached: o.reached === true,
+			...(o.cached === true && { cached: true as const }),
 			resetsAt,
 			at,
 			plan: typeof o.plan === "string" ? text(o.plan, 40) : null,
@@ -377,7 +384,8 @@ export class Limits {
 	forHarness(harness: string, now = Date.now()): LimitState[] {
 		return this.local(now).filter(
 			(s) =>
-				s.harness === harness && (s.reached || now - s.at <= WARN_RECENT_MS),
+				s.harness === harness &&
+				((s.reached && !s.cached) || now - s.at <= freshness(s)),
 		);
 	}
 
@@ -437,7 +445,7 @@ export class Limits {
 		const out: LimitWarning[] = [];
 		if (settings.enabled)
 			for (const s of [...states].sort((a, b) => b.at - a.at)) {
-				if (!current(s, now) || now - s.at > WARN_RECENT_MS) continue;
+				if (!current(s, now) || now - s.at > freshness(s)) continue;
 				const level = s.reached
 					? 101
 					: Math.max(

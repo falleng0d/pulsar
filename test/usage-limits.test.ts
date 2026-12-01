@@ -8,7 +8,12 @@ import { PulsarService } from "../src/service/index.ts";
 import { Store } from "../src/store.ts";
 import type { Agent } from "../src/types.ts";
 import { cleanLocalUsage, type PoolUsage, Usage } from "../src/usage/index.ts";
-import { Limits, limitsOf, windowLabel } from "../src/usage/limits.ts";
+import {
+	Limits,
+	limitsOf,
+	saveLimits,
+	windowLabel,
+} from "../src/usage/limits.ts";
 import { parseLine } from "../src/usage/parse.ts";
 import { until } from "./helpers.ts";
 import { browser, decrypt } from "./push-crypto.ts";
@@ -296,6 +301,22 @@ describe("warnings", () => {
 		expect(levels(l, [codex(99, { at: NOW - 7 * HOUR })])).toEqual([]);
 		expect(levels(l, [codex(99, { resetsAt: NOW - MIN })])).toEqual([]);
 		expect(levels(l, [codex(99)])).toEqual([95]);
+	});
+
+	test("stale cached Claude readings stay in Usage without triggering a warning or session chip", () => {
+		const l = new Limits(store);
+		const cached: LimitState = {
+			...codex(100, { at: NOW - 2 * HOUR }),
+			harness: "claude",
+			account: "",
+			window: "seven_day",
+			cached: true,
+		};
+		saveLimits(store, [cached]);
+		expect(l.local(NOW)).toContainEqual(cached);
+		expect(l.forHarness("claude", NOW)).toEqual([]);
+		expect(levels(l, [cached])).toEqual([]);
+		expect(levels(l, [{ ...cached, at: NOW }])).toEqual(["reached"]);
 	});
 
 	test("the same account on two machines warns once; hard stops of other harnesses warn too", () => {

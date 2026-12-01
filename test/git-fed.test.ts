@@ -343,14 +343,14 @@ test("PR review: reads from the home node; a resolve needs a proof for exactly i
 	expect((gh.state().threads as { isResolved: boolean }[])[0]!.isResolved).toBe(
 		true,
 	);
-	const review = { number: 5, event: "comment", body: "Looks fine" };
+	const review = { number: 5, head, event: "comment", body: "Looks fine" };
 	res = await api(`/agents/${enc(address)}/git/review`, {
 		...review,
 		assertion: await signed("git.review", review),
 	});
 	expect(res.status).toBe(200);
 	expect(gh.state().submitted).toEqual([
-		{ number: "5", flag: "--comment", body: "Looks fine" },
+		{ number: "5", commit: head, event: "COMMENT", body: "Looks fine" },
 	]);
 	const audit = home.store.db
 		.prepare(

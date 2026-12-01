@@ -2,6 +2,8 @@ import { createHash } from "node:crypto";
 import { realpath, stat } from "node:fs/promises";
 import { homedir as osHome, userInfo } from "node:os";
 import { basename, dirname, isAbsolute, join, relative } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { canonicalJson, sha256hex } from "../canonical.ts";
 import { exec } from "../exec.ts";
 import { runGit, worktreeRoot } from "../git-write.ts";
 import { ACP_PROVIDERS } from "../harnesses/acp-catalog.ts";
@@ -294,6 +296,7 @@ const TIMING: LaunchTiming = {
 /** A read the home node answers for another node (federation `launch.*`). */
 export type LaunchRead =
 	| { op: "launch.status"; id: string }
+	| { op: "launch.receipt"; nonce: string }
 	| { op: "launch.options" }
 	| { op: "launch.refs"; cwd: string };
 
@@ -339,7 +342,19 @@ interface Running {
 	resume?: Resume;
 	state: LaunchState;
 	params: LaunchParams;
-	nonce: string;
+	digest?: string;
+}
+
+interface LaunchReceipt {
+	digest: string;
+	state: LaunchState;
+}
+
+const RECEIPT_PREFIX = "launch:receipt:";
+const RECEIPT_KEEP_MS = 7 * 24 * 60 * 60_000;
+
+function launchId(login: string, nonce: string) {
+	return `l${sha256hex(canonicalJson([login.toLowerCase(), nonce])).slice(0, 24)}`;
 }
 
 const FINAL = new Set(["done", "failed"]);
@@ -357,16 +372,23 @@ export class Launches {
 	private d: LaunchDeps;
 	private t: LaunchTiming;
 	private runs = new Map<string, Running>();
-	/** `<login> <nonce>` → launch id, so a repeated press starts nothing new. */
-	private nonces = new Map<string, string>();
-	private starting = new Map<string, Promise<LaunchState>>();
+	private starting = new Map<
+		string,
+		{ digest: string; promise: Promise<LaunchState> }
+	>();
+	private following = new Map<string, AbortController>();
+	private lastReceiptPrune = 0;
 	private harnessCache: { at: number; ids: Set<string> } | null = null;
 	private probing: Promise<Set<string> | null> | null = null;
-	private seq = 0;
 
 	constructor(deps: LaunchDeps) {
 		this.d = deps;
 		this.t = { ...TIMING, ...deps.timing };
+	}
+
+	stopFollowing() {
+		for (const follow of this.following.values()) follow.abort();
+		this.following.clear();
 	}
 
 	/** The login shell harnesses start under. */
@@ -413,7 +435,37 @@ export class Launches {
 
 	/** A launch by id: this node's, or one it follows on another machine. */
 	get(id: string): LaunchState | null {
-		return this.runs.get(id)?.state ?? null;
+		const active = this.runs.get(id)?.state;
+		if (active) return active;
+		const saved = this.receipt(id)?.state;
+		if (!saved || FINAL.has(saved.step)) return saved ?? null;
+		if (saved.sent && saved.agentId)
+			return { ...saved, step: "done", detail: null };
+		const mayHaveSent = saved.prompt && saved.step === "sending" && !saved.sent;
+		return {
+			...saved,
+			step: "failed",
+			uncertain: true,
+			error: mayHaveSent
+				? "Pulsar restarted before confirming the first message. Check the original session before trying again."
+				: "Pulsar restarted while this agent was starting. Check the original terminal before trying again.",
+		};
+	}
+
+	private receipt(id: string): LaunchReceipt | null {
+		const raw = this.d.store.metaGet(RECEIPT_PREFIX + id);
+		return raw ? (JSON.parse(raw) as LaunchReceipt) : null;
+	}
+
+	private persist(run: Running) {
+		if (run.digest)
+			this.d.store.metaSet(
+				RECEIPT_PREFIX + run.state.id,
+				JSON.stringify({
+					digest: run.digest,
+					state: run.state,
+				} satisfies LaunchReceipt),
+			);
 	}
 
 	/**
@@ -449,18 +501,23 @@ export class Launches {
 	/** The acting handler: checks the request, starts the launch, returns at once. */
 	start(user: VerifiedUser, raw: unknown): Promise<LaunchState> {
 		const p = parseLaunchParams(raw);
-		const key = `${user.login} ${p.nonce}`;
-		const held = this.nonces.get(key);
-		if (held && this.runs.has(held))
-			return Promise.resolve({ ...this.runs.get(held)!.state });
-		// Two presses at once: the second waits for the first.
-		const busy = this.starting.get(key);
-		if (busy) return busy;
-		const started = this.startOnce(user, p, key).finally(() =>
-			this.starting.delete(key),
+		const id = launchId(user.login, p.nonce);
+		const digest = sha256hex(canonicalJson(p));
+		const held = this.receipt(id);
+		const busy = this.starting.get(id);
+		const previousDigest = held?.digest ?? busy?.digest;
+		if (previousDigest && previousDigest !== digest)
+			throw new RpcError(
+				"conflict",
+				"This request ID belongs to a different launch",
+			);
+		if (held) return Promise.resolve({ ...this.get(id)! });
+		if (busy) return busy.promise;
+		const promise = this.startOnce(user, p, id, digest).finally(() =>
+			this.starting.delete(id),
 		);
-		this.starting.set(key, started);
-		return started;
+		this.starting.set(id, { digest, promise });
+		return promise;
 	}
 
 	private async prepareResume(
@@ -575,7 +632,8 @@ export class Launches {
 	private async startOnce(
 		user: VerifiedUser,
 		p: LaunchParams,
-		key: string,
+		id: string,
+		digest: string,
 	): Promise<LaunchState> {
 		this.prune();
 
@@ -590,7 +648,6 @@ export class Launches {
 			branch: string;
 			base: string;
 		} | null = null;
-		const id = `${Date.now().toString(36)}${(this.seq++ % 1296).toString(36).padStart(2, "0")}`;
 		if (p.workspace === "worktree") {
 			const root = await worktreeRoot(cwd);
 			if (!root)
@@ -652,9 +709,9 @@ export class Launches {
 			startedAt: now,
 			updatedAt: now,
 		};
-		const run: Running = { state, params: p, nonce: p.nonce, resume };
+		const run: Running = { state, params: p, digest, resume };
+		this.persist(run);
 		this.runs.set(id, run);
-		this.nonces.set(key, id);
 		this.emit(run);
 		void this.drive(run, user, worktree).catch((e: unknown) =>
 			this.fail(run, user, (e as Error).message || "launch failed"),
@@ -860,7 +917,8 @@ export class Launches {
 				return this.fail(
 					run,
 					user,
-					`Couldn't send your message: ${(e as Error).message}`,
+					`Couldn't confirm your first message: ${(e as Error).message}`,
+					true,
 				);
 			}
 			// Only a message handed to the session counts as sent.
@@ -868,7 +926,8 @@ export class Launches {
 				return this.fail(
 					run,
 					user,
-					`Couldn't send your message (${state ?? "no receipt"})`,
+					`Couldn't confirm your first message (${state ?? "no receipt"})`,
+					state === null || state === "queued" || state === "held",
 				);
 			this.set(run, { sent: true });
 		}
@@ -1005,13 +1064,23 @@ export class Launches {
 				changed = true;
 			}
 		if (!changed) return;
-		s.updatedAt = Date.now();
+		s.updatedAt = Math.max(Date.now(), s.updatedAt + 1);
+		this.persist(run);
 		this.emit(run);
 	}
 
-	private fail(run: Running, user: Principal, error: string) {
+	private fail(
+		run: Running,
+		user: Principal,
+		error: string,
+		uncertain = false,
+	) {
 		if (FINAL.has(run.state.step)) return;
-		this.set(run, { step: "failed", error: error.slice(0, 500) });
+		this.set(run, {
+			step: "failed",
+			error: error.slice(0, 500),
+			...(uncertain && { uncertain: true }),
+		});
 		this.audit(user, run, false, error);
 	}
 
@@ -1045,10 +1114,15 @@ export class Launches {
 	/** Drops finished launches past `keepMs`. */
 	private prune(now = Date.now()) {
 		for (const [id, r] of this.runs)
-			if (FINAL.has(r.state.step) && now - r.state.updatedAt > this.t.keepMs) {
+			if (FINAL.has(r.state.step) && now - r.state.updatedAt > this.t.keepMs)
 				this.runs.delete(id);
-				for (const [k, v] of this.nonces) if (v === id) this.nonces.delete(k);
-			}
+		if (now - this.lastReceiptPrune < this.t.keepMs) return;
+		this.lastReceiptPrune = now;
+		for (const { key, value } of this.d.store.metaByPrefix(RECEIPT_PREFIX)) {
+			const r = JSON.parse(value) as LaunchReceipt;
+			if (now - r.state.updatedAt > RECEIPT_KEEP_MS)
+				this.d.store.metaDelete(key);
+		}
 	}
 
 	// ------------------------------------------------------- another machine
@@ -1064,14 +1138,13 @@ export class Launches {
 	): LaunchState {
 		const id = `${machineId}/${first.id}`;
 		const held = this.runs.get(id);
-		if (held) return held.state;
 		const local = (r: LaunchState): LaunchState => ({
 			...r,
 			id,
 			machineId,
 			agentId: r.agentId ? `${machineId}/${r.agentId}` : null,
 		});
-		const run: Running = {
+		const run: Running = held ?? {
 			state: local(first),
 			params: {
 				nonce: "remote",
@@ -1079,25 +1152,45 @@ export class Launches {
 				harness: first.harness,
 				workspace: "current",
 			},
-			nonce: "",
 		};
+		const initial = local(first);
+		if (held && initial.updatedAt < held.state.updatedAt) return held.state;
+		run.state = initial;
 		this.runs.set(id, run);
 		this.emit(run);
+		if (FINAL.has(run.state.step) || this.following.has(id))
+			return { ...run.state };
+		const controller = new AbortController();
+		this.following.set(id, controller);
 		const pool = this.d.registry.pool!;
 		void (async () => {
 			let misses = 0;
 			let doneSeen: number | null = null;
 			const until = Date.now() + this.t.readyMs + this.t.terminalMs + 60_000;
-			while (!FINAL.has(run.state.step) && Date.now() < until) {
+			while (
+				!controller.signal.aborted &&
+				!FINAL.has(run.state.step) &&
+				Date.now() < until
+			) {
 				// Every read leaves an audit row there: slower while a dialog waits.
-				const wait = this.t.followMs * (run.state.step === "terminal" ? 3 : 1);
-				await new Promise((r) => setTimeout(r, wait));
+				const wait =
+					this.t.followMs *
+					Math.max(
+						run.state.step === "terminal" ? 3 : 1,
+						2 ** Math.min(4, misses),
+					);
+				await delay(wait, undefined, {
+					signal: controller.signal,
+					ref: false,
+				}).catch(() => {});
+				if (controller.signal.aborted) return;
 				try {
 					const next = (await pool.launchRead?.(
 						machineId,
 						{ op: "launch.status", id: first.id },
 						as,
 					)) as LaunchState | undefined;
+					if (controller.signal.aborted) return;
 					if (!next) break;
 					misses = 0;
 					const l = local(next);
@@ -1114,24 +1207,25 @@ export class Launches {
 						if (Date.now() - doneSeen < 15_000) continue;
 					}
 					const changed =
-						l.updatedAt !== run.state.updatedAt || l.step !== run.state.step;
+						l.updatedAt !== run.state.updatedAt ||
+						l.step !== run.state.step ||
+						run.state.reconnecting;
 					run.state = l;
 					if (changed) this.emit(run);
 				} catch {
-					// A few missed reads are a slow link; many are a lost machine.
-					if (++misses >= 10) break;
+					if (++misses === 3) {
+						run.state = { ...run.state, reconnecting: true };
+						this.emit(run);
+					}
 				}
 			}
-			if (!FINAL.has(run.state.step)) {
-				run.state = {
-					...run.state,
-					step: "failed",
-					error: `Lost touch with ${run.state.machine}; the agent may still start there`,
-					updatedAt: Date.now(),
-				};
+			if (!controller.signal.aborted && !FINAL.has(run.state.step)) {
+				run.state = { ...run.state, reconnecting: true };
 				this.emit(run);
 			}
-		})();
+		})().finally(() => {
+			if (this.following.get(id) === controller) this.following.delete(id);
+		});
 		return { ...run.state };
 	}
 
@@ -1153,14 +1247,9 @@ export class Launches {
 		if (!pool.launchRead)
 			throw new RpcError("unreachable", "no other machines are linked");
 		const r = await pool.launchRead(id, req, principal);
-		if (req.op === "launch.status") {
-			const s = r as LaunchState;
-			return {
-				...s,
-				id: `${id}/${s.id}`,
-				machineId: id,
-				agentId: s.agentId ? `${id}/${s.agentId}` : null,
-			};
+		if (req.op === "launch.status" || req.op === "launch.receipt") {
+			if (r === null) return null;
+			return this.follow(id, r as LaunchState, principal);
 		}
 		return r;
 	}
@@ -1176,6 +1265,10 @@ export class Launches {
 					throw new RpcError("not_found", `no launch ${req.id}`);
 				return s;
 			}
+			case "launch.receipt":
+				if (!NONCE.test(req.nonce))
+					throw new RpcError("bad_request", "launch: bad nonce");
+				return this.get(launchId(principal.login, req.nonce));
 			case "launch.options":
 				return this.options();
 			case "launch.refs":

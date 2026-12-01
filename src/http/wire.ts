@@ -1351,6 +1351,8 @@ export interface GitResolveParams {
 /** `POST /agents/:id/git/review`: submit a review. */
 export interface GitReviewParams {
 	number: number;
+	/** The commit shown when the operator opened the review form. */
+	head: string;
 	event: "comment" | "approve" | "request_changes";
 	body: string;
 }
@@ -1702,6 +1704,8 @@ export interface LimitState {
 	label: string;
 	usedPercent: number | null;
 	reached: boolean;
+	/** The provider's cached quota reading, distinct from a rejected request. */
+	cached?: true;
 	/** When the window resets (ms), when known. */
 	resetsAt: number | null;
 	/** When the harness reported it (ms). */
@@ -1917,6 +1921,10 @@ export interface LaunchState {
 	cwd: string;
 	branch: string | null;
 	step: LaunchStep;
+	/** A previously running launch interrupted by its home daemon restarting. */
+	uncertain?: true;
+	/** The relay has lost contact with the home daemon. */
+	reconnecting?: true;
 	/** The terminal's dialog, or how far a step got. */
 	detail: string | null;
 	/** Why it failed (`step: "failed"`). */

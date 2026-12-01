@@ -41,7 +41,7 @@ export default function Limits({ report }: { report: UsageReport }) {
 					const level = levelOf(l, thresholds);
 					const plan = planText(l.plan);
 					const reset = [
-						l.reached ? reachedText(l.at) : asOfText(l),
+						l.reached && !l.cached ? reachedText(l.at) : asOfText(l),
 						resetText(l.resetsAt),
 					]
 						.filter(Boolean)

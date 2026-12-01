@@ -802,6 +802,45 @@ describe.skipIf(!HAS_TMUX)("launching on this node", () => {
 		}
 	});
 
+	test("a durable launch receipt prevents another pane after a home restart", async () => {
+		mode = "plain";
+		const p = {
+			nonce: nonce(),
+			cwd: project,
+			harness: "pi",
+			workspace: "current",
+			prompt: "only once",
+		};
+		const started = await home.service.launches.launch(VERIFIED, null, p);
+		await until(() => now(home, started.id).step === "waiting", 5000);
+		const restarted = new Launches({ store: home.store } as LaunchDeps);
+		const received = await restarted.readHere(VERIFIED, {
+			op: "launch.receipt",
+			nonce: p.nonce,
+		});
+		expect(received).toMatchObject({
+			id: started.id,
+			step: "failed",
+			uncertain: true,
+			session: started.session,
+		});
+		expect(received).toEqual(await restarted.start(VERIFIED, p));
+		expect(() =>
+			restarted.start(VERIFIED, { ...p, prompt: "different" }),
+		).toThrow("different launch");
+		expect(
+			tmux("list-sessions", "-F", "#{session_name}")
+				.split("\n")
+				.filter((name) => name === started.session),
+		).toHaveLength(1);
+		tmux("kill-session", "-t", `=${started.session}`);
+		await until(() => now(home, started.id).step === "failed", 5000);
+		expect(await restarted.start(VERIFIED, p)).toMatchObject({
+			id: started.id,
+			step: "failed",
+		});
+	});
+
 	test("a repeated press starts nothing new", async () => {
 		mode = "plain";
 		const p = {
@@ -1265,7 +1304,12 @@ describe.skipIf(!HAS_TMUX)("launching on another machine", () => {
 		await until(() => now(home, localId)?.step === "waiting", 5000);
 		const { agent, close } = register(home, now(home, localId));
 		try {
+			tailnet.partition("relay", "home");
+			await until(() => !!now(relay, s.id).reconnecting, 10_000);
+			expect(now(relay, s.id).step).not.toBe("failed");
 			home.service.registry.setStatus(agent, "idle");
+			await until(() => now(home, localId).step === "done", 5_000);
+			tailnet.heal("relay", "home");
 			await until(() => now(relay, s.id).step === "done", 8000);
 			expect(now(relay, s.id).agentId).toBe(`${hid}/${agent.id}`);
 			// Sent on the home node, as the verified operator.
@@ -1288,7 +1332,14 @@ describe.skipIf(!HAS_TMUX)("launching on another machine", () => {
 				id: localId,
 			})) as LaunchState;
 			expect(st.id).toBe(s.id);
+			const recovered = await relay.service.launches.read(USER, "home", {
+				op: "launch.receipt",
+				nonce: params.nonce,
+			});
+			expect(recovered).toMatchObject({ id: s.id, step: "done", sent: true });
+			expect(sends.filter((send) => send.agentId === agent.id)).toHaveLength(1);
 		} finally {
+			tailnet.heal("relay", "home");
 			close();
 			tmux("kill-session", "-t", `=${now(home, localId).session}`);
 		}
@@ -1542,6 +1593,19 @@ describe.skipIf(!HAS_TMUX)("over HTTP", () => {
 		);
 		const got = await api<LaunchState>("GET", `/launches/${r.body.id}`);
 		expect(got.body.id).toBe(r.body.id);
+		const receipt = await api<{ launch: LaunchState | null }>(
+			"GET",
+			`/launches/receipt?nonce=${params.nonce}`,
+		);
+		expect(receipt.body.launch?.id).toBe(r.body.id);
+		expect(
+			(
+				await api<{ launch: null }>(
+					"GET",
+					"/launches/receipt?nonce=missing-request",
+				)
+			).body.launch,
+		).toBeNull();
 		expect((await api("GET", "/launches/nope")).status).toBe(404);
 		ac.abort();
 		await until(() => now(home, r.body.id).step === "waiting", 5000);

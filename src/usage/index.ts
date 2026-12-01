@@ -24,9 +24,9 @@ import { type AcpUsage, loadAcpUsage } from "./acp.ts";
 import { supportsAcpTurnUsage } from "./acp-turn.ts";
 import { cleanLimits, current, Limits } from "./limits.ts";
 import {
+	billableTokens,
 	costOf,
 	DEFAULT_PRICES,
-	hasHaikuContextTier,
 	isLocalModel,
 	normalizeModel,
 	PRICE_FIELDS,
@@ -562,14 +562,15 @@ ORDER BY (path LIKE '%' || ? || '.jsonl') DESC, last_at DESC LIMIT 1`,
 				cache.set(key, p);
 			}
 			if (!p) return null;
-			const premium =
-				t.longContext &&
-				harness === "claude" &&
-				hasHaikuContextTier(model) &&
-				p === DEFAULT_PRICES["claude-haiku-5-5"]
-					? 4 * costOf(t.longContext, p)
-					: 0;
-			return costOf(t, p) + premium;
+			return costOf(
+				billableTokens(
+					t,
+					harness,
+					model,
+					p === DEFAULT_PRICES["claude-haiku-5-5"],
+				),
+				p,
+			);
 		};
 	}
 

@@ -1,5 +1,6 @@
+import { useEffect, useState } from "react";
 import { launchable } from "../../../../src/harnesses/catalog.ts";
-import { ApiError, api, request } from "../../api/client.ts";
+import { ApiError, api, ProveCancelled, request } from "../../api/client.ts";
 import type {
 	LaunchHarness,
 	LaunchOptions,
@@ -100,35 +101,161 @@ export function newNonce(): string {
  * Starts an agent: Prove Human here, or that machine's own passkey check
  * (api.acting). `params` go out exactly as signed.
  */
-export async function startLaunch(
+async function startLaunch(
 	machine: string,
 	params: LaunchParams,
+	onSend: () => void,
 ): Promise<LaunchState> {
 	listen();
-	const remote = !isLocal(machine);
+	const remote = !!machine && (!hello.peek() || !isLocal(machine));
 	const target = remote ? { machine } : {};
 	const s = await api.acting(
 		"agents.launch",
 		target,
 		params,
-		(assertion) =>
-			request<LaunchState>("/agents/launch", {
+		(assertion) => {
+			onSend();
+			return request<LaunchState>("/agents/launch", {
 				method: "POST",
 				body: {
 					...(remote ? { machine } : {}),
 					params,
 					...(assertion !== undefined ? { assertion } : {}),
 				},
-			}),
+			});
+		},
 		"act",
 	);
 	put(s);
 	return s;
 }
 
+interface LaunchAttempt {
+	machine: string;
+	params: LaunchParams;
+	at: number;
+	id?: string;
+}
+
+const attemptKey = (key: string) => `pulsar:launch:${key}`;
+
+function savedAttempt(key: string): LaunchAttempt | null {
+	try {
+		const raw = sessionStorage.getItem(attemptKey(key));
+		const saved = raw ? (JSON.parse(raw) as LaunchAttempt) : null;
+		return saved?.params.nonce && Date.now() - saved.at < 7 * 24 * 60 * 60_000
+			? saved
+			: null;
+	} catch {
+		return null;
+	}
+}
+
+/** Keep one operation's exact request while delivery or its result is uncertain. */
+export function useLaunchAttempt(key: string) {
+	const [attempt, setAttempt] = useState(() => savedAttempt(key));
+	const [id, setId] = useState<string | null>(null);
+	const [busy, setBusy] = useState(false);
+	const [missing, setMissing] = useState(false);
+	const [error, setError] = useState("");
+	const launch = id ? launches.value.get(id) : undefined;
+
+	function remember(value: LaunchAttempt | null) {
+		setAttempt(value);
+		setMissing(false);
+		try {
+			if (value) sessionStorage.setItem(attemptKey(key), JSON.stringify(value));
+			else sessionStorage.removeItem(attemptKey(key));
+		} catch {}
+	}
+
+	async function check(value = attempt) {
+		if (!value) return;
+		listen();
+		setBusy(true);
+		setError("");
+		try {
+			const q = new URLSearchParams({ nonce: value.params.nonce });
+			if (value.machine) q.set("machine", value.machine);
+			const found = await request<{ launch: LaunchState | null }>(
+				`/launches/receipt?${q}`,
+			)
+				.then(({ launch }) => launch)
+				.catch((e: unknown) => {
+					// Older homes can look up a known launch by id only.
+					if (
+						value.id &&
+						e instanceof ApiError &&
+						(e.code === "unsupported" || e.status === 404)
+					)
+						return request<LaunchState>(`/launches/${enc(value.id)}`);
+					throw e;
+				});
+			setMissing(!found);
+			if (found) {
+				put(found);
+				setId(found.id);
+				remember({ ...value, id: found.id });
+			} else setError("The home machine has no receipt for this request yet.");
+		} catch (e) {
+			setError(launchError(e, value.machine));
+		} finally {
+			setBusy(false);
+		}
+	}
+
+	async function run(machine: string, params: LaunchParams) {
+		const value = { machine, params, at: attempt?.at ?? Date.now() };
+		let posted = false;
+		setId(null);
+		setError("");
+		setBusy(true);
+		try {
+			const result = await startLaunch(machine, params, () => {
+				posted = true;
+				remember(value);
+			});
+			remember({ ...value, id: result.id });
+			setId(result.id);
+			return true;
+		} catch (e) {
+			const definite =
+				e instanceof ApiError &&
+				[
+					"bad_request",
+					"conflict",
+					"forbidden",
+					"not_found",
+					"unsupported",
+				].includes(e.code ?? "");
+			const cancelled =
+				e instanceof ProveCancelled ||
+				(!posted && e instanceof Error && e.name === "NotAllowedError");
+			if (posted && (cancelled || definite)) remember(null);
+			if (!cancelled) setError(launchError(e, machine));
+			return false;
+		} finally {
+			setBusy(false);
+		}
+	}
+
+	// A saved request is a receipt lookup. Opening a page never submits work.
+	useEffect(() => {
+		if (attempt) void check(attempt);
+	}, []);
+
+	function clear() {
+		setId(null);
+		remember(null);
+	}
+	return { attempt, launch, busy, missing, error, setError, run, check, clear };
+}
+
 /** Plain words for an error from the launch routes. */
 export function launchError(e: unknown, machine: string): string {
 	if (e instanceof ApiError) {
+		if (e.kind === "offline")
+			return "The connection was lost. Check the request status when you reconnect.";
 		if (e.code === "unsupported" || e.status === 404 || e.status === 501)
 			return e.code === "not_found"
 				? e.message
@@ -147,6 +274,7 @@ export const HARNESS_LABEL = Object.fromEntries(
 /** What a launch is doing, in a few words. */
 export function stepText(s: LaunchState): string {
 	const h = HARNESS_LABEL[s.harness];
+	if (s.reconnecting) return `Reconnecting to ${s.machine}…`;
 	switch (s.step) {
 		case "worktree":
 			return "Setting up worktree…";

@@ -144,6 +144,42 @@ test("a failed start says why and keeps the message for another try", async ({
 	await expect(page.getByRole("button", { name: "Start agent" })).toBeEnabled();
 });
 
+test("reload recovers the launch after its response was lost", async ({
+	page,
+	request,
+	context,
+}) => {
+	await open(page, "#/new");
+	await withPasskey(page, request, context);
+	await usePath(page, "~/Projects/trust-me");
+	let nonce = "";
+	let posts = 0;
+	await page.route("**/api/v1/agents/launch", async (route) => {
+		posts++;
+		nonce = route.request().postDataJSON().params.nonce;
+		expect((await route.fetch()).ok()).toBe(true);
+		await route.abort();
+	});
+	await page.getByRole("button", { name: "Start agent" }).click();
+	await proveInSheet(page);
+	await expect(
+		page.getByRole("button", { name: "Check launch status" }),
+	).toBeVisible();
+	const receipt = page.waitForRequest((r) =>
+		r.url().includes("/api/v1/launches/receipt?"),
+	);
+	await page.reload();
+	const query = new URL((await receipt).url()).searchParams;
+	expect(query.get("nonce")).toBe(nonce);
+	expect(query.get("machine")).toBe("studio");
+	await expect(draft(page).getByText(/tmux attach -t pulsar-/)).toBeVisible();
+	expect(posts).toBe(1);
+	await request.post("/api/v1/__mock/launch/answer", {
+		headers: { "X-Pulsar": "1" },
+	});
+	await expect(page).toHaveURL(/#\/a\//);
+});
+
 test("another machine: its own passkey check, no Prove Human sheet", async ({
 	page,
 	request,

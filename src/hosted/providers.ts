@@ -166,14 +166,12 @@ function cursorRepositories(entries: unknown, field: string): string | null {
 	return str([...names].join(", "));
 }
 
+const CURSOR_TERMINAL = new Set(["FINISHED", "ERROR", "CANCELLED", "EXPIRED"]);
 const CURSOR_RUN_STATUSES = new Set([
 	"CREATING",
 	"RUNNING",
 	"WAITING_FOR_BACKGROUND_WORK",
-	"FINISHED",
-	"ERROR",
-	"CANCELLED",
-	"EXPIRED",
+	...CURSOR_TERMINAL,
 ]);
 
 async function cursorWithLatestRun(
@@ -197,12 +195,14 @@ async function cursorWithLatestRun(
 		if (run?.id !== runId.data || run.agentId !== task.id) return task;
 		const updatedAt =
 			typeof run.updatedAt === "string" ? Date.parse(run.updatedAt) : NaN;
+		const status =
+			typeof run.status === "string" && CURSOR_RUN_STATUSES.has(run.status)
+				? run.status
+				: task.status;
 		return {
 			...task,
-			status:
-				typeof run.status === "string" && CURSOR_RUN_STATUSES.has(run.status)
-					? run.status
-					: task.status,
+			status,
+			canFollowUp: !agent.parentAgentId && CURSOR_TERMINAL.has(status),
 			updatedAt: updatedAt >= 0 ? updatedAt : task.updatedAt,
 			context:
 				task.context ??

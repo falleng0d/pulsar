@@ -1,67 +1,74 @@
-import { useEffect, useState } from "react";
-import { ProveCancelled } from "../../api/client.ts";
+import { useEffect } from "react";
 import type { AgentRow, LaunchHarness } from "../../api/types.ts";
 import { useAgent } from "../../data/index.ts";
 import { navigate } from "../../lib/router.ts";
 import { observer } from "../../lib/signals.ts";
 import { can } from "../../lib/store.ts";
-import {
-	launchError,
-	launches,
-	newNonce,
-	startLaunch,
-	stepText,
-} from "./state.ts";
+import { newNonce, stepText, useLaunchAttempt } from "./state.ts";
 
 export default observer(function ResumeSession({ agent }: { agent: AgentRow }) {
-	const [starting, setStarting] = useState(false);
-	const [launchId, setLaunchId] = useState("");
-	const [error, setError] = useState("");
-	const [nonce, setNonce] = useState(newNonce);
-	const launch = launches.value.get(launchId);
+	const run = useLaunchAttempt(`resume:${agent.id}`);
+	const { launch } = run;
 	const row = useAgent(agent.id);
 	useEffect(() => {
+		if (launch?.step === "failed" && !launch.uncertain) {
+			run.clear();
+			run.setError(launch.error ?? "Couldn't resume the session.");
+		}
 		if (launch?.step !== "done") return;
+		run.clear();
 		if (launch.agentId && launch.agentId !== agent.id)
 			navigate({ view: "agent", id: launch.agentId }, { replace: true });
 		else void row.refetch();
 	}, [launch?.step, launch?.agentId, agent.id]);
 	if (!can("launch") || !agent.cwd || !agent.sessionId) return null;
-	const pending = starting || (!!launch && launch.step !== "failed");
+	const pending = run.busy || (!!launch && launch.step !== "failed");
 	async function resume() {
 		if (pending || !agent.cwd || !agent.sessionId) return;
-		setStarting(true);
-		setError("");
-		try {
-			const result = await startLaunch(agent.machineId, {
-				nonce,
-				cwd: agent.cwd,
-				harness: agent.harness as LaunchHarness,
-				workspace: "current",
-				resumeSessionId: agent.sessionId,
-			});
-			setLaunchId(result.id);
-			setNonce(newNonce());
-		} catch (e) {
-			if (!(e instanceof ProveCancelled))
-				setError(launchError(e, agent.machineId));
-		} finally {
-			setStarting(false);
+		if (run.attempt) {
+			if (run.missing) await run.run(run.attempt.machine, run.attempt.params);
+			else await run.check();
+			return;
 		}
+		await run.run(agent.machineId, {
+			nonce: newNonce(),
+			cwd: agent.cwd,
+			harness: agent.harness as LaunchHarness,
+			workspace: "current",
+			resumeSessionId: agent.sessionId,
+		});
 	}
+	const label = pending
+		? launch
+			? stepText(launch)
+			: "Resuming…"
+		: run.attempt
+			? run.missing
+				? "Retry same resume"
+				: "Check resume status"
+			: "Resume session";
 	return (
 		<>
 			{" "}
-			<button
-				type="button"
-				className="btn"
-				disabled={pending}
-				onClick={() => void resume()}
-			>
-				{pending ? (launch ? stepText(launch) : "Resuming…") : "Resume session"}
-			</button>
-			{(error || launch?.step === "failed") && (
-				<span role="alert"> {error || launch?.error}</span>
+			{launch?.uncertain ? (
+				<button type="button" className="btn" onClick={run.clear}>
+					Dismiss recovery
+				</button>
+			) : (
+				<button
+					type="button"
+					className="btn"
+					disabled={pending}
+					onClick={() => void resume()}
+				>
+					{label}
+				</button>
+			)}
+			{(run.error || launch?.step === "failed") && (
+				<span role="alert"> {run.error || launch?.error}</span>
+			)}
+			{launch?.uncertain && launch.session && (
+				<code>tmux attach -t {launch.session}</code>
 			)}
 		</>
 	);

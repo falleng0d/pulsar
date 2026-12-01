@@ -7,6 +7,7 @@ import {
 	cacheHitRate,
 	cacheSavings,
 	compact,
+	costByType,
 	filterRows,
 	money,
 	percent,
@@ -112,6 +113,32 @@ describe("usage model", () => {
 		);
 		const m1 = { machine: "m1", harness: null };
 		expect(filterRows(report.rows, m1)).toHaveLength(2);
+	});
+
+	test("cost and cache savings by type include default long-context pricing", () => {
+		const model = "claude-haiku-5-5";
+		const counts = {
+			input: 60_000,
+			cacheRead: 50_000,
+			output: 1000,
+			cacheWrite5m: 0,
+			cacheWrite1h: 0,
+		};
+		const rows = [row({ ...counts, model, longContext: counts, cost: 0.035 })];
+		const rate = {
+			model,
+			input: 0.1,
+			output: 0.5,
+			cacheRead: 0.01,
+			cacheWrite5m: 0.125,
+			cacheWrite1h: 0.2,
+		};
+		const standard = [{ ...rate, source: "default" as const }];
+		const custom = [{ ...rate, source: "custom" as const }];
+		const parts = costByType(rows, standard);
+		expect(Object.values(parts).reduce((a, b) => a + b)).toBeCloseTo(0.035);
+		expect(cacheSavings(rows, standard)).toBeCloseTo(0.0225);
+		expect(cacheSavings(rows, custom)).toBeCloseTo(0.0045);
 	});
 
 	test("shares per harness and model follow the metric", () => {

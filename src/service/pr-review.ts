@@ -112,7 +112,9 @@ export function resolveParams(v: unknown): GitResolveParams {
 }
 
 export function reviewParams(v: unknown): GitReviewParams {
-	const o = plain(v, ["number", "event", "body"], "review");
+	const o = plain(v, ["number", "head", "event", "body"], "review");
+	const head = str(o, "head", 40);
+	if (!SHA.test(head)) bad("head: expected a commit id");
 	const event = o.event;
 	if (event !== "comment" && event !== "approve" && event !== "request_changes")
 		bad("event: comment, approve or request_changes");
@@ -120,6 +122,7 @@ export function reviewParams(v: unknown): GitReviewParams {
 	const b = body(o, event !== "approve");
 	return {
 		number: int(o, "number"),
+		head,
 		event: event as GitReviewParams["event"],
 		body: b,
 	};

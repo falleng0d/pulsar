@@ -497,27 +497,42 @@ describe("service and routes", () => {
 		await run("git.resolve", { number: 12, thread: THREAD, resolved: false });
 		await run("git.review", {
 			number: 12,
+			head: HEAD,
 			event: "request_changes",
 			body: "--approve",
 		});
-		await run("git.review", { number: 12, event: "approve", body: "" });
+		await run("git.review", {
+			number: 12,
+			head: HEAD,
+			event: "approve",
+			body: "",
+		});
 		st = gh.state();
 		expect((st.threads as { isResolved: boolean }[])[0]!.isResolved).toBe(
 			false,
 		);
 		expect(st.submitted).toEqual([
-			{ number: "12", flag: "--request-changes", body: "--approve" },
-			{ number: "12", flag: "--approve", body: "" },
+			{
+				number: "12",
+				commit: HEAD,
+				event: "REQUEST_CHANGES",
+				body: "--approve",
+			},
+			{ number: "12", commit: HEAD, event: "APPROVE", body: "" },
 		]);
-		const review = gh.calls().find((c) => c[1] === "review")!;
+		const endpoint = `repos/${SLUG}/pulls/12/reviews`;
+		const review = gh.calls().find((c) => c.includes(endpoint))!;
 		expect(review).toEqual([
-			"pr",
-			"review",
-			"12",
-			"--repo",
-			SLUG,
-			"--request-changes",
-			"--body=--approve",
+			"api",
+			"-X",
+			"POST",
+			endpoint,
+			"-f",
+			`commit_id=${HEAD}`,
+			"-f",
+			"event=REQUEST_CHANGES",
+			"-f",
+			"body=--approve",
 		]);
 		const ops = store.db
 			.prepare(
@@ -577,6 +592,17 @@ describe("service and routes", () => {
 			"The PR has new commits. Reload to comment on the latest code.",
 		);
 		expect((await service.prReview.review(a.id)).head).toBe(NEW);
+		expect(
+			await message(
+				run("git.review", {
+					number: 12,
+					head: HEAD,
+					event: "approve",
+					body: "",
+				}),
+			),
+		).toBe("The PR has new commits. Review the latest code before submitting.");
+		expect(gh.state().submitted).toBeUndefined();
 		gh.set({
 			...state("rv-refuse"),
 			writeError:
@@ -584,13 +610,23 @@ describe("service and routes", () => {
 		});
 		expect(
 			await message(
-				run("git.review", { number: 12, event: "approve", body: "" }),
+				run("git.review", {
+					number: 12,
+					head: HEAD,
+					event: "approve",
+					body: "",
+				}),
 			),
 		).toContain("Can not approve your own pull request");
 		gh.set({ prs: {} });
 		expect(
 			await message(
-				run("git.review", { number: 12, event: "comment", body: "x" }),
+				run("git.review", {
+					number: 12,
+					head: HEAD,
+					event: "comment",
+					body: "x",
+				}),
 			),
 		).toBe("This branch has no PR any more.");
 	});
@@ -633,10 +669,24 @@ describe("service and routes", () => {
 			),
 		).toBe("bad_request");
 		expect(
-			await code(run("git.review", { number: 12, event: "merge", body: "x" })),
+			await code(
+				run("git.review", {
+					number: 12,
+					head: HEAD,
+					event: "merge",
+					body: "x",
+				}),
+			),
 		).toBe("bad_request");
 		expect(
-			await code(run("git.review", { number: 12, event: "comment", body: "" })),
+			await code(
+				run("git.review", {
+					number: 12,
+					head: HEAD,
+					event: "comment",
+					body: "",
+				}),
+			),
 		).toBe("bad_request");
 		expect(gh.state().posted ?? []).toEqual([]);
 		expect(gh.state().submitted ?? []).toEqual([]);
@@ -667,6 +717,7 @@ describe("service and routes", () => {
 			(
 				await post(`/agents/${id}/git/review`, {
 					number: 12,
+					head: HEAD,
 					event: "comment",
 					body: "x",
 				})

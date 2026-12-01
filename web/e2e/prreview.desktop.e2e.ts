@@ -232,6 +232,43 @@ test.describe("PR review", () => {
 		);
 	});
 
+	test("a verdict stays on the original commit and preserves its draft after changes", async ({
+		page,
+		request,
+		context,
+		errors,
+	}) => {
+		const { main } = await openReview(page, request, context);
+		await main.getByRole("button", { name: "Submit review" }).click();
+		const form = page.getByRole("dialog", { name: "Submit review" });
+		const summary = form.getByLabel("Review summary");
+		const submit = form.getByRole("button", { name: "Submit review" });
+		await summary.fill("Please keep the new test.");
+		await mock(request, "prreview", {
+			agent: "apparish-auth",
+			set: { head: "a".repeat(40) },
+		});
+		await submit.click();
+		await proveInSheet(page);
+		await expect(form.getByRole("alert")).toContainText(
+			"The pull request changed",
+		);
+		await expect(submit).toBeDisabled();
+		await expect(summary).toHaveValue("Please keep the new test.");
+		await form.getByRole("button", { name: "Cancel" }).click();
+		await main.getByRole("tab", { name: /Files/ }).click();
+		await main.getByRole("button", { name: "Submit review" }).click();
+		await expect(summary).toHaveValue("Please keep the new test.");
+		await expect(submit).toBeEnabled();
+		await submit.click();
+		await expect(toast(page, "Review submitted")).toBeVisible();
+		errors.splice(
+			0,
+			errors.length,
+			...errors.filter((e) => !/status of 409/.test(e)),
+		);
+	});
+
 	test("feedback never hides: threads not all read, and a diff that fails to load", async ({
 		page,
 		request,

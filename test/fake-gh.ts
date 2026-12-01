@@ -32,7 +32,7 @@ export interface FakeGhState {
 	threadPrs?: Record<string, { number: number; repo: string }>;
 	/** Line comments posted (`api -X POST .../comments`), and reviews submitted. */
 	posted?: Record<string, string>[];
-	submitted?: { number: string; flag: string; body: string }[];
+	submitted?: { number: string; commit: string; event: string; body: string }[];
 	/** The next write (`pr review`, a POST, a mutation) fails with this on stderr. */
 	writeError?: string;
 }
@@ -94,14 +94,6 @@ if (a[0] === "issue" && a[1] === "view") {
 const save = () => writeFileSync(file, JSON.stringify(st));
 const fields = () => { const o = {}; for (let i = 0; i < a.length; i++) if (a[i] === "-f" || a[i] === "-F") { const kv = a[i + 1]; const eq = kv.indexOf("="); o[kv.slice(0, eq)] = kv.slice(eq + 1); } return o; };
 const writeFail = () => { if (st.writeError) { const m = st.writeError; delete st.writeError; save(); console.error(m); process.exit(1); } };
-if (a[0] === "pr" && a[1] === "review") {
-	writeFail();
-	const flag = a.find((x) => x === "--approve" || x === "--comment" || x === "--request-changes");
-	const body = (a.find((x) => x.startsWith("--body=")) ?? "--body=").slice(7);
-	(st.submitted ??= []).push({ number: a[2], flag, body });
-	save();
-	process.exit(0);
-}
 if (a[0] === "api" && a[1] === "graphql") {
 	const f = fields();
 	const q = f.query ?? "";
@@ -137,7 +129,10 @@ if (a[0] === "api" && (a.find((x) => x.startsWith("repos/")) ?? "").endsWith("/f
 if (a[0] === "api" && a.includes("POST")) {
 	writeFail();
 	const f = fields();
-	(st.posted ??= []).push(f);
+	const endpoint = a.find((x) => x.startsWith("repos/")) ?? "";
+	const match = /\\/pulls\\/(\\d+)\\/reviews$/.exec(endpoint);
+	if (match) (st.submitted ??= []).push({ number: match[1], commit: f.commit_id, event: f.event, body: f.body });
+	else (st.posted ??= []).push(f);
 	save();
 	console.log(JSON.stringify({ id: 1 }));
 	process.exit(0);
