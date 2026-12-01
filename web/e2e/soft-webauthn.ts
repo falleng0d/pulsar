@@ -92,11 +92,15 @@ export async function softAuthenticator(page: Page) {
 			getClientExtensionResults: () => ({}),
 		});
 
-		// On the prototype: WebKit may hand out a fresh `navigator.credentials`
-		// wrapper later, which drops own properties.
-		const container = globalThis.CredentialsContainer?.prototype ?? {};
-		if (!navigator.credentials)
-			Object.defineProperty(navigator, "credentials", { value: container });
+		// WebKit can hand out a fresh credentials wrapper. Where the native
+		// prototype is absent, install the software container directly.
+		const prototype = globalThis.CredentialsContainer?.prototype;
+		const container = prototype ?? {};
+		if (!prototype)
+			Object.defineProperty(navigator, "credentials", {
+				configurable: true,
+				value: container,
+			});
 		container.create = (async (o: CredentialCreationOptions) => {
 			const pk = o.publicKey!;
 			const rpId = pk.rp.id ?? location.hostname;

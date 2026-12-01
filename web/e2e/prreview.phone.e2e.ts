@@ -60,10 +60,9 @@ test.describe("PR review (phone)", () => {
 		browserName,
 		request,
 	}) => {
-		// Linux WebKit (CI) has no WebAuthn at all: Prove Human can't run.
-		test.skip(
-			process.platform === "linux" && browserName === "webkit",
-			"no WebAuthn in Linux WebKit",
+		test.slow(
+			browserName === "webkit",
+			"WebKit runs the full passkey and review flow",
 		);
 		await openReview(page, request);
 		const view = page.locator(".prv-phone");
