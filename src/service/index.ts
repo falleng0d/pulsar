@@ -2470,6 +2470,7 @@ export class PulsarService {
 				const birth =
 					(root === me && typeof p.hookRevision === "string") ||
 					stop ||
+					(p.phase === "end" && p.interrupted === true) ||
 					pre ||
 					this.interrupts.hooks.has(me.id)
 						? await processStart(root.pid, "user")
@@ -2509,6 +2510,8 @@ export class PulsarService {
 				)
 					return { messages: [], terminate: true };
 				if (stop || p.phase === "end") {
+					if (!stop && birth && p.status === "idle" && p.interrupted === true)
+						this.router.retainNativeNextTurn(current);
 					const continueTurn =
 						stop &&
 						!!birth &&

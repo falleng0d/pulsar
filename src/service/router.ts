@@ -24,6 +24,7 @@ import type { Waiters } from "./waiters.ts";
 export const URGENT_HANDOFF = "sent with urgent priority";
 export const NATIVE_STEER = "pulsar-native-steer";
 export const NEXT_TURN = "pulsar-next-turn";
+export const NATIVE_AWAIT_PROMPT = "pulsar-native-await-prompt";
 
 const HOOK_BATCH = 8;
 const CONTINUATION_TTL_MS = 60_000;
@@ -534,6 +535,26 @@ export class Router {
 		return true;
 	}
 
+	/** A failed native turn must not wake itself with its previously staged input. */
+	retainNativeNextTurn(target: Agent) {
+		this.nativeContinuations.delete(target.id);
+		for (const message of this.store.unread(target.id, LIMITS.inboxCap)) {
+			if (
+				message.priority !== "normal" ||
+				!this.nativeNextTurn(target.id, message.id) ||
+				this.activeHandoff(target.id, message.id)
+			)
+				continue;
+			this.receipt(
+				message.id,
+				target,
+				"queued",
+				NATIVE_AWAIT_PROMPT,
+				"Waiting for a new user prompt because the previous native turn did not finish normally",
+			);
+		}
+	}
+
 	private nativeNextTurn(target: string, message: string) {
 		const receipt = this.store.receipt(message, target);
 		return receipt?.state === "queued" && receipt.via === NEXT_TURN;
@@ -751,6 +772,7 @@ export class Router {
 				msg.priority === "fyi" ||
 				receipt?.state !== "queued" ||
 				receipt.via === NEXT_TURN ||
+				receipt.via === NATIVE_AWAIT_PROMPT ||
 				receipt.via === NATIVE_STEER
 			)
 				continue;

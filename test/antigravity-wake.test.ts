@@ -198,8 +198,6 @@ if (operation === "get-conversation-metadata") {
 				hook("Stop", unbound, sessionId, 0, data);
 			const boundaryFyi = await send("do not start a turn", "fyi");
 			expect(await boundary()).toEqual({});
-			const next = await send("turn-boundary normal");
-			expect(next.receipts[0]?.via).toBe("pulsar-next-turn");
 			expect(
 				await boundary({ ...cleanStop, terminationReason: "CANCELLED" }),
 			).toEqual({});
@@ -207,6 +205,10 @@ if (operation === "get-conversation-metadata") {
 				{},
 			);
 			expect(await boundary({ ...cleanStop, fullyIdle: false })).toEqual({});
+			expect(await hook("PreInvocation", unbound, sessionId, 4)).toEqual({});
+			const next = await send("turn-boundary normal");
+			expect(next.receipts[0]?.via).toBe("pulsar-next-turn");
+
 			const outputs = await Promise.all([boundary(), boundary()]);
 			expect(outputs.filter((out) => out.decision === "continue")).toEqual([
 				{
@@ -470,6 +472,34 @@ if (operation === "get-conversation-metadata") {
 			expect(readFileSync(calls, "utf8")).not.toContain(
 				"urgent parent while running",
 			);
+			await hook("PreInvocation", unbound, sessionId, 0);
+			const heldAfterError = await send("held after provider failure");
+			expect(heldAfterError.receipts[0]?.via).toBe("pulsar-next-turn");
+			expect(
+				await boundary({
+					...cleanStop,
+					terminationReason: "ERROR",
+					error: "fixture",
+				}),
+			).toEqual({});
+			expect(daemon.service.registry.get(id)?.status).toBe("idle");
+			await daemon.service.router.releaseNextTurn(tracked);
+			await daemon.service.router.flushQueued(tracked);
+			expect(
+				daemon.service.store.receipt(heldAfterError.message.id, id),
+			).toMatchObject({
+				state: "queued",
+				via: "pulsar-native-await-prompt",
+			});
+			expect(readFileSync(calls, "utf8")).not.toContain(
+				"held after provider failure",
+			);
+			expect(
+				(await hook("PreInvocation", unbound, sessionId, 0)).injectSteps,
+			).toEqual([
+				{ userMessage: expect.stringContaining("held after provider failure") },
+			]);
+
 			// A newer relay can address only descendants in the native index.
 			const childReg = (key: string) => ({
 				...reg,

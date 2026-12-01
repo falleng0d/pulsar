@@ -23,6 +23,7 @@ import {
 } from "./pool.ts";
 import type { Registry } from "./registry.ts";
 import {
+	NATIVE_AWAIT_PROMPT,
 	NATIVE_STEER,
 	NEXT_TURN,
 	type Router,
@@ -294,7 +295,8 @@ export class Queue {
 				continue;
 			}
 			if (receipt.state === "held") state = "held";
-			else if (receipt.via === NEXT_TURN) state = "idle";
+			else if (receipt.via === NEXT_TURN || receipt.via === NATIVE_AWAIT_PROMPT)
+				state = "idle";
 			else if (receipt.via === NATIVE_STEER) state = "steering";
 			else if (isRetry(receipt, dueAt)) state = "retrying";
 			else state = "next-turn";
