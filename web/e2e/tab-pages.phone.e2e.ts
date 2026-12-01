@@ -24,7 +24,7 @@ test.describe("tab pages", () => {
 		await ready(page);
 		await page.getByTestId("tab-needs").tap();
 		const needs = page.getByTestId("needs");
-		const approvals = needs.getByRole("region", { name: "Approvals" });
+		const approvals = needs.getByRole("region", { name: "Permissions" });
 		await expect(approvals.locator(".k-list")).toBeVisible();
 		const row = approvals.locator(".p-attn").first();
 		await expect(row).toHaveAttribute("data-agent", /.+/);

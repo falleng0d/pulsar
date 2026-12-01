@@ -751,6 +751,15 @@
 	font-weight: 600;
 	color: var(--d-fg-2);
 }
+.d-needs-group + .d-needs-group {
+	margin-top: 12px;
+}
+.d-needs-group h3 {
+	margin: 0 0 6px;
+	color: var(--d-fg-2);
+	font-size: 13px;
+	font-weight: 600;
+}
 .d-link {
 	border: 0;
 	background: none;
@@ -1961,6 +1970,16 @@
 	flex: none;
 	width: 16px;
 	height: 16px;
+}
+.prompt-next {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+	color: var(--ds-text-2);
+}
+html[data-platform="phone"] .prompt-next button {
+	min-height: 44px;
 }
 /* Phone: the same card in the iOS scale; 44 pt controls. */
 .prompt-inline--phone .approval-card {

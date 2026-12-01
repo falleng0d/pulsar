@@ -5,7 +5,7 @@ import { Shield } from "../components/icons.tsx";
 import { can } from "../lib/store.ts";
 import { ApprovalDetails, Exact } from "./ApprovalDetails.tsx";
 import { faceIdLabel, useAsksFaceId } from "./faceid.ts";
-import { OutcomeLine } from "./OutcomeLine.tsx";
+import { NextRequest, OutcomeLine } from "./OutcomeLine.tsx";
 import {
 	ElsewhereNote,
 	MobileOutcome,
@@ -47,7 +47,7 @@ function PermissionCard({ item, mobile, autofocus, inline }: CardProps) {
 	const a = item.agent;
 	const [note, setNote] = useState("");
 	const [denying, setDenying] = useState(false);
-	const { sup, phase, outcome, error, elsewhere, s, ref, sign, pending } =
+	const { sup, phase, outcome, error, elsewhere, s, ref, sign, pending, next } =
 		usePromptCard(ap, autofocus);
 	const label = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 	const decide = (decision: ApprovalDecision) =>
@@ -60,7 +60,7 @@ function PermissionCard({ item, mobile, autofocus, inline }: CardProps) {
 	const canApprove = sup === "platform";
 	const busy = phase !== "idle";
 	// In the conversation, an answered card collapses to its outcome line.
-	if (inline && outcome) return <OutcomeLine outcome={outcome} />;
+	if (inline && outcome) return <OutcomeLine outcome={outcome} next={next} />;
 	if (mobile && !inline) {
 		const denied = outcome ? /^Denied|deny/i.test(outcome) : false;
 		return (
@@ -86,7 +86,7 @@ function PermissionCard({ item, mobile, autofocus, inline }: CardProps) {
 				</div>
 				<footer className="m-ap-actions">
 					{outcome ? (
-						<MobileOutcome outcome={outcome} denied={denied} />
+						<MobileOutcome outcome={outcome} denied={denied} next={next} />
 					) : expired ? (
 						<p className="m-ap-note">
 							This request expired. The agent's own prompt decides now.
@@ -221,9 +221,12 @@ function PermissionCard({ item, mobile, autofocus, inline }: CardProps) {
 				showRules={false}
 			/>
 			{outcome ? (
-				<p className="outcome" role="status">
-					{outcome}
-				</p>
+				<>
+					<p className="outcome" role="status">
+						{outcome}
+					</p>
+					{next && <NextRequest requestId={next} />}
+				</>
 			) : expired ? (
 				<p className="muted">
 					This request expired. The agent's own prompt decides now.

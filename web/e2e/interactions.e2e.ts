@@ -1,4 +1,5 @@
 import type { APIRequestContext, Locator, Page } from "@playwright/test";
+import type { AttentionItem, AttentionList } from "../../src/http/wire.ts";
 import {
 	addAuthenticator,
 	agentId,
@@ -54,6 +55,99 @@ async function lateOptions(
 test.describe("interactions", () => {
 	test.afterEach(async ({ request }) => {
 		await change(request, { action: "restore" });
+	});
+
+	test("Needs You groups typed requests and checks the next request after answering", async ({
+		page,
+		request,
+		context,
+	}) => {
+		const question = await agentId(request, "name=apparish-auth");
+		const { id: permission } = await change(request, {
+			action: "add-agent",
+			name: "Permission fixture",
+			harness: "claude",
+		});
+		const { id: plan } = await change(request, {
+			action: "add-agent",
+			name: "Plan fixture",
+			harness: "claude",
+		});
+		const { id: parent } = await change(request, {
+			action: "add-agent",
+			name: "Reported parent",
+			harness: "claude",
+		});
+		await change(request, { action: "needs-you", id: permission });
+		await change(request, { action: "interaction", id: plan, kind: "plan" });
+		await change(request, {
+			action: "interaction",
+			id: question,
+			kind: "question",
+			summaryId: parent,
+		});
+		const first = await request.get("/api/v1/attention", {
+			headers: { "X-Pulsar": "1" },
+		});
+		const oldPlan = ((await first.json()) as AttentionList).items.find(
+			(item) => item.approval?.agentId === plan,
+		);
+		let planAnswered = false;
+		await page.route("**/api/v1/attention", async (route) => {
+			const response = await route.fetch();
+			const data = (await response.json()) as AttentionList;
+			const items: AttentionItem[] = data.items;
+			if (planAnswered && oldPlan?.approval)
+				items.unshift({
+					...oldPlan,
+					approval: { ...oldPlan.approval, state: "allowed" },
+				});
+			await route.fulfill({ response, json: { items, total: items.length } });
+		});
+		await page.goto(localhostBase());
+		await withPasskey(page, request, context);
+		await page.goto(`${localhostBase()}/#/needs`);
+		const needs = page.locator(".needs-list").or(page.getByTestId("needs"));
+		for (const name of ["Permissions", "Plans", "Questions"]) {
+			await expect(
+				needs
+					.getByRole("heading", { name, exact: true })
+					.or(needs.getByRole("region", { name, exact: true })),
+			).toBeVisible();
+		}
+		await expect(
+			needs.getByRole("button", { name: /^Review permission/ }).first(),
+		).toBeVisible();
+		await expect(
+			needs.getByRole("button", { name: /^Review plan/ }),
+		).toBeVisible();
+		await needs
+			.getByRole("button", { name: /^Answer, .*Reported parent/ })
+			.click();
+		await expect(page).toHaveURL(
+			`${localhostBase()}/#/approval/${encodeURIComponent(question)}`,
+		);
+		const card = page.locator(".prompt-inline .interaction-card");
+		await card.getByRole("radio", { name: /OAuth/ }).check();
+		await card.getByRole("checkbox", { name: /staging/ }).check();
+		await card.getByRole("button", { name: /^Send answer/ }).click();
+		await proveInSheet(page);
+		await expect(page.locator(".prompt-outcome")).toContainText(
+			"Answered: OAuth",
+		);
+		planAnswered = true;
+		await change(request, { action: "answered-locally", id: plan });
+		const current = page.waitForRequest((r) =>
+			r.url().endsWith("/api/v1/attention"),
+		);
+		await page.getByRole("button", { name: "Next request" }).click();
+		expect((await current).method()).toBe("GET");
+		await expect(page).toHaveURL(
+			`${localhostBase()}/#/approval/${encodeURIComponent(permission!)}`,
+		);
+		await expect(
+			page.getByRole("button", { name: /^Allow once/i }),
+		).toBeVisible();
 	});
 
 	test("a question: chips, options, Other; signed answer; a later answer loses", async ({

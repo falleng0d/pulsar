@@ -67,14 +67,18 @@ export function SubagentView({
 	const settled = sub?.hasTranscript === false && sub.state !== "running";
 	useSessionNotice(id);
 	const t = useTranscript(sub ? id : null, settled);
-	const lastApprovalAgent = useRef<AgentRow | null>(null);
+	const lastApprovalAgent = useRef<{ id: string; row: AgentRow } | null>(null);
 	const item = useApprovalItem(id, (agentId) =>
 		lastApprovalAgent.current?.id === agentId
-			? lastApprovalAgent.current
+			? lastApprovalAgent.current.row
 			: null,
 	);
 	useEffect(() => {
-		if (item) lastApprovalAgent.current = item.agent;
+		if (item?.approval)
+			lastApprovalAgent.current = {
+				id: item.approval.agentId,
+				row: item.agent,
+			};
 	}, [item]);
 	const pending = item?.approval?.state === "pending";
 	useEffect(() => {

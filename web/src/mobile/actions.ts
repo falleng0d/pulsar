@@ -16,7 +16,6 @@ export {
 	canStop,
 	isPinned,
 	messageGroup,
-	openApproval,
 	openNeeds,
 } from "./nav-actions.ts";
 

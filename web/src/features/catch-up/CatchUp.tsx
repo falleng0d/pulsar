@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { request } from "../../api/client.ts";
 import type { AttentionItem, CatchUpItem } from "../../api/types.ts";
-import { openPrompt } from "../../approval/focus.ts";
+import { attentionAction } from "../../approval/attention.ts";
+import { openAttention } from "../../approval/focus.ts";
 import { useLive } from "../../data/hooks.ts";
 import { age } from "../../lib/format.ts";
 import { navigate } from "../../lib/router.ts";
@@ -81,11 +82,7 @@ export function Feed() {
 										<button
 											className="d-card-row"
 											type="button"
-											onClick={() =>
-												r.kind === "approval"
-													? void openPrompt(r.approval?.agentId ?? r.agent.id)
-													: navigate({ view: "agent", id: r.agent.id })
-											}
+											onClick={() => void openAttention(r)}
 										>
 											<span className="d-card-text">
 												<strong>{r.title}</strong>
@@ -93,6 +90,7 @@ export function Feed() {
 													{r.agent.name} · {r.agent.machine}
 												</span>
 											</span>
+											<span className="d-btn sm">{attentionAction(r)}</span>
 										</button>
 									</li>
 								))}

@@ -15,7 +15,7 @@ On an iPhone, iOS colours the status bar from the app's page, and the clock turn
 
 ## On a phone
 
-The phone app looks native: iOS on an iPhone, Material on Android. A tab bar at the bottom switches between **Agents**, **Needs You** (with a count of what waits on you), **Usage** and **Settings**. Pages you open from a tab (an agent, its changes, a file) cover the tab bar; back returns to the tab. Needs You groups approvals, questions and prompts that wait in a terminal; when nothing waits, it says "Nothing needs you." Settings on a phone is a tab, with the same sections as on a computer in grouped lists, and Diagnostics opens from it.
+The phone app looks native: iOS on an iPhone, Material on Android. A tab bar at the bottom switches between **Agents**, **Needs You** (with a count of what waits on you), **Usage** and **Settings**. Pages you open from a tab (an agent, its changes, a file) cover the tab bar; back returns to the tab. Needs You groups permissions, plans, questions and prompts that wait in a terminal. Settings on a phone is a tab, with the same sections as on a computer in grouped lists, and Diagnostics opens from it.
 
 - Switching tabs keeps your place: each tab returns to where you left its list.
 - Tap the tab you are on to scroll back to the top.
@@ -31,7 +31,7 @@ An agent's page has its name and status at the top, then actions for finding mes
 
 The sidebar (the Agents tab on a phone) lists every agent as a tree: machines, then projects, then agents. A group shows a count only when agents there need you. A machine that can't be reached says why: asleep, daemon down, or an older Pulsar.
 
-- **Needs you** lists agents waiting on you: approvals first, then agents that asked you something, newest first.
+- **Needs you** groups permission requests, plans, questions and terminal prompts. Choose **Review permission**, **Review plan** or **Answer** to open the request in its conversation.
 - **Filter** takes plain words (`auth`) or selectors (`project=apparish status=busy`).
 - **Pin** a machine, project or agent to keep it at the top.
 - Select several agents (`x` or Cmd/Shift-click) and press `b` to message only them.
@@ -232,7 +232,7 @@ Starting needs a proven human (another machine asks for its own passkey check). 
 
 ## Approvals
 
-An agent's permission prompt shows in Needs you and in its session as a card: the tool, every argument exactly as the agent sent it (spaces, tabs, newlines and hidden characters are marked, hidden characters as red tags), the folder and branch, and a countdown. Choose Allow once, Allow for session (the rules it adds are listed) or Deny with a note. The prompt also stays on the machine; whichever answer comes first wins, and the card says where it was answered.
+An agent's permission prompt shows in Needs you and in its session as a card: the tool, every argument exactly as the agent sent it (spaces, tabs, newlines and hidden characters are marked, hidden characters as red tags), the folder and branch, and a countdown. Choose Allow once, Allow for session (the rules it adds are listed) or Deny with a note. The prompt also stays on the machine; whichever answer comes first wins, and the card says where it was answered. **Next request** checks which requests still need an answer and opens the next one.
 
 Claude Code sends tool permission requests to Pulsar's permission hook. Answer sandbox network requests in Claude's terminal. For those requests, Claude sends a notification that has no approval action. [Claude Code hook reference](https://code.claude.com/docs/en/hooks#permissionrequest)
 

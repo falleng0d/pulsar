@@ -6,6 +6,11 @@ import {
 	PinIcon,
 } from "lucide-react";
 import type { AgentRow, AttentionItem, TreeNode } from "../api/types.ts";
+import {
+	attentionAction,
+	attentionTarget,
+	attentionType,
+} from "../approval/attention.ts";
 import { terminalTitle } from "../approval/terminal.ts";
 import { useNow } from "../data/clock.ts";
 import { AgentAvatar, AgentStatus, NeedsBadge, Skeleton } from "../ds/index.ts";
@@ -57,10 +62,9 @@ export function reachText(n: TreeNode): string | null {
 
 /** One line for a needs-you item: "Wants to run Bash", or the question. */
 export function needsLine(i: AttentionItem) {
-	if (i.kind === "terminal") return terminalTitle(i.agent.machine);
-	if (i.kind !== "approval") return i.title;
-	// A question, plan or dialog: the daemon's line ("Answer: Auth method").
-	if ((i.approval?.kind ?? "permission") !== "permission") return i.title;
+	const type = attentionType(i);
+	if (type === "terminal") return terminalTitle(i.agent.machine);
+	if (type !== "permission") return i.title;
 	const tool = i.approval?.tool;
 	if (tool) return `Wants to run ${tool}`;
 	return i.agent.needsYou?.detail ?? "Waiting for your approval";
@@ -129,10 +133,10 @@ function RowViewImpl({ row, focused, onContext }: RowViewProps) {
 			return (
 				<button
 					type="button"
-					className={`d-row d-two attn${cls}${cur === a.id ? " current" : ""}`}
+					className={`d-row d-two attn${cls}${cur === attentionTarget(row.item) ? " current" : ""}`}
 					style={{ paddingLeft: indent(0) + 6 }}
 					onClick={() => openRow(row)}
-					aria-label={`${a.name} on ${a.machine}: ${row.item.title}`}
+					aria-label={`${attentionAction(row.item)}, ${a.name} on ${a.machine}, ${row.item.title}`}
 				>
 					<AgentAvatar harness={a.harness} size="md" />
 					<span className="d-lines">

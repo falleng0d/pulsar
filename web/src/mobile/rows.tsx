@@ -8,6 +8,7 @@
  */
 import {
 	ChevronRightIcon,
+	ClipboardListIcon,
 	FolderIcon,
 	MessageCircleQuestionIcon,
 	MonitorIcon,
@@ -18,6 +19,7 @@ import {
 } from "lucide-react";
 import type { ReactNode } from "react";
 import type { AgentRow, AttentionItem, Link, TreeNode } from "../api/types.ts";
+import { attentionAction, attentionType } from "../approval/attention.ts";
 import { terminalTitle, terminalWhy } from "../approval/terminal.ts";
 import { visible } from "../approval/visible.ts";
 import {
@@ -287,21 +289,24 @@ export function requestLine(item: AttentionItem): ReactNode {
 
 export function NeedsRowView({ item }: { item: AttentionItem }) {
 	const t = now.value;
-	const approval = item.kind === "approval";
-	const terminal = item.kind === "terminal";
+	const type = attentionType(item);
+	const permission = type === "permission";
+	const terminal = type === "terminal";
 	const why = terminal ? terminalWhy(item) : null;
 	return (
 		<RowShell
 			kind="needs"
 			lead={
 				<span
-					className={`p-icon is-needs${approval ? "" : " is-asked"}`}
+					className={`p-icon is-needs${permission ? "" : " is-asked"}`}
 					aria-hidden="true"
 				>
-					{approval ? (
+					{permission ? (
 						<ShieldCheckIcon />
 					) : terminal ? (
 						<SquareTerminalIcon />
+					) : type === "plan" ? (
+						<ClipboardListIcon />
 					) : (
 						<MessageCircleQuestionIcon />
 					)}
@@ -309,16 +314,22 @@ export function NeedsRowView({ item }: { item: AttentionItem }) {
 			}
 			title={item.agent.name}
 			sub={
-				terminal ? (
-					`${terminalTitle(item.agent.machine)}${why ? `. ${why}` : ""}`
-				) : approval ? (
-					<>
-						<span className="p-tool">{item.approval?.tool ?? "Tool"}</span>{" "}
-						{requestLine(item)}
-					</>
-				) : (
-					(item.agent.needsYou?.detail ?? "Asked you a question")
-				)
+				<>
+					<span className="p-tool">{attentionAction(item)}</span>
+					{" · "}
+					{terminal ? (
+						`${terminalTitle(item.agent.machine)}${why ? `. ${why}` : ""}`
+					) : permission ? (
+						<>
+							{item.approval?.tool && (
+								<span className="p-tool">{item.approval.tool} </span>
+							)}
+							{requestLine(item)}
+						</>
+					) : (
+						item.title
+					)}
+				</>
 			}
 			trail={<span className="p-quiet">{age(item.createdAt, t)}</span>}
 		/>

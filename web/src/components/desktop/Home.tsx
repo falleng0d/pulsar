@@ -1,12 +1,18 @@
 import {
 	CheckIcon,
 	ChevronRightIcon,
+	ClipboardListIcon,
 	MessageCircleQuestionIcon,
 	ShieldIcon,
 	SquareTerminalIcon,
 } from "lucide-react";
 import type { AgentRow, AttentionItem } from "../../api/types.ts";
-import { openPrompt } from "../../approval/focus.ts";
+import {
+	attentionAction,
+	attentionType,
+	groupAttention,
+} from "../../approval/attention.ts";
+import { openAttention } from "../../approval/focus.ts";
 import { terminalWhy } from "../../approval/terminal.ts";
 import { useNow } from "../../data/clock.ts";
 import { AgentAvatar, AgentStatus, Kbd } from "../../ds/index.ts";
@@ -25,32 +31,30 @@ function greeting(d = new Date()) {
 	return "Good evening";
 }
 
-const openItem = (i: AttentionItem) =>
-	i.kind === "approval"
-		? void openPrompt(i.agent.id)
-		: navigate({ view: "agent", id: i.agent.id });
-
 export function NeedsRow({ item }: { item: AttentionItem }) {
 	const now = useNow();
 	const a = item.agent;
-	const approval = item.kind === "approval";
-	const terminal = item.kind === "terminal";
+	const type = attentionType(item);
+	const action = attentionAction(item);
+	const terminal = type === "terminal";
 	const why = terminal ? terminalWhy(item) : null;
 	return (
 		<li>
 			<button
 				type="button"
 				className="d-card-row attn"
-				onClick={() => openItem(item)}
-				aria-label={`${needsLine(item)}, ${a.name} on ${a.machine}, ${age(item.createdAt)} ago`}
+				onClick={() => void openAttention(item)}
+				aria-label={`${action}, ${needsLine(item)}, ${a.name} on ${a.machine}, ${age(item.createdAt)} ago`}
 			>
 				<span className="d-av-wrap">
 					<AgentAvatar harness={a.harness} size="list" />
 					<span className="d-av-badge" aria-hidden="true">
-						{approval ? (
+						{type === "permission" ? (
 							<ShieldIcon />
 						) : terminal ? (
 							<SquareTerminalIcon />
+						) : type === "plan" ? (
+							<ClipboardListIcon />
 						) : (
 							<MessageCircleQuestionIcon />
 						)}
@@ -79,9 +83,7 @@ export function NeedsRow({ item }: { item: AttentionItem }) {
 				<span className="d-card-age" title={fullDate(item.createdAt)}>
 					{age(item.createdAt, now)}
 				</span>
-				<span className="d-btn sm d-card-cta">
-					{approval ? "Review" : terminal ? "View" : "Reply"}
-				</span>
+				<span className="d-btn sm d-card-cta">{action}</span>
 			</button>
 		</li>
 	);
@@ -176,11 +178,16 @@ function HomeImpl() {
 							</div>
 						</div>
 					) : (
-						<ul className="d-card">
-							{items.slice(0, 4).map((i) => (
-								<NeedsRow key={i.id} item={i} />
-							))}
-						</ul>
+						groupAttention(items.slice(0, 4)).map((group) => (
+							<div className="d-needs-group" key={group.label}>
+								<h3>{group.label}</h3>
+								<ul className="d-card">
+									{group.items.map((i) => (
+										<NeedsRow key={i.id} item={i} />
+									))}
+								</ul>
+							</div>
+						))
 					)}
 				</section>
 

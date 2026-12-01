@@ -11,7 +11,7 @@ import {
 } from "lucide-react";
 import { useEffect } from "react";
 import type { TreeNode } from "../api/types.ts";
-import { openPrompt } from "../approval/focus.ts";
+import { openAttention } from "../approval/focus.ts";
 import { askStop } from "../data/pending.ts";
 import { issueOf, showIssue } from "../features/issues/open.ts";
 import { openDraft } from "../features/launch/open.ts";
@@ -268,10 +268,7 @@ export function installDesktopKeys(
 					const items = attention.value;
 					if (!items.length) break;
 					needsIdx = (needsIdx + 1) % items.length;
-					const it = items[needsIdx]!;
-					it.kind === "approval"
-						? void openPrompt(it.agent.id)
-						: navigate({ view: "agent", id: it.agent.id });
+					void openAttention(items[needsIdx]!);
 					break;
 				}
 				case "x":

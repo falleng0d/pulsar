@@ -2,7 +2,7 @@ import { MessageCircleQuestionIcon, ScanFaceIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import type { AttentionItem, InteractionAnswer } from "../api/types.ts";
 import { ApprovalDetails, WhereLine } from "../approval/ApprovalDetails.tsx";
-import { OutcomeLine } from "../approval/OutcomeLine.tsx";
+import { NextRequest, OutcomeLine } from "../approval/OutcomeLine.tsx";
 import {
 	ElsewhereNote,
 	MobileOutcome,
@@ -44,7 +44,7 @@ export default function InteractionCard({
 	/** Shown only: the harness takes the answer on its own screen (Codex). */
 	const readOnly = ap.readOnly === true;
 	const a = item.agent;
-	const { sup, phase, outcome, error, elsewhere, s, ref, sign, pending } =
+	const { sup, phase, outcome, error, elsewhere, s, ref, sign, pending, next } =
 		usePromptCard(ap, autofocus);
 	const label = clock(s);
 	const submit = (answer: InteractionAnswer) =>
@@ -99,11 +99,14 @@ export default function InteractionCard({
 		<>
 			{outcome ? (
 				mobile ? (
-					<MobileOutcome outcome={outcome} denied={declined} />
+					<MobileOutcome outcome={outcome} denied={declined} next={next} />
 				) : (
-					<p className="outcome" role="status">
-						{outcome}
-					</p>
+					<>
+						<p className="outcome" role="status">
+							{outcome}
+						</p>
+						{next && <NextRequest requestId={next} />}
+					</>
 				)
 			) : expired ? (
 				<p className={mobile ? "m-ap-note" : "muted"}>
@@ -161,7 +164,7 @@ export default function InteractionCard({
 	);
 
 	// In the conversation, an answered card collapses to its outcome line.
-	if (inline && outcome) return <OutcomeLine outcome={outcome} />;
+	if (inline && outcome) return <OutcomeLine outcome={outcome} next={next} />;
 	if (mobile && !inline)
 		return (
 			<article

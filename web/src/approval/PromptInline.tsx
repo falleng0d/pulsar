@@ -8,6 +8,7 @@
 import { lazy, Suspense, useEffect, useRef } from "react";
 import type { AttentionItem } from "../api/types.ts";
 import { observer } from "../lib/signals.ts";
+import { answered } from "./attention.ts";
 import { promptFocus, promptOnScreen } from "./focus.ts";
 import { OutcomeLine } from "./OutcomeLine.tsx";
 
@@ -23,7 +24,7 @@ function PromptInlineImpl({
 	const ap = item.approval!;
 	const ref = useRef<HTMLDivElement>(null);
 	const focus = promptFocus.value;
-	const want = focus?.agentId === item.agent.id ? focus.n : 0;
+	const want = focus?.agentId === ap.agentId ? focus.n : 0;
 	useEffect(() => {
 		if (!want) return;
 		let tries = 0;
@@ -74,7 +75,7 @@ function PromptInlineImpl({
 	}, [want]);
 
 	// Tell the page whether the card is on screen (the phone's banner).
-	const agentId = item.agent.id;
+	const agentId = ap.agentId;
 	const pending = ap.state === "pending";
 	useEffect(() => {
 		const el = ref.current;
@@ -91,7 +92,12 @@ function PromptInlineImpl({
 	}, [agentId, pending]);
 
 	if (ap.state !== "pending" && ap.outcome)
-		return <OutcomeLine outcome={ap.outcome} />;
+		return (
+			<OutcomeLine
+				outcome={ap.outcome}
+				next={answered(ap.state) ? ap.requestId : undefined}
+			/>
+		);
 	return (
 		<div
 			ref={ref}

@@ -298,7 +298,7 @@ export function approvalItemFrom(
 	now: number,
 	findAgent: (id: string) => AgentRow | null = () => null,
 ): AttentionItem | undefined {
-	const pending = attention.find((a) => a.agent.id === agentId && a.approval);
+	const pending = attention.find((a) => a.approval?.agentId === agentId);
 	if (pending) return pending;
 	let ended: ApprovalSeen | undefined;
 	for (const s of seen)

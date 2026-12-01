@@ -9,6 +9,7 @@ import {
 import type { ReactNode } from "react";
 import { useState } from "react";
 import type { FailureKind } from "../api/client.ts";
+import { groupAttention } from "../approval/attention.ts";
 import { Kbd } from "../ds/index.ts";
 import { age, plural, rollupOf } from "../lib/format.ts";
 import { offlineCopy } from "../lib/reach.ts";
@@ -229,9 +230,6 @@ function FirstRunImpl({ onQr }: { onQr: () => void }) {
 
 function NeedsListImpl(_: { mobile: boolean }) {
 	const items = attention.value;
-	const approvals = items.filter((i) => i.kind === "approval");
-	const questions = items.filter((i) => i.kind === "asked");
-	const terminal = items.filter((i) => i.kind === "terminal");
 	return (
 		<div className="d-scroll">
 			<section className="d-page needs-list" aria-labelledby="needs-title">
@@ -241,7 +239,7 @@ function NeedsListImpl(_: { mobile: boolean }) {
 					</h1>
 					<p className="d-subtitle">
 						{items.length
-							? `${plural(items.length, "agent")} waiting on you. Approvals first, newest first.`
+							? `${plural(items.length, "request")} waiting on you.`
 							: "Nothing is waiting on you."}
 					</p>
 				</header>
@@ -259,29 +257,23 @@ function NeedsListImpl(_: { mobile: boolean }) {
 						</div>
 					</div>
 				) : (
-					(
-						[
-							["Approvals", approvals],
-							["Questions", questions],
-							["In the terminal", terminal],
-						] as const
-					)
-						.filter(([, g]) => g.length)
-						.map(([label, g]) => (
-							<section key={label} className="d-block">
-								<div className="d-block-head">
-									<h2>
-										{label}
-										<span className="d-block-count">{g.length}</span>
-									</h2>
-								</div>
-								<ul className="d-card">
-									{g.map((i) => (
-										<NeedsRow key={i.id} item={i} />
-									))}
-								</ul>
-							</section>
-						))
+					groupAttention(items).map(({ label, items: group }) => (
+						<section key={label} className="d-block">
+							<div className="d-block-head">
+								<h2>
+									{label}
+									<span className="d-block-count" aria-hidden="true">
+										{group.length}
+									</span>
+								</h2>
+							</div>
+							<ul className="d-card">
+								{group.map((i) => (
+									<NeedsRow key={i.id} item={i} />
+								))}
+							</ul>
+						</section>
+					))
 				)}
 			</section>
 		</div>

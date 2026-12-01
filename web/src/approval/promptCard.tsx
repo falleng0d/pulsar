@@ -16,7 +16,9 @@ import { useInFlight } from "../lib/inflight.ts";
 import { back } from "../lib/router.ts";
 import { approvals } from "../lib/store.ts";
 import { proveHuman } from "../prove/state.ts";
+import { answered } from "./attention.ts";
 import { machineUrl } from "./machine.ts";
+import { NextRequest } from "./OutcomeLine.tsx";
 import {
 	NeedsProof,
 	RemoteNeedsProof,
@@ -49,7 +51,10 @@ export function usePromptCard(ap: Approval, autofocus: boolean | undefined) {
 	// Closing the card mid-ceremony would drop the answer. ("prove" waits on
 	// Prove Human, which sits on top with its own X.)
 	useInFlight(phase === "sign" || phase === "send");
-	const [outcome, setOutcome] = useState<string | null>(ap.outcome ?? null);
+	const [result, setResult] = useState({
+		text: ap.outcome ?? null,
+		state: ap.state,
+	});
 	/** The answer being sent, for "Allowing…" / "Denying…" / "Answering…". */
 	const [deciding, setDeciding] = useState<ApprovalDecision | null>(null);
 	const [error, setError] = useState<string | null>(null);
@@ -64,14 +69,15 @@ export function usePromptCard(ap: Approval, autofocus: boolean | undefined) {
 	useEffect(() => {
 		const sync = () => {
 			const live = approvals.peek().get(ap.requestId)?.approval;
-			if (live?.outcome && live.state !== "pending") setOutcome(live.outcome);
+			if (live?.outcome && live.state !== "pending")
+				setResult({ text: live.outcome, state: live.state });
 		};
 		sync();
 		return approvals.subscribe(sync);
 	}, [ap.requestId]);
 	useEffect(() => {
-		if (ap.outcome) setOutcome(ap.outcome);
-	}, [ap.outcome]);
+		if (ap.outcome) setResult({ text: ap.outcome, state: ap.state });
+	}, [ap.outcome, ap.state]);
 	useEffect(() => {
 		if (autofocus) ref.current?.scrollIntoView({ block: "center" });
 	}, [autofocus]);
@@ -100,11 +106,12 @@ export function usePromptCard(ap: Approval, autofocus: boolean | undefined) {
 				},
 				signAndDecide,
 			);
-			setOutcome(
-				res.won
+			setResult({
+				state: res.approval.state,
+				text: res.won
 					? (res.approval.outcome ?? done)
 					: `Already answered: ${res.approval.outcome ?? `${done.toLowerCase()} elsewhere`}`,
-			);
+			});
 		} catch (err) {
 			if (err instanceof RemoteNeedsProof) {
 				setElsewhere(true);
@@ -126,9 +133,14 @@ export function usePromptCard(ap: Approval, autofocus: boolean | undefined) {
 				return;
 			}
 			if (err instanceof ApiError) {
-				const already = (err.body as { approval?: { outcome?: string } } | null)
-					?.approval?.outcome;
-				if (already) setOutcome(`Already answered: ${already}`);
+				const resolved = (
+					err.body as { approval?: Pick<Approval, "outcome" | "state"> } | null
+				)?.approval;
+				if (resolved?.outcome)
+					setResult({
+						text: `Already answered: ${resolved.outcome}`,
+						state: resolved.state,
+					});
 				else setError(err.message);
 			} else if (proved)
 				// Some browsers need a fresh tap for a second Face ID in a row.
@@ -148,7 +160,18 @@ export function usePromptCard(ap: Approval, autofocus: boolean | undefined) {
 				: deciding
 					? "Allowing…"
 					: "Sending…";
-	return { sup, phase, outcome, error, elsewhere, s, ref, sign, pending };
+	return {
+		sup,
+		phase,
+		outcome: result.text,
+		error,
+		elsewhere,
+		s,
+		ref,
+		sign,
+		pending,
+		next: answered(result.state) ? ap.requestId : undefined,
+	};
 }
 
 /** The phone sheet's header: the countdown, the title and Close. */
@@ -190,9 +213,11 @@ export function MobileSheetHead({
 export function MobileOutcome({
 	outcome,
 	denied,
+	next,
 }: {
 	outcome: string;
 	denied: boolean;
+	next?: string;
 }) {
 	return (
 		<div className={`m-outcome${denied ? " denied" : ""}`} role="status">
@@ -202,6 +227,7 @@ export function MobileOutcome({
 				<CircleCheckIcon className="size-9" />
 			)}
 			<p className="outcome">{outcome}</p>
+			{next && <NextRequest requestId={next} />}
 		</div>
 	);
 }

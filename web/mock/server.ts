@@ -742,10 +742,12 @@ function attention(): AttentionList {
 		.map((a) => {
 			const r = row(a);
 			const needs = r.needsYou!;
+			const summary =
+				a.attentionSummaryId && agentById.get(a.attentionSummaryId);
 			return {
 				id: `${r.address}@${needs.since}`,
 				kind: needs.reason,
-				agent: r,
+				agent: summary ? row(summary) : r,
 				title:
 					needs.detail ??
 					(needs.reason === "approval" ? "Approval" : "Asked you"),
@@ -1742,7 +1744,7 @@ type RealtimeChange =
 	/** A permission prompt for `tool` (Bash when absent). */
 	| { action: "needs-you"; id: string; tool?: string }
 	/** An interaction of one kind (question, plan, confirm, select, input). */
-	| { action: "interaction"; id: string; kind: string }
+	| { action: "interaction"; id: string; kind: string; summaryId?: string }
 	/** The agent's own screen answered its pending prompt first. */
 	| { action: "answered-locally"; id: string }
 	/**
@@ -1902,6 +1904,7 @@ function realtime(raw: unknown) {
 			a.status = "needs-you";
 			a.needs = "approval";
 			a.approval = makeInteraction(a, c.kind);
+			a.attentionSummaryId = c.summaryId;
 			a.statusSince = now;
 			a.fixed = true;
 			out = { ok: true, requestId: a.approval.requestId };

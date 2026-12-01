@@ -12,7 +12,7 @@ import {
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { api } from "../api/client.ts";
 import type { SearchResponse } from "../api/types.ts";
-import { openPrompt } from "../approval/focus.ts";
+import { openAttention } from "../approval/focus.ts";
 import { AgentAvatar, AgentStatus, Kbd } from "../ds/index.ts";
 import { searchable } from "../features/search/api.ts";
 import { plural } from "../lib/format.ts";
@@ -127,11 +127,7 @@ export default function Palette({ onClose }: { onClose: () => void }) {
 						variant={i.agent.state === "needs-you" ? "soft" : "plain"}
 					/>
 				),
-				go: done(() =>
-					i.kind === "approval"
-						? void openPrompt(i.agent.id)
-						: navigate({ view: "agent", id: i.agent.id }),
-				),
+				go: done(() => void openAttention(i)),
 			});
 		for (const a of recent.value.slice(0, 4))
 			items.push({

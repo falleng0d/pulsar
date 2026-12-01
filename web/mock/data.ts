@@ -61,6 +61,8 @@ export interface MockAgent {
 	reach: "push" | "pull";
 	fixed?: boolean;
 	approval?: Approval;
+	/** Fixture for a broadcast summary whose approval targets a different agent. */
+	attentionSummaryId?: string;
 	question?: string;
 	/** needs `terminal`: the relayed prompt whose time ran out in the app. */
 	expiredApproval?: Approval;

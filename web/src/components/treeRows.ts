@@ -10,6 +10,7 @@ import type {
 	SubagentRow,
 	TreeNode,
 } from "../api/types.ts";
+import { openAttention } from "../approval/focus.ts";
 import { num, rollupOf } from "../lib/format.ts";
 import { navigate } from "../lib/router.ts";
 import { computed, signal } from "../lib/signals.ts";
@@ -241,10 +242,7 @@ export function openNode(n: TreeNode) {
 export function openRow(row: Row) {
 	switch (row.t) {
 		case "attn":
-			navigate({
-				view: row.item.kind === "approval" ? "approval" : "agent",
-				id: row.item.agent.id,
-			});
+			void openAttention(row.item);
 			break;
 		case "recent":
 			navigate({ view: "agent", id: row.agent.id });
