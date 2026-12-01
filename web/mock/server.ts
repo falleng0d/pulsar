@@ -227,6 +227,7 @@ const FEATURES: Feature[] = [
 		"git",
 		"issues",
 		"search",
+		"search-saved",
 		"prreview",
 		"diagnostics",
 		...((process.env.PULSAR_MOCK_FEATURES ?? "")
@@ -3513,6 +3514,7 @@ async function route(
 		const text = q.get("q") ?? "";
 		if (text.length > 200)
 			throw new ApiError(400, "bad_request", "q: too long");
+		if (q.get("saved") === "1") return json({ q: text, hits: [], agents: [] });
 		const one = q.get("agent");
 		if (one) {
 			// Scoped searches run on the parent or child session’s home machine.

@@ -185,6 +185,65 @@ export function searchSuite(platform: "desktop" | "phone") {
 		).toBeVisible();
 	});
 
+	test(`saved content is requested only after selecting saved message search (${platform})`, async ({
+		page,
+		request,
+	}) => {
+		const id = await agentId(request, "name=apparish-auth");
+		const fixture = await request.get(
+			`/api/v1/search/messages?q=fake+timers&agent=${encodeURIComponent(id)}`,
+			{ headers: { "X-Pulsar": "1" } },
+		);
+		const result = await fixture.json();
+		const target = result.hits[0];
+		let archiveRequests = 0;
+		await page.route("**/api/v1/search/messages?*", (route) => {
+			const params = new URL(route.request().url()).searchParams;
+			if (params.has("agent")) return route.continue();
+			if (params.get("saved") !== "1")
+				return route.fulfill({
+					json: { q: "fake timers", hits: [], agents: [] },
+				});
+			archiveRequests++;
+			return route.fulfill({
+				json: {
+					q: "fake timers",
+					hits: [target],
+					agents: result.agents.map((agent: { id: string }) => ({
+						...agent,
+						archived: true,
+						conversationTitle: "Archived release verification",
+					})),
+					savedLimited: true,
+				},
+			});
+		});
+		await ready(page);
+		if (phone) {
+			await page.goto("/#/search?q=fake+timers");
+			await expect(page.getByText("No matching messages")).toBeVisible();
+		} else {
+			await page.locator("button.d-nav-item", { hasText: "Search" }).click();
+			await page.getByRole("combobox", { name: "Search" }).fill("fake timers");
+			await expect(page.getByText(/No matches for/)).toBeVisible();
+		}
+		expect(archiveRequests).toBe(0);
+		await page
+			.getByRole("button", { name: "Search saved messages on this machine" })
+			.click();
+		await expect(
+			page.getByText("The search covered some saved conversations."),
+		).toBeVisible();
+		expect(archiveRequests).toBe(1);
+		const match = page.getByRole(phone ? "button" : "option", {
+			name: /Archived release verification/,
+		});
+		await match.click();
+		await expect(
+			page.locator(`[data-ev-id="${target.eventId}"][data-find-current]`),
+		).toBeInViewport();
+	});
+
 	if (!phone)
 		test("pressing Enter during a new query cannot open the former result (desktop)", async ({
 			page,

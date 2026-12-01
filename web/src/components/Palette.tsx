@@ -14,14 +14,16 @@ import { api } from "../api/client.ts";
 import type { SearchResponse } from "../api/types.ts";
 import { openPrompt } from "../approval/focus.ts";
 import { AgentAvatar, AgentStatus, Kbd } from "../ds/index.ts";
+import { searchable } from "../features/search/api.ts";
 import { plural } from "../lib/format.ts";
 import {
 	matchingCommands,
+	type PaletteResult,
 	type PaletteSearch,
 	paletteProviders,
 } from "../lib/registry.tsx";
 import { navigate } from "../lib/router.ts";
-import { attention, recent } from "../lib/store.ts";
+import { attention, can, recent } from "../lib/store.ts";
 import { showHelp, showQr, showSettings } from "./chrome.tsx";
 import { Layer } from "./desktop/Layer.tsx";
 import { needsLine } from "./TreeDesktop.tsx";
@@ -48,6 +50,25 @@ export default function Palette({ onClose }: { onClose: () => void }) {
 	const [found, setFound] = useState<Record<string, PaletteSearch | null>>({});
 	const [selected, setSelected] = useState<string>();
 	const [attempt, retry] = useState(0);
+	const [archive, setArchive] = useState<
+		"loading" | "error" | Exclude<PaletteSearch, PaletteResult[]>
+	>();
+	const archiveRequest = useRef<AbortController | null>(null);
+	const searchArchive = () => {
+		if (archive === "loading") return;
+		const ctrl = new AbortController();
+		archiveRequest.current = ctrl;
+		setArchive("loading");
+		void import("../features/search/palette.tsx")
+			.then(({ messageResults }) => messageResults(q, ctrl.signal, true))
+			.then((data) => {
+				if (!ctrl.signal.aborted) setArchive(data);
+			})
+			.catch(() => {
+				if (!ctrl.signal.aborted) setArchive("error");
+			});
+	};
+	useEffect(() => () => archiveRequest.current?.abort(), []);
 	const input = useRef<HTMLInputElement>(null);
 	const list = useRef<HTMLDivElement>(null);
 	const listId = useId();
@@ -248,6 +269,15 @@ export default function Palette({ onClose }: { onClose: () => void }) {
 					go: done(r.run),
 				});
 		}
+		if (typeof archive === "object")
+			for (const r of archive.items)
+				items.push({
+					...r,
+					key: `archive:${r.key}`,
+					group: "In saved messages",
+					icon: r.icon ?? <SearchIcon className={ICO} />,
+					go: done(r.run),
+				});
 	}
 	const sel = Math.max(
 		0,
@@ -313,6 +343,8 @@ export default function Palette({ onClose }: { onClose: () => void }) {
 					spellCheck={false}
 					onChange={(e) => {
 						setQ((e.target as HTMLInputElement).value);
+						archiveRequest.current?.abort();
+						setArchive(undefined);
 						reset();
 					}}
 					onKeyDown={onKey}
@@ -375,12 +407,44 @@ export default function Palette({ onClose }: { onClose: () => void }) {
 							Retry
 						</button>
 					</div>
-				) : q.trim() && items.length === 0 ? (
+				) : q.trim() && items.length === 0 && !archive ? (
 					<div className="d-pal-empty" role="status">
 						No matches for “{q}”.
 					</div>
 				) : null}
 			</div>
+			{can("search") &&
+				can("search-saved") &&
+				searchable(q) &&
+				(typeof archive !== "object" ||
+					archive.limited ||
+					!archive.items.length) && (
+					<div className="d-pal-foot">
+						{archive === "loading" ? (
+							<span role="status">Searching saved messages…</span>
+						) : typeof archive === "object" ? (
+							<span role="status">
+								{archive.items.length ? "" : "No saved messages match. "}
+								{archive.limited
+									? "The search covered some saved conversations."
+									: ""}
+							</span>
+						) : (
+							<button
+								type="button"
+								className="d-btn sm"
+								onClick={() => {
+									searchArchive();
+									input.current?.focus();
+								}}
+							>
+								{archive === "error"
+									? "Retry saved message search"
+									: "Search saved messages on this machine"}
+							</button>
+						)}
+					</div>
+				)}
 			<footer className="d-pal-foot" aria-hidden="true">
 				<span>
 					<Kbd keys={["up", "down"]} /> Move

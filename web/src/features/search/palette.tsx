@@ -21,15 +21,16 @@ import "./search.css";
 export async function messageResults(
 	q: string,
 	signal: AbortSignal,
-): Promise<PaletteSearch> {
-	if (!can("search") || !searchable(q)) return [];
-	const res = await searchMessages(q, { signal });
+	saved = false,
+): Promise<Exclude<PaletteSearch, PaletteResult[]>> {
+	if (!can("search") || !searchable(q)) return { items: [] };
+	const res = await searchMessages(q, { signal, saved });
 	const rows = new Map(res.agents.map((a) => [a.id, a]));
 	const items = res.hits.map((hit) => {
 		const a = rows.get(hit.agentId);
 		return {
 			key: `${hit.agentId}#${hit.eventId}`,
-			label: a?.name ?? hit.agentId,
+			label: a?.conversationTitle ?? a?.name ?? hit.agentId,
 			sub: <Snippet hit={hit} />,
 			...(a ? { icon: <AgentAvatar harness={a.harness} size="sm" /> } : {}),
 			trail: (
@@ -42,6 +43,7 @@ export async function messageResults(
 	});
 	return {
 		items,
+		limited: res.savedLimited,
 		missing: res.partial
 			? (res.missing ?? ["one or more machines"])
 			: undefined,

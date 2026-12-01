@@ -3,6 +3,7 @@ import type {
 	AgentRow,
 	MessageHit,
 	MessageSearchResponse,
+	SavedSessionHit,
 } from "../http/wire.ts";
 import { debugLog } from "../log.ts";
 import { RpcError } from "../rpc.ts";
@@ -51,6 +52,9 @@ const PER_AGENT = 5;
 export const AGENT_HITS = 200;
 /** Upper bound on transcript IO for one scoped search request. */
 const SCOPED_SEARCH_PAGES = 6;
+const SAVED_SESSIONS = 12;
+const SAVED_PAGES = 2;
+const SAVED_DEADLINE_MS = 2500;
 const SCOPED_CACHE_CHARS = 1_000_000;
 const SCOPED_CACHE_PAGES = 24;
 type ScopedPage = { docs: Doc[]; older: string | null; bytes: number };
@@ -77,6 +81,9 @@ export class MessageSearch {
 	readonly off: boolean;
 	private readonly transcripts: Transcripts;
 	private readonly archivedId?: (id: string) => Promise<string | undefined>;
+	private readonly savedCandidates?: (as: Principal) => SavedSessionHit[];
+	private readonly savedRow?: (id: string) => AgentRow | undefined;
+	private savedScanning = false;
 	private readonly registry: Registry;
 	private readonly views: Views;
 	private readonly redact: (text: string) => string;
@@ -89,6 +96,8 @@ export class MessageSearch {
 		store: Store;
 		transcripts: Transcripts;
 		archivedId?: (id: string) => Promise<string | undefined>;
+		savedCandidates?: (as: Principal) => SavedSessionHit[];
+		savedRow?: (id: string) => AgentRow | undefined;
 		registry: Registry;
 		views: Views;
 		engine?: "fts5" | "memory";
@@ -103,6 +112,8 @@ export class MessageSearch {
 		this.off = deps.off ?? false;
 		this.transcripts = deps.transcripts;
 		this.archivedId = deps.archivedId;
+		this.savedCandidates = deps.savedCandidates;
+		this.savedRow = deps.savedRow;
 		this.registry = deps.registry;
 		this.views = deps.views;
 		this.redact = deps.redact ?? redactSecrets;
@@ -114,8 +125,8 @@ export class MessageSearch {
 		agentId: string,
 		events: TranscriptEvent[],
 		cursor: string | null,
+		cutoff = this.now() - RETENTION_MS,
 	): Doc[] {
-		const cutoff = this.now() - RETENTION_MS;
 		const docs: Doc[] = [];
 		for (const e of events) {
 			// A missing or bad time fails this too.
@@ -391,6 +402,11 @@ export class MessageSearch {
 		agentId: string,
 		limit: number,
 		continuation?: string,
+		range: {
+			pages?: number;
+			signal?: AbortSignal;
+			includeOlder?: boolean;
+		} = {},
 	): Promise<LocalHits> {
 		const query = parseQuery(q);
 		if (!query || this.off) return { hits: [] };
@@ -405,6 +421,7 @@ export class MessageSearch {
 			if (!archived) return { hits: [] };
 			sourceId = archived;
 		}
+		range.signal?.throwIfAborted();
 		const source = await this.transcripts.source(sourceId, true);
 		// Search native history immediately, including older pages still being indexed.
 		if (live && source?.kind !== "poll") {
@@ -412,7 +429,11 @@ export class MessageSearch {
 				throw new RpcError("bad_cursor", "Invalid live search cursor");
 			return this.local(q, { agentId, limit });
 		}
-		if (!source) return { hits: [] };
+		if (!source) {
+			if (range.includeOlder)
+				throw new RpcError("unreachable", "Saved transcript is unavailable");
+			return { hits: [] };
+		}
 		const scope = createHash("sha256")
 			.update(
 				JSON.stringify([
@@ -428,7 +449,10 @@ export class MessageSearch {
 			: { page: source.kind === "file" ? String(source.size) : null };
 		const hits: MessageHit[] = [];
 		const seen = new Set<string>();
-		for (let i = 0; i < SCOPED_SEARCH_PAGES; i++) {
+		const pages = range.pages ?? SCOPED_SEARCH_PAGES;
+		const cutoff = range.includeOlder ? 1 : now - RETENTION_MS;
+		for (let i = 0; i < pages; i++) {
+			range.signal?.throwIfAborted();
 			const key =
 				source.kind === "file"
 					? JSON.stringify([
@@ -437,9 +461,16 @@ export class MessageSearch {
 							source.identity,
 							source.revision,
 							pos.page,
+							range.includeOlder ?? false,
 						])
 					: null;
-			const page = await this.readScopedPage(agentId, sourceId, pos.page, key);
+			const page = await this.readScopedPage(
+				agentId,
+				sourceId,
+				pos.page,
+				key,
+				cutoff,
+			);
 			if (!page)
 				throw new RpcError(
 					"unreachable",
@@ -453,7 +484,7 @@ export class MessageSearch {
 				throw new RpcError("bad_cursor", "The transcript search page changed");
 			for (let n = offset; n < docs.length; n++) {
 				const doc = docs[n]!;
-				if (seen.has(doc.eventId) || doc.ts < now - RETENTION_MS) continue;
+				if (seen.has(doc.eventId) || doc.ts < cutoff) continue;
 				seen.add(doc.eventId);
 				if (!matches(query, doc.text)) continue;
 				hits.push(toHit(query, doc, score(query, doc, now)));
@@ -467,7 +498,7 @@ export class MessageSearch {
 			}
 			if (!older || older === pos.page) break;
 			pos = { page: older };
-			if (i + 1 === SCOPED_SEARCH_PAGES) return searchPage(hits, scope, pos);
+			if (i + 1 === pages) return searchPage(hits, scope, pos);
 			await yieldLoop();
 		}
 		return searchPage(hits, scope);
@@ -478,6 +509,7 @@ export class MessageSearch {
 		sourceId: string,
 		cursor: string | null,
 		key: string | null,
+		cutoff: number,
 	) {
 		const cached = key && this.scopedPages.get(key);
 		if (key && cached) {
@@ -492,7 +524,7 @@ export class MessageSearch {
 				throw e;
 			});
 		if (!page?.available) return null;
-		const docs = this.docsFrom(agentId, page.events, cursor).reverse();
+		const docs = this.docsFrom(agentId, page.events, cursor, cutoff).reverse();
 		const bytes = docs.reduce(
 			(n, d) =>
 				n + d.text.length + d.eventId.length + (d.from?.length ?? 0) + 100,
@@ -513,6 +545,70 @@ export class MessageSearch {
 			this.scopedPageBytes += bytes;
 		}
 		return value;
+	}
+
+	/** Search recent verified local archives on demand without adding their contents to the index. */
+	async saved(
+		q: string,
+		as: Principal,
+		limit = MAX_HITS,
+		client?: AbortSignal,
+	): Promise<MessageSearchResponse> {
+		if (as.kind !== "human" && as.kind !== "terminal")
+			throw new RpcError(
+				"forbidden",
+				"Only the operator may search saved messages",
+			);
+		const empty = { q, hits: [], agents: [] };
+		if (this.off || !parseQuery(q) || !this.savedCandidates) return empty;
+		if (this.savedScanning)
+			throw new RpcError(
+				"unreachable",
+				"A saved message search is in progress",
+			);
+		this.savedScanning = true;
+		try {
+			const deadline = AbortSignal.timeout(SAVED_DEADLINE_MS);
+			const signal = client ? AbortSignal.any([deadline, client]) : deadline;
+			const sessions = this.savedCandidates(as);
+			const hits: MessageHit[] = [];
+			let limited = sessions.length > SAVED_SESSIONS;
+			for (const { id } of sessions.slice(0, SAVED_SESSIONS)) {
+				client?.throwIfAborted();
+				if (deadline.aborted) {
+					limited = true;
+					break;
+				}
+				if (this.liveAgent(id)) continue;
+				try {
+					const found = await this.scopedLocal(q, id, MAX_HITS, undefined, {
+						pages: SAVED_PAGES,
+						signal,
+						includeOlder: true,
+					});
+					limited ||= !!found.nextCursor;
+					hits.push(
+						...found.hits
+							.sort((a, b) => b.score - a.score || b.ts - a.ts)
+							.slice(0, PER_AGENT),
+					);
+				} catch (e) {
+					client?.throwIfAborted();
+					limited = true;
+					if (!deadline.aborted)
+						debugLog(`search saved ${id}: ${(e as Error).message}`);
+				}
+			}
+			const top = hits
+				.sort((a, b) => b.score - a.score || b.ts - a.ts)
+				.slice(0, clamp(limit, MAX_HITS));
+			const agents = [...new Set(top.map((h) => h.agentId))]
+				.map((id) => this.savedRow?.(id))
+				.filter((row): row is AgentRow => !!row);
+			return { q, hits: top, agents, ...(limited && { savedLimited: true }) };
+		} finally {
+			this.savedScanning = false;
+		}
 	}
 
 	/**

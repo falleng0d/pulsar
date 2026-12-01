@@ -30,7 +30,11 @@ export type Result =
 	| { kind: "done"; res: MessageSearchResponse; retry: () => void };
 
 /** The pool's message hits for `q` (idle under 3 letters or when `off`). */
-export function useMessageSearch(q: string, off: boolean): Result {
+export function useMessageSearch(
+	q: string,
+	off: boolean,
+	saved = false,
+): Result {
 	const [request, setRequest] = useState(0);
 	const retry = () => setRequest((n) => n + 1);
 	const [result, setResult] = useState<{
@@ -45,7 +49,7 @@ export function useMessageSearch(q: string, off: boolean): Result {
 			const finish = (res?: MessageSearchResponse) => {
 				if (!ctrl.signal.aborted) setResult({ q, request, res });
 			};
-			searchMessages(q, { signal: ctrl.signal })
+			searchMessages(q, { signal: ctrl.signal, saved })
 				.then(finish)
 				.catch(() => finish());
 		}, 200);
@@ -53,7 +57,7 @@ export function useMessageSearch(q: string, off: boolean): Result {
 			clearTimeout(t);
 			ctrl.abort();
 		};
-	}, [q, off, request]);
+	}, [q, off, request, saved]);
 	if (off || !searchable(q)) return { kind: "idle" };
 	if (!result || result.q !== q || result.request !== request)
 		return { kind: "loading" };
@@ -158,7 +162,11 @@ export function HitRow({
 					</span>
 				) : undefined
 			}
-			title={<strong className="msr-name">{a?.name ?? hit.agentId}</strong>}
+			title={
+				<strong className="msr-name">
+					{a?.conversationTitle ?? a?.name ?? hit.agentId}
+				</strong>
+			}
 			after={
 				<time dateTime={new Date(hit.ts).toISOString()}>{ago(hit.ts)}</time>
 			}

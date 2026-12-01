@@ -30,9 +30,15 @@ export function queryWords(q: string): { terms: string[]; prefix: boolean } {
 
 export function searchMessages(
 	q: string,
-	opts: { agent?: string; cursor?: string; signal?: AbortSignal } = {},
+	opts: {
+		agent?: string;
+		cursor?: string;
+		saved?: boolean;
+		signal?: AbortSignal;
+	} = {},
 ): Promise<MessageSearchResponse> {
 	const params = new URLSearchParams({ q });
+	if (opts.saved) params.set("saved", "1");
 	if (opts.agent) {
 		params.set("agent", opts.agent);
 		params.set("limit", "200");

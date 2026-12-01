@@ -251,6 +251,7 @@ const Q = {
 		agent: optionalText(500),
 		cursor: optionalText(4096),
 		limit: limit(20, 200),
+		saved: z.literal("1").optional(),
 	}),
 	recent: z.object({ limit: limit(10, 50) }),
 	transcript: z.object({
@@ -1615,6 +1616,21 @@ export class HttpTransport {
 		api.get("/search/messages", async (c) => {
 			const q = parse(Q.searchMessages, c.req.query());
 			this.service.authorize(who(c), "transcript.read", q.agent);
+			if (q.saved) {
+				if (q.agent || q.cursor)
+					throw new RpcError(
+						"bad_request",
+						"Search saved messages or one conversation",
+					);
+				return c.json(
+					await this.service.messages.saved(
+						q.q,
+						who(c),
+						q.limit,
+						c.req.raw.signal,
+					),
+				);
+			}
 			return c.json(
 				await this.service.messages.search(q.q, who(c), {
 					limit: q.limit,

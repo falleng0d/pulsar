@@ -9,8 +9,9 @@ import { LoaderCircleIcon, MessageSquareTextIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { PageProps } from "../../lib/registry.tsx";
 import { can } from "../../lib/store.ts";
-import { GroupedList } from "../../mobile/ui/GroupedList.tsx";
+import { GroupedList, ListItem } from "../../mobile/ui/GroupedList.tsx";
 import { PageShell } from "../../mobile/ui/PageShell.tsx";
+import { searchable } from "./api.ts";
 import {
 	HitRow,
 	SavedSessions,
@@ -30,6 +31,13 @@ export default function SearchPage({ params }: PageProps) {
 	const current = query === q.trim();
 	const off = !can("search");
 	const result = useMessageSearch(q, off);
+	const [searchSaved, setSearchSaved] = useState(false);
+	const canSearchSaved = !off && can("search-saved") && searchable(q);
+	const archive = useMessageSearch(q, !canSearchSaved || !searchSaved, true);
+	const changeQuery = (value: string) => {
+		setSearchSaved(false);
+		setQ(value);
+	};
 	return (
 		<PageShell
 			title="Search"
@@ -45,9 +53,9 @@ export default function SearchPage({ params }: PageProps) {
 						placeholder="Search conversations and messages"
 						value={q}
 						onInput={(e: React.FormEvent<HTMLInputElement>) =>
-							setQ(e.currentTarget.value)
+							changeQuery(e.currentTarget.value)
 						}
-						onClear={() => setQ("")}
+						onClear={() => changeQuery("")}
 					/>
 				</div>
 			}
@@ -107,6 +115,56 @@ export default function SearchPage({ params }: PageProps) {
 						{`Could not search ${result.res.missing?.join(", ") || "one or more machines"}.`}
 					</SearchRetry>
 				</p>
+			)}
+			{canSearchSaved && (
+				<GroupedList title="Saved message search">
+					{archive.kind === "idle" ? (
+						<ListItem
+							className="msr-all"
+							link
+							linkComponent="button"
+							title="Search saved messages on this machine"
+							onClick={() => setSearchSaved(true)}
+						/>
+					) : archive.kind === "loading" ? (
+						<ListItem
+							title={<span role="status">Searching saved messages…</span>}
+						/>
+					) : archive.kind === "error" ? (
+						<ListItem
+							title={
+								<SearchRetry retry={archive.retry}>
+									Could not search saved messages.
+								</SearchRetry>
+							}
+						/>
+					) : (
+						<>
+							{archive.res.hits.map((hit) => (
+								<HitRow
+									key={`${hit.agentId}#${hit.eventId}`}
+									hit={hit}
+									res={archive.res}
+									q={q}
+								/>
+							))}
+							{(archive.res.savedLimited || archive.res.hits.length === 0) && (
+								<ListItem
+									title={
+										<span role="status">
+											{archive.res.hits.length
+												? ""
+												: "No saved messages match. "}
+											{archive.res.savedLimited
+												? "The search covered some saved conversations."
+												: ""}
+										</span>
+									}
+								/>
+							)}
+						</>
+					)}
+				</GroupedList>
 			)}
 		</PageShell>
 	);

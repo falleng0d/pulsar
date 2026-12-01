@@ -784,6 +784,56 @@ describe("message search service", () => {
 			hits: [],
 		});
 	});
+	test("saved content is opt-in, redacted and readable past live retention", async () => {
+		const archived = addAgent(
+			"saved-opt-in",
+			piLine(
+				"gone",
+				"user",
+				"axolotl archive PASSWORD=archived-fixture-secret",
+				Date.now() - 2 * RETENTION_MS,
+			),
+		);
+		await get(`/agents/${encodeURIComponent(archived.id)}`);
+		service.registry.delete(archived.id);
+		const active = addAgent(
+			"live-opt-in",
+			piLine("live", "user", "axolotl live"),
+		);
+		await service.messages.backfillAgent(active.id);
+		const regular = await get("/search/messages?q=axolotl");
+		expect(
+			(regular.body as MessageSearchResponse).hits.map((h) => h.eventId),
+		).toEqual(["live"]);
+		const result = await get("/search/messages?q=axolotl&saved=1");
+		expect(result.status).toBe(200);
+		const body = result.body as MessageSearchResponse;
+		expect(body.agents.map((a) => [a.id, a.archived])).toEqual([
+			[archived.id, true],
+		]);
+		expect(body.hits.map((h) => h.eventId)).toEqual(["gone"]);
+		expect(body.hits[0]?.snippet).toContain(REDACTED);
+		expect(JSON.stringify(body)).not.toContain("archived-fixture-secret");
+		const page = await get(
+			`/agents/${encodeURIComponent(archived.id)}/transcript?cursor=${encodeURIComponent(body.hits[0]!.cursor!)}`,
+		);
+		expect(page.status).toBe(200);
+		expect(page.body).toMatchObject({ events: [{ id: "gone" }] });
+		expect(
+			service.messages.index.find(q("axolotl")).map((d) => d.eventId),
+		).toEqual(["live"]);
+		expect(
+			(
+				await get(
+					`/search/messages?q=axolotl&saved=1&agent=${encodeURIComponent(active.id)}`,
+				)
+			).status,
+		).toBe(400);
+		await expect(
+			service.messages.saved("axolotl", { kind: "agent", agentId: active.id }),
+		).rejects.toMatchObject({ code: "forbidden" });
+	});
+
 	test("GET /search/messages?agent=: one agent's hits, oldest first, past the per-agent cap", async () => {
 		const agent = addAgent(
 			"find-1",

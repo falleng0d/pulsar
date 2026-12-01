@@ -316,6 +316,8 @@ export type Feature =
 	| "issues"
 	/** Message search (`GET /search/messages`); absent with PULSAR_NO_SEARCH. */
 	| "search"
+	/** Opt-in message search in recent local saved conversations. */
+	| "search-saved"
 	/** Review an agent's PR: files, threads, comments, reviews (`/agents/:id/git/review`). */
 	| "prreview"
 	/** `pulsar doctor` for every machine (`GET /diagnostics`). */
@@ -843,6 +845,8 @@ export interface MessageSearchResponse {
 	/** Same child and query, next range of older transcript. Presence means search is incomplete. */
 	nextCursor?: string;
 	agents: AgentRow[];
+	/** Recent saved message search did not cover all saved transcripts. */
+	savedLimited?: boolean;
 	/** Machines that did not answer in time. */
 	partial?: true;
 	missing?: string[];

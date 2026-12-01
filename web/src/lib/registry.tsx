@@ -211,7 +211,7 @@ export interface PaletteResult {
 
 export type PaletteSearch =
 	| PaletteResult[]
-	| { items: PaletteResult[]; missing?: string[] };
+	| { items: PaletteResult[]; missing?: string[]; limited?: boolean };
 
 export interface PaletteProvider extends Entry {
 	/** The group heading its results show under ("In messages"). */

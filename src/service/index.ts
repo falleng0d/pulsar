@@ -815,6 +815,13 @@ export class PulsarService {
 				const key = known ? archiveAddress(known) : id;
 				return key ? (await history.resolve(key))?.id : undefined;
 			},
+			savedCandidates: (as) => this.app.savedSessions(as, "").items,
+			savedRow: (id) => {
+				const saved = history.get(id);
+				return saved
+					? { ...this.app.views.row(saved), archived: true }
+					: undefined;
+			},
 			store: this.store,
 			transcripts: this.transcripts,
 			registry: this.registry,
@@ -824,7 +831,7 @@ export class PulsarService {
 		});
 		if (!this.messages.off) {
 			this.transcripts.tailer.tap = this.messages.tap;
-			this.app.extraFeatures = () => ["search"];
+			this.app.extraFeatures = () => ["search", "search-saved"];
 		}
 		this.diagnostics = {
 			local: new LocalDiagnosticsRunner({
