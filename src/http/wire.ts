@@ -177,6 +177,8 @@ export interface SubagentRow {
 	/** The parent is a saved session and this child can only be read. */
 	archived?: true;
 	canReadChanges?: true;
+	/** Exact native path the parent uses for an explicitly forwarded message. */
+	parentMessagePath?: string;
 	/** The running child can accept urgent input during its own turn. */
 	canSteer?: boolean;
 	/** This child has its own advertised command catalog. */

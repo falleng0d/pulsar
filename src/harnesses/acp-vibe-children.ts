@@ -3,7 +3,7 @@ import { hash } from "./acp-child-index.ts";
 import type { AcpChildReplay } from "./acp-child-replay.ts";
 import type { AcpChildren } from "./acp-children.ts";
 
-const childId = /^child-[a-f0-9]{24}$/;
+import { VIBE_CHILD_ID, vibeAgentPath } from "./vibe-child-address.ts";
 
 /** Only the successful spawn effect carries a child identity. The public title,
  * requested agent name and task description can be identical for siblings. */
@@ -20,7 +20,7 @@ export function vibeSpawnId(update: SessionUpdate) {
 	)
 		return;
 	const id = meta.child_session_id;
-	return typeof id === "string" && childId.test(id) ? id : undefined;
+	return typeof id === "string" && VIBE_CHILD_ID.test(id) ? id : undefined;
 }
 
 export function applyVibeChild(
@@ -35,12 +35,10 @@ export function applyVibeChild(
 	const raw = update._meta?.["pulsar.vibe.child"];
 	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return false;
 	const { id, name, status, messages } = raw as Record<string, unknown>;
-	if (typeof id !== "string" || !childId.test(id)) return true;
+	if (typeof id !== "string" || !VIBE_CHILD_ID.test(id)) return true;
 	if (!Array.isArray(messages)) {
-		const title =
-			typeof name === "string" && /^\/root\/[^/\p{Cc}]{1,160}$/u.test(name)
-				? name.slice(6)
-				: undefined;
+		const path = vibeAgentPath(name);
+		const title = path?.slice(6);
 		let state: SubagentUpdate["state"];
 		if (status === "running" || status === "blocked")
 			state = { state: "running" };
@@ -58,6 +56,11 @@ export function applyVibeChild(
 				state,
 			},
 			() => {},
+		);
+
+		children.setParentMessagePath(
+			id,
+			status === "archived" || status === "failed" ? undefined : path,
 		);
 
 		return true;

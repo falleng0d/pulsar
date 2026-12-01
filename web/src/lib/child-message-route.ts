@@ -65,7 +65,8 @@ export function useChildMessageRoute(sub: SubagentRow | undefined) {
 		!!sub.archived ||
 		(required &&
 			(liveParent !== true ||
-				(sub.harness === "kimi" && !sub.parentMessageRecipient))) ||
+				((sub.harness === "kimi" || sub.harness === "mistral-vibe") &&
+					!sub.parentMessageRecipient))) ||
 		(optional && preferred && liveParent === undefined);
 	return {
 		parent,

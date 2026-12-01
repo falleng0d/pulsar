@@ -5,6 +5,7 @@ import {
 	managedAcpSubagentDriver,
 } from "../harnesses/acp-child-index.ts";
 import { acpTranscriptPath } from "../harnesses/acp-transcript.ts";
+import { vibeAgentPath } from "../harnesses/vibe-child-address.ts";
 import { nativeChildEdits } from "../harnesses/antigravity-child-edits.ts";
 import { attachedDriver, driverFor, pushFor } from "../harnesses/index.ts";
 import { kimiManagedChildren } from "../harnesses/kimi-children.ts";
@@ -207,6 +208,14 @@ export function forParentBody(
 		};
 		return `Use your native Agent tool to resume the completed pi child. Its full Agent ID is ${key} and its pi session ID is ${piSession}. Pass these tool arguments unchanged.${forwardAttachments ? " Leave file reads to the child." : ""} If the child cannot be resumed, report that to the sender. Do not start another agent.\n\n${JSON.stringify(args)}`;
 	}
+	if (
+		sub.harness === "mistral-vibe" &&
+		parentMessageRecipient(sub.parentId, key, sub.parentMessageRecipient)
+	) {
+		const path = vibeAgentPath(sub.parentMessagePath);
+		if (path)
+			return `Use your native agents.send_message tool through run_typescript to forward this message to the existing Vibe child. If the path is unavailable, report that to the sender. Use these exact tool arguments.\n\n${JSON.stringify({ agent_path: path, message: body })}`;
+	}
 	const kimiRecipient =
 		sub.harness === "kimi" &&
 		parentMessageRecipient(sub.parentId, key, sub.parentMessageRecipient);
@@ -241,6 +250,15 @@ function childRow(
 		id: (f.ompRootId ?? agent.id) + SUB_MARK + f.key,
 		...(f.codexTaskAddress && { codexTaskAddress: f.codexTaskAddress }),
 		...(archived && { archived: true as const }),
+		...(!archived &&
+			agent.harness === "mistral-vibe" &&
+			agent.meta.acp === "1" &&
+			!f.parentKey &&
+			vibeAgentPath(f.parentMessagePath) &&
+			parentMessageRecipient(agent.id, f.key, f.sessionId) && {
+				parentMessagePath: f.parentMessagePath,
+				parentMessageRecipient: f.sessionId!,
+			}),
 		...(!archived &&
 			(agent.harness === "antigravity" ||
 				(agent.harness === "qwen" &&
@@ -295,12 +313,12 @@ function childRow(
 	if (row.parentMessageRecipient && row.messaging.mode === "parent")
 		row.messaging.note = `Send via parent asks ${agent.name} to ${agent.harness === "kimi" ? "resume" : "forward to"} this exact child. The delivery receipt is for the parent.`;
 	if (
-		agent.harness === "kimi" &&
+		(agent.harness === "kimi" || agent.harness === "mistral-vibe") &&
 		row.messaging.mode === "parent" &&
 		!row.parentMessageRecipient &&
 		!archived
 	)
-		row.messaging.note = "This Kimi child has no verified message route.";
+		row.messaging.note = `This ${agent.harness === "kimi" ? "Kimi" : "Vibe"} child has no verified message route.`;
 	if (row.piResumeSessionId) {
 		row.canForwardAttachments = true;
 		row.messaging = {

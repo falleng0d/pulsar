@@ -87,6 +87,7 @@ export class AcpChildren {
 			this.history.set(row.key, {
 				...row,
 				state: "unknown",
+				parentMessagePath: undefined,
 				requiresAction: false,
 				acpCancel: false,
 				acpPrompt: false,
@@ -106,6 +107,13 @@ export class AcpChildren {
 
 	ownedBy(id: string, parent: string): boolean {
 		return this.children.get(id)?.parent === parent;
+	}
+
+	setParentMessagePath(id: string, path: string | undefined) {
+		const row = this.children.get(id)?.row;
+		if (!row || row.parentMessagePath === path) return;
+		row.parentMessagePath = path;
+		this.persist();
 	}
 
 	recordNativeText(

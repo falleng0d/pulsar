@@ -71,6 +71,8 @@ export interface FoundSubagent {
 	startedAt: number;
 	updatedAt: number;
 	finishedAt: number | null;
+	/** Exact native path the parent uses for an explicitly forwarded message. */
+	parentMessagePath?: string;
 	/** The parent's tool call that started it. */
 	callId: string | null;
 	/** Started by another subagent of the same parent: that one's key. */

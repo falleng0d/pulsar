@@ -7,6 +7,7 @@ import {
 	parentMessageSupportsAttachments,
 } from "../harnesses/parent-message.ts";
 import { piResumeSession } from "../harnesses/pi-child-resume.ts";
+import { vibeAgentPath } from "../harnesses/vibe-child-address.ts";
 import type {
 	SubagentCounts,
 	SubagentKind,
@@ -103,8 +104,13 @@ export function cleanSubagentList(
 				: "done";
 		const mode =
 			!archived && (x.messaging as Record<string, unknown> | undefined)?.mode;
+		const vibePath = localParent.startsWith("mistral-vibe:")
+			? vibeAgentPath(x.parentMessagePath)
+			: undefined;
 		const recipient =
 			!archived &&
+			(!localParent.startsWith("mistral-vibe:") ||
+				(x.harness === "mistral-vibe" && !x.parentSubId && vibePath)) &&
 			(!localParent.startsWith("kimi:") ||
 				(x.harness === "kimi" && x.state === "done" && !x.parentSubId)) &&
 			parentMessageRecipient(
@@ -166,6 +172,7 @@ export function cleanSubagentList(
 			...(x.needsYou === true && state !== "done" ? { needsYou: true } : {}),
 			...(recipient && {
 				parentMessageRecipient: recipient,
+				...(vibePath && { parentMessagePath: vibePath }),
 				...(parentMessageSupportsAttachments(localParent, state === "done") &&
 					x.canForwardAttachments === true && {
 						canForwardAttachments: true as const,

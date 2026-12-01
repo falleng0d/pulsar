@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { VIBE_CHILD_ID } from "./vibe-child-address.ts";
 import { antigravityChildRecipient } from "./antigravity-child-message.ts";
 import {
 	codexChildRecipient,
@@ -19,6 +20,12 @@ export function parentMessageRecipient(
 	switch (harnessOf(parentId)) {
 		case "antigravity":
 			return antigravityChildRecipient(parentId, key, recipient);
+		case "mistral-vibe":
+			return typeof recipient === "string" &&
+				VIBE_CHILD_ID.test(recipient) &&
+				createHash("sha256").update(recipient).digest("hex") === key
+				? recipient
+				: undefined;
 		case "codex":
 			return codexChildRecipient(parentId, key, recipient);
 		case "qwen":

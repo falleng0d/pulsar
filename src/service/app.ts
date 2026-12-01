@@ -594,7 +594,8 @@ export class AppApi {
 			if (
 				!viaParent ||
 				ids.length !== 1 ||
-				(row.harness === "kimi" && !row.parentMessageRecipient)
+				((row.harness === "kimi" || row.harness === "mistral-vibe") &&
+					!row.parentMessageRecipient)
 			)
 				throw new RpcError("subagent_unreachable", row.messaging.note, {
 					parentId: row.parentId,
