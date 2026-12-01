@@ -12,6 +12,7 @@ import type {
 	AskResponse,
 	TranscriptEvent,
 } from "../http/wire.ts";
+import { toolKind } from "../transcripts/describe.ts";
 import { applied } from "../transcripts/edit-pieces.ts";
 import { shortPath } from "../transcripts/summary.ts";
 
@@ -39,6 +40,7 @@ const EDIT_TOOLS = new Set([
 	"str_replace_editor",
 	"str_replace_based_edit_tool",
 	"notebookedit",
+	"notebook_edit",
 	"edit_file",
 	"replace",
 ]);
@@ -119,9 +121,46 @@ export function callTouches(
 		const cmd =
 			args.command ?? args.cmd ?? (typeof input === "string" ? input : "");
 		const text = Array.isArray(cmd) ? cmd.join("\n") : (str(cmd) ?? "");
-		if (text.includes("*** Begin Patch")) found = patchFiles(text);
+		if (
+			/(?:^|[;&|\n])\s*apply_patch(?:\s|$)/.test(text) &&
+			text.includes("*** Begin Patch")
+		)
+			found = patchFiles(text);
 	}
 	return found.map((f) => ({ ...f, path: resolvePath(f.path, cwd) }));
+}
+
+/** Files confirmed by the tool's completion or its paired result. */
+export function confirmedTouches(
+	e: TranscriptEvent,
+	result: TranscriptEvent | undefined,
+	cwd: string | null,
+) {
+	if (!e.tool || !applied(e, result)) return [];
+	const dir = e.tool.cwd ?? cwd;
+	const edits = result?.tool?.detail?.edits ?? e.tool.detail?.edits;
+	const kind = toolKind(e.tool.name, e.tool.protocolKind);
+	const name =
+		kind === "edit" ||
+		kind === "write" ||
+		kind === "patch" ||
+		kind === "shell" ||
+		kind === "notebook"
+			? kind === "notebook"
+				? "notebookedit"
+				: kind
+			: e.tool.name;
+	return edits
+		? edits.flatMap((edit) => [
+				...(edit.oldPath
+					? [{ path: resolvePath(edit.oldPath, dir), verb: "Moved" }]
+					: []),
+				{
+					path: resolvePath(edit.path, dir),
+					verb: edit.status === "deleted" ? "Deleted" : "Edited",
+				},
+			])
+		: callTouches(name, e.tool.input, dir);
 }
 
 /** Touches and the newest assistant text from a run of transcript events. */
@@ -142,21 +181,8 @@ export function workFrom(
 	);
 	for (const e of events) {
 		const result = results.get(key(e));
-		if (e.kind === "tool_call" && e.tool && applied(e, result)) {
-			const dir = e.tool.cwd ?? cwd;
-			const edits = result?.tool?.detail?.edits ?? e.tool.detail?.edits;
-			const touches = edits
-				? edits.flatMap((edit) => [
-						...(edit.oldPath
-							? [{ path: resolvePath(edit.oldPath, dir), verb: "Moved" }]
-							: []),
-						{
-							path: resolvePath(edit.path, dir),
-							verb: edit.status === "deleted" ? "Deleted" : "Edited",
-						},
-					])
-				: callTouches(e.tool.name, e.tool.input, dir);
-			for (const t of touches) {
+		if (e.kind === "tool_call") {
+			for (const t of confirmedTouches(e, result, cwd)) {
 				const prev = byPath.get(t.path);
 				if (!prev || prev.at <= e.ts)
 					byPath.set(t.path, { path: t.path, verb: t.verb, at: e.ts });

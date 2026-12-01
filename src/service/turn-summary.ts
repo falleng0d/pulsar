@@ -5,14 +5,8 @@
  * cleaned (secrets redacted) and cut to `SUMMARY_MAX` here, since the turn
  * record goes to the other machines of the pool.
  */
-import {
-	patchFiles,
-	patchText,
-	toolKind,
-	toolPath,
-} from "../transcripts/describe.ts";
-import { applied } from "../transcripts/edit-pieces.ts";
 import type { TranscriptEvent } from "../transcripts/types.ts";
+import { confirmedTouches } from "./ask-core.ts";
 import { clean, clip, SUMMARY_MAX, type TurnSummary } from "./push-copy.ts";
 
 /** A message that starts a turn: the operator's, or one Pulsar delivered. */
@@ -58,16 +52,12 @@ export function summarizeTurn(
 	);
 	for (const e of turn) {
 		if (e.kind === "tool_call" && e.tool) {
-			if (!applied(e, results.get(e.tool.callId))) continue;
-			const k = toolKind(e.tool.name);
-			if (k === "edit" || k === "write" || k === "notebook" || k === "patch") {
-				const result = results.get(e.tool.callId) ?? e;
-				if (!lastEdit || result.ts >= lastEdit.ts) lastEdit = result;
-				const p = toolPath(e.tool.input);
-				if (p) files.add(p);
-				else if (k === "patch")
-					for (const f of patchFiles(patchText(e.tool.input)))
-						files.add(f.path);
+			const result = results.get(e.tool.callId);
+			const touches = confirmedTouches(e, result, null);
+			if (touches.length) {
+				const completed = result ?? e;
+				if (!lastEdit || completed.ts >= lastEdit.ts) lastEdit = completed;
+				for (const touch of touches) files.add(touch.path);
 			}
 		} else if (e.kind === "text" && e.role === "assistant" && e.text.trim()) {
 			last = e.text;

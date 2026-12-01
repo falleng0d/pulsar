@@ -492,6 +492,40 @@ describe("summarizeTurn", () => {
 		});
 	});
 
+	test("Catch up counts structured ACP edits and skips paths from a denied call", () => {
+		const tool = {
+			name: "Update workspace",
+			protocolKind: "edit",
+			callId: "edit-1",
+		};
+		const call = ev({ kind: "tool_call", tool });
+		const result = ev({
+			id: "updated",
+			ts: 9,
+			role: "tool",
+			kind: "tool_result",
+			tool: {
+				...tool,
+				detail: {
+					edits: [
+						{ path: "a.ts", status: "modified" },
+						{ path: "b.ts", status: "added" },
+					],
+				},
+			},
+		});
+		expect(summarizeTurn([call, result])).toMatchObject({
+			files: 2,
+			event: "updated",
+			resultAt: 9,
+		});
+		expect(
+			summarizeTurn([
+				call,
+				{ ...result, tool: { ...result.tool!, isError: true } },
+			]).files,
+		).toBeUndefined();
+	});
 	test("a failed turn keeps the error, not a message", () => {
 		const s = summarizeTurn(
 			[
