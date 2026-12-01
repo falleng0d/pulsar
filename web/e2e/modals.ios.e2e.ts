@@ -104,11 +104,14 @@ const MODALS: Modal[] = [
 				`/#/broadcast?s=${encodeURIComponent("name=apparish-auth")}`,
 			);
 			const m = await sheet(page);
-			await page.getByLabel("Broadcast message").fill("rebase on main");
-			await page.getByRole("button", { name: /^Send to 1/ }).tap();
-			await expect(
-				m.getByRole("dialog", { name: "Broadcast results" }),
-			).toBeVisible();
+			const field = m.getByLabel("Broadcast message");
+			const results = m.getByRole("dialog", { name: "Broadcast results" });
+			await expect(results.or(field)).toBeVisible();
+			// Reopening the selector restores the previous result.
+			if (await results.isVisible()) return m;
+			await field.fill("rebase on main");
+			await m.getByRole("button", { name: /^Send to 1/ }).tap();
+			await expect(results).toBeVisible();
 			return m;
 		},
 	},

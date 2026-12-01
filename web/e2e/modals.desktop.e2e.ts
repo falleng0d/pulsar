@@ -14,9 +14,13 @@ import {
 const dialog = (page: Page, name: string) =>
 	page.getByRole("dialog", { name, exact: true });
 
-async function builder(page: Page, selector: string) {
+async function openBroadcast(page: Page, selector: string) {
 	await ready(page);
 	await page.goto(`/#/broadcast?s=${encodeURIComponent(selector)}`);
+}
+
+async function builder(page: Page, selector: string) {
+	await openBroadcast(page, selector);
 	await page.getByTestId("match-count").waitFor();
 	await page.getByLabel("Broadcast message").fill("rebase on main");
 }
@@ -91,13 +95,19 @@ const MODALS: Modal[] = [
 	{
 		name: "broadcast results",
 		open: async (page) => {
-			await builder(page, "project=billing");
-			await page.getByRole("button", { name: /^Send to \d/ }).click();
+			await openBroadcast(page, "project=billing");
+			const results = dialog(page, "Broadcast results");
+			const compose = dialog(page, "Broadcast");
+			await expect(results.or(compose)).toBeVisible();
+			// Reopening the selector restores the previous result.
+			if (await results.isVisible()) return results;
+			await compose.getByLabel("Broadcast message").fill("rebase on main");
+			await compose.getByRole("button", { name: /^Send to \d/ }).click();
 			await page
 				.getByRole("alertdialog", { name: "Confirm broadcast" })
 				.getByRole("button", { name: /^Send to/ })
 				.click();
-			return dialog(page, "Broadcast results");
+			return results;
 		},
 	},
 	{

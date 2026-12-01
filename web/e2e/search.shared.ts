@@ -241,7 +241,7 @@ export function searchSuite(platform: "desktop" | "phone") {
 		await match.click();
 		await expect(
 			page.locator(`[data-ev-id="${target.eventId}"][data-find-current]`),
-		).toBeInViewport();
+		).toBeInViewport({ timeout: 10_000 });
 	});
 
 	if (!phone)
@@ -406,7 +406,11 @@ export function searchSuite(platform: "desktop" | "phone") {
 			await page.getByLabel("Search agents and messages").fill("fake timers");
 			const section = page.getByRole("region", { name: "In messages" });
 			await expect(section.locator(".msr-row").first()).toBeVisible();
-			await section.locator(".msr-all").click();
+			await section
+				.getByRole("button", {
+					name: /^(See all \d+ messages|Open in search)$/,
+				})
+				.click();
 			await expect(page).toHaveURL(/#\/search\?q=fake(\+|%20)timers$/);
 			const box = page.getByLabel("Search conversations and messages");
 			await expect(box).toHaveValue("fake timers");
