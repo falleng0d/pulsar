@@ -13,12 +13,12 @@ export function turnChangesSuite(platform: "desktop" | "phone") {
 	}) => {
 		const id = await agentId(request, "fixture=blocks");
 		await page.goto(`/#/a/${encodeURIComponent(id)}`);
-		const conv = page.locator(".ds-conv").first();
-		// The Codex turn: one apply_patch over three files.
-		const codex = conv
-			.locator(".ds-turn--assistant")
-			.filter({ has: page.locator('[data-tool="apply_patch"]') })
-			.locator("[data-turn-changes]");
+		// Routine tool rows can be folded. The result remains visible.
+		const codex = page
+			.locator('.ds-conv:visible [data-turn-changes="3"]')
+			.filter({
+				has: page.getByRole("button", { name: "Changed 3 files +2 −1" }),
+			});
 		await expect(codex).toHaveCount(1);
 		await expect(codex).toHaveAttribute("data-turn-changes", "3");
 		const head = codex.locator(".ds-turnchg-head");

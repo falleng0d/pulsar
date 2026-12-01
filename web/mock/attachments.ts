@@ -116,6 +116,8 @@ export function putFile(
 		path: `/Users/mock/.local/state/pulsar/attachments/${agent.replace(/[^\w.-]/g, "_")}/up_${id}-${name}`,
 	};
 	u.saved.set(index, file);
+	if (f.name === "lost-response.txt")
+		throw new RpcError("unreachable", "the connection dropped after saving");
 	return { received: bytes.length, file };
 }
 

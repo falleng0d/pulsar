@@ -282,30 +282,23 @@ export function composerSuite(platform: "desktop" | "phone") {
 		const composer = await openAgent(page, request, "name=apparish-auth");
 		let writes = 0;
 		let checks = 0;
-		await page.route(/\/attachments\/[^/]+\/\d+$/, async (route) => {
-			if (route.request().method() === "GET") {
-				checks++;
-				return route.continue();
-			}
-			writes++;
-			if (writes !== 1) return route.continue();
-			const response = await route.fetch();
-			expect(response.ok()).toBe(true);
-			await route.fulfill({
-				status: 503,
-				json: { error: { code: "unreachable", message: "connection dropped" } },
-			});
+		page.on("request", (req) => {
+			if (!/\/attachments\/[^/]+\/\d+$/.test(req.url())) return;
+			if (req.method() === "GET") checks++;
+			if (req.method() === "PUT") writes++;
 		});
 		await composer.getByTestId("attach-files").setInputFiles([
 			{
-				name: "saved.txt",
+				name: "lost-response.txt",
 				mimeType: "text/plain",
 				buffer: Buffer.from("saved once"),
 			},
 		]);
 		const tile = composer.getByTestId("attachment");
 		await expect(tile).toHaveAttribute("data-state", "failed");
-		await composer.getByRole("button", { name: /^Retry saved\.txt/ }).click();
+		await composer
+			.getByRole("button", { name: /^Retry lost-response\.txt/ })
+			.click();
 		await expect(tile).toHaveAttribute("data-state", "done");
 		expect(checks).toBe(1);
 		expect(writes).toBe(1);
