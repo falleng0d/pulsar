@@ -296,15 +296,13 @@ export function composerSuite(platform: "desktop" | "phone") {
 				json: { error: { code: "unreachable", message: "connection dropped" } },
 			});
 		});
-		await composer
-			.getByTestId("attach-files")
-			.setInputFiles([
-				{
-					name: "saved.txt",
-					mimeType: "text/plain",
-					buffer: Buffer.from("saved once"),
-				},
-			]);
+		await composer.getByTestId("attach-files").setInputFiles([
+			{
+				name: "saved.txt",
+				mimeType: "text/plain",
+				buffer: Buffer.from("saved once"),
+			},
+		]);
 		const tile = composer.getByTestId("attachment");
 		await expect(tile).toHaveAttribute("data-state", "failed");
 		await composer.getByRole("button", { name: /^Retry saved\.txt/ }).click();
