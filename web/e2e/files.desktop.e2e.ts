@@ -166,7 +166,7 @@ test.describe("file viewer", () => {
 		await main.getByRole("button", { name: "Open in Changes" }).click();
 		await expect(page).toHaveURL(
 			new RegExp(
-				`#/changes/${encodeURIComponent(id)}\\?f=src%2Fauth%2Frefresh\\.ts$`,
+				`#/changes/${encodeURIComponent(id)}\\?f=src%2Fauth%2Frefresh\\.ts&mode=worktree$`,
 			),
 		);
 		await expect(

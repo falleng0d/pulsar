@@ -10,7 +10,7 @@ import { headAsync, lastModel, run, statAsync, tailAsync } from "../util.ts";
 import { codexRolloutIdentity } from "./codex-child-ident.ts";
 import { CODEX_THREAD_ID, codexIdent } from "./codex-ident.ts";
 import { codexPending } from "./codex-interactions.ts";
-import { codexNames } from "./codex-names.ts";
+import { codexNames, searchCodexNames } from "./codex-names.ts";
 import {
 	CodexRpcError,
 	codexControlAvailable,
@@ -312,6 +312,7 @@ export const codex: HarnessDriver = {
 			}
 		},
 	},
+	searchSessions: searchCodexNames,
 	async readSession(id) {
 		if (!CODEX_THREAD_ID.test(id)) return null;
 		const file = await codexRolloutAsync(id);

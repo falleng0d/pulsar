@@ -2616,7 +2616,10 @@ export class Federation implements PoolView {
 				authorize(user, "agents");
 				if (typeof action.q !== "string" || action.q.length > 200)
 					return fail("bad_request", "Invalid saved conversation query");
-				return { ok: true, ...this.service.app.savedSessions(user, action.q) };
+				return {
+					ok: true,
+					...(await this.service.app.discoverSavedSessions(user, action.q)),
+				};
 			}
 			case "sessions.detail": {
 				authorize(user, "agents");

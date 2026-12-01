@@ -26,6 +26,7 @@ import {
 	opencodeActivity,
 	opencodeTranscript,
 	readOpencodeSession,
+	searchOpencodeSessions,
 } from "./opencode-transcript.ts";
 import type { HarnessDriver, Scanned } from "./types.ts";
 
@@ -347,6 +348,7 @@ async function stillOwnsTab(
 export const opencode: HarnessDriver = {
 	...opencodeIdent,
 	readSession: readOpencodeSession,
+	searchSessions: searchOpencodeSessions,
 	nativeResume: {
 		valid: nativeOpencodeId,
 		args: (id) => ["opencode", "--session", id],

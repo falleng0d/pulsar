@@ -77,6 +77,13 @@ export class CodexNameIndex {
 		}
 	}
 
+	matches(terms: string[]) {
+		return Array.from(this.names, ([id, name]) => ({ id, name }))
+			.reverse()
+			.filter((row) => terms.every((t) => row.name.toLowerCase().includes(t)))
+			.slice(0, 30);
+	}
+
 	get(threadId: string): string | undefined {
 		return this.names.get(threadId);
 	}
@@ -90,6 +97,10 @@ const index = new CodexNameIndex(() =>
 );
 
 /** The names Codex gives these agents' threads (agents with no name are left out). */
+export async function searchCodexNames(terms: string[]) {
+	await index.refresh();
+	return index.matches(terms);
+}
 export async function codexNames(
 	agents: Agent[],
 	from: CodexNameIndex = index,

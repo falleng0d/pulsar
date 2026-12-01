@@ -1,5 +1,5 @@
 import { basename } from "node:path";
-import { driverFor } from "../harnesses/index.ts";
+import { DRIVERS, driverFor } from "../harnesses/index.ts";
 import type { SavedNativeSession } from "../harnesses/types.ts";
 import type { SavedSessionHit } from "../http/wire.ts";
 import type { Store } from "../store.ts";
@@ -152,19 +152,43 @@ export class SessionHistory {
 			.run(id, JSON.stringify(binding), Number(recovered));
 	}
 
+	async discover(query: string, live: Set<string>) {
+		const terms = query.trim().toLowerCase().split(/\s+/);
+		if (query.trim().length < 3) return;
+		await Promise.all(
+			DRIVERS.map(async (driver) => {
+				if (!driver.searchSessions || !driver.readSession) return;
+				try {
+					for (const { id, name } of await driver.searchSessions(terms)) {
+						const key = `${driver.id}:${id}`;
+						if (live.has(key) || this.get(key)) continue;
+						const session = await driver.readSession(id);
+						if (session)
+							this.saveNative(key, driver.id, id, { ...session, name });
+					}
+				} catch {
+					/* The provider may have no local index. */
+				}
+			}),
+		);
+	}
+
 	search(query: string, liveIds: string[]): SavedSessionHit[] {
 		const rows = this.store.db
 			.prepare(`
-			SELECT id, json_extract(binding,'$.name') AS name,
+			SELECT id, coalesce(nullif(json_extract(binding,'$.meta.acpTitle'),''),json_extract(binding,'$.name')) AS name,
 				json_extract(binding,'$.harness') AS harness,
 				json_extract(binding,'$.project') AS project,
 				json_extract(binding,'$.lastSeen') AS lastSeen
 			FROM session_history
 			WHERE id NOT IN (SELECT value FROM json_each(?))
-				AND instr(lower(name || ' ' || coalesce(project,'') || ' ' || coalesce(json_extract(binding,'$.meta.acpTitle'),'') || ' ' || id), lower(?)) > 0
+				AND NOT EXISTS (SELECT 1 FROM json_each(?) t WHERE instr(lower(json_extract(binding,'$.name') || ' ' || coalesce(json_extract(binding,'$.project'),'') || ' ' || coalesce(json_extract(binding,'$.meta.acpTitle'),'') || ' ' || session_history.id),t.value)=0)
 			ORDER BY lastSeen DESC, id LIMIT 30
 		`)
-			.all(JSON.stringify(liveIds), query.trim());
+			.all(
+				JSON.stringify(liveIds),
+				JSON.stringify(query.trim().toLowerCase().split(/\s+/)),
+			);
 		return rows as unknown as SavedSessionHit[];
 	}
 

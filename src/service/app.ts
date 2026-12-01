@@ -290,7 +290,10 @@ export class AppApi {
 		scope: "all" | "local" | "peers" = "all",
 	) {
 		authorize(p, "agents");
-		const local = scope === "peers" ? [] : this.savedSessions(p, query).items;
+		const local =
+			scope === "peers"
+				? []
+				: (await this.discoverSavedSessions(p, query)).items;
 		if (scope === "local") return { items: local };
 		const peers =
 			(await this.registry.pool?.searchSavedSessions?.(query, p)) ?? [];
@@ -299,6 +302,15 @@ export class AppApi {
 				.sort((a, b) => b.lastSeen - a.lastSeen || a.id.localeCompare(b.id))
 				.slice(0, 30),
 		};
+	}
+
+	async discoverSavedSessions(p: Principal, query: string) {
+		authorize(p, "agents");
+		await this.history.discover(
+			query,
+			new Set(this.registry.live().map((a) => archiveAddress(a) ?? a.id)),
+		);
+		return this.savedSessions(p, query);
 	}
 
 	savedSessions(p: Principal, query: string) {

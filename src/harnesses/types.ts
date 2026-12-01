@@ -453,6 +453,8 @@ export interface HarnessDriver {
 	 */
 	transcript?: TranscriptSupport<SessionRef>;
 	/** Look up an exact saved native session without starting it or claiming presence. */
+	/** Search the provider's local index for root conversations. */
+	searchSessions?(terms: string[]): Promise<{ id: string; name: string }[]>;
 	readSession?(sessionId: string): Promise<SavedNativeSession | null>;
 	/** The native CLI argv that reopens this exact session. Never use latest or fork. */
 	nativeResume?: {

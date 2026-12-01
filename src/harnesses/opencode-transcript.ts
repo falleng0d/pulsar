@@ -36,6 +36,25 @@ export function nativeOpencodeId(id: string) {
 	return /^ses_[A-Za-z0-9]{1,100}$/.test(id);
 }
 
+export async function searchOpencodeSessions(terms: string[]) {
+	const db = open(opencodeDbPath());
+	try {
+		return db
+			.prepare(`SELECT id,title AS name FROM session_v2 WHERE parent_id IS NULL AND NOT EXISTS(
+			SELECT 1 FROM json_each(?) WHERE instr(lower(coalesce(title,'') || ' ' || directory),value)=0
+		) ORDER BY time_updated DESC LIMIT 30`)
+			.all(JSON.stringify(terms))
+			.flatMap((row) =>
+				typeof row.id === "string" &&
+				nativeOpencodeId(row.id) &&
+				typeof row.name === "string"
+					? [{ id: row.id, name: row.name }]
+					: [],
+			);
+	} finally {
+		db.close();
+	}
+}
 export async function readOpencodeSession(id: string) {
 	if (!nativeOpencodeId(id)) return null;
 	try {

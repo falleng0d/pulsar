@@ -257,6 +257,12 @@ function summaryOf(raw: unknown): TurnSummary | null {
 		typeof v === "string"
 			? clip(cleanText(v.slice(0, 4 * SUMMARY_MAX)), SUMMARY_MAX)
 			: "";
+	if (
+		typeof s.event === "string" &&
+		s.event.length <= 1024 &&
+		!/[\p{Cc}]/u.test(s.event)
+	)
+		out.event = s.event;
 	const said = text(s.text);
 	if (said) out.text = said;
 	const error = text(s.error);

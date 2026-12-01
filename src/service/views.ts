@@ -767,14 +767,22 @@ export class Views {
 			.slice(0, max);
 
 		const agents = this.sortRows(
-			rows.filter(
-				(r) =>
-					has(r.name) ||
-					has(r.id) ||
-					has(r.branch) ||
-					has(r.activity) ||
-					has(r.model),
-			),
+			rows.filter((r) => {
+				const fields = [
+					r.name,
+					r.conversationTitle,
+					r.id,
+					r.project,
+					r.machine,
+					r.branch,
+					r.activity,
+					r.model,
+				]
+					.filter(Boolean)
+					.join(" ")
+					.toLowerCase();
+				return needle.split(/\s+/).every((word) => fields.includes(word));
+			}),
 			"attention",
 		).slice(0, max);
 

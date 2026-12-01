@@ -1039,7 +1039,12 @@ export class HttpTransport {
 			await service.catchUp.seed(
 				[
 					...service.registry.live(),
-					...service.registry.remoteAgents().filter((a) => a.status !== "gone"),
+					...service.registry
+						.discoveredSubagents()
+						.filter((a) => a.status !== "gone"),
+					...service.registry
+						.remoteAgents(true)
+						.filter((a) => a.status !== "gone"),
 				],
 				service.transcripts,
 				me,

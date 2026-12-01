@@ -556,6 +556,27 @@ export async function readAntigravitySession(
 export const antigravity: HarnessDriver = {
 	...antigravityIdent,
 	readSession: readAntigravitySession,
+	async searchSessions(terms) {
+		const db = openAntigravityDb(
+			join(dirname(antigravityConversations()), "conversation_summaries.db"),
+		);
+		try {
+			return db
+				.prepare(`SELECT conversation_id AS id, title AS name FROM conversation_summaries WHERE coalesce(parent_conversation_id,'')='' AND NOT EXISTS(
+				SELECT 1 FROM json_each(?) WHERE instr(lower(coalesce(title,'') || ' ' || coalesce(workspace_uris,'')),value)=0
+			) ORDER BY last_modified_time DESC LIMIT 30`)
+				.all(JSON.stringify(terms))
+				.flatMap((row) =>
+					typeof row.id === "string" &&
+					ANTIGRAVITY_SESSION_ID.test(row.id) &&
+					typeof row.name === "string"
+						? [{ id: row.id, name: row.name }]
+						: [],
+				);
+		} finally {
+			db.close();
+		}
+	},
 	push: {
 		canPush: hasAntigravityPane,
 		deliver: (agent, text) => wakeAntigravityPane(agent, text),

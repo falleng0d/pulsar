@@ -113,7 +113,9 @@ test.describe("file viewer", () => {
 			"~/Projects/apparish/src/auth/refresh.ts",
 		);
 		await p.getByRole("button", { name: "Open in Changes" }).click();
-		await expect(page).toHaveURL(/#\/changes\/.*\?f=src%2Fauth%2Frefresh\.ts$/);
+		await expect(page).toHaveURL(
+			/#\/changes\/.*\?f=src%2Fauth%2Frefresh\.ts&mode=worktree$/,
+		);
 	});
 	test("the agent's ••• menu opens Files; a secret needs Show", async ({
 		page,
