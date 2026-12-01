@@ -367,6 +367,7 @@ class Bridge {
 	private retryMs = 500;
 	private stopping = false;
 	private ready = false;
+	private gooseDelegates?: import("./goose-delegates.ts").GooseDelegates;
 	private addressedChildren?: AcpAddressedChildren;
 	private finishStartup!: () => void;
 	private readonly startupFinished = new Promise<void>((resolve) => {
@@ -465,6 +466,12 @@ class Bridge {
 						this.children?.announced(sessionId)
 					)
 						this.toolScopes?.observe(sessionId, update);
+					if (
+						this.gooseDelegates &&
+						(sessionId === this.sessionId ||
+							this.children?.announced(sessionId))
+					)
+						void this.gooseDelegates.observe(sessionId, update);
 					if (this.addressedChildren?.directUpdate(sessionId, update)) return;
 					if (this.childUpdate(sessionId, update)) return;
 					if (sessionId === this.sessionId) this.sessionUpdate(update);
@@ -876,6 +883,28 @@ class Bridge {
 				mcpServers,
 				this.steeringProtocol === "host-owned",
 			);
+		if (
+			this.options.harness === "goose" &&
+			initialized.agentInfo?.name === "goose" &&
+			["1.61.0", "1.61.1"].includes(initialized.agentInfo.version)
+		) {
+			const { GooseDelegates } = await import("./goose-delegates.ts");
+			const addressed = new AcpAddressedChildren(
+				sessionId,
+				this.children,
+				connection,
+				this.options.cwd,
+				[],
+				false,
+				true,
+			);
+			this.addressedChildren = addressed;
+			this.gooseDelegates = new GooseDelegates(
+				sessionId,
+				this.options.cwd,
+				(parent, id, title) => addressed.registerResident(parent, id, title),
+			);
+		}
 		this.providerTurnUsage = supportsAcpTurnUsage(
 			this.options.harness,
 			initialized.agentInfo?.name ?? "",
@@ -972,7 +1001,7 @@ class Bridge {
 					this.antigravityPromptSteering ||
 					!!this.qwenScopes ||
 					(kiloScoped && initialized.agentInfo?.name === "Kilo") ||
-					!!this.addressedChildren)
+					(!!this.addressedChildren && !this.gooseDelegates))
 					? { acpToolScope: "1" }
 					: {}),
 				acpQuestions: "1",
@@ -2701,7 +2730,10 @@ class Bridge {
 				if (path.length > 1) await this.children.flush();
 				return { result: "ok", sessionId: path.at(-1) };
 			}
-			if (this.options.harness === "antigravity" || this.addressedChildren) {
+			if (
+				this.options.harness === "antigravity" ||
+				(this.addressedChildren && !this.gooseDelegates)
+			) {
 				const sessionId = this.toolScopes?.consumeHostClaim(
 					this.sessionId,
 					request.callId,

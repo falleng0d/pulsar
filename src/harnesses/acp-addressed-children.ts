@@ -18,6 +18,7 @@ export const OPENCODE_CHILD_UPDATES = "opencode/child-session-updates";
 type State = "running" | "idle";
 type Child = {
 	parent: string;
+	resident?: boolean;
 	state: State;
 	attached?: Promise<boolean>;
 	deliveries?: Set<string>;
@@ -59,10 +60,30 @@ export class AcpAddressedChildren {
 				sessionId: id,
 				state: { state },
 				...(title && { title }),
-				capabilities: this.sessions.get(id)?.active ? { cancel: {} } : {},
+				capabilities:
+					this.sessions.get(id)?.active && !this.sessions.get(id)?.resident
+						? { cancel: {} }
+						: {},
 			},
 			() => {},
 		);
+	}
+	/** Goose keeps its completed foreground delegates attached to the owning process. */
+	registerResident(parent: string, id: string, title: string) {
+		if (
+			this.sessions.has(id) ||
+			(parent !== this.root && !this.children.announced(parent))
+		)
+			return;
+		this.state(parent, id, "idle", title);
+		if (!this.children.ownedBy(id, parent)) return;
+		this.sessions.set(id, {
+			parent,
+			state: "idle",
+			attached: Promise.resolve(true),
+			resident: true,
+		});
+		this.children.setPromptable(id);
 	}
 	observe(raw: unknown) {
 		if (!raw || typeof raw !== "object") return;
@@ -160,6 +181,7 @@ export class AcpAddressedChildren {
 		}
 		if (
 			active &&
+			!child.resident &&
 			(update.sessionUpdate === "agent_message_chunk" ||
 				update.sessionUpdate === "agent_thought_chunk" ||
 				update.sessionUpdate === "tool_call")
@@ -345,8 +367,14 @@ export class AcpAddressedChildren {
 			this.children.finishPrompt(id, response.stopReason);
 			if (response.stopReason && response.stopReason !== "cancelled") ack();
 			else if (!acknowledged) receipt(false, true);
-		} catch {
-			if (!acknowledged) receipt(false, true);
+		} catch (error) {
+			const e = error as { code?: number; data?: unknown } | null;
+			const busy =
+				child.resident &&
+				e?.code === -32603 &&
+				e.data ===
+					"Error getting agent reply: session already has an active turn";
+			if (!acknowledged) receipt(false, !busy, !!busy);
 		} finally {
 			this.children.finishPrompt(id);
 			delete child.active;

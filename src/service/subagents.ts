@@ -6,6 +6,7 @@ import {
 } from "../harnesses/acp-child-index.ts";
 import { acpTranscriptPath } from "../harnesses/acp-transcript.ts";
 import { nativeChildEdits } from "../harnesses/antigravity-child-edits.ts";
+import { gooseManagedChildren } from "../harnesses/goose-children.ts";
 import { attachedDriver, driverFor, pushFor } from "../harnesses/index.ts";
 import { kimiManagedChildren } from "../harnesses/kimi-children.ts";
 import { ompChildKey, ompRootId } from "../harnesses/omp-child-id.ts";
@@ -122,6 +123,8 @@ const antigravityManagedChildren: ChildDriver = {
 };
 
 function childDriver(agent: Agent): ChildDriver | null {
+	if (agent.harness === "goose" && agent.meta.acp === "1")
+		return gooseManagedChildren;
 	if (agent.harness === "qwen" && agent.meta.acp === "1")
 		return qwenManagedChildren;
 	if (agent.harness === "kimi" && agent.meta.acp === "1")
@@ -261,6 +264,7 @@ function childRow(
 			}),
 		...(!archived &&
 			(agent.harness === "antigravity" ||
+				(agent.harness === "goose" && !f.parentKey && agent.meta.acp === "1") ||
 				(agent.harness === "qwen" &&
 					f.qwenBackgroundTask &&
 					agent.meta.acp === "1") ||

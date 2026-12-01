@@ -28,6 +28,17 @@ export function parentMessageRecipient(
 				: undefined;
 		case "codex":
 			return codexChildRecipient(parentId, key, recipient);
+		case "goose":
+			if (
+				/^goose:\d{8}_\d{1,16}$/.test(
+					parentId.slice(parentId.lastIndexOf("/") + 1),
+				) &&
+				typeof recipient === "string" &&
+				/^\d{8}_\d{1,16}$/.test(recipient) &&
+				key === createHash("sha256").update(recipient).digest("hex")
+			)
+				return recipient;
+			return undefined;
 		case "qwen":
 			if (
 				/^qwen:[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(
@@ -92,6 +103,8 @@ export function parentMessageInstruction(
 	switch (harnessOf(parentId)) {
 		case "antigravity":
 			return `Use Antigravity send_message with Recipient "${recipient}" to forward the following message to your subagent.${note}`;
+		case "goose":
+			return `Use the native delegate tool with resume "${recipient}" and the following text as instructions. Continue this existing child. If it is unavailable, report the failure.`;
 		case "qwen":
 			return `Use Qwen send_message with task_id "${recipient}" to forward the following message to the existing background task. If Qwen cannot continue it, report the failure.`;
 		case "codex":

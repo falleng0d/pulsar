@@ -1,0 +1,164 @@
+import { expect, test } from "bun:test";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import type { ClientConnection, SessionUpdate } from "@agentclientprotocol/sdk";
+import { AcpAddressedChildren } from "../src/harnesses/acp-addressed-children.ts";
+import { hash } from "../src/harnesses/acp-child-index.ts";
+import { AcpChildren } from "../src/harnesses/acp-children.ts";
+import { gooseManagedChildren } from "../src/harnesses/goose-children.ts";
+import { GooseDelegates } from "../src/harnesses/goose-delegates.ts";
+import type { Agent } from "../src/types.ts";
+import { gooseUsagePath } from "../src/usage/goose.ts";
+import { restoreEnv } from "./helpers.ts";
+
+test("Goose binds an exact completed delegate to its live owner and reads only its public native messages", async () => {
+	const dir = await mkdtemp(join(tmpdir(), "pulsar-goose-child-"));
+	const old = process.env.GOOSE_PATH_ROOT,
+		oldHome = process.env.PULSAR_HOME;
+	process.env.GOOSE_PATH_ROOT = dir;
+	process.env.PULSAR_HOME = dir;
+	const root = "20261201_1",
+		child = "20261201_2",
+		sibling = "20261201_3",
+		other = "20261201_4",
+		foreign = "20261201_5";
+	await mkdir(dirname(gooseUsagePath()), { recursive: true });
+	const db = new DatabaseSync(gooseUsagePath());
+	try {
+		db.exec(`CREATE TABLE sessions(id TEXT PRIMARY KEY,parent_session_id TEXT,session_type TEXT,working_dir TEXT,name TEXT,user_set_name INTEGER,description TEXT,created_at TEXT,updated_at TEXT);
+		CREATE TABLE messages(id INTEGER PRIMARY KEY,role TEXT,session_id TEXT,metadata_json TEXT,content_json TEXT,created_timestamp INTEGER)`);
+		const add = db.prepare(
+			"INSERT INTO sessions VALUES(?,?,?,?,?,?,'',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
+		);
+		for (const [id, parent] of [
+			[root, null],
+			[other, null],
+			[child, root],
+			[sibling, root],
+			[foreign, other],
+		] as const)
+			add.run(
+				id,
+				parent,
+				parent ? "sub_agent" : "acp",
+				dir,
+				id === sibling ? "Kept name" : "Delegated task",
+				Number(id === sibling),
+			);
+		const insert = db.prepare("INSERT INTO messages VALUES(NULL,?,?,?,?,0)");
+		function text(id: string, body: string, visible: boolean) {
+			insert.run(
+				"user",
+				id,
+				JSON.stringify({ userVisible: visible }),
+				JSON.stringify([{ type: "text", text: body }]),
+			);
+		}
+		text(child, `Subagent ID: ${child}\n\nReview database`, true);
+		text(child, "hidden context", false);
+		text(sibling, "private sibling", true);
+		const agent = { sessionId: root, harness: "goose", cwd: dir } as Agent;
+		const driver = gooseManagedChildren.subagents!;
+		const listed = await driver.list(agent);
+		expect(listed.map((r) => r.name).sort()).toEqual([
+			"Kept name",
+			"Review database",
+		]);
+		const selected = listed.find((r) => r.sessionId === child)!;
+		expect(selected.key).toBe(hash(child));
+		expect(selected.historyOnly).toBeTrue();
+		const source = (await driver.transcript!(agent, selected))?.source;
+		if (source?.kind !== "poll") throw Error("Missing native Goose transcript");
+		expect((await source.fetch(null)).events.map((e) => e.text)).toEqual([
+			`Subagent ID: ${child}\n\nReview database`,
+		]);
+		expect(await driver.list({ ...agent, cwd: dirname(dir) })).toBeEmpty();
+		expect(
+			await driver.transcript!(agent, {
+				...selected,
+				key: hash(foreign),
+				sessionId: foreign,
+			}),
+		).toBeNull();
+
+		await mkdir(join(dir, "acp"), { recursive: true });
+		const children = new AcpChildren("goose", root, () => {});
+		const calls: string[] = [];
+		const connection = {
+			agent: {
+				request: async (method: string, p: { sessionId: string }) => {
+					calls.push(`${method} ${p.sessionId}`);
+					throw {
+						code: -32603,
+						data: "Error getting agent reply: session already has an active turn",
+					};
+				},
+			},
+		} as unknown as ClientConnection;
+		const addressed = new AcpAddressedChildren(
+			root,
+			children,
+			connection,
+			dir,
+			[],
+			false,
+			true,
+		);
+		const observer = new GooseDelegates(root, dir, (p, id, title) =>
+			addressed.registerResident(p, id, title),
+		);
+		const idle = {
+			sessionUpdate: "session_info_update",
+			_meta: { goose: { activeRunId: null } },
+		} as SessionUpdate;
+		const start = {
+			sessionUpdate: "tool_call",
+			toolCallId: "call",
+			title: "Run",
+			_meta: {
+				goose: { toolCall: { extensionName: "summon", toolName: "delegate" } },
+			},
+		} as SessionUpdate;
+		const finish = {
+			sessionUpdate: "tool_call_update",
+			toolCallId: "call",
+			status: "completed",
+			_meta: { goose: { subagentSessionId: child } },
+		} as SessionUpdate;
+		await observer.observe(root, finish);
+		await observer.observe(root, idle);
+		await observer.observe(root, start);
+		await observer.observe(other, finish);
+		await observer.observe(root, idle);
+		expect(children.announced(child)).toBeFalse();
+		await observer.observe(root, finish);
+		await observer.observe(root, idle);
+		expect(children.announced(child)).toBeFalse();
+		insert.run(
+			"user",
+			root,
+			JSON.stringify({
+				userVisible: false,
+				operations: { foreground_subagent: { delivered: child } },
+			}),
+			"[]",
+		);
+		await observer.observe(root, idle);
+		expect(children.ownedBy(child, root)).toBeTrue();
+		expect(children.announced(sibling)).toBeFalse();
+		const receipts: unknown[][] = [];
+		await addressed.prompt(child, "m_once", "private", undefined, (...r) =>
+			receipts.push(r),
+		);
+		expect(calls).toEqual([`session/prompt ${child}`]);
+		expect(receipts).toEqual([[false, false, true]]);
+		await children.flush();
+	} finally {
+		db.close();
+		restoreEnv("PULSAR_HOME", oldHome);
+		restoreEnv("GOOSE_PATH_ROOT", old);
+		await rm(dir, { recursive: true, force: true });
+	}
+});
