@@ -288,7 +288,36 @@ describe("pulsar hook claude-permission (end to end)", () => {
 		}
 	}, 20_000);
 
-	test("no daemon: exits 0 at once with no output", async () => {
+	test("a prompt that starts between daemon processes still accepts the phone's decision", async () => {
+		const approvals = { probe: () => null, answerable: () => true };
+		const { daemon, home, cleanup } = await startDaemon({ approvals });
+		const auth = await enroll(daemon.service);
+		await daemon.stop();
+		const next = new Daemon({
+			socket: join(home, "bus.sock"),
+			db: join(home, "pulsar.db"),
+			scan: false,
+			remote: { mode: "off" },
+			approvals,
+		});
+		const pending = nextPending(next.service);
+		const run = runHook(home, input(), ["--timeout", "3600"]);
+		try {
+			await new Promise((r) => setTimeout(r, 650));
+			expect(await next.start()).toBe(true);
+			const card = await pending;
+			await decide(next.service, auth, card.requestId, "allow-once");
+			expect(
+				JSON.parse((await run.done).out).hookSpecificOutput.decision,
+			).toEqual({ behavior: "allow" });
+		} finally {
+			run.child.kill();
+			await next.stop();
+			cleanup();
+		}
+	}, 15_000);
+
+	test("no daemon: returns control to Claude after a short startup window", async () => {
 		const home = mkdtempSync(join(tmpdir(), "pulsar-nodaemon-"));
 		const r = await runHook(home, input()).done;
 		expect(r).toMatchObject({ code: 0, out: "", err: "" });

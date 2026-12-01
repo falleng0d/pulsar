@@ -642,24 +642,29 @@ export class Views {
 			const agent = this.row(a, "normal", full);
 			const needs = agent.needsYou;
 			if (!needs) return [];
+			// A terminal status update can arrive after the hook registered its
+			// prompt. The live request is the authority for the available action.
 			const approval =
-				needs.reason === "approval" ? this.approvalFor(a.id) : null;
+				needs.reason === "approval" || needs.reason === "terminal"
+					? this.approvalFor(a.id)
+					: null;
+			const reason = approval ? "approval" : needs.reason;
 			const local = !isRemote(a);
 			const expired =
-				needs.reason === "terminal" && local
+				reason === "terminal" && local
 					? this.expiredBefore(a, needs.since)
 					: null;
 			return [
 				{
 					id: `${agent.address}@${needs.since}`,
-					kind: needs.reason,
+					kind: reason,
 					agent,
 					title:
-						needs.detail ??
-						(needs.reason === "approval" ? "Approval" : "Asked you"),
+						(approval ? approval.tool : needs.detail) ??
+						(reason === "approval" ? "Approval" : "Asked you"),
 					createdAt: needs.since,
 					...(approval ? { approval } : {}),
-					...(needs.reason === "terminal" && local
+					...(reason === "terminal" && local
 						? {
 								terminal: expired
 									? { why: "expired" as const, approval: expired }

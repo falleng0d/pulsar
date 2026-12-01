@@ -216,6 +216,20 @@ describe("a terminal wait after the app's time ran out", () => {
 		expect(item.terminal?.why).toBe("expired");
 	});
 
+	test("an active permission remains actionable after a terminal status update", async () => {
+		const { service, agent } = setup();
+		const pending = ask(service, agent.id, BASH);
+		service.registry.setNeedsYou(agent.id, TERMINAL);
+		const item = service.app.views
+			.attention()
+			.items.find((row) => row.agent.id === agent.id)!;
+		expect(item.kind).toBe("approval");
+		expect(item.approval?.state).toBe("pending");
+		expect(item.terminal).toBeUndefined();
+		pending.close();
+		await pending.decision;
+	});
+
 	test("not sent: no prompt, one answered in the terminal, or one long before", async () => {
 		const none = setup();
 		none.service.registry.setNeedsYou(none.agent.id, TERMINAL);

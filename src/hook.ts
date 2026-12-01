@@ -219,6 +219,7 @@ export async function claudePermission(
 		...(hookTimeoutS ? { hookTimeoutS } : {}),
 	};
 	const deadline = started + giveUpMs(hookTimeoutS);
+	let connected = false;
 	for (let tries = 0; ; tries++) {
 		const elapsedMs = now() - started;
 		const r = await attempt(
@@ -226,7 +227,7 @@ export async function claudePermission(
 			registration,
 			// Asked again after a restart: the daemon's deadline keeps the time spent.
 			tries ? { ...request, elapsedMs } : request,
-			tries > 0,
+			connected,
 		);
 		if (r.kind === "answer") {
 			const decision = r.decision;
@@ -235,8 +236,10 @@ export async function claudePermission(
 				hookSpecificOutput: { hookEventName: "PermissionRequest", decision },
 			});
 		}
-		// No daemon on the first try: nothing relays prompts; get out of the way.
-		if (tries === 0 && !r.connected) return "";
+		// A new permission prompt can arrive while the service socket is being
+		// replaced. Allow a brief startup window even on the first connection.
+		connected ||= r.connected;
+		if (!connected && tries >= 3) return "";
 		const wait = RETRY_MS[Math.min(tries, RETRY_MS.length - 1)]!;
 		if (now() + wait >= deadline) return "";
 		await new Promise((r) => setTimeout(r, wait));
