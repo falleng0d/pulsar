@@ -430,14 +430,21 @@ export function composerSuite(platform: "desktop" | "phone") {
 		const id = await agentId(request, selector);
 		const other = await agentId(request, "name=codex@apparish");
 		const composer = await openAgent(page, request, selector);
-		const release = Promise.withResolvers<void>();
-		const called = Promise.withResolvers<void>();
 		const shown = page.locator(".composer:visible").last();
-		await page.route("**/attachments/**", async (route) => {
-			if (route.request().method() !== "PUT") return route.continue();
-			called.resolve();
-			await release.promise;
-			await route.continue();
+		// Hold the actual XHR before sending its Blob. WebKit's network interception
+		// cannot replay an upload Blob when a request is continued after navigation.
+		await page.evaluate(() => {
+			const send = XMLHttpRequest.prototype.send;
+			XMLHttpRequest.prototype.send = function (body) {
+				if (!(body instanceof Blob)) return send.call(this, body);
+				XMLHttpRequest.prototype.send = send;
+				document.documentElement.dataset.uploadHeld = "true";
+				window.addEventListener(
+					"release-test-upload",
+					() => send.call(this, body),
+					{ once: true },
+				);
+			};
 		});
 		await shown.locator(".composer-input").fill("Review the attachment");
 		await composer.getByTestId("attach-files").setInputFiles({
@@ -445,7 +452,10 @@ export function composerSuite(platform: "desktop" | "phone") {
 			mimeType: "text/plain",
 			buffer: Buffer.from("review me"),
 		});
-		await called.promise;
+		await expect(page.locator("html")).toHaveAttribute(
+			"data-upload-held",
+			"true",
+		);
 		try {
 			for (const target of [other, id]) {
 				await page.evaluate((target) => {
@@ -463,7 +473,9 @@ export function composerSuite(platform: "desktop" | "phone") {
 				shown.getByRole("button", { name: "Send", exact: true }),
 			).toBeDisabled();
 		} finally {
-			release.resolve();
+			await page.evaluate(() =>
+				window.dispatchEvent(new Event("release-test-upload")),
+			);
 		}
 		await expect(shown.getByTestId("attachment")).toHaveAttribute(
 			"data-state",
