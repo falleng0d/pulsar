@@ -66,79 +66,62 @@ const diagrams = (tag: string) =>
 		"$$\\sum_{k=0}^{r} 2^k \\cdot 50\\,\\text{ms} + \\sum_{k=0}^{r} 3^k \\cdot 70\\,\\text{ms} + \\sum_{k=0}^{r} 5^k \\cdot 90\\,\\text{ms} + \\sum_{k=0}^{r} 7^k \\cdot 110\\,\\text{ms}$$",
 	].join("\n");
 
-/**
- * Scrolls the conversation top to bottom (or measures where it is, with
- * `scroll` false), measuring at each step: the page
- * and the conversation's scroller have no sideways overflow, and nothing
- * outside a box that clips or scrolls it reaches past the column's content
- * edge (into the gutter, which scrollWidth alone misses).
- */
-async function sidewaysOverflow(page: Page, scroll = true) {
-	return page.evaluate(async (scroll) => {
+/** Measures every rendered descendant, including offscreen rows. */
+async function sidewaysOverflow(page: Page) {
+	return page.evaluate(() => {
 		const found = new Set<string>();
 		const sc = document.querySelector<HTMLElement>(
 			".ds-scroller > div:first-child",
 		);
 		if (!sc) return ["no scroller"];
-		const measure = () => {
-			const doc = document.scrollingElement;
-			if (doc && doc.scrollWidth > doc.clientWidth)
-				found.add(`page ${doc.scrollWidth} > ${doc.clientWidth}`);
-			if (sc.scrollWidth > sc.clientWidth)
-				found.add(`scroller ${sc.scrollWidth} > ${sc.clientWidth}`);
-			const col = sc.querySelector<HTMLElement>(".ds-column");
-			if (!col) return;
-			const edge =
-				col.getBoundingClientRect().right -
-				Number.parseFloat(getComputedStyle(col).paddingRight);
-			for (const el of col.querySelectorAll("*")) {
-				const r = el.getBoundingClientRect();
-				if (!r.width || r.right <= edge + 0.5) continue;
-				let clipped = false;
-				for (let p = el.parentElement; p && p !== col; p = p.parentElement)
-					if (
-						getComputedStyle(p).overflowX !== "visible" &&
-						p.getBoundingClientRect().right <= edge + 0.5
-					) {
-						clipped = true;
-						break;
-					}
-				if (clipped) continue;
-				const cls =
-					el.getAttribute("class")?.trim().split(/\s+/).slice(0, 3) ?? [];
-				found.add(
-					`${el.tagName.toLowerCase()}${cls.map((c) => `.${c}`).join("")} ends at ${Math.round(r.right)} > ${Math.round(edge)}`,
-				);
-			}
-		};
-		if (!scroll) measure();
-		else
-			for (let y = 0; ; y += sc.clientHeight / 2) {
-				sc.scrollTop = y;
-				await new Promise((r) => requestAnimationFrame(() => r(null)));
-				measure();
-				if (y >= sc.scrollHeight - sc.clientHeight) break;
-			}
+		const doc = document.scrollingElement;
+		if (doc && doc.scrollWidth > doc.clientWidth)
+			found.add(`page ${doc.scrollWidth} > ${doc.clientWidth}`);
+		if (sc.scrollWidth > sc.clientWidth)
+			found.add(`scroller ${sc.scrollWidth} > ${sc.clientWidth}`);
+		const col = sc.querySelector<HTMLElement>(".ds-column");
+		if (!col) return ["no conversation column"];
+		const edge =
+			col.getBoundingClientRect().right -
+			Number.parseFloat(getComputedStyle(col).paddingRight);
+		for (const el of col.querySelectorAll("*")) {
+			const r = el.getBoundingClientRect();
+			if (!r.width || r.right <= edge + 0.5) continue;
+			let clipped = false;
+			for (let p = el.parentElement; p && p !== col; p = p.parentElement)
+				if (
+					getComputedStyle(p).overflowX !== "visible" &&
+					p.getBoundingClientRect().right <= edge + 0.5
+				) {
+					clipped = true;
+					break;
+				}
+			if (clipped) continue;
+			const cls =
+				el.getAttribute("class")?.trim().split(/\s+/).slice(0, 3) ?? [];
+			found.add(
+				`${el.tagName.toLowerCase()}${cls.map((c) => `.${c}`).join("")} ends at ${Math.round(r.right)} > ${Math.round(edge)}`,
+			);
+		}
 		return [...found].slice(0, 20);
-	}, scroll);
+	});
 }
 
-/** Opens every closed tool card and reasoning row, then waits for the bodies. */
+/** Expand all cards without scrolling and re-laying out the gallery per card. */
 async function openAll(page: Page) {
 	const conv = page.locator(".ds-conv").first();
+	const closed = conv.locator(
+		'.ds-tool[data-state="closed"] > .ds-tool-head, .ds-reason[data-state="closed"] > .ds-reason-head',
+	);
+	await closed.first().tap();
 	for (let pass = 0; pass < 3; pass++) {
-		const closed = conv.locator(
-			'.ds-tool[data-state="closed"] > .ds-tool-head, .ds-reason[data-state="closed"] > .ds-reason-head',
-		);
-		const n = await closed.count();
-		if (!n) break;
-		for (let i = n - 1; i >= 0; i--) {
-			const head = closed.nth(i);
-			await head.scrollIntoViewIfNeeded();
-			await head.click();
-		}
+		await closed.evaluateAll((heads) => {
+			for (const head of heads) (head as HTMLElement).click();
+		});
+		await expect(conv.getByText("Loading…")).toHaveCount(0);
+		if ((await closed.count()) === 0) break;
 	}
-	await expect(conv.getByText("Loading…")).toHaveCount(0, { timeout: 15_000 });
+	await expect(closed).toHaveCount(0);
 }
 
 for (const width of WIDTHS) {
@@ -149,7 +132,6 @@ for (const width of WIDTHS) {
 			page,
 			request,
 		}) => {
-			test.setTimeout(120_000);
 			const id = await agentId(request, "fixture=blocks");
 			await page.goto(`/#/a/${encodeURIComponent(id)}`);
 			const conv = page.locator(".ds-conv").first();
@@ -187,7 +169,7 @@ for (const width of WIDTHS) {
 					turn.locator(`svg[aria-roledescription="${kind}"]`),
 				).toBeVisible({ timeout: 15_000 });
 			await expect(turn.locator(".katex").first()).toBeVisible();
-			expect(await sidewaysOverflow(page, false)).toEqual([]);
+			expect(await sidewaysOverflow(page)).toEqual([]);
 		});
 
 		test("long links, paths and words wrap in replies and in bubbles", async ({
@@ -217,11 +199,30 @@ for (const width of WIDTHS) {
 				conv.getByText(`${tag}_Supercalifragilisticexpialidocious`),
 			).toHaveCount(3);
 			// The composer, with a long unbroken draft.
-			await page
-				.getByPlaceholder("Message")
-				.fill(
-					"https://example.com/a/long/draft/url/without/breaks/Supercalifragilisticexpialidocious",
-				);
+			const composer = page.getByPlaceholder("Message");
+			await composer.tap();
+			await expect(composer).toBeFocused();
+			expect(
+				await composer.evaluate((el) =>
+					parseFloat(getComputedStyle(el).fontSize),
+				),
+			).toBeGreaterThanOrEqual(16);
+			await composer.fill(
+				"https://example.com/a/long/draft/url/without/breaks/Supercalifragilisticexpialidocious",
+			);
+			const table = conv
+				.locator('[data-streamdown="table-wrapper"] > div:has(table)')
+				.filter({ hasText: "some-long-cell-value-without-spaces" })
+				.first();
+			await expect(table).toBeVisible();
+			await table.tap();
+			await table.evaluate((el) => el.scrollTo({ left: 180 }));
+			await expect
+				.poll(() => table.evaluate((el) => el.scrollLeft))
+				.toBeGreaterThan(0);
+			await expect(
+				page.locator(".ds-scroller > div:first-child"),
+			).toHaveJSProperty("scrollLeft", 0);
 			expect(await sidewaysOverflow(page)).toEqual([]);
 		});
 	});

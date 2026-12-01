@@ -788,9 +788,10 @@
 }
 /* A narrow head (a phone, a nested card) ends in ellipses rather than
    pushing the chevron out of the card: the facts give way first, then the
-   object; the verb keeps its width up to a cap. */
+   object; the verb can shrink when the other items reach their minimums. */
 .ds-tool-verb {
-	flex: none;
+	flex: 0 1 auto;
+	min-width: 0;
 	max-width: 45%;
 	overflow: hidden;
 	text-overflow: ellipsis;
