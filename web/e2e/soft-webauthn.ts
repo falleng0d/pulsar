@@ -94,9 +94,10 @@ export async function softAuthenticator(page: Page) {
 
 		// On the prototype: WebKit may hand out a fresh `navigator.credentials`
 		// wrapper later, which drops own properties.
-		CredentialsContainer.prototype.create = (async (
-			o: CredentialCreationOptions,
-		) => {
+		const container = globalThis.CredentialsContainer?.prototype ?? {};
+		if (!navigator.credentials)
+			Object.defineProperty(navigator, "credentials", { value: container });
+		container.create = (async (o: CredentialCreationOptions) => {
 			const pk = o.publicKey!;
 			const rpId = pk.rp.id ?? location.hostname;
 			for (const ex of pk.excludeCredentials ?? [])
@@ -159,9 +160,7 @@ export async function softAuthenticator(page: Page) {
 			});
 		}) as typeof CredentialsContainer.prototype.create;
 
-		CredentialsContainer.prototype.get = (async (
-			o: CredentialRequestOptions,
-		) => {
+		container.get = (async (o: CredentialRequestOptions) => {
 			const pk = o.publicKey!;
 			const rpId = pk.rpId ?? location.hostname;
 			const allow = pk.allowCredentials ?? [];

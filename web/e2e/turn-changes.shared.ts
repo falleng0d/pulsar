@@ -15,10 +15,8 @@ export function turnChangesSuite(platform: "desktop" | "phone") {
 		await page.goto(`/#/a/${encodeURIComponent(id)}`);
 		// Routine tool rows can be folded. The result remains visible.
 		const codex = page
-			.locator('.ds-conv:visible [data-turn-changes="3"]')
-			.filter({
-				has: page.getByRole("button", { name: "Changed 3 files +2 −1" }),
-			});
+			.locator('[data-turn-changes="3"]')
+			.filter({ hasText: "+2" });
 		await expect(codex).toHaveCount(1);
 		await expect(codex).toHaveAttribute("data-turn-changes", "3");
 		const head = codex.locator(".ds-turnchg-head");

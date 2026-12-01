@@ -39,10 +39,7 @@ type SavedDraft = {
 const prefix = "pulsar:draft:";
 const selectorDrafts = new Map<string, SavedDraft>();
 const submitted = new Map<string, SavedDraft>();
-const unattendedUploads = new Map<
-	string,
-	{ draft: ComposerDraft; stop: () => void }
->();
+const uploadingDrafts = new Map<string, ComposerDraft>();
 let nextRevision = 0;
 
 function read(key: string): SavedDraft | null {
@@ -88,7 +85,7 @@ export class ComposerDraft {
 
 	static open(storageKey: string, legacyKey: string | null) {
 		return (
-			unattendedUploads.get(storageKey)?.draft ??
+			uploadingDrafts.get(storageKey) ??
 			new ComposerDraft(storageKey, legacyKey)
 		);
 	}
@@ -103,21 +100,15 @@ export class ComposerDraft {
 		if (saved && !this.detached) this.restore(saved);
 	}
 
-	/** While the chat is closed, keep a local file and checkpoint its upload result. */
-	retainUploads() {
-		if (!this.files.peek().some((f) => !f.saved)) return;
-		const stop = this.watch(() => {
-			this.checkpoint();
-			if (this.files.peek().every((f) => f.saved)) this.resumeUploads();
-		});
-		unattendedUploads.set(this.storageKey, { draft: this, stop });
-	}
-
-	resumeUploads() {
-		const held = unattendedUploads.get(this.storageKey);
-		if (held?.draft !== this) return;
-		held.stop();
-		unattendedUploads.delete(this.storageKey);
+	/** Ionic can mount the returning page before it releases the previous one. */
+	private saveFiles(files: DraftFile[]) {
+		this.files.value = files;
+		if (files.some((file) => file.file && !file.saved)) {
+			uploadingDrafts.set(this.storageKey, this);
+		} else if (uploadingDrafts.get(this.storageKey) === this) {
+			uploadingDrafts.delete(this.storageKey);
+		}
+		this.checkpoint();
 	}
 
 	private restore(saved: SavedDraft) {
@@ -239,12 +230,12 @@ export class ComposerDraft {
 	}
 
 	add(f: DraftFile) {
-		this.files.value = [...this.files.value, f];
+		this.saveFiles([...this.files.value, f]);
 	}
 
 	update(key: string, patch: Partial<DraftFile>) {
-		this.files.value = this.files.value.map((f) =>
-			f.key === key ? { ...f, ...patch } : f,
+		this.saveFiles(
+			this.files.value.map((f) => (f.key === key ? { ...f, ...patch } : f)),
 		);
 	}
 
@@ -252,7 +243,7 @@ export class ComposerDraft {
 		const f = this.files.value.find((x) => x.key === key);
 		f?.abort?.abort();
 		if (f?.preview && !f.saved) URL.revokeObjectURL(f.preview);
-		this.files.value = this.files.value.filter((x) => x.key !== key);
+		this.saveFiles(this.files.value.filter((x) => x.key !== key));
 	}
 
 	/** Empties the draft once its files went out with a message. */
@@ -261,9 +252,9 @@ export class ComposerDraft {
 			f.abort?.abort();
 			if (f.preview && !f.saved) URL.revokeObjectURL(f.preview);
 		}
-		this.files.value = [];
 		this.mentions.value = [];
 		this.asText.value = false;
+		this.saveFiles([]);
 	}
 
 	/** Why Send waits, or null. */

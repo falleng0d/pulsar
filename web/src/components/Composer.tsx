@@ -289,7 +289,6 @@ function ComposerImpl({
 	useEffect(() => {
 		const field = ta.current;
 		if (!field) return;
-		draft.resumeUploads();
 		const sync = () => {
 			draft.text = field.value;
 			setHasText(!!field.value.trim());
@@ -318,10 +317,7 @@ function ComposerImpl({
 			field.removeEventListener("input", sync);
 			unwatch();
 			if (active.current === draft) active.current = null;
-			if (openComposers.get(key) === open) {
-				openComposers.delete(key);
-				draft.retainUploads();
-			}
+			if (openComposers.get(key) === open) openComposers.delete(key);
 		};
 	}, [draft, key, target.kind]);
 
