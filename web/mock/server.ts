@@ -2245,7 +2245,7 @@ const turnRefs = new Map<string, string>();
 const pushPrefs = new Map<
 	string,
 	{
-		turns?: "off" | "notify" | "sound" | "both";
+		turns?: "off" | "errors" | "notify" | "sound" | "both";
 		inApp?: boolean;
 		previews?: boolean;
 	}
@@ -3417,7 +3417,7 @@ async function route(
 		if (POST && seg[1] === "settings") {
 			const b = (await jsonBody(req)) as {
 				endpoint?: string;
-				turns?: "off" | "notify" | "sound" | "both";
+				turns?: "off" | "errors" | "notify" | "sound" | "both";
 				inApp?: boolean;
 				previews?: boolean;
 			};
@@ -3431,7 +3431,7 @@ async function route(
 			return json({
 				subscribed: !!held,
 				chosen: held?.turns !== undefined,
-				turns: held?.turns ?? b.turns ?? "notify",
+				turns: held?.turns ?? b.turns ?? "errors",
 				inApp: held?.inApp ?? b.inApp ?? true,
 				previews: held?.previews ?? b.previews ?? true,
 			});

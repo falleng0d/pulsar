@@ -266,7 +266,7 @@ self.addEventListener("push", (event) => {
 			notice(
 				data,
 				"Security notice",
-				"A passkey or device change. Open Pulsar to check.",
+				"A passkey or device changed. Tap to review.",
 				"security",
 				{ data: { security: true } },
 			),
@@ -322,9 +322,7 @@ async function turnNotice(data) {
 	return notice(
 		data,
 		failed ? "An agent stopped with an error" : "An agent finished",
-		failed
-			? "Open Pulsar to see what went wrong."
-			: "Open Pulsar to see what it did.",
+		failed ? "Tap for error details." : "Tap for the turn summary.",
 		`turn:${data.ref}`,
 		{ silent: data.sound !== true, data: { turn: data.ref } },
 	);
@@ -349,8 +347,8 @@ async function limitNotice(data) {
 		data,
 		reached ? "A usage limit was reached" : `A usage limit passed ${level}%`,
 		reached
-			? "Agents on that plan pause until it resets. Open Pulsar to see when."
-			: "Open Pulsar to see which plan and when it resets.",
+			? "Agents on that plan pause until it resets. Tap for reset details."
+			: "Tap for plan and reset details.",
 		"limit",
 		{ data: { limit: true } },
 	);

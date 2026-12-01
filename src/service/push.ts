@@ -71,7 +71,13 @@ export interface PushOptions {
 const SUBJECT = "https://github.com/yocontra/pulsar";
 const MAX_SUBSCRIPTIONS = 50;
 const SECURITY_PUSH_MS = 60_000;
-const MODES = new Set<TurnNotifyMode>(["off", "notify", "sound", "both"]);
+const MODES = new Set<TurnNotifyMode>([
+	"off",
+	"errors",
+	"notify",
+	"sound",
+	"both",
+]);
 /** Agent tokens remembered for `GET /push/turns/:ref`. */
 const MAX_REFS = 1000;
 
@@ -172,9 +178,13 @@ export class Push {
 			};
 			const payload: PushPayload = { kind: n.kind, ref, ...text };
 			this.send(payload, (row) => {
-				// Not chosen yet (a new subscription): nothing until the app says.
-				const mode = row.turns;
-				if (mode !== "notify" && mode !== "both") return null;
+				const mode = row.turns ?? "errors";
+				if (
+					mode !== "notify" &&
+					mode !== "both" &&
+					!(mode === "errors" && n.kind === "failed")
+				)
+					return null;
 				const p: PushPayload = row.previews
 					? payload
 					: { ...payload, ...generic(n.kind, text) };
@@ -388,7 +398,7 @@ export class Push {
 			return {
 				subscribed: false,
 				chosen: false,
-				turns: turns ?? "notify",
+				turns: turns ?? "errors",
 				inApp: req.inApp ?? true,
 				previews: req.previews ?? true,
 			};
@@ -396,7 +406,7 @@ export class Push {
 		return {
 			subscribed: true,
 			chosen: mode !== null && MODES.has(mode),
-			turns: mode !== null && MODES.has(mode) ? mode : "notify",
+			turns: mode !== null && MODES.has(mode) ? mode : "errors",
 			inApp: Number(r.in_app) !== 0,
 			previews: Number(r.previews) !== 0,
 		};

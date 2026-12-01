@@ -265,6 +265,44 @@ describe("push service", () => {
 		ac.abort();
 	});
 
+	test("fresh subscriptions get failures only and existing choices win", async () => {
+		const { service, sent } = setup();
+		const ua = browser();
+		const endpoint = "https://web.push.apple.com/default-test";
+		service.push.subscribe(user, { endpoint, keys: ua.keys });
+		await until(() => sent.length === 1);
+		expect(service.push.settings(user, { endpoint })).toMatchObject({
+			chosen: false,
+			turns: "errors",
+		});
+		const emit = (kind: "finished" | "failed") =>
+			service.events.emit("notify", {
+				kind,
+				agentId: "claude:fixture",
+				at: Date.now(),
+			});
+		const kind = (index: number) =>
+			(
+				JSON.parse(
+					decrypt(Buffer.from(sent[index]!.body), ua.priv, ua.auth).toString(),
+				) as PushPayload
+			).kind;
+		emit("finished");
+		emit("failed");
+		await until(() => sent.length >= 2);
+		expect(kind(1)).toBe("failed");
+		service.push.settings(user, { endpoint, turns: "off" });
+		emit("failed");
+		expect(
+			service.push.settings(user, { endpoint, inApp: false }),
+		).toMatchObject({ chosen: true, turns: "off" });
+		service.push.settings(user, { endpoint, turns: "notify" });
+		emit("finished");
+		await until(() => sent.length >= 3);
+		expect(kind(2)).toBe("finished");
+		expect(sent).toHaveLength(3);
+	});
+
 	test("a finish while a prompt still waits gets its own tag and topic", async () => {
 		const { service, sent } = setup();
 		const ua = browser();

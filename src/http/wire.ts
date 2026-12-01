@@ -642,7 +642,7 @@ export interface TurnSummary {
 }
 
 /** Finish and fail notifications on one device: Settings' "Agent activity" select. */
-export type TurnNotifyMode = "off" | "notify" | "sound" | "both";
+export type TurnNotifyMode = "off" | "errors" | "notify" | "sound" | "both";
 
 /**
  * `POST /push/settings`: read (no fields) or change this browser's

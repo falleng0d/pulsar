@@ -145,6 +145,14 @@ export function notifySuite(platform: "desktop" | "phone") {
 				value: UnavailableAudioContext,
 			});
 		});
+		const activityWrites: unknown[] = [];
+		page.on("request", (req) => {
+			if (
+				req.url().endsWith("/api/v1/push/settings") &&
+				req.postDataJSON()?.turns !== undefined
+			)
+				activityWrites.push(req.postDataJSON().turns);
+		});
 		await ready(page);
 		const saved = () =>
 			page.waitForRequest(
@@ -155,7 +163,7 @@ export function notifySuite(platform: "desktop" | "phone") {
 		let section = await openSettings(page, phone);
 		if (phone) {
 			const row = section.locator('[data-setting="agent-activity"]');
-			await expect(row).toContainText("Notifications only");
+			await expect(row).toContainText("Errors only");
 			const req = saved();
 			await row.tap();
 			await page
@@ -171,7 +179,7 @@ export function notifySuite(platform: "desktop" | "phone") {
 			const select = section.getByRole("combobox", {
 				name: "When an agent finishes or fails",
 			});
-			await expect(select).toHaveValue("notify");
+			await expect(select).toHaveValue("errors");
 			const req = saved();
 			await select.selectOption("both");
 			expect((await req).postDataJSON()).toMatchObject({
@@ -179,6 +187,7 @@ export function notifySuite(platform: "desktop" | "phone") {
 				turns: "both",
 			});
 		}
+		expect(activityWrites).toEqual(["both"]);
 		// In-app off: kept on the daemon too.
 		const off = page.waitForRequest(
 			(r) =>

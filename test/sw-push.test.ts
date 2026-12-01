@@ -183,7 +183,7 @@ describe("sw.js shows the daemon's text", () => {
 			url: "https://evil.example/",
 		});
 		expect(w.shown[0]!.title).toBe("An agent finished");
-		expect(w.shown[0]!.opts.body).toBe("Open Pulsar to see what it did.");
+		expect(w.shown[0]!.opts.body).toBe("Tap for the turn summary.");
 		expect(w.shown[0]!.opts.tag).toBe("turn:R2");
 		expect(w.shown[0]!.opts.data).toEqual({ turn: "R2" });
 	});
@@ -196,14 +196,10 @@ describe("sw.js usage limit notifications", () => {
 		await w.push({ kind: "limit", level: 100, reached: true });
 		await w.push({ kind: "limit" });
 		expect(w.shown.map((n) => [n.title, n.opts.body, n.opts.tag])).toEqual([
-			[
-				"A usage limit passed 95%",
-				"Open Pulsar to see which plan and when it resets.",
-				"limit",
-			],
+			["A usage limit passed 95%", "Tap for plan and reset details.", "limit"],
 			[
 				"A usage limit was reached",
-				"Agents on that plan pause until it resets. Open Pulsar to see when.",
+				"Agents on that plan pause until it resets. Tap for reset details.",
 				"limit",
 			],
 		]);

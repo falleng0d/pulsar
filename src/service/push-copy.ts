@@ -6,7 +6,7 @@
  * goes through `clean` (secrets redacted first, then markdown, control and
  * bidi characters stripped) and is cut short at a word boundary. Titles say
  * who and what happened ("api-fix finished"); bodies say the specific thing
- * ("Run bun test auth? · pulsar"). No ids, no exclamation marks.
+ * ("Run bun test auth?"). No ids, no exclamation marks.
  *
  * With previews off (a subscription's "Show previews on the lock screen"),
  * `generic` gives the same notice without names or text.
@@ -472,18 +472,12 @@ export function generic(
 	const copy: Record<typeof kind, [string, string]> = {
 		approval: ["Approval needed", "An agent is waiting for your approval."],
 		question: ["Answer needed", "An agent is waiting for your answer."],
-		finished: ["An agent finished", "Open Pulsar to see what it did."],
-		failed: [
-			"An agent stopped with an error",
-			"Open Pulsar to see what went wrong.",
-		],
-		limit: [
-			"Usage limit warning",
-			"Open Pulsar to see which plan and when it resets.",
-		],
+		finished: ["An agent finished", "Tap for the turn summary."],
+		failed: ["An agent stopped with an error", "Tap for error details."],
+		limit: ["Usage limit warning", "Tap for plan and reset details."],
 		security: [
 			"Security notice",
-			"A passkey or device change. Open Pulsar to check.",
+			"A passkey or device changed. Tap to review.",
 		],
 	};
 	const [t, b] = copy[kind];

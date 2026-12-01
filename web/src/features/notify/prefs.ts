@@ -1,5 +1,5 @@
 /**
- * "Agent activity" settings on this device: the select (Off / Notifications
+ * "Agent activity" settings on this device: the select (Off / Errors only / Notifications
  * only / Sound only / Notifications with sound) and the in-app switch.
  *
  * The daemon keeps them with this browser's push subscription (it sends
@@ -7,8 +7,7 @@
  * without a subscription keeps them here only, and its select shows the
  * mode without notifications ("Off" or "Sound only") until it subscribes.
  * What this device chose wins: a new subscription (turned on from
- * "Approval alerts") gets it on the next `refresh`, and gets no finish or
- * fail pushes before that. The daemon's copy counts only when this device
+ * "Approval alerts") gets it on the next `refresh`, and gets only error pushes before that. The daemon's copy counts only when this device
  * has none (cleared site data).
  */
 import { api } from "../../api/client.ts";
@@ -19,6 +18,7 @@ export type Mode = TurnNotifyMode;
 
 export const MODES: ReadonlyArray<readonly [Mode, string]> = [
 	["off", "Off"],
+	["errors", "Errors only"],
 	["notify", "Notifications only"],
 	["sound", "Sound only"],
 	["both", "Notifications with sound"],
@@ -26,28 +26,31 @@ export const MODES: ReadonlyArray<readonly [Mode, string]> = [
 
 const KEY = "pulsar.agentActivity";
 
-function load(): { mode: Mode; inApp: boolean } {
+function load() {
 	try {
 		const v = JSON.parse(localStorage.getItem(KEY) ?? "null") as {
 			mode?: unknown;
 			inApp?: unknown;
 		} | null;
-		const mode = MODES.find(([m]) => m === v?.mode)?.[0] ?? "notify";
-		return { mode, inApp: v?.inApp !== false };
+		const selected = MODES.find(([m]) => m === v?.mode)?.[0];
+		return {
+			mode: selected ?? ("errors" as const),
+			inApp: v?.inApp !== false,
+			savedMode: selected !== undefined,
+			savedInApp: typeof v?.inApp === "boolean",
+		};
 	} catch {
-		return { mode: "notify", inApp: true };
+		return {
+			mode: "errors" as const,
+			inApp: true,
+			savedMode: false,
+			savedInApp: false,
+		};
 	}
 }
 
-const hasSaved = () => {
-	try {
-		return localStorage.getItem(KEY) !== null;
-	} catch {
-		return false;
-	}
-};
-
 const first = load();
+let { savedMode, savedInApp } = first;
 /** The chosen mode (with notifications even while this browser has no subscription). */
 export const mode = signal<Mode>(first.mode);
 export const inApp = signal<boolean>(first.inApp);
@@ -60,15 +63,20 @@ export const previews = signal<boolean>(true);
 export const subscribed = signal(false);
 
 function save() {
+	if (!savedMode && !savedInApp) return;
 	try {
 		localStorage.setItem(
 			KEY,
-			JSON.stringify({ mode: mode.value, inApp: inApp.value }),
+			JSON.stringify({
+				...(savedMode && { mode: mode.value }),
+				...(savedInApp && { inApp: inApp.value }),
+			}),
 		);
 	} catch {}
 }
 
-export const wantsNotifications = (m: Mode) => m === "notify" || m === "both";
+export const wantsNotifications = (m: Mode) =>
+	m === "errors" || m === "notify" || m === "both";
 export const wantsSound = (m: Mode) => m === "sound" || m === "both";
 
 /** What the select shows: notifications only count with a subscription. */
@@ -98,20 +106,22 @@ export async function refresh(): Promise<void> {
 	subscribed.value = r.subscribed;
 	if (!r.subscribed) return;
 	previews.value = r.previews !== false;
-	if (
-		!r.chosen ||
-		(hasSaved() && (r.turns !== mode.value || r.inApp !== inApp.value))
-	) {
-		// This device's choice (or the default) goes to the daemon.
+	const turns =
+		savedMode && (!r.chosen || mode.value !== r.turns) ? mode.value : undefined;
+	const inside =
+		savedInApp && inApp.value !== r.inApp ? inApp.value : undefined;
+	if (!savedMode) {
+		mode.value = r.turns;
+		savedMode = r.chosen;
+	}
+	if (!savedInApp) inApp.value = r.inApp;
+	if (turns !== undefined || inside !== undefined) {
 		await api.pushSettings({
 			endpoint: ep,
-			turns: mode.value,
-			inApp: inApp.value,
+			...(turns !== undefined && { turns }),
+			...(inside !== undefined && { inApp: inside }),
 		});
-		return;
 	}
-	mode.value = r.turns;
-	inApp.value = r.inApp;
 	save();
 }
 
@@ -121,8 +131,14 @@ export async function update(change: {
 	inApp?: boolean;
 	previews?: boolean;
 }) {
-	if (change.mode !== undefined) mode.value = change.mode;
-	if (change.inApp !== undefined) inApp.value = change.inApp;
+	if (change.mode !== undefined) {
+		mode.value = change.mode;
+		savedMode = true;
+	}
+	if (change.inApp !== undefined) {
+		inApp.value = change.inApp;
+		savedInApp = true;
+	}
 	if (change.previews !== undefined) previews.value = change.previews;
 	save();
 	const ep = await endpoint();
