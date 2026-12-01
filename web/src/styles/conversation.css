@@ -39,6 +39,10 @@
 	padding: var(--ds-space-6) var(--ds-gutter) var(--ds-space-8);
 	box-sizing: border-box;
 }
+.ds-scroller--phone > div:first-child {
+	overflow-x: hidden;
+	overscroll-behavior-x: none;
+}
 .ds-scroller--phone .ds-column {
 	max-width: none;
 	padding: var(--ds-space-4) calc(var(--ds-gutter) + var(--sar))

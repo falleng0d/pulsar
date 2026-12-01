@@ -144,19 +144,24 @@ test.describe("ios gestures", () => {
 		await expectIonicStyledUnderCsp(page);
 	});
 
-	test("edge swipe-back pops; a short swipe springs back", async ({ page }) => {
+	test("a sideways drag keeps the conversation in place", async ({ page }) => {
 		await openSession(page);
-		const y = 420;
-		await drag(page, { x: 4, y }, { x: 60, y }, { steps: 12, ms: 30 });
-		await page.waitForTimeout(800);
-		await expect(title(page)).toBeVisible();
-		await expect(page).toHaveURL(/#\/a\//);
-
-		await drag(page, { x: 4, y }, { x: 320, y }, { steps: 12, ms: 20 });
-		await expect(page).not.toHaveURL(/#\/a\//);
-		await expect(title(page)).toHaveCount(0);
+		const nav = page.locator("ion-nav");
+		await expect(nav).toHaveJSProperty("swipeGesture", false);
+		for (const x of [4, 125]) {
+			await drag(
+				page,
+				{ x, y: 420 },
+				{ x: 320, y: 425 },
+				{ steps: 12, ms: 20 },
+			);
+			await expect(page).toHaveURL(/#\/a\//);
+			await expect(title(page)).toBeVisible();
+		}
+		const scroll = page.locator(".ds-scroller--phone > div:first-child").last();
+		await expect(scroll).toHaveCSS("overflow-x", "hidden");
+		await page.goBack();
 		await expect(node(page, "m:studio")).toBeVisible();
-		// History followed: forward returns to the conversation.
 		await page.goForward();
 		await expect(title(page)).toHaveText("codex@apparish");
 	});

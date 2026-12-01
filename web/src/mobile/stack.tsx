@@ -67,6 +67,9 @@ export function PhoneNav() {
 
 		const reconcile = async () => {
 			const want = pagesOf(stack.peek());
+			const page = want.at(-1);
+			// A drag across a conversation should never move its navigation page.
+			nav.swipeGesture = page?.view !== "agent" && page?.view !== "subagent";
 			const keys = want.map(hrefFor);
 			let p = 0;
 			while (p < actual.length && p < keys.length && actual[p] === keys[p]) p++;
@@ -128,5 +131,5 @@ export function PhoneNav() {
 			nav.removeEventListener("ionNavDidChange", onChange);
 		};
 	}, []);
-	return <IonNav ref={ref} animated swipeGesture />;
+	return <IonNav ref={ref} animated />;
 }
