@@ -235,6 +235,7 @@ export function useLaunchAttempt(key: string) {
 			const cancelled =
 				e instanceof ProveCancelled ||
 				(!posted && e instanceof Error && e.name === "NotAllowedError");
+			if (!posted) setId(id);
 			if (posted && (cancelled || definite)) remember(null);
 			if (!cancelled) setError(launchError(e, machine));
 			return false;
