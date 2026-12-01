@@ -5,6 +5,7 @@ import { openFilesSource } from "../src/harnesses/pi-sessions.ts";
 import { archiveAddress } from "../src/service/session-history.ts";
 import {
 	agentClient,
+	operator,
 	registration,
 	restoreEnv,
 	startDaemon,
@@ -62,6 +63,7 @@ test("An open OMP journal overrides a stale extension key for archives, delivery
 			name: "Current",
 		}),
 	);
+	const sender = await operator();
 	try {
 		const agent = daemon.service.registry.get(session.agent.id)!;
 		await until(() => archiveAddress(agent) === key(liveId));
@@ -80,9 +82,25 @@ test("An open OMP journal overrides a stale extension key for archives, delivery
 			(await daemon.service.app.agent({ kind: "terminal" }, key(liveId)))
 				.capabilities?.resume,
 		).toBe(false);
+		const queued = await sender.call<{ message: { id: string } }>("send", {
+			to: agent.id,
+			body: "For the verified OMP conversation",
+			priority: "fyi",
+		});
+		const inbox = () =>
+			session.client.call<{ messages: { id: string }[] }>("inbox", {
+				markRead: false,
+			});
+		expect((await inbox()).messages.map(({ id }) => id)).toEqual([
+			queued.message.id,
+		]);
+		expect(store.receiptResumeKey(queued.message.id, agent.id)).toBe(
+			key(liveId),
+		);
 		openFilesSource.fn = async () => [];
 		await session.client.call("resume_key", { key: key(otherId) });
 		expect(archiveAddress(agent)).toBeNull();
+		expect((await inbox()).messages).toEqual([]);
 		await session.client.call("resume_key", {
 			key: key(otherId),
 			file: file(otherId),
@@ -90,7 +108,16 @@ test("An open OMP journal overrides a stale extension key for archives, delivery
 		expect(archiveAddress(agent)).toBe(key(otherId));
 		expect(savedName(liveId)).toBe("Current");
 		expect(savedName(oldId)).toBe("Earlier conversation");
+		expect((await inbox()).messages).toEqual([]);
+		await session.client.call("resume_key", {
+			key: key(liveId),
+			file: file(liveId),
+		});
+		expect((await inbox()).messages.map(({ id }) => id)).toEqual([
+			queued.message.id,
+		]);
 	} finally {
+		sender.close();
 		session.client.close();
 		await daemon.stop();
 		openFilesSource.fn = original;

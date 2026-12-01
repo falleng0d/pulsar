@@ -120,7 +120,11 @@ import { Queue } from "./queue.ts";
 import { Registry } from "./registry.ts";
 import { Router } from "./router.ts";
 import { ServerInteractions } from "./server-interactions.ts";
-import { archiveAddress, SessionHistory } from "./session-history.ts";
+import {
+	archiveAddress,
+	conversationScope,
+	SessionHistory,
+} from "./session-history.ts";
 import { Sessions } from "./sessions.ts";
 import { Subagents } from "./subagents.ts";
 import {
@@ -399,7 +403,9 @@ export class PulsarService {
 		this.registry.discoveredSubagent = (id) => this.subagents.localTarget(id);
 		this.registry.approvalSubagent = (id) => {
 			const child = this.subagents.agentFor(id);
-			return child?.meta.acpChild === "1" ? child : undefined;
+			return child?.meta.acpChild === "1"
+				? child
+				: this.subagents.serverPromptChild(id);
 		};
 		this.registry.observedSubagent = (id) => this.subagents.observedAgent(id);
 		this.registry.observedSubagents = () => this.subagents.observedAgents();
@@ -490,6 +496,7 @@ export class PulsarService {
 				? new ServerInteractions({
 						registry: this.registry,
 						approvals: this.approvals,
+						children: (harness) => this.subagents.serverPromptChildren(harness),
 					})
 				: null;
 		this.userSessions = new UserSessions({
@@ -1818,7 +1825,12 @@ export class PulsarService {
 							);
 					}
 				}
-				if ((role === "extension" || role === "wake") && !this.registry.closed)
+				if (role === "extension" && conversationScope(agent))
+					await this.flushConversation(agent);
+				else if (
+					(role === "extension" || role === "wake") &&
+					!this.registry.closed
+				)
 					await this.router.flushQueued(
 						agent,
 						this.deliveries.config.maxAttempts,
@@ -1855,6 +1867,7 @@ export class PulsarService {
 					this.history.remember(agent);
 					void this.subagents.refresh(agent.id);
 					await this.deliveries.back(agent);
+					await this.flushConversation(agent);
 				}
 				if (hint.reported && hint.reported !== key && !this.registry.closed)
 					await this.history.repairOmpClaim(hint.reported, agent);
@@ -1864,6 +1877,13 @@ export class PulsarService {
 			});
 		this.ompReads.set(agent, pending);
 		return pending;
+	}
+
+	private async flushConversation(agent: Agent) {
+		if (agent.inbound !== "accept" || !this.sessions.extensionFor(agent.id))
+			return;
+		await this.router.releaseHeld(agent);
+		await this.router.flushQueued(agent, this.deliveries.config.maxAttempts);
 	}
 
 	/**
@@ -1975,7 +1995,7 @@ export class PulsarService {
 				const me = claudeChild ?? registry.self(caller);
 				return {
 					agent: this.publicAgent(me),
-					unread: this.store.unreadCount(me.id),
+					unread: this.store.unreadCount(me.id, conversationScope(me)),
 				};
 			}
 			case "list":
@@ -2133,6 +2153,7 @@ export class PulsarService {
 					this.history.remember(me);
 					me.meta.resumeKey = key;
 					await this.deliveries.back(me);
+					if (conversationScope(me)) await this.flushConversation(me);
 				}
 				return { ok: true };
 			}

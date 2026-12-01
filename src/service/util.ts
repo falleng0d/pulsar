@@ -12,6 +12,7 @@ import type {
 } from "../types.ts";
 import { isFolderGuess } from "../types.ts";
 import { splitAddress } from "./pool.ts";
+import { conversationScope } from "./session-history.ts";
 
 /** A numeric request field clamped to [min, max]; missing or non-numeric input gets the default. */
 export function clampInt(
@@ -89,6 +90,6 @@ export function writeReceipt(
 		detail,
 		updatedAt: Date.now(),
 	};
-	store.setReceipt(r);
+	store.setReceipt(r, conversationScope(agent));
 	return r;
 }

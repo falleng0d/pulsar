@@ -567,6 +567,12 @@ function toPending(r: Row): PendingDelivery {
 /** Final states as an SQL list. */
 const FINAL_SQL =
 	"('replied', 'done', 'nacked', 'expired', 'dead', 'withdrawn')";
+// A missing scope keeps the process-level behavior for other harnesses.
+const IN_CONVERSATION = "(? = 0 OR r.resume_key IS NULL OR r.resume_key = ?)";
+function scopeArgs(scope: string | null | undefined): [number, string | null] {
+	return [Number(scope !== undefined), scope ?? null];
+}
+
 const PENDING_SELECT = `SELECT r.*, m.tracked, m.created_at FROM receipts r
 	JOIN messages m ON m.id = r.message_id
 	WHERE m.tracked > 0 AND r.state NOT IN ${FINAL_SQL}`;
@@ -873,18 +879,19 @@ export class Store {
 	 * attempt (a redelivery) always applies. `attempt` absent keeps the
 	 * stored one. Returns false when the guard dropped the write.
 	 */
-	setReceipt(r: Receipt): boolean {
+	setReceipt(r: Receipt, resumeKey?: string | null): boolean {
 		this.writes++;
 		const attempt = r.attempt ?? null;
 		const result = this.db
 			.prepare(
-				`INSERT INTO receipts (message_id, agent_id, agent_name, state, via, detail, updated_at, attempt, result)
-				 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, COALESCE(?8, 1), ?9)
+				`INSERT INTO receipts (message_id, agent_id, agent_name, state, via, detail, updated_at, attempt, result, resume_key)
+				 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, COALESCE(?8, 1), ?9, ?10)
 				 ON CONFLICT(message_id, agent_id) DO UPDATE SET
 				   state = excluded.state, via = COALESCE(excluded.via, receipts.via),
 				   detail = excluded.detail, updated_at = excluded.updated_at,
 				   attempt = COALESCE(?8, receipts.attempt),
-				   result = COALESCE(excluded.result, receipts.result)
+				   result = COALESCE(excluded.result, receipts.result),
+				   resume_key = COALESCE(receipts.resume_key, excluded.resume_key)
 				 WHERE COALESCE(?8, receipts.attempt) > receipts.attempt
 				   OR (receipts.state NOT IN ${FINAL_SQL}
 				     AND NOT (receipts.state = 'acked' AND excluded.state IN ('sent', 'delivered', 'read')))`,
@@ -899,6 +906,7 @@ export class Store {
 				r.updatedAt,
 				attempt,
 				r.result ?? null,
+				resumeKey ?? null,
 			);
 		return Number(result.changes) > 0;
 	}
@@ -1007,6 +1015,24 @@ export class Store {
 			receipt: toReceipt(row),
 			owner: String(row.delivered_gen ?? ""),
 		}));
+	}
+
+	receiptResumeKey(messageId: string, agentId: string): string | null {
+		const row = this.db
+			.prepare(
+				"SELECT resume_key FROM receipts WHERE message_id = ? AND agent_id = ?",
+			)
+			.get(messageId, agentId) as { resume_key: string | null } | undefined;
+		return row?.resume_key ?? null;
+	}
+
+	waitingByResumeKey(key: string): Pick<Receipt, "messageId" | "agentId">[] {
+		return this.db
+			.prepare(
+				`SELECT message_id AS messageId, agent_id AS agentId FROM receipts
+				 WHERE resume_key = ? AND state IN ('queued', 'held')`,
+			)
+			.all(key) as Pick<Receipt, "messageId" | "agentId">[];
 	}
 
 	/** Tracked receipts not yet final for one agent. */
@@ -1245,18 +1271,20 @@ export class Store {
 		agentId: string,
 		limit = 50,
 		after?: Pick<Message, "createdAt" | "id">,
+		scope?: string | null,
 	): Message[] {
 		return (
 			this.db
 				.prepare(
 					`SELECT m.* FROM messages m JOIN receipts r ON r.message_id = m.id
-					 WHERE r.agent_id = ? AND r.state = 'queued'
+					 WHERE r.agent_id = ? AND r.state = 'queued' AND ${IN_CONVERSATION}
 					 AND (? IS NULL OR (m.created_at, m.rowid) >
 					   (SELECT created_at, rowid FROM messages WHERE id = ? AND created_at = ?))
 					 ORDER BY m.created_at, m.rowid LIMIT ?`,
 				)
 				.all(
 					agentId,
+					...scopeArgs(scope),
 					after?.id ?? null,
 					after?.id ?? null,
 					after?.createdAt ?? null,
@@ -1265,12 +1293,12 @@ export class Store {
 		).map(toMessage);
 	}
 
-	unreadCount(agentId: string): number {
+	unreadCount(agentId: string, scope?: string | null): number {
 		const row = this.db
 			.prepare(
-				`SELECT COUNT(*) AS n FROM receipts WHERE agent_id = ? AND state = 'queued'`,
+				`SELECT COUNT(*) AS n FROM receipts r WHERE agent_id = ? AND state = 'queued' AND ${IN_CONVERSATION}`,
 			)
-			.get(agentId) as Row;
+			.get(agentId, ...scopeArgs(scope)) as Row;
 		return Number(row.n);
 	}
 
@@ -1294,14 +1322,15 @@ export class Store {
 	}
 
 	/** Held messages for an agent (inbound policy `hold`), oldest first. */
-	held(agentId: string): Message[] {
+	held(agentId: string, scope?: string | null): Message[] {
 		return (
 			this.db
 				.prepare(
 					`SELECT m.* FROM messages m JOIN receipts r ON r.message_id = m.id
-					 WHERE r.agent_id = ? AND r.state = 'held' ORDER BY m.created_at, m.rowid`,
+					 WHERE r.agent_id = ? AND r.state = 'held' AND ${IN_CONVERSATION}
+					 ORDER BY m.created_at, m.rowid`,
 				)
-				.all(agentId) as Row[]
+				.all(agentId, ...scopeArgs(scope)) as Row[]
 		).map(toMessage);
 	}
 
@@ -1313,6 +1342,7 @@ export class Store {
 	queueFor(
 		agentId: string,
 		limit = 200,
+		scope?: string | null,
 	): { message: Message; receipt: Receipt; dueAt: number | null }[] {
 		const rows = this.db
 			.prepare(
@@ -1322,9 +1352,10 @@ export class Store {
 				   r.attempt AS r_attempt, r.due_at AS r_due_at
 				 FROM messages m JOIN receipts r ON r.message_id = m.id
 				 WHERE r.agent_id = ? AND r.state IN ('queued', 'held', 'sent')
+				 AND ${IN_CONVERSATION}
 				 ORDER BY m.created_at, m.rowid LIMIT ?`,
 			)
-			.all(agentId, limit) as Row[];
+			.all(agentId, ...scopeArgs(scope), limit) as Row[];
 		return rows.map((r) => ({
 			message: toMessage(r),
 			receipt: {

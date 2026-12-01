@@ -374,11 +374,19 @@ export default function pulsarExtension(
 	});
 
 	client.on("push", async (data) => {
-		const { message, text } = data as {
+		const {
+			message,
+			text,
+			resumeKey: targetKey,
+		} = data as {
 			message: DeliveredMessage;
 			text: string;
+			resumeKey?: string;
 		};
 		try {
+			noteSession(ctx);
+			if (targetKey && targetKey !== resumeKey)
+				throw new Error("the addressed conversation is no longer active");
 			await pi.sendMessage(
 				{
 					customType: "pulsar",
@@ -473,6 +481,7 @@ export default function pulsarExtension(
 	for (const event of ["session_info_changed", "session_switch", "turn_end"])
 		pi.on(event, (_e, c) => {
 			if (!boundChild && !isSub(c)) {
+				if (c && event === "session_switch") ctx = c;
 				noteSession(c ?? ctx);
 				noteName(c ?? ctx);
 			}

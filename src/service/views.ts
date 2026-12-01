@@ -32,6 +32,7 @@ import type { Agent, Priority } from "../types.ts";
 import { LIMITS } from "./limits.ts";
 import { isRemote } from "./pool.ts";
 import type { Registry } from "./registry.ts";
+import { conversationScope } from "./session-history.ts";
 
 /**
  * The pool as the app sees it: lazily expanded trees with rollups, paged
@@ -254,7 +255,8 @@ export class Views {
 		if (agent.inbound === "hold") return "held";
 		const inboxFull = full
 			? full.has(agent.id)
-			: this.store.unreadCount(agent.id) >= LIMITS.inboxCap;
+			: this.store.unreadCount(agent.id, conversationScope(agent)) >=
+				LIMITS.inboxCap;
 		if (inboxFull) return "refuses";
 		if (priority === "fyi") return "inbox-only";
 		return agent.reach === "push" ? "wakes" : "inbox-only";

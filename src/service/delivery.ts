@@ -8,6 +8,7 @@ import type { EventBus } from "./events.ts";
 import { isRemote } from "./pool.ts";
 import type { Registry } from "./registry.ts";
 import type { Router } from "./router.ts";
+import { conversationScope, inConversation } from "./session-history.ts";
 import { newId } from "./util.ts";
 import type { Waiters } from "./waiters.ts";
 
@@ -150,7 +151,10 @@ export class Deliveries {
 		const now = Date.now();
 		this.store.setDelivery(message.id, agent.id, {
 			deliveredGen: generationOf(agent) ?? "",
-			resumeKey: agent.meta.resumeKey ?? null,
+			resumeKey:
+				conversationScope(agent) === undefined
+					? (agent.meta.resumeKey ?? null)
+					: undefined,
 			dueAt: this.dueAfterHandoff(
 				message.tracked,
 				message.createdAt,
@@ -174,7 +178,12 @@ export class Deliveries {
 		// The daemon is stopping: every connection closes, no session ended.
 		if (this.registry.closed || isRemote(agent)) return;
 		for (const p of this.store.pendingFor(agent.id)) {
-			if (!HANDED.has(p.receipt.state) || ownsSteering(p.receipt.via)) continue;
+			if (
+				!inConversation(agent, p.resumeKey) ||
+				!HANDED.has(p.receipt.state) ||
+				ownsSteering(p.receipt.via)
+			)
+				continue;
 			this.store.setReceipt({
 				...p.receipt,
 				detail: `waiting for ${agent.name} to come back (attempt ${p.receipt.attempt ?? 1} reached it before it stopped)`,
@@ -194,22 +203,35 @@ export class Deliveries {
 	 */
 	async back(agent: Agent) {
 		if (this.registry.closed || isRemote(agent)) return;
-		const key = agent.meta.resumeKey;
+		const scope = conversationScope(agent);
+		const key = scope === undefined ? agent.meta.resumeKey : scope;
 		if (key) {
-			for (const p of this.store.pendingByResumeKey(key)) {
-				if (ownsSteering(p.receipt.via)) continue;
-				const from = p.receipt.agentId;
-				if (from === agent.id) continue;
+			const migrate = ({
+				messageId,
+				agentId: from,
+			}: Pick<Receipt, "messageId" | "agentId">) => {
+				if (from === agent.id) return;
 				const old = this.registry.get(from);
-				if (old && old.status !== "gone") continue;
-				this.store.moveReceipt(p.receipt.messageId, from, agent.id, agent.name);
-			}
+				if (
+					old &&
+					old.status !== "gone" &&
+					(scope === undefined || conversationScope(old) === key)
+				)
+					return;
+				this.store.moveReceipt(messageId, from, agent.id, agent.name);
+			};
+			if (scope !== undefined)
+				for (const receipt of this.store.waitingByResumeKey(key))
+					migrate(receipt);
+			for (const p of this.store.pendingByResumeKey(key))
+				if (!ownsSteering(p.receipt.via)) migrate(p.receipt);
 		}
 		const gen = generationOf(agent);
 		for (const listed of this.store.pendingFor(agent.id)) {
 			const p = this.fresh(listed);
 			if (
 				!p ||
+				!inConversation(agent, p.resumeKey) ||
 				ownsSteering(p.receipt.via) ||
 				!HANDED.has(p.receipt.state) ||
 				p.deliveredGen === null
@@ -408,7 +430,10 @@ export class Deliveries {
 			if (!p || ownsSteering(p.receipt.via)) continue;
 			const { messageId, agentId } = p.receipt;
 			const agent = this.registry.get(agentId);
-			const live = !!agent && agent.status !== "gone";
+			const live =
+				!!agent &&
+				agent.status !== "gone" &&
+				inConversation(agent, p.resumeKey);
 			if (p.tracked === 2 && now >= p.createdAt + this.config.ttlMs) {
 				this.finish(
 					messageId,
@@ -535,7 +560,11 @@ export class Deliveries {
 	/** The receipt of `me` for a message, or not_found. */
 	private mine(me: Agent, messageId: string): Receipt {
 		const r = this.store.receipt(messageId, me.id);
-		if (!r) throw new RpcError("not_found", `no message ${messageId} for you`);
+		if (
+			!r ||
+			!inConversation(me, this.store.receiptResumeKey(messageId, me.id))
+		)
+			throw new RpcError("not_found", `no message ${messageId} for you`);
 		return r;
 	}
 

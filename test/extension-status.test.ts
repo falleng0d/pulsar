@@ -190,6 +190,53 @@ for (const harness of ["pi", "omp"]) {
 	});
 }
 
+test("a native pi host rejects a stale push during an in-process session switch", async () => {
+	const { daemon, cleanup } = await startDaemon();
+	const sender = await operator();
+	const delivered: string[] = [];
+	const host = fakeHost(20, {
+		sendMessage: (message) => {
+			if (typeof message.content === "string") delivered.push(message.content);
+		},
+	});
+	let active = "conversation-a";
+	const ctx = {
+		isIdle: () => true,
+		sessionManager: { getSessionId: () => active },
+	};
+	try {
+		await host.fire("session_start", {}, ctx);
+		const id = `pi:pid:${process.pid}`;
+		const agent = () => daemon.service.registry.get(id);
+		await until(() => agent()?.meta.resumeKey === "pi:conversation-a");
+		active = "conversation-b";
+		const sent = await sender.call<{ message: { id: string } }>("send", {
+			to: id,
+			body: "for conversation A",
+			priority: "urgent",
+		});
+		const receipt = () => daemon.service.store.receipt(sent.message.id, id);
+		await until(
+			() => receipt()?.detail?.includes("addressed conversation") === true,
+		);
+		expect(receipt()?.state).toBe("queued");
+		expect(agent()?.meta.resumeKey).toBe("pi:conversation-b");
+		expect(delivered).toEqual([]);
+		expect(daemon.service.mailbox.inbox(agent()!, false, 20).messages).toEqual(
+			[],
+		);
+		active = "conversation-a";
+		await host.fire("session_switch", {}, ctx);
+		await until(() => receipt()?.state === "delivered");
+		expect(delivered).toEqual([expect.stringContaining("for conversation A")]);
+	} finally {
+		sender.close();
+		await host.quit();
+		await daemon.stop();
+		cleanup();
+	}
+});
+
 describe("extension busy/idle", () => {
 	test("a turn that ends with subagents still running stays busy until they finish", async () => {
 		const { daemon, cleanup } = await startDaemon();

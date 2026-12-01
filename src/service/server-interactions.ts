@@ -4,6 +4,7 @@ import type { Approvals, InteractionResult } from "./approvals.ts";
 import type { Registry } from "./registry.ts";
 
 type Source = NonNullable<HarnessDriver["serverInteractions"]>;
+type ChildBinding = { child: Agent; parent: Agent };
 
 /**
  * How long a card for a server prompt stays answerable: the harness waits
@@ -25,12 +26,14 @@ export class ServerInteractions {
 	private readonly o: {
 		registry: Registry;
 		approvals: Approvals;
+		children?: (harness: string) => ChildBinding[];
 		timeoutMs?: number;
 	};
 
 	constructor(o: {
 		registry: Registry;
 		approvals: Approvals;
+		children?: (harness: string) => ChildBinding[];
 		/** How long a card waits (tests shorten it). */
 		timeoutMs?: number;
 	}) {
@@ -40,19 +43,40 @@ export class ServerInteractions {
 	/** One poll of one harness; never throws. */
 	async poll(harness: string, source: Source): Promise<void> {
 		if (!this.o.approvals.canAnswer()) return;
+		const children = new Map<string, ChildBinding | null>();
+		for (const { child, parent } of this.o.children?.(harness) ?? []) {
+			if (!child.sessionId) continue;
+			const previous = children.get(child.sessionId);
+			if (previous === undefined)
+				children.set(child.sessionId, { child, parent });
+			else if (previous?.child.id !== child.id)
+				children.set(child.sessionId, null);
+		}
 		let pending: ServerPrompt[];
 		try {
-			pending = await source.pending(
-				this.o.registry
-					.all()
-					.filter((a) => a.harness === harness && a.meta.acp !== "1"),
-			);
+			const agents = this.o.registry
+				.all()
+				.filter((a) => a.harness === harness && a.meta.acp !== "1");
+			for (const owner of children.values())
+				if (
+					owner &&
+					!agents.some(
+						(a) => a.sessionId === owner.child.sessionId && a.status !== "gone",
+					)
+				)
+					agents.push(owner.child);
+			pending = await source.pending(agents);
 		} catch {
 			return; // unreadable now: keep what is open
 		}
 		const seen = new Set<string>();
 		for (const p of pending) {
-			const key = `${harness}:${p.key}`;
+			const binding = children.get(p.sessionId);
+			if (binding === null) continue;
+			const address =
+				binding?.child.id ??
+				this.o.registry.agentId(harness, p.sessionId, null);
+			const key = `${harness}:${JSON.stringify([address, p.sessionId, p.key])}`;
 			seen.add(key);
 			if (this.open.has(key)) continue;
 			const gone = new AbortController();
@@ -64,10 +88,13 @@ export class ServerInteractions {
 			let asked: Promise<InteractionResult | null>;
 			let agent: Agent;
 			try {
-				agent = this.agentFor(harness, p);
+				agent = binding?.child ?? this.agentFor(harness, p);
 				asked = this.o.approvals.ask(
 					{
-						principal: { kind: "agent", agentId: agent.id },
+						principal: {
+							kind: "agent",
+							agentId: binding?.parent.id ?? agent.id,
+						},
 						closed: gone.signal,
 						emit() {},
 					},
@@ -81,6 +108,7 @@ export class ServerInteractions {
 						timeoutMs: this.o.timeoutMs ?? SERVER_PROMPT_TIMEOUT_MS,
 						...(p.readOnly ? { readOnly: true } : {}),
 					},
+					binding?.child,
 				);
 			} catch {
 				// Refused (asked twice) or the agent is gone: try again next poll.
@@ -104,7 +132,7 @@ export class ServerInteractions {
 					this.o.approvals.audit(
 						{ kind: "agent", agentId: agent.id },
 						"interaction.reply-failed",
-						key,
+						binding ? `${agent.id}:${p.key}` : `${harness}:${p.key}`,
 						{ decision: r.decision },
 						false,
 					);

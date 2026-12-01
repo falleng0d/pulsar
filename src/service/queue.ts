@@ -29,6 +29,7 @@ import {
 	type Router,
 	URGENT_HANDOFF,
 } from "./router.ts";
+import { conversationScope, inConversation } from "./session-history.ts";
 import type { PushMessage } from "./util.ts";
 
 export type QueueAction = RemoteQueueAct["action"];
@@ -274,7 +275,11 @@ export class Queue {
 	local(p: Principal, agent: Agent): QueueItem[] {
 		const items: QueueItem[] = [];
 		const pushable = this.canPromote(agent);
-		for (const { message, receipt, dueAt } of this.store.queueFor(agent.id)) {
+		for (const { message, receipt, dueAt } of this.store.queueFor(
+			agent.id,
+			undefined,
+			conversationScope(agent),
+		)) {
 			const mine = isMine(p, message);
 			let state: QueueState;
 			if (receipt.state === "sent") {
@@ -373,6 +378,13 @@ export class Queue {
 		const current = this.store.receipt(messageId, agent.id);
 		if (this.router.activeHandoff(agentId, messageId))
 			throw new RpcError("conflict", WHY.handed);
+		if (
+			!inConversation(agent, this.store.receiptResumeKey(messageId, agent.id))
+		)
+			throw new RpcError(
+				"conflict",
+				"The message is waiting for a different conversation",
+			);
 		if (!current || !WAITING.has(current.state))
 			throw new RpcError(
 				"conflict",

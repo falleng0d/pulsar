@@ -1283,6 +1283,41 @@ export class Subagents {
 		return targets;
 	}
 
+	private isServerPromptChild(parent: Agent, sub: FoundSubagent): boolean {
+		return (
+			(parent.harness === "codex" || parent.harness === "opencode") &&
+			parent.status !== "gone" &&
+			parent.meta.acp !== "1" &&
+			!!sub.sessionId &&
+			sub.sessionId !== parent.sessionId &&
+			!sub.historyOnly &&
+			sub.state !== "done"
+		);
+	}
+
+	serverPromptChild(id: string): Agent | undefined {
+		const hit = this.found(id);
+		if (hit && this.isServerPromptChild(hit.parent, hit.sub))
+			return this.record(id, hit.parent, hit.sub);
+	}
+
+	/** Native server prompts follow ownership even when a child has no input route. */
+	serverPromptChildren(harness: string): { child: Agent; parent: Agent }[] {
+		if (harness !== "codex" && harness !== "opencode") return [];
+		const out: { child: Agent; parent: Agent }[] = [];
+		for (const [id, entry] of this.entries) {
+			const parent = this.registry.get(id);
+			if (parent?.harness !== harness) continue;
+			for (const sub of entry.found)
+				if (this.isServerPromptChild(parent, sub))
+					out.push({
+						child: this.record(`${id}${SUB_MARK}${sub.key}`, parent, sub),
+						parent,
+					});
+		}
+		return out;
+	}
+
 	/** Standalone scan IDs that are already represented by their parent/child relationship. */
 	nativeAliases(): Set<string> {
 		const ids = new Set<string>();

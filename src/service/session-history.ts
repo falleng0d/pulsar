@@ -35,6 +35,26 @@ export function archiveAddress(agent: Agent): string | null {
 	return key;
 }
 
+/** Native pi and OMP address the process, which can switch host conversations. */
+export function conversationScope(agent: Agent): string | null | undefined {
+	if (
+		(agent.harness === "pi" || agent.harness === "omp") &&
+		!agent.sessionId &&
+		agent.meta.acp !== "1" &&
+		!agent.meta.subagentOf &&
+		!splitAddress(agent.id)
+	)
+		return archiveAddress(agent);
+}
+
+export function inConversation(
+	agent: Agent,
+	resumeKey: string | null | undefined,
+): boolean {
+	const scope = conversationScope(agent);
+	return scope === undefined || resumeKey == null || resumeKey === scope;
+}
+
 /** Transcript references for links opened on this machine. Never used for delivery. */
 export class SessionHistory {
 	constructor(store: Store, machine: string) {

@@ -12,6 +12,7 @@ interface Waiter {
 	kind: WaitKind;
 	target?: string;
 	child?: Agent;
+	scope?: string | null;
 	resolve: (value: unknown) => void;
 	timer: NodeJS.Timeout;
 	onClose: () => void;
@@ -32,6 +33,7 @@ export class Waiters {
 		target: string | undefined,
 		timeoutMs: number,
 		child?: Agent,
+		scope?: string | null,
 	): Promise<unknown> {
 		if (caller.closed.aborted) return Promise.resolve({ event: "closed" });
 		return new Promise((resolve) => {
@@ -41,6 +43,7 @@ export class Waiters {
 				kind,
 				...(target ? { target } : {}),
 				...(child ? { child } : {}),
+				scope,
 				resolve,
 				timer: setTimeout(
 					() => this.settle(waiter, { event: "timeout" }),
@@ -115,12 +118,17 @@ export class Waiters {
 	}
 
 	/** Hands a reply to the live `ask` this agent is blocked on, if any. */
-	takeReply(agentId: string, message: DeliveredMessage): boolean {
+	takeReply(
+		agentId: string,
+		message: DeliveredMessage,
+		scope?: string | null,
+	): boolean {
 		if (!message.replyTo) return false;
 		for (const w of this.waiters) {
 			if (
 				w.kind === "reply" &&
 				w.agentId === agentId &&
+				w.scope === scope &&
 				!w.caller.closed.aborted &&
 				w.target === message.replyTo
 			) {
@@ -132,11 +140,16 @@ export class Waiters {
 	}
 
 	/** Hands a message to the first live `wait` for this agent's next message. */
-	takeMessage(agentId: string, message: DeliveredMessage): boolean {
+	takeMessage(
+		agentId: string,
+		message: DeliveredMessage,
+		scope?: string | null,
+	): boolean {
 		for (const w of this.waiters) {
 			if (
 				w.kind === "message" &&
 				w.agentId === agentId &&
+				w.scope === scope &&
 				!w.caller.closed.aborted
 			) {
 				this.settle(w, { event: "message", message });

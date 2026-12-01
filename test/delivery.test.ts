@@ -470,15 +470,42 @@ describe("pi/omp: a resumed session under a new pid", () => {
 	test("the extension can report the key after hello", async () => {
 		const a = await session("s-a");
 		const b = await session("", { pid: 911_101, over: { sessionId: null } });
-		await b.call("resume_key", { key: "omp:9c1" });
+		await b.call("resume_key", { key: "pi:9c1" });
 		const q = await ask(a, b.agent.name, "x?");
 		await until(() => b.pushes.length === 1);
 		await b.kill();
 		const b2 = await session("", {
 			pid: 911_102,
-			over: { sessionId: null, resumeKey: "omp:9c1" },
+			over: { sessionId: null, resumeKey: "pi:9c1" },
 		});
 		await until(() => b2.pushes.some((p) => p.message.id === q.id));
+	});
+	test("queued messages follow a conversation when its former process stays live", async () => {
+		const a = await session("s-a");
+		const key = "pi:queued-conversation";
+		const b = await session("", {
+			pid: 911_103,
+			over: { sessionId: null, resumeKey: key },
+		});
+		const { message } = await a.call<{ message: Message }>("send", {
+			to: b.agent.id,
+			body: "FYI for the original conversation",
+			priority: "fyi",
+		});
+		await b.call("resume_key", { key: "pi:other-conversation" });
+		expect(await b.call("inbox", { markRead: false })).toMatchObject({
+			messages: [],
+		});
+		const resumed = await session("", {
+			pid: 911_104,
+			over: { sessionId: null, resumeKey: key },
+		});
+		expect(await resumed.call("inbox", { markRead: false })).toMatchObject({
+			messages: [expect.objectContaining({ id: message.id })],
+		});
+		expect(await b.call("inbox", { markRead: false })).toMatchObject({
+			messages: [],
+		});
 	});
 });
 

@@ -11,6 +11,7 @@ import { LIMITS } from "./limits.ts";
 import { OutgoingPreviews } from "./outgoing-previews.ts";
 import { isLocalSubagentId, isRemote } from "./pool.ts";
 import type { Registry } from "./registry.ts";
+import { conversationScope, inConversation } from "./session-history.ts";
 import type { Sessions } from "./sessions.ts";
 import {
 	delivered,
@@ -265,7 +266,10 @@ export class Router {
 				null,
 				"recipient holds messages",
 			);
-		if (this.store.unreadCount(target.id) >= LIMITS.inboxCap) {
+		if (
+			this.store.unreadCount(target.id, conversationScope(target)) >=
+			LIMITS.inboxCap
+		) {
 			return this.receipt(
 				message.id,
 				target,
@@ -279,14 +283,14 @@ export class Router {
 
 		// A reply that an `ask` is blocked on goes to that call only. Pushing it
 		// too would start a second prompt in the asker's session and interrupt it.
-		if (this.waiters.takeReply(target.id, msg)) {
+		if (this.waiters.takeReply(target.id, msg, conversationScope(target))) {
 			this.store.markRead(target.id, [message.id], Date.now());
 			return this.receipt(message.id, target, "read", "ask", null);
 		}
 
 		// Live pulsar connections hear about every message (MCP notifications, waiters).
 		for (const c of this.sessions.forAgent(target.id)) c.emit("message", msg);
-		if (this.waiters.takeMessage(target.id, msg)) {
+		if (this.waiters.takeMessage(target.id, msg, conversationScope(target))) {
 			this.store.markRead(target.id, [message.id], Date.now());
 			return this.receipt(message.id, target, "read", "wait", null);
 		}
@@ -422,7 +426,12 @@ export class Router {
 		this.releasingNextTurn.add(agentId);
 		try {
 			if (this.registry.closed) return;
-			for (const queued of this.store.unread(agentId, LIMITS.inboxCap)) {
+			for (const queued of this.store.unread(
+				agentId,
+				LIMITS.inboxCap,
+				undefined,
+				conversationScope(agent),
+			)) {
 				const current = isLocalSubagentId(agentId)
 					? this.registry.discoveredSubagent(agentId)
 					: this.registry.get(agentId);
@@ -647,6 +656,14 @@ export class Router {
 		sender: Agent,
 		target: Agent,
 	): Promise<Receipt> {
+		const resumeKey =
+			conversationScope(target) === undefined
+				? undefined
+				: this.store.receiptResumeKey(message.id, target.id);
+		if (!inConversation(target, resumeKey)) {
+			const queued = this.store.receipt(message.id, target.id);
+			if (queued) return queued;
+		}
 		const text = this.frame(message, sender);
 		const detail = message.priority === "urgent" ? URGENT_HANDOFF : null;
 		const ext = this.sessions.extensionFor(target.id);
@@ -671,6 +688,7 @@ export class Router {
 			);
 		if (ext) {
 			ext.emit("push", {
+				...(resumeKey && { resumeKey }),
 				...(images.length && { images }),
 				message: { ...delivered(message, sender), ...attemptOf(message) },
 				text,
@@ -763,7 +781,12 @@ export class Router {
 
 	/** Pushes what arrived while the session had no pulsar connection. */
 	async flushQueued(agent: Agent, maxAttempts?: number) {
-		for (const queued of this.store.unread(agent.id)) {
+		for (const queued of this.store.unread(
+			agent.id,
+			undefined,
+			undefined,
+			conversationScope(agent),
+		)) {
 			if (this.registry.closed) break;
 			const msg = this.store.getMessage(queued.id);
 			if (!msg) continue;
@@ -788,7 +811,7 @@ export class Router {
 
 	/** Releases held messages once the agent accepts again. */
 	async releaseHeld(agent: Agent) {
-		for (const msg of this.store.held(agent.id)) {
+		for (const msg of this.store.held(agent.id, conversationScope(agent))) {
 			const sender = this.registry.senderOf(msg);
 			const queued = this.receipt(msg.id, agent, "queued", null, null);
 			this.handedOff(

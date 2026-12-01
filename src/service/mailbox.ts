@@ -15,6 +15,7 @@ import {
 } from "./pool.ts";
 import { type Registry, USER_PREFIX } from "./registry.ts";
 import type { Router } from "./router.ts";
+import { conversationScope, inConversation } from "./session-history.ts";
 import {
 	clampInt,
 	delivered,
@@ -456,7 +457,12 @@ export class Mailbox {
 	}
 
 	inbox(me: Agent, markRead: boolean, limit: number) {
-		const messages = this.store.unread(me.id, limit);
+		const messages = this.store.unread(
+			me.id,
+			limit,
+			undefined,
+			conversationScope(me),
+		);
 		if (markRead && messages.length) {
 			this.store.markRead(
 				me.id,
@@ -471,11 +477,16 @@ export class Mailbox {
 				const attempt = this.store.receipt(m.id, me.id)?.attempt ?? 1;
 				return attempt > 1 ? { ...d, attempt } : d;
 			}),
-			held: me.inbound === "hold" ? this.store.held(me.id).length : 0,
+			held:
+				me.inbound === "hold"
+					? this.store.held(me.id, conversationScope(me)).length
+					: 0,
 			// Messages this agent acked and has not finished (reply or done).
 			acked: this.store
 				.pendingFor(me.id)
-				.filter((p) => p.receipt.state === "acked")
+				.filter(
+					(p) => p.receipt.state === "acked" && inConversation(me, p.resumeKey),
+				)
 				.map((p) => p.receipt.messageId),
 		};
 	}
@@ -589,7 +600,12 @@ export class Mailbox {
 				if (event) return Promise.resolve({ event, receipt });
 			}
 		} else {
-			const queued = this.store.unread(me.id, 1)[0];
+			const queued = this.store.unread(
+				me.id,
+				1,
+				undefined,
+				conversationScope(me),
+			)[0];
 			if (queued) {
 				this.store.markRead(me.id, [queued.id], Date.now());
 				this.onRead(me, [queued]);
@@ -602,6 +618,14 @@ export class Mailbox {
 				});
 			}
 		}
-		return this.waiters.add(caller, me.id, kind, target, timeoutMs, child);
+		return this.waiters.add(
+			caller,
+			me.id,
+			kind,
+			target,
+			timeoutMs,
+			child,
+			conversationScope(me),
+		);
 	}
 }

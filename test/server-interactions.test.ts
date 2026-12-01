@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,17 +7,23 @@ import {
 	codexPendingIn,
 	codexReadStats,
 } from "../src/harnesses/codex-interactions.ts";
+import { driverFor } from "../src/harnesses/index.ts";
 import {
 	formAnswer,
 	formPrompt,
 } from "../src/harnesses/opencode-interactions.ts";
-import type { ServerPrompt, ServerReply } from "../src/harnesses/types.ts";
+import type {
+	FoundSubagent,
+	ServerPrompt,
+	ServerReply,
+} from "../src/harnesses/types.ts";
 import { PulsarService } from "../src/service/index.ts";
 import {
 	SERVER_PROMPT_TIMEOUT_MS,
 	ServerInteractions,
 } from "../src/service/server-interactions.ts";
 import { Store } from "../src/store.ts";
+import type { Agent } from "../src/types.ts";
 import { longestLoopBlock } from "./loop-probe.ts";
 import { SoftAuthenticator } from "./webauthn.ts";
 
@@ -120,6 +126,7 @@ function setup(shared?: Store, timeoutMs?: number) {
 	const relay = new ServerInteractions({
 		registry: service.registry,
 		approvals: service.approvals,
+		children: (harness) => service.subagents.serverPromptChildren(harness),
 		...(timeoutMs ? { timeoutMs } : {}),
 	});
 	cleanups.push(() => relay.stop());
@@ -485,3 +492,90 @@ describe("Codex (read-only)", () => {
 		expect(service.approvals.get(ap.requestId)?.state).toBe("answered-locally");
 	});
 });
+
+for (const harness of ["opencode", "codex"] as const)
+	test(`${harness} native approvals use the canonical discovered child and keep provider reply identity`, async () => {
+		const { service, relay } = setup();
+		const auth = await enroll(service);
+		const parent = service.registry.upsert({
+			harness,
+			sessionId: "fixture-root",
+			pid: process.pid,
+			cwd: null,
+			project: null,
+			branch: null,
+			tags: [],
+			meta: {},
+			registered: false,
+			status: "busy",
+		});
+		const childSessions = ["fixture-child-a", "fixture-child-b"];
+		const buildChild = (sessionId: string): FoundSubagent => ({
+			key: sessionId,
+			sessionId,
+			name: sessionId,
+			kind: "session",
+			agentType: null,
+			description: null,
+			state: "running",
+			startedAt: Date.now(),
+			updatedAt: Date.now(),
+			finishedAt: null,
+			callId: null,
+			parentKey: null,
+			file: null,
+		});
+		const scan = spyOn(
+			driverFor(harness)!.subagents!,
+			"list",
+		).mockResolvedValue(childSessions.map(buildChild));
+		try {
+			await service.subagents.refresh(parent.id);
+			const [first, second] = childSessions.map(
+				(id) => `${parent.id}/sub:${id}`,
+			);
+			const seen = new Set<string>();
+			const replies: string[] = [];
+			let prompts = childSessions.map((sessionId) => ({ ...PERM, sessionId }));
+			const source = {
+				intervalMs: 10,
+				pending: async (agents: Agent[]) => {
+					for (const agent of agents)
+						if (agent.sessionId) seen.add(agent.sessionId);
+					return prompts;
+				},
+				reply: async (prompt: ServerPrompt) => {
+					replies.push(prompt.sessionId);
+					prompts = prompts.filter(
+						({ sessionId }) => sessionId !== prompt.sessionId,
+					);
+					return true;
+				},
+			};
+			await relay.poll(harness, source);
+			expect(seen).toEqual(new Set([parent.sessionId!, ...childSessions]));
+			expect(service.approvals.pendingFor(first!)).toHaveLength(1);
+			expect(service.approvals.pendingFor(second!)).toHaveLength(1);
+			expect(
+				service.registry
+					.needingYou()
+					.map(({ id }) => id)
+					.sort(),
+			).toEqual([first!, second!]);
+			for (const id of childSessions)
+				expect(
+					service.registry.get(service.registry.agentId(harness, id, null)),
+				).toBeUndefined();
+			await approve(
+				service,
+				auth,
+				service.approvals.pendingFor(first!)[0]!.requestId,
+			);
+			await relay.poll(harness, source);
+			expect(replies).toEqual([childSessions[0]!]);
+			expect(service.approvals.pendingFor(first!)).toEqual([]);
+			expect(service.approvals.pendingFor(second!)).toHaveLength(1);
+		} finally {
+			scan.mockRestore();
+		}
+	});
