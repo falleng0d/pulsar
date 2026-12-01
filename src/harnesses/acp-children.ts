@@ -26,6 +26,7 @@ import { compactionEvent, conversationTitle } from "./acp-session-info.ts";
 import { AcpTurnStop } from "./acp-stop.ts";
 import { AcpToolResults, acpToolMedia } from "./acp-tool-results.ts";
 import { acpTranscriptPath } from "./acp-transcript.ts";
+import { vibeSpawnId } from "./acp-vibe-children.ts";
 
 const MAX_TEXT = 16 * 1024;
 const MAX_MESSAGES = 12;
@@ -186,6 +187,21 @@ export class AcpChildren {
 	): boolean {
 		const child = this.children.get(session);
 		if (session !== this.root && !child) return false;
+		if (this.harness === "mistral-vibe") {
+			const spawned = vibeSpawnId(update);
+			if (spawned && update.sessionUpdate === "tool_call_update") {
+				const name = update.title?.replace(/^Starting /, "").trim();
+				this.announce(session, {
+					sessionId: spawned,
+					...(name && { title: name }),
+				});
+				const known = this.children.get(spawned);
+				if (known?.parent === session) {
+					known.row.callId = update.toolCallId;
+					this.persist();
+				}
+			}
+		}
 		if (child && update.sessionUpdate === "available_commands_update") {
 			child.commands = acpCommandEntries(update.availableCommands);
 			const available = !!child.row.acpPrompt && child.commands.length > 0;

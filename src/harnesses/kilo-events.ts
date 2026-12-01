@@ -23,7 +23,7 @@ export class KiloEvents {
 	private peer?: Socket;
 	private sockets = new Set<Socket>();
 	private root?: string;
-	private replay?: import("./kilo-replay.ts").KiloReplay;
+	private replay?: import("./acp-child-replay.ts").AcpChildReplay;
 	private restoring = false;
 	private readonly ended = new AbortController();
 	private children?: AcpChildren;
@@ -92,10 +92,10 @@ export class KiloEvents {
 	async bind(root: string, children: AcpChildren, restore = false) {
 		this.children = children;
 		if (restore) {
-			const { KiloReplay } = await import("./kilo-replay.ts");
-			const index = new KiloReplay(this.path + ".history");
+			const { AcpChildReplay } = await import("./acp-child-replay.ts");
+			const index = new AcpChildReplay(this.path + ".history");
 			try {
-				await index.index(root, this.ended.signal);
+				await index.index("kilo", root, this.ended.signal);
 			} catch (error) {
 				index.close();
 				throw error;

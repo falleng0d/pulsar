@@ -59,6 +59,7 @@ import {
 	OPENCODE_CHILD_UPDATES,
 } from "./acp-addressed-children.ts";
 import { readAcpChildren } from "./acp-child-index.ts";
+import type { AcpChildReplay } from "./acp-child-replay.ts";
 import { AcpChildren } from "./acp-children.ts";
 import { AcpCommandCatalog } from "./acp-commands.ts";
 import { acpMessageChunk, acpTranscriptUpdate } from "./acp-content.ts";
@@ -93,7 +94,10 @@ import {
 	acpTranscriptPath,
 	acpUsagePath,
 } from "./acp-transcript.ts";
+import { applyVibeChild } from "./acp-vibe-children.ts";
 import {
+	VIBE_CHILD_HISTORY,
+	VIBE_CHILD_RESTORE_METHOD,
 	VIBE_STEER_CAPABILITY,
 	VIBE_STEER_METHOD,
 	vibeSteeringCommand,
@@ -311,6 +315,7 @@ class Bridge {
 	private usageObserved = false;
 	private providerTurnUsage = false;
 	private vibeUsage?: VibeAcpUsage;
+	private vibeChildren?: AcpChildReplay;
 	private readonly usageTurns: Array<{
 		id: string;
 		at: number;
@@ -878,6 +883,21 @@ class Bridge {
 		if (this.options.harness === "mistral-vibe") {
 			this.providerTurnUsage &&= initialized.agentInfo?.version === "3.1.5";
 			if (this.providerTurnUsage) this.vibeUsage = new VibeAcpUsage();
+			if (
+				this.providerTurnUsage &&
+				initialized._meta?.[VIBE_CHILD_HISTORY] === true
+			) {
+				const { AcpChildReplay } = await import("./acp-child-replay.ts");
+				this.vibeChildren = new AcpChildReplay(
+					join(dirname(this.identityPath), "vibe-child-history.db"),
+				);
+				if (requestedId)
+					await this.vibeChildren.index(
+						"mistral-vibe",
+						this.sessionId,
+						stopSignal,
+					);
+			}
 		}
 		const usageSession = {
 			harness: this.options.harness,
@@ -975,6 +995,18 @@ class Bridge {
 		await this.kiloEvents?.bind(this.sessionId, this.children, !!requestedId);
 		this.children.persist();
 		this.applySetupUpdates(this.sessionId);
+		if (requestedId && this.vibeChildren) {
+			void connection.agent
+				.request(
+					VIBE_CHILD_RESTORE_METHOD,
+					{ sessionId: this.sessionId },
+					{ cancellationSignal: stopSignal, stopWaitingOnCancel: true },
+				)
+				.catch((error) => {
+					if (!this.stopping)
+						console.error("Could not restore Vibe child history", error);
+				});
+		}
 		this.finishStartup();
 		this.refreshCapabilities();
 		void this.commands.refresh().then(() => this.refreshCapabilities());
@@ -2261,6 +2293,19 @@ class Bridge {
 
 	private childUpdate(sessionId: string, update: SessionUpdate): boolean {
 		try {
+			if (
+				this.sessionId &&
+				this.children &&
+				this.vibeChildren &&
+				applyVibeChild(
+					this.sessionId,
+					sessionId,
+					update,
+					this.children,
+					this.vibeChildren,
+				)
+			)
+				return true;
 			if (update.sessionUpdate === "notice") {
 				const root = sessionId === this.sessionId;
 				if (root || this.children?.announced(sessionId)) {
@@ -3115,6 +3160,8 @@ class Bridge {
 		this.piSteering?.close();
 		this.kiloEvents?.close();
 		this.qwenScopes?.close();
+		this.vibeChildren?.close();
+		this.vibeChildren = undefined;
 		await this.checkDiracWhisper();
 		this.finishDiracWhisper("uncertain");
 		void this.qwenInput?.item.finish();

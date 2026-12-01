@@ -3,9 +3,11 @@ import type { SessionUpdate, ToolCallContent } from "@agentclientprotocol/sdk";
 import { toolPath } from "../transcripts/describe.ts";
 import { MAX_PENDING_CALLS } from "../transcripts/summary.ts";
 import type { TranscriptEvent } from "../transcripts/types.ts";
+import { hash as childKey } from "./acp-child-index.ts";
 import { acpContentText } from "./acp-content.ts";
 import { completedEdits, snapshotChanges } from "./acp-edit-results.ts";
 import type { AcpMediaRef, AcpMediaWriter } from "./acp-media.ts";
+import { vibeSpawnId } from "./acp-vibe-children.ts";
 import { antigravityToolInput } from "./antigravity-steps.ts";
 import { codexSpawnRecipient } from "./codex-spawn.ts";
 
@@ -168,8 +170,11 @@ export class AcpToolResults {
 			update.status === "completed" && (state.exitCode ?? 0) === 0
 				? completedEdits(state.changes, state.kind)
 				: undefined;
-		const spawnedChildKey =
-			harness === "codex" && update.status === "completed"
+		const vibeChild =
+			harness === "mistral-vibe" ? vibeSpawnId(update) : undefined;
+		const spawnedChildKey = vibeChild
+			? childKey(vibeChild)
+			: harness === "codex" && update.status === "completed"
 				? codexSpawnRecipient(
 						name,
 						undefined,

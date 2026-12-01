@@ -2,6 +2,8 @@ import { constants } from "node:fs";
 import { access, open } from "node:fs/promises";
 import { basename, delimiter, isAbsolute, resolve } from "node:path";
 
+export const VIBE_CHILD_HISTORY = "pulsar.vibe.childHistory";
+export const VIBE_CHILD_RESTORE_METHOD = "_pulsar/vibe/restore_children";
 export const VIBE_STEER_METHOD = "_pulsar/vibe/steer";
 export const VIBE_STEER_CAPABILITY = "pulsar.vibe.activeSteer";
 
@@ -19,23 +21,74 @@ if __version__ != "3.1.5":
 if __version__ == "3.1.5":
     import asyncio
     from contextvars import ContextVar
+    from dataclasses import replace
+    from acp.schema import SessionInfoUpdate
     from uuid import UUID
     from pydantic import TypeAdapter
     from acp.helpers import ContentBlock
     from vibe.acp import agent
     from vibe.acp.content import project_prompt
     from vibe.app_server import session as native
-    from vibe.app_server.events import StatsUpdated
+    from vibe.app_server.events import StatsUpdated, ChildSessionUpdated
 
     blocks = TypeAdapter(list[ContentBlock])
     prompt_stats = ContextVar("pulsar_prompt_stats", default=None)
 
     class PulsarVibeAgent(agent.VibeAcpAgent):
+        def _client_descriptor(self):
+            descriptor = super()._client_descriptor()
+            return replace(descriptor, capabilities=descriptor.capabilities.model_copy(
+                update={"child_session_events": True}
+            ))
+
+        async def _pulsar_child(self, session, child):
+            # The app server reports only direct children of this owned root.
+            # Use its public history; the model's text cannot supply a child ID.
+            data = {"id": child.id, "name": child.agent_path, "status": child.status.type}
+            await self.client.session_update(session_id=session.id, update=SessionInfoUpdate(
+                session_update="session_info_update", field_meta={"pulsar.vibe.child": data}
+            ))
+            if child.status.type not in ("idle", "archived", "failed"):
+                return
+            try:
+                async with asyncio.timeout(2):
+                    client = await session.app_server._ensure_attached()
+                    raw = await client.request("session/history/list", {
+                        "sessionId": child.id, "page": {"limit": 100}
+                    })
+            except Exception:
+                # A failed optional history read must not stop the native turn.
+                return
+            items = []
+            budget = 65536
+            for row in reversed(raw.get("items", [])):
+                if (row.get("sessionId") != child.id or row.get("type") != "message"
+                    or row.get("role") not in ("user", "assistant")
+                    or row.get("generationStatus") != "completed"):
+                    continue
+                text = "\\n\\n".join(b["text"] for b in row.get("content", [])
+                    if b.get("type") == "text" and isinstance(b.get("text"), str))
+                if not text:
+                    continue
+                if len(text) > budget:
+                    if items:
+                        break
+                    text = text[:budget - 1] + "…"
+
+                items.append({"id": row["id"], "role": row["role"], "text": text, "at": row["createdAt"]})
+                budget -= len(text)
+            if items:
+                await self.client.session_update(session_id=session.id, update=SessionInfoUpdate(
+                    session_update="session_info_update",
+                    field_meta={"pulsar.vibe.child": {"id": child.id, "messages": items[::-1]}}
+                ))
+
         async def initialize(self, *args, **kwargs):
             result = await super().initialize(*args, **kwargs)
             result.field_meta = {
                 **(result.field_meta or {}),
                 "${VIBE_STEER_CAPABILITY}": True,
+                "${VIBE_CHILD_HISTORY}": True,
             }
             return result
 
@@ -55,6 +108,8 @@ if __version__ == "3.1.5":
                 prompt_stats.reset(token)
 
         async def _forward_event(self, session, event):
+            if isinstance(event, ChildSessionUpdated):
+                await self._pulsar_child(session, event.child_session)
             flight = prompt_stats.get()
             if (
                 isinstance(event, StatsUpdated) and flight is not None
@@ -76,6 +131,14 @@ if __version__ == "3.1.5":
             await super()._forward_event(session, event)
 
         async def ext_method(self, method, params):
+            if method == "${VIBE_CHILD_RESTORE_METHOD.slice(1)}":
+                session = self._get_session(params["sessionId"])
+                ids = [c.id for c in session.app_server.child_sessions[:200]]
+                for child_id in ids:
+                    child = next((c for c in session.app_server.child_sessions if c.id == child_id), None)
+                    if child is not None:
+                        await self._pulsar_child(session, child)
+                return {}
             if method != "${VIBE_STEER_METHOD.slice(1)}":
                 return await super().ext_method(method, params)
             app = self._get_session(params["sessionId"]).app_server
