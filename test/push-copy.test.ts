@@ -446,7 +446,7 @@ describe("summarizeTurn", () => {
 			[
 				ev({ role: "user", text: "old prompt", ts: 1 }),
 				ev({ text: "old answer" }),
-				ev({ role: "user", text: "fix it", ts: 100 }),
+				ev({ id: "turn-b", role: "user", text: "fix it", ts: 100 }),
 				ev({
 					kind: "tool_call",
 					text: "",
@@ -478,12 +478,14 @@ describe("summarizeTurn", () => {
 					tool: { name: "Read", callId: "4", input: { file_path: "/r/c.ts" } },
 				}),
 				ev({ text: "sub", sidechain: "t1" }),
-				ev({ id: "end", text: `Done. Set API_KEY=${TOKEN} in .env` }),
+				ev({ id: "end", ts: 110, text: `Done. Set API_KEY=${TOKEN} in .env` }),
 			],
 			false,
 		);
 		expect(s).toEqual({
 			event: "end",
+			turnId: "turn-b",
+			resultAt: 110,
 			startedAt: 100,
 			files: 2,
 			text: "Done. Set API_KEY=[redacted] in .env",
@@ -493,13 +495,15 @@ describe("summarizeTurn", () => {
 	test("a failed turn keeps the error, not a message", () => {
 		const s = summarizeTurn(
 			[
-				ev({ role: "user", text: "go", ts: 5 }),
-				ev({ id: "err", text: "API Error: 529 overloaded" }),
+				ev({ id: "turn-f", role: "user", text: "go", ts: 5 }),
+				ev({ id: "err", ts: 9, text: "API Error: 529 overloaded" }),
 			],
 			true,
 		);
 		expect(s).toEqual({
 			event: "err",
+			turnId: "turn-f",
+			resultAt: 9,
 			startedAt: 5,
 			error: "API Error: 529 overloaded",
 		});

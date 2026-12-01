@@ -2,6 +2,7 @@ import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import {
 	existsSync,
+	mkdirSync,
 	mkdtempSync,
 	readdirSync,
 	readFileSync,
@@ -58,11 +59,23 @@ describe("Claude envelope", () => {
 				received += d;
 			});
 		});
-		await new Promise<void>((r) => server.listen(socketFile, r));
 		try {
+			const pid = process.pid;
+			const sessionId = "envelope-fixture";
+			const sessions = join(dir, "sessions");
+			mkdirSync(sessions);
+			writeFileSync(
+				join(sessions, `${pid}.json`),
+				JSON.stringify({ pid, sessionId, messagingSocketPath: socketFile }),
+			);
+			await new Promise<void>((resolve, reject) => {
+				server.once("error", reject);
+				server.listen(socketFile, resolve);
+			});
 			const agent = {
 				harness: "claude",
-				pid: 4242,
+				pid,
+				sessionId,
 				meta: { socket: socketFile },
 			} as unknown as Agent;
 			const result = await pushFor(agent)!.deliver(
@@ -73,7 +86,7 @@ describe("Claude envelope", () => {
 			);
 			expect(result.ok).toBe(true);
 		} finally {
-			await new Promise((r) => server.close(r));
+			if (server.listening) await new Promise((r) => server.close(r));
 			restoreEnv("CLAUDE_CONFIG_DIR", previous);
 		}
 		const line = JSON.parse(received.trim().split("\n").at(-1)!) as {
