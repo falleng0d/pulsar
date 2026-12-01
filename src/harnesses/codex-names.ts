@@ -20,6 +20,8 @@ const CHUNK = 256 * 1024;
 export class CodexNameIndex {
 	private names = new Map<string, string>();
 	private offset = 0;
+	private reading?: Promise<void>;
+	private decoder = new TextDecoder();
 	private rest = "";
 	private ino = -1;
 	private readonly file: () => string;
@@ -29,7 +31,14 @@ export class CodexNameIndex {
 	}
 
 	/** Reads what was appended; a replaced or shrunk file is read again from the start. */
-	async refresh(): Promise<void> {
+	refresh(): Promise<void> {
+		this.reading ??= this.readAppended().finally(() => {
+			this.reading = undefined;
+		});
+		return this.reading;
+	}
+
+	private async readAppended() {
 		const path = this.file();
 		let st: Awaited<ReturnType<typeof stat>>;
 		try {
@@ -41,6 +50,7 @@ export class CodexNameIndex {
 			this.names.clear();
 			this.offset = 0;
 			this.rest = "";
+			this.decoder = new TextDecoder();
 			this.ino = st.ino;
 		}
 		if (st.size === this.offset) return;
@@ -51,7 +61,9 @@ export class CodexNameIndex {
 				const { bytesRead } = await fh.read(buf, 0, buf.length, this.offset);
 				if (bytesRead === 0) break;
 				this.offset += bytesRead;
-				this.take(buf.subarray(0, bytesRead).toString("utf8"));
+				this.take(
+					this.decoder.decode(buf.subarray(0, bytesRead), { stream: true }),
+				);
 			}
 		} finally {
 			await fh.close();

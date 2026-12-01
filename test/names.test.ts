@@ -612,7 +612,7 @@ describe("Codex thread names", () => {
 		// A rename is a new line; half a line waits for the rest.
 		const next = line("t1", "Renamed");
 		appendFileSync(file, next.slice(0, 10));
-		await index.refresh();
+		await Promise.all([index.refresh(), index.refresh()]);
 		expect(index.get("t1")).toBe("First");
 		appendFileSync(file, `${next.slice(10)}not json\n`);
 		await index.refresh();

@@ -65,7 +65,13 @@ function ListPage({ id, mode }: { id: string; mode: ChangesMode }) {
 								active={mode === m}
 								role="radio"
 								aria-checked={mode === m}
-								onClick={() => setChangesMode(m)}
+								onClick={() => {
+									setChangesMode(m);
+									navigate(
+										{ view: "changes", id, mode: m, cursor },
+										{ replace: true },
+									);
+								}}
 							>
 								{MODE_LABEL[m]}
 							</SegmentedButton>
@@ -235,9 +241,7 @@ function ChangesPageImpl({
 }) {
 	const isChild = id.includes("/sub:");
 	const child = useSubagent(isChild ? id : null);
-	const mode = isChild
-		? "worktree"
-		: (file && requestedMode) || changesMode.value;
+	const mode = isChild ? "worktree" : (requestedMode ?? changesMode.value);
 	const a = isChild ? child.data : findAgent(id);
 	const route = {
 		view: "changes" as const,

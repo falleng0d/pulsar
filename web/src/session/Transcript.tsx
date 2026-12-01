@@ -179,7 +179,9 @@ export const Transcript = memo(function Transcript({
 	}, [messages]);
 	// The last turn is still going: working, or stopped on a prompt for you.
 	const busy = agent?.state === "busy" || agent?.state === "needs-you";
-	const lastUser = messages.findLastIndex((m) => m.kind === "user");
+	const lastUser = messages.findLastIndex(
+		(m) => m.kind === "user" || m.kind === "peer",
+	);
 	const turns = useMemo(
 		() => turnSummaries(messages, agent?.cwd, busy),
 		[messages, agent?.cwd, busy],

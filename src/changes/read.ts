@@ -584,7 +584,7 @@ export function unavailable(
 async function statStamp(abs: string): Promise<string> {
 	try {
 		const st = await lstat(abs);
-		return `${st.size}:${st.mtimeMs}:${st.ino}`;
+		return `${st.size}:${st.mtimeMs}:${st.ctimeMs}:${st.ino}`;
 	} catch {
 		return "-";
 	}

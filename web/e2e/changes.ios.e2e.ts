@@ -119,6 +119,42 @@ test.describe("changes pages", () => {
 		await top(page).getByRole("radio", { name: "Working tree" }).click();
 	});
 
+	test("a shared comparison preserves review progress until the file changes", async ({
+		page,
+		request,
+	}) => {
+		const id = await agentId(request, "name=apparish-auth");
+		const path = "src/auth/refresh.ts";
+		const base = `/#/changes/${encodeURIComponent(id)}?mode=base`;
+		await page.goto(base);
+		await expect(
+			top(page).getByRole("radio", { name: "Branch vs base" }),
+		).toBeChecked();
+		await top(page)
+			.locator(".cv-file", { hasText: "refresh.ts" })
+			.first()
+			.click();
+		const file = top(page);
+		await file.getByRole("button", { name: "Mark reviewed" }).click();
+		await page.reload();
+		await expect(
+			file.getByRole("button", { name: "Reviewed", exact: true }),
+		).toHaveAttribute("aria-pressed", "true");
+		await file.getByRole("button", { name: "Next unreviewed file" }).click();
+		await expect(page).not.toHaveURL(/f=src%2Fauth%2Frefresh/);
+		await page.route(/\/changes\?mode=base$/, async (route) => {
+			const res = await route.fetch();
+			const value = await res.json();
+			for (const item of value.files)
+				if (item.path === path) item.key += ".revised";
+			await route.fulfill({ response: res, json: value });
+		});
+		await page.goto(`${base}&f=${encodeURIComponent(path)}`);
+		await page.reload();
+		await expect(
+			file.getByRole("button", { name: "Mark reviewed" }),
+		).toBeVisible();
+	});
 	test("a file page says so when the changes can't be read", async ({
 		page,
 		request,
