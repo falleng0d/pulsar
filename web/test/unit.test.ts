@@ -358,6 +358,14 @@ describe("hardening", () => {
 		])
 			expect(isTranscriptMedia(p)).toBe(false);
 	});
+	test("existing child notification links open the child conversation and composer", () => {
+		const id = "peer/codex:root/sub:child";
+		expect(parseHash("#/a/" + encodeURIComponent(id))).toEqual({
+			view: "subagent",
+			id,
+		});
+	});
+
 	test("a malformed hash shows home instead of crashing", () => {
 		expect(parseHash("#/a/%E0")).toEqual({ view: "home" });
 		expect(parseHash("#/a/claude%3Ax")).toEqual({

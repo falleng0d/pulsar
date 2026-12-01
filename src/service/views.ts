@@ -660,7 +660,9 @@ export class Views {
 					kind: reason,
 					agent,
 					title:
-						(approval ? approval.tool : needs.detail) ??
+						(needs.reason === "terminal" && approval
+							? approval.tool
+							: needs.detail) ??
 						(reason === "approval" ? "Approval" : "Asked you"),
 					createdAt: needs.since,
 					...(approval ? { approval } : {}),

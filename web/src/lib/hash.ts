@@ -71,7 +71,9 @@ export function parseHash(hash: string): Route {
 	}
 	switch (parts[0]) {
 		case "a":
-			return arg ? { view: "agent", id: arg } : { view: "home" };
+			return arg
+				? { view: arg.includes("/sub:") ? "subagent" : "agent", id: arg }
+				: { view: "home" };
 		case "s":
 			return arg ? { view: "subagent", id: arg } : { view: "home" };
 		case "n":
@@ -123,7 +125,7 @@ export function hrefFor(r: Route): string {
 		case "home":
 			return "#/";
 		case "agent":
-			return `#/a/${e(r.id)}`;
+			return `#/${r.id.includes("/sub:") ? "s" : "a"}/${e(r.id)}`;
 		case "subagent":
 			return `#/s/${e(r.id)}`;
 		case "node":
