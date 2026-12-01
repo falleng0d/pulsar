@@ -21,6 +21,17 @@ export function parentMessageRecipient(
 			return antigravityChildRecipient(parentId, key, recipient);
 		case "codex":
 			return codexChildRecipient(parentId, key, recipient);
+		case "qwen":
+			if (
+				/^qwen:[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(
+					parentId.slice(parentId.lastIndexOf("/") + 1),
+				) &&
+				typeof recipient === "string" &&
+				/^[\w.-]{1,180}$/.test(recipient) &&
+				key === createHash("sha256").update(recipient).digest("hex")
+			)
+				return recipient;
+			return undefined;
 		case "kimi":
 			if (
 				KIMI_SESSION.test(
@@ -74,6 +85,8 @@ export function parentMessageInstruction(
 	switch (harnessOf(parentId)) {
 		case "antigravity":
 			return `Use Antigravity send_message with Recipient "${recipient}" to forward the following message to your subagent.${note}`;
+		case "qwen":
+			return `Use Qwen send_message with task_id "${recipient}" to forward the following message to the existing background task. If Qwen cannot continue it, report the failure.`;
 		case "codex":
 			return codexParentMessage(recipient) + note;
 		case "claude":

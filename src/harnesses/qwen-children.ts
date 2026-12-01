@@ -1,4 +1,4 @@
-import { lstat, realpath } from "node:fs/promises";
+import { lstat, realpath, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { parsePush } from "../push-frame.ts";
 import {
@@ -11,8 +11,9 @@ import {
 	toMs,
 } from "../transcripts/summary.ts";
 import type { ParseState, TranscriptEvent } from "../transcripts/types.ts";
-import { hash, managedAcpSubagentDriver } from "./acp-child-index.ts";
-import { qwenProject } from "./acp-qwen-steering.ts";
+import type { Agent } from "../types.ts";
+import { hash, logFile, managedAcpSubagentDriver } from "./acp-child-index.ts";
+import { qwenChildDirectory, qwenSavedChildren } from "./qwen-child-roster.ts";
 
 export function qwenChildEvents(
 	chunk: string,
@@ -87,31 +88,57 @@ export function qwenChildEvents(
 	return events;
 }
 
+async function list(agent: Agent, key?: string) {
+	const [announced, native] = await Promise.all([
+		managedAcpSubagentDriver.subagents!.list(agent),
+		qwenSavedChildren(agent, key).catch(() => []),
+	]);
+	const keys = new Set(announced.map((c) => c.key));
+	const tasks = new Set(
+		native.filter((c) => c.qwenBackgroundTask).map((c) => c.key),
+	);
+	return [
+		...announced
+			.filter((c) => !key || c.key === key)
+			.map((c) =>
+				tasks.has(c.key) && !c.parentKey
+					? { ...c, qwenBackgroundTask: true }
+					: c,
+			),
+		...native.filter((c) => !keys.has(c.key)),
+	];
+}
 export const qwenManagedChildren: typeof managedAcpSubagentDriver = {
 	...managedAcpSubagentDriver,
 	subagents: {
 		...managedAcpSubagentDriver.subagents!,
+		list,
+		archive: list,
+		async stamp(agent) {
+			const [index, native] = await Promise.all([
+				managedAcpSubagentDriver.subagents!.stamp!(agent),
+				qwenChildDirectory(agent)
+					.then(async (s) => s && (await stat(s.dir)).mtimeMs)
+					.catch(() => null),
+			]);
+			return index || native ? `${index ?? ""}/${native ?? ""}` : null;
+		},
 		async transcript(agent, child) {
 			const fallback = () =>
-				managedAcpSubagentDriver.subagents!.transcript!(agent, child);
-			const root = agent.sessionId,
+				agent.sessionId &&
+				child.file === logFile(agent.harness, agent.sessionId, child.key)
+					? managedAcpSubagentDriver.subagents!.transcript!(agent, child)
+					: null;
+			const source = await qwenChildDirectory(agent).catch(() => null),
 				actor = child.sessionId;
 			if (
-				!agent.cwd ||
-				!root ||
-				!/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(root) ||
+				!source ||
 				!actor ||
 				!/^[\w.-]{1,180}$/.test(actor) ||
 				hash(actor) !== child.key
 			)
 				return fallback();
-			const project = await qwenProject(agent.cwd, process.env).catch(
-				() => null,
-			);
-			if (!project) return fallback();
-			const dir = await realpath(project.directory).catch(() => null);
-			if (!dir) return fallback();
-			const path = join(dir, "subagents", root, `agent-${actor}.jsonl`);
+			const path = join(source.dir, `agent-${actor}.jsonl`);
 			if (
 				(await realpath(path).catch(() => null)) !== path ||
 				!(await lstat(path).catch(() => null))?.isFile()
@@ -120,7 +147,7 @@ export const qwenManagedChildren: typeof managedAcpSubagentDriver = {
 			return {
 				source: { kind: "file", path },
 				parse: (chunk, state) =>
-					qwenChildEvents(chunk, state, root, actor, project.canonical),
+					qwenChildEvents(chunk, state, source.root, actor, source.cwd),
 			};
 		},
 	},

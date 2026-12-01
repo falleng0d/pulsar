@@ -41,6 +41,10 @@ export interface Scanned {
  * as data.
  */
 export interface FoundSubagent {
+	/** Recovered only from native files, without a live child announcement. */
+	historyOnly?: boolean;
+	/** Qwen retained an immediate background task that accepts parent send_message. */
+	qwenBackgroundTask?: boolean;
 	/** Canonical task address from the native Codex thread-spawn record. */
 	codexTaskAddress?: string;
 	/** Conversation subject from the provider, independent of the agent name. */

@@ -243,6 +243,9 @@ function childRow(
 		...(archived && { archived: true as const }),
 		...(!archived &&
 			(agent.harness === "antigravity" ||
+				(agent.harness === "qwen" &&
+					f.qwenBackgroundTask &&
+					agent.meta.acp === "1") ||
 				((agent.harness === "claude" || agent.harness === "codex") &&
 					agent.meta.acp === "1")) && {
 				parentMessageRecipient: parentMessageRecipient(
@@ -530,6 +533,7 @@ export class Subagents {
 		e.direct = new Map();
 		e.aliases = new Set();
 		for (const sub of found) {
+			if (sub.historyOnly) continue;
 			let target = this.record(idOf(sub.key), agent, sub);
 			const native = sub.direct || driver?.subagents?.direct;
 			const relay = this.registry.wakeRelay(target);
@@ -1139,7 +1143,7 @@ export class Subagents {
 				.get(parent.id)
 				?.found.find((child) => child.sessionId === sessionId);
 		}
-		return row && row.state !== "done"
+		return row && !row.historyOnly && row.state !== "done"
 			? this.record(`${parent.id}${SUB_MARK}${row.key}`, parent, row)
 			: undefined;
 	}
