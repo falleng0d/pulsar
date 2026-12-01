@@ -1,22 +1,26 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { copyFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { driverFor } from "../src/harnesses/index.ts";
-import type { HarnessDriver } from "../src/harnesses/types.ts";
+import type { FoundSubagent, HarnessDriver } from "../src/harnesses/types.ts";
 import { EventHub } from "../src/http/events.ts";
 import type { PushPayload, TurnNotifyMode } from "../src/http/wire.ts";
 import type { Principal } from "../src/service/caller.ts";
+import { CatchUp } from "../src/service/catch-up.ts";
 import type { ServiceEvents } from "../src/service/events.ts";
 import { PulsarService } from "../src/service/index.ts";
 import { Interest } from "../src/service/interest.ts";
 import { Store } from "../src/store.ts";
+import type { ResolvedTranscript } from "../src/transcripts/tailer.ts";
 import {
 	claudeTurnFailed,
 	codexTurnFailed,
 	piTurnFailed,
 	turnError,
 } from "../src/transcripts/turn-outcome.ts";
+import type { TranscriptEvent } from "../src/transcripts/types.ts";
+import type { Agent } from "../src/types.ts";
 import { until } from "./helpers.ts";
 import { browser, decrypt } from "./push-crypto.ts";
 
@@ -136,7 +140,12 @@ afterEach(() => {
 
 const user: Principal = { kind: "human", login: "me@x", node: "phone" };
 
-function setup(opts: { graceMs?: number } = {}) {
+function setup(
+	opts: {
+		graceMs?: number;
+		resolve?: (agent: Agent) => ResolvedTranscript | null;
+	} = {},
+) {
 	const dir = mkdtempSync(join(tmpdir(), "pulsar-turns-"));
 	const store = new Store(":memory:");
 	const files = new Map<string, string>();
@@ -156,6 +165,7 @@ function setup(opts: { graceMs?: number } = {}) {
 		turns: { graceMs: opts.graceMs ?? 40 },
 		transcripts: {
 			resolve: (agent) => {
+				if (opts.resolve) return opts.resolve(agent);
 				const path = agent.sessionId ? files.get(agent.sessionId) : undefined;
 				return path
 					? {
@@ -201,6 +211,17 @@ function setup(opts: { graceMs?: number } = {}) {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+function transcriptPair(
+	key: string,
+	at: number,
+	text: string,
+): TranscriptEvent[] {
+	return [
+		{ id: `${key}-prompt`, ts: at, role: "user", kind: "text", text: "Prompt" },
+		{ id: `${key}-answer`, ts: at + 1, role: "assistant", kind: "text", text },
+	];
+}
+
 describe("turn rules", () => {
 	test("Catch up preserves unread results across clients and closed sessions", () => {
 		const { service, pi } = setup();
@@ -216,10 +237,11 @@ describe("turn rules", () => {
 		turn(2);
 		const feed = service.catchUp;
 		expect(feed.list("owner").map((t) => t.at)).toEqual([2]);
-		feed.read("owner", a.id, 2);
-		expect(feed.list("owner")).toEqual([]);
 		turn(3);
 		turn(4);
+		const secondClient = new CatchUp(service.store);
+		expect(secondClient.list("owner").map((t) => t.at)).toEqual([2]);
+		feed.read("owner", a.id, 2);
 		feed.read("owner", a.id, 200);
 		expect(feed.list("owner").map((t) => t.event)).toEqual(["3"]);
 		service.registry.setStatus(a, "gone");
@@ -228,6 +250,187 @@ describe("turn rules", () => {
 		expect(feed.list("owner").map((t) => t.at)).toEqual([4]);
 		expect(feed.list("other").map((t) => t.at)).toEqual([4]);
 	});
+	test("a seeded and live result share the first displayed position and a stable native address", async () => {
+		const { service, pi } = setup();
+		const row = pi("placeholder");
+		const agent: Agent = {
+			...row,
+			id: "pi:pid:123",
+			pid: 123,
+			sessionId: null,
+			status: "idle",
+			meta: { resumeKey: "pi:original-conversation" },
+		};
+		let now = 120_000;
+		let snapshot = transcriptPair("first", 10, "Seed text");
+		const requested: string[] = [];
+		const source = {
+			page: async (id: string) => {
+				requested.push(id);
+				return { available: true, events: snapshot, cursor: null };
+			},
+		};
+		const remote = {
+			...agent,
+			id: "home/pi:pid:123",
+			meta: { catchUpConversation: "pi:original-conversation" },
+		};
+		const feed = new CatchUp(service.store, () => now);
+		const seed = feed.seed([remote, remote], source, user);
+		expect(feed.loading).toBe(true);
+		await seed;
+		expect(feed.loading).toBe(false);
+		expect(requested).toEqual(["home/pi:original-conversation"]);
+		const id = "home/pi:original-conversation";
+		expect(feed.list("owner")).toMatchObject([
+			{ id, at: 11, text: "Seed text" },
+		]);
+		feed.record(remote, 100, {
+			text: "Live final text",
+			event: "first-final",
+			turnId: "first-prompt",
+			resultAt: 15,
+		});
+		expect(feed.list("owner")).toMatchObject([
+			{ id, at: 11, text: "Live final text", event: "first-final" },
+		]);
+		feed.read("owner", id, 11);
+		expect(feed.list("owner")).toEqual([]);
+
+		now += 61_000;
+		snapshot = [
+			...snapshot,
+			...transcriptPair("second", 20, "Second result"),
+			...transcriptPair("third", 30, "Third result"),
+		];
+		feed.record(remote, 32, {
+			text: "Third live result",
+			event: "third-answer",
+			turnId: "third-prompt",
+			resultAt: 31,
+		});
+		await feed.seed([remote], source, user);
+		expect(feed.list("owner")).toMatchObject([
+			{ id, text: "Second result", at: 21 },
+		]);
+		feed.read("owner", id, 21);
+		expect(feed.list("owner")).toMatchObject([
+			{ id, text: "Third live result", at: 31 },
+		]);
+	});
+
+	test("poll transcripts record completed turns and typed provider failures", async () => {
+		let events = transcriptPair("first", 10, "Completed from a poll");
+		const { service, turns, pi } = setup({
+			resolve: () => ({
+				source: { kind: "poll", fetch: async () => ({ events, cursor: null }) },
+				parse: () => [],
+			}),
+		});
+		const agent = pi("polled");
+		service.registry.setStatus(agent, "busy");
+		service.registry.setStatus(agent, "idle");
+		await until(() => turns.length === 1);
+		expect(turns[0]).toMatchObject({
+			kind: "finished",
+			summary: { turnId: "first-prompt", resultAt: 11, event: "first-answer" },
+		});
+		expect(service.catchUp.list("owner")).toMatchObject([
+			{ id: agent.id, at: 11, text: "Completed from a poll" },
+		]);
+
+		events = [
+			...events,
+			{
+				id: "second-prompt",
+				ts: 20,
+				role: "user",
+				kind: "text",
+				text: "Next prompt",
+			},
+			{
+				id: "second-error",
+				ts: 21,
+				role: "system",
+				kind: "system",
+				subtype: "turn_error",
+				text: "Provider error",
+			},
+		];
+		service.registry.setStatus(agent, "busy");
+		service.registry.setStatus(agent, "idle");
+		await until(() => turns.length === 2);
+		expect(turns[1]).toMatchObject({
+			kind: "failed",
+			summary: { error: "Provider error", event: "second-error" },
+		});
+		expect(service.catchUp.list("owner")).toMatchObject([{ at: 11 }]);
+		service.catchUp.read("owner", agent.id, 11);
+		expect(service.catchUp.list("owner")).toMatchObject([
+			{ at: 21, text: "Provider error" },
+		]);
+	});
+
+	test("a completed child with no delivery path records its own transcript result", async () => {
+		const { service, turns } = setup();
+		const parent = service.registry.upsert({
+			harness: "codex",
+			sessionId: "fixture-parent",
+			pid: null,
+			cwd: null,
+			project: "fixture",
+			branch: null,
+			tags: [],
+			meta: {},
+			registered: false,
+			status: "busy",
+		});
+		const child: FoundSubagent = {
+			key: "child",
+			sessionId: null,
+			state: "running",
+			name: "A child",
+			kind: "session",
+			agentType: null,
+			description: null,
+			startedAt: 10,
+			updatedAt: 10,
+			finishedAt: null,
+			callId: null,
+			parentKey: null,
+			file: null,
+		};
+		const driver = driverFor("codex")!.subagents!;
+		const list = spyOn(driver, "list").mockImplementation(async () => [
+			{ ...child },
+		]);
+		const read = spyOn(driver, "transcript").mockResolvedValue({
+			source: {
+				kind: "poll",
+				fetch: async () => ({
+					events: transcriptPair("child", 10, "Child result"),
+					cursor: null,
+				}),
+			},
+			parse: () => [],
+		});
+		try {
+			await service.subagents.refresh(parent.id);
+			const id = `${parent.id}/sub:child`;
+			expect(service.registry.find(id)).toBeUndefined();
+			child.state = "done";
+			child.finishedAt = Date.now();
+			await service.subagents.refresh(parent.id);
+			await until(() => turns.some((t) => t.agentId === id));
+			expect(service.catchUp.list("owner")).toMatchObject([
+				{ id, text: "Child result", event: "child-answer" },
+			]);
+		} finally {
+			list.mockRestore();
+			read.mockRestore();
+		}
+	});
+
 	test("busy → idle after the hold and the grace is a finished turn", async () => {
 		const { service, turns, pi } = setup();
 		const a = pi("s1");

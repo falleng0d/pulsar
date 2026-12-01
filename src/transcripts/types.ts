@@ -94,6 +94,7 @@ export interface ToolDetail {
  * What a non-plain event is, when the UI draws it differently:
  * - `interrupted`: the person stopped the turn (system).
  * - `compacted`: the harness summarized earlier context (system).
+ * - `turn_error`: the provider reported that its turn failed (system).
  * - `task`: a background task or subagent finished (system).
  * - `command`: a slash command the person ran (user; text is `/name args`).
  * - `shell`: a shell command the person ran in the harness (user; text is
@@ -102,6 +103,7 @@ export interface ToolDetail {
  */
 export type TranscriptSubtype =
 	| "interrupted"
+	| "turn_error"
 	| "compacted"
 	| "task"
 	| "command"

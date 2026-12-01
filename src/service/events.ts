@@ -51,6 +51,7 @@ export interface ServiceEvents {
 		kind: TurnKind;
 		at: number;
 		summary?: TurnSummary;
+		conversation?: string;
 	};
 	/**
 	 * A turn the operator should hear about: `agent:turn` for an agent they

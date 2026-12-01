@@ -240,6 +240,7 @@ function events(row: Row, state: ParseState): TranscriptEvent[] {
 			id: `${row.id}#error`,
 			role: "system",
 			kind: "system",
+			subtype: "turn_error",
 			text: error,
 		});
 	return out;

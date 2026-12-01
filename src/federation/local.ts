@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { catchUpConversation } from "../service/catch-up.ts";
 import type { PulsarService } from "../service/index.ts";
 import { LIMITS } from "../service/limits.ts";
 import type { Digest, FedAgent } from "./protocol.ts";
@@ -43,10 +44,12 @@ export class LocalFeed {
 		const full = store.fullInboxes(LIMITS.inboxCap);
 		return registry.live(true).map((agent) => {
 			const children = this.service.subagents.observations(agent.id);
+			const conversation = catchUpConversation(agent);
 			const row = views.row(agent, "normal", full);
 			return {
 				...(children.length ? { childStatuses: children } : {}),
 				id: agent.id,
+				...(conversation !== agent.id && { catchUpConversation: conversation }),
 				name: agent.name,
 				...(row.conversationTitle
 					? { conversationTitle: row.conversationTitle }

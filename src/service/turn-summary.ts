@@ -31,7 +31,7 @@ function starts(e: TranscriptEvent): boolean {
 /** The summary of the last turn in `events` (oldest first). */
 export function summarizeTurn(
 	events: TranscriptEvent[],
-	failed: boolean,
+	failed?: boolean,
 ): TurnSummary {
 	let start = -1;
 	for (let i = events.length - 1; i >= 0; i--)
@@ -40,10 +40,16 @@ export function summarizeTurn(
 			break;
 		}
 	const out: TurnSummary = {};
-	if (start >= 0) out.startedAt = events[start]!.ts;
+	if (start >= 0) {
+		const prompt = events[start]!;
+		out.startedAt = prompt.ts;
+		out.turnId = prompt.id;
+	}
 	const files = new Set<string>();
 	let last = "";
-	let error = "";
+	let error: TranscriptEvent | undefined;
+	let providerError: TranscriptEvent | undefined;
+	let lastEdit: TranscriptEvent | undefined;
 	const turn = events.slice(start + 1).filter((e) => !e.sidechain);
 	const results = new Map(
 		turn
@@ -55,6 +61,8 @@ export function summarizeTurn(
 			if (!applied(e, results.get(e.tool.callId))) continue;
 			const k = toolKind(e.tool.name);
 			if (k === "edit" || k === "write" || k === "notebook" || k === "patch") {
+				const result = results.get(e.tool.callId) ?? e;
+				if (!lastEdit || result.ts >= lastEdit.ts) lastEdit = result;
 				const p = toolPath(e.tool.input);
 				if (p) files.add(p);
 				else if (k === "patch")
@@ -64,14 +72,45 @@ export function summarizeTurn(
 		} else if (e.kind === "text" && e.role === "assistant" && e.text.trim()) {
 			last = e.text;
 			out.event = e.id;
-		} else if (e.kind === "system" || e.role === "system")
-			if (e.text.trim()) error = e.text;
+			out.resultAt = e.ts;
+		} else if ((e.kind === "system" || e.role === "system") && e.text.trim()) {
+			error = e;
+			if (e.subtype === "turn_error") providerError = e;
+		}
 	}
-	if (files.size) out.files = files.size;
-	if (failed) {
+	if (files.size) {
+		out.files = files.size;
+		out.event ??= lastEdit?.id;
+		out.resultAt ??= lastEdit?.ts;
+	}
+	if (failed ?? Boolean(providerError)) {
 		// A failed turn's last message is usually the error itself.
-		const raw = error || last;
+		error = providerError ?? error;
+		const raw = error?.text || last;
 		if (raw) out.error = clip(clean(raw), SUMMARY_MAX);
+		if (error) {
+			out.event = error.id;
+			out.resultAt = error.ts;
+		}
 	} else if (last) out.text = clip(clean(last), SUMMARY_MAX);
 	return out;
+}
+
+/** Turn windows for transcript-based backfill. An active tail is still in progress. */
+export function transcriptTurns(
+	events: TranscriptEvent[],
+	includeTail: boolean,
+): TurnSummary[] {
+	const turns: TurnSummary[] = [];
+	let from = 0;
+	for (let at = 1; at < events.length; at++) {
+		if (!starts(events[at]!)) continue;
+		turns.push(summarizeTurn(events.slice(from, at)));
+		from = at;
+	}
+	if (includeTail) turns.push(summarizeTurn(events.slice(from)));
+	return turns.filter(
+		(turn) =>
+			turn.resultAt !== undefined && (turn.text || turn.files || turn.error),
+	);
 }

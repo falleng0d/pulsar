@@ -123,6 +123,10 @@ export function cleanFedAgent(raw: unknown): FedAgent | null {
 	const children = !id.includes("/") ? childStatuses(a.childStatuses) : [];
 	const repoUrl = cleanRepoUrl(a.repoUrl);
 	const title = conversationTitle(a.conversationTitle);
+	const catchUpConversation = archiveConversation(
+		a.catchUpConversation,
+		harness,
+	);
 	const caps = a.capabilities as Record<string, unknown> | null;
 	const capabilities =
 		caps && (caps.surface === "managed-acp" || caps.surface === "attached")
@@ -206,7 +210,8 @@ export function cleanFedAgent(raw: unknown): FedAgent | null {
 					.map((x) => cleanApproval(x, id))
 					.filter((x): x is Approval => x !== null)
 			: [],
-		...turnOf(a.turn),
+		...turnOf(a.turn, harness),
+		...(catchUpConversation && { catchUpConversation }),
 	};
 }
 
@@ -238,14 +243,33 @@ function childStatuses(raw: unknown): ChildStatus[] {
 	return [...result.values()];
 }
 
+function archiveConversation(
+	value: unknown,
+	harness: string,
+): string | undefined {
+	return typeof value === "string" &&
+		/^(pi|omp):[a-zA-Z0-9_-]{1,190}$/.test(value) &&
+		value.startsWith(`${harness}:`)
+		? value
+		: undefined;
+}
+
 /** A shared last turn, checked; dropped when malformed. */
-function turnOf(raw: unknown): { turn?: FedAgent["turn"] } {
+function turnOf(raw: unknown, harness: string): { turn?: FedAgent["turn"] } {
 	const t = raw as Record<string, unknown> | null;
 	if (!t || typeof t !== "object") return {};
 	const at = Number(t.at);
 	if (!(at > 0) || (t.kind !== "finished" && t.kind !== "failed")) return {};
 	const summary = summaryOf(t.summary);
-	return { turn: { kind: t.kind, at, ...(summary ? { summary } : {}) } };
+	const conversation = archiveConversation(t.conversation, harness);
+	return {
+		turn: {
+			kind: t.kind,
+			at,
+			...(summary && { summary }),
+			...(conversation && { conversation }),
+		},
+	};
 }
 
 /** A peer's turn summary: bounded, and redacted again here. */
@@ -263,6 +287,19 @@ function summaryOf(raw: unknown): TurnSummary | null {
 		!/[\p{Cc}]/u.test(s.event)
 	)
 		out.event = s.event;
+	if (
+		typeof s.turnId === "string" &&
+		s.turnId.length <= 1024 &&
+		!/[\p{Cc}]/u.test(s.turnId)
+	)
+		out.turnId = s.turnId;
+	const resultAt = s.resultAt;
+	if (
+		typeof resultAt === "number" &&
+		Number.isSafeInteger(resultAt) &&
+		resultAt >= 0
+	)
+		out.resultAt = resultAt;
 	const said = text(s.text);
 	if (said) out.text = said;
 	const error = text(s.error);
@@ -370,6 +407,9 @@ function toAgent(peer: Peer, f: FedAgent): Agent {
 		meta: {
 			machineId: peer.machineId,
 			localId: f.id,
+			...(f.catchUpConversation && {
+				catchUpConversation: f.catchUpConversation,
+			}),
 			...(f.conversationTitle ? { acpTitle: f.conversationTitle } : {}),
 		},
 	};
@@ -596,7 +636,14 @@ export class PoolState {
 			turn.at > (prev.turn?.at ?? 0) &&
 			Date.now() - turn.at < TURN_FRESH_MS
 		)
-			queueMicrotask(() => this.onTurn(address, turn));
+			queueMicrotask(() =>
+				this.onTurn(address, {
+					...turn,
+					...(turn.conversation && {
+						conversation: `${peer.machineId}/${turn.conversation}`,
+					}),
+				}),
+			);
 		const seen = new Map(
 			(prev?.approvals ?? []).map((x) => [
 				x.requestId,

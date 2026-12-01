@@ -703,25 +703,38 @@ export class PulsarService {
 			},
 		);
 		this.catchUp = new CatchUp(this.store);
+		const turnAgent = (id: string) =>
+			this.registry.observedSubagent(id) ??
+			this.registry.find(id) ??
+			this.subagents.transcriptAgent(id) ??
+			this.registry.pool?.observedSubagent?.(id);
 		this.turns = new Turns({
 			onTurn: (t) => {
-				const agent = this.registry.find(t.agentId);
-				if (agent)
+				const agent = turnAgent(t.agentId);
+				if (agent) {
+					history.remember(agent);
 					this.catchUp.record(
 						agent,
 						t.at,
 						t.summary ?? {},
 						t.kind === "failed",
+						t.conversation,
 					);
+				}
 			},
 			events: this.events,
 			registry: this.registry,
 			interest: this.interest,
-			resolve: resolveTranscript,
+			lookup: turnAgent,
+			resolve: (agent) =>
+				agent.meta.subagentOf
+					? this.subagents.transcript(agent)
+					: resolveTranscript(agent),
 			...(opts.turns?.graceMs !== undefined
 				? { graceMs: opts.turns.graceMs }
 				: {}),
 		});
+		this.subagents.onTurnEnded = (child) => this.turns.childEnded(child);
 		this.changes = new Changes(
 			(id) => {
 				// The operator (a presence check from a terminal) has no folder: no_cwd.
@@ -1780,6 +1793,7 @@ export class PulsarService {
 					? reg.model
 					: (reg.model ?? undefined),
 		});
+		if (conversationScope(agent)) this.history.remember(agent);
 		// A connection that says hello again under a new id moves over.
 		const previousId = agentIdOf(caller.principal);
 		if (previousId && previousId !== agent.id) {
@@ -2176,6 +2190,7 @@ export class PulsarService {
 				if (key && me.meta.resumeKey !== key) {
 					this.history.remember(me);
 					me.meta.resumeKey = key;
+					if (conversationScope(me)) this.history.remember(me);
 					await this.deliveries.back(me);
 					if (conversationScope(me)) await this.flushConversation(me);
 				}

@@ -649,6 +649,10 @@ export interface CatchUpItem {
 }
 
 export interface TurnSummary {
+	/** Stable prompt event for this turn, when it is in the transcript. */
+	turnId?: string;
+	/** Timestamp of the transcript result, independent of when the node saw it. */
+	resultAt?: number;
 	/** Transcript event that shows the result. */
 	event?: string;
 	/** The agent's last message, plain text. */

@@ -1008,7 +1008,9 @@ describe("remote turns: only a newer, fresh turn of a known agent is announced",
 			},
 			1,
 		);
-		const turns: Array<{ address: string; kind: string; at: number }> = [];
+		const turns: Array<
+			{ address: string } & Parameters<PoolState["onTurn"]>[1]
+		> = [];
 		state.onTurn = (address, t) => turns.push({ address, ...t });
 		let seq = 1;
 		const rec = (turn?: unknown) => ({
@@ -1045,6 +1047,34 @@ describe("remote turns: only a newer, fresh turn of a known agent is announced",
 		p.send({ kind: "finished", at: at - 1000 }); // older than the one held
 		await p.flush();
 		expect(p.turns).toHaveLength(1);
+	});
+
+	test("a native turn keeps its original archive when the process switched sessions", async () => {
+		const p = pool();
+		p.state.snapshot(p.peer, "boot", 1, [p.rec()]);
+		const at = Date.now();
+		const summary = {
+			text: "Done",
+			turnId: "prompt",
+			event: "answer",
+			resultAt: at - 100,
+		};
+		const frame = {
+			...p.rec({ kind: "finished", at, conversation: "pi:before", summary }),
+			catchUpConversation: "pi:after",
+		};
+		expect(p.state.delta(p.peer, "boot", 2, [frame], [])).toBe(true);
+		await p.flush();
+		expect(p.turns).toEqual([
+			{
+				address: "mb/x",
+				kind: "finished",
+				at,
+				conversation: "mb/pi:before",
+				summary,
+			},
+		]);
+		expect(p.state.agents()[0]?.meta.catchUpConversation).toBe("pi:after");
 	});
 
 	test("a turn older than ten minutes when it arrives is not announced", async () => {

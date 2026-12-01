@@ -5,6 +5,7 @@ import type { ResolvedTranscript } from "../transcripts/tailer.ts";
 import { turnError } from "../transcripts/turn-outcome.ts";
 import { newParseState } from "../transcripts/types.ts";
 import type { Agent } from "../types.ts";
+import { catchUpConversation } from "./catch-up.ts";
 import type { EventBus } from "./events.ts";
 import type { Interest } from "./interest.ts";
 import {
@@ -43,6 +44,8 @@ export interface TurnRecord {
 	kind: TurnKind;
 	/** When the agent went idle (home node's clock, ms). */
 	at: number;
+	/** The transcript address for a native process that can switch conversations. */
+	conversation?: string;
 	/** What the turn did (its notification's text); absent when the log can't say. */
 	summary?: TurnSummary;
 }
@@ -58,6 +61,7 @@ export interface TurnsOptions {
 	events: EventBus;
 	registry: Registry;
 	interest: Interest;
+	lookup?: (id: string) => Agent | undefined;
 	resolve: (
 		agent: Agent,
 	) => ResolvedTranscript | null | Promise<ResolvedTranscript | null>;
@@ -87,13 +91,7 @@ export class Turns {
 				return;
 			}
 			if (s.from !== "busy" || s.to !== "idle") return;
-			this.cancel(s.agentId);
-			const t = setTimeout(() => {
-				this.pending.delete(s.agentId);
-				void this.settle(s.agentId, s.at);
-			}, this.graceMs);
-			t.unref?.();
-			this.pending.set(s.agentId, t);
+			this.schedule(s.agentId, s.at);
 		});
 		const offTurn = this.o.events.on("agent:turn", (t) => {
 			this.o.onTurn?.(t);
@@ -147,15 +145,64 @@ export class Turns {
 		this.pending.delete(agentId);
 	}
 
-	private async settle(agentId: string, at: number) {
-		const agent = this.o.registry.get(agentId);
-		if (!agent || agent.status === "busy" || agent.status === "gone") return;
+	/** A provider child can settle without registering a push address. */
+	childEnded(agent: Agent, at = Date.now()) {
+		if (this.off) this.schedule(agent.id, at, agent.status === "gone");
+	}
+
+	private schedule(agentId: string, at: number, completedChild = false) {
+		this.cancel(agentId);
+		const current = () => this.pending.get(agentId) === timer;
+		const timer = setTimeout(() => {
+			void this.settle(agentId, at, completedChild, current).finally(() => {
+				if (current()) this.pending.delete(agentId);
+			});
+		}, this.graceMs);
+		timer.unref?.();
+		this.pending.set(agentId, timer);
+	}
+
+	private agent(agentId: string): Agent | undefined {
+		return this.o.lookup?.(agentId) ?? this.o.registry.get(agentId);
+	}
+
+	private async settle(
+		agentId: string,
+		at: number,
+		completedChild: boolean,
+		current: () => boolean,
+	) {
+		const settled = (agent: Agent) =>
+			agent.status === "idle" || (completedChild && agent.status === "gone");
+		const agent = this.agent(agentId);
+		if (!agent || !settled(agent)) return;
+		const conversation = catchUpConversation(agent);
 		const { failed, summary } = await this.outcome(agent);
 		const kind: TurnKind = failed ? "failed" : "finished";
-		// Stopped, busy again or gone while the log was read: not this turn.
-		const now = this.o.registry.get(agentId)?.status;
-		if (!this.off || !now || now === "busy" || now === "gone") return;
-		const record: TurnRecord = { kind, at, ...(summary ? { summary } : {}) };
+		// Status, ownership and the scheduled turn can change while the source is read.
+		const now = this.agent(agentId);
+		if (
+			!this.off ||
+			!current() ||
+			!now ||
+			!settled(now) ||
+			catchUpConversation(now) !== conversation
+		)
+			return;
+		const previous = this.last.get(agentId);
+		if (
+			previous &&
+			(previous.conversation ?? agentId) === conversation &&
+			((summary?.turnId && summary.turnId === previous.summary?.turnId) ||
+				(summary?.event && summary.event === previous.summary?.event))
+		)
+			return;
+		const record: TurnRecord = {
+			kind,
+			at,
+			...(conversation !== agentId && { conversation }),
+			...(summary && { summary }),
+		};
 		this.last.set(agentId, record);
 		this.o.events.emit("agent:turn", { agentId, ...record });
 	}
@@ -171,7 +218,15 @@ export class Turns {
 		let t: ResolvedTranscript | null;
 		try {
 			t = await this.o.resolve(agent);
-			if (t?.source.kind !== "file") return { failed: false };
+			if (!t) return { failed: false };
+			if (t.source.kind === "poll") {
+				const page = await t.source.fetch(null);
+				const summary = summarizeTurn(page.events);
+				return Object.keys(summary).length
+					? { failed: Boolean(summary.error), summary }
+					: { failed: false };
+			}
+			if (t.source.guess) return { failed: false };
 			tail = await tailOf(t.source.path);
 		} catch {
 			return { failed: false };

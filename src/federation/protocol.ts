@@ -134,7 +134,14 @@ export interface FedAgent
 	 * Its last ended turn as the home node decided it (src/service/turns.ts):
 	 * a newer `at` is a new finish or failure (absent from older nodes).
 	 */
-	turn?: { kind: TurnKind; at: number; summary?: TurnSummary };
+	turn?: {
+		kind: TurnKind;
+		at: number;
+		summary?: TurnSummary;
+		conversation?: string;
+	};
+	/** Stable local archive of a native pi or OMP process's current conversation. */
+	catchUpConversation?: string;
 }
 
 /** Down frames on `/fed/v1/stream`. */

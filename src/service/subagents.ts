@@ -395,6 +395,7 @@ export class Subagents {
 	managedInbox: (parent: Agent, key: string) => boolean = () => false;
 	hookCanDeliver: (parent: Agent, key: string) => boolean = () => false;
 	onObserved: (child: Agent) => void = () => {};
+	onTurnEnded: (child: Agent) => void = () => {};
 	onNativeHookIdle: (child: Agent) => void = () => {};
 	hookIdentity: (child: Agent) => Agent = (child) => child;
 	/** Set by tests: the clock. */
@@ -718,9 +719,21 @@ export class Subagents {
 		const changed = key !== e.key;
 		e.key = key;
 		e.counts = counts;
-		changedChildren(previousStatuses, this.observations(agent.id), (sub) =>
-			this.onObserved(observedAgent(agent, sub)),
+		const before = new Map(
+			previousStatuses.map((sub) => [sub.key, sub.status]),
 		);
+		changedChildren(previousStatuses, this.observations(agent.id), (sub) => {
+			const child = observedAgent(agent, sub);
+			this.onObserved(child);
+			if (
+				fresh &&
+				!parentGone &&
+				before.get(sub.key) === "busy" &&
+				(sub.status === "idle" ||
+					found.some((row) => row.key === sub.key && row.state === "done"))
+			)
+				this.onTurnEnded(child);
+		});
 		if (changed) this.events.emit("subagents", { agentId: agent.id, counts });
 		if (driver?.subagents?.invocationHook || agent.meta.acp === "1")
 			for (const child of e.direct.values())
