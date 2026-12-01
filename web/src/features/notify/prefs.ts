@@ -139,7 +139,6 @@ export async function update(change: {
 		inApp.value = change.inApp;
 		savedInApp = true;
 	}
-	if (change.previews !== undefined) previews.value = change.previews;
 	save();
 	const ep = await endpoint();
 	if (!ep) return;

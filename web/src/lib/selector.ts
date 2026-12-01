@@ -37,6 +37,11 @@ export function parse(input: string): { query: Query; error: string | null } {
 			.slice(eq + 1)
 			.split("|")
 			.filter(Boolean);
+		if (!values.length) {
+			error = `"${part}" needs a value`;
+			q.raw.push(part);
+			continue;
+		}
 		if (key === "q" || key === "text") {
 			q.text.push(...values);
 			continue;

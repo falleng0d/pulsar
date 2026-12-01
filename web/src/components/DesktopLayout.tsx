@@ -324,7 +324,7 @@ function DesktopImpl() {
 				<MainPane r={r.view === "broadcast" ? { view: "home" } : r} />
 			</main>
 			{r.view === "broadcast" && (
-				<Builder selector={r.selector} mobile={false} />
+				<Builder key={r.selector} selector={r.selector} mobile={false} />
 			)}
 			{menu && <ContextMenu menu={menu} onClose={() => setMenu(null)} />}
 			<Toasts mobile={false} />

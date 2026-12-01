@@ -124,7 +124,7 @@ function OverlayBody({ route }: { route: Route }) {
 		case "approval":
 			return <ApprovalBody id={route.id} />;
 		case "broadcast":
-			return <Builder selector={route.selector} mobile />;
+			return <Builder key={route.selector} selector={route.selector} mobile />;
 		case "node":
 			return <ScopeView id={route.id} mobile />;
 		default:

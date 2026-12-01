@@ -140,6 +140,39 @@ const STATE_CLS: Record<string, string> = {
 	failed: "g-failed",
 };
 
+type BroadcastResult = { id: string; total: number; req: SendRequest };
+interface BroadcastDraft {
+	selector: string;
+	body: string;
+	priority: Priority;
+	expectReply: boolean;
+	sent: BroadcastResult | null;
+}
+
+function restoreBroadcast(key: string): BroadcastDraft | null {
+	try {
+		const v = JSON.parse(sessionStorage.getItem(key) ?? "null");
+		if (
+			!v ||
+			typeof v.selector !== "string" ||
+			typeof v.body !== "string" ||
+			!["fyi", "normal", "urgent"].includes(v.priority) ||
+			typeof v.expectReply !== "boolean"
+		)
+			return null;
+		if (
+			v.sent &&
+			(typeof v.sent.id !== "string" ||
+				!Number.isSafeInteger(v.sent.total) ||
+				typeof v.sent.req?.body !== "string")
+		)
+			return null;
+		return v;
+	} catch {
+		return null;
+	}
+}
+
 function BuilderImpl({
 	selector: initial,
 	mobile,
@@ -147,9 +180,14 @@ function BuilderImpl({
 	selector: string;
 	mobile: boolean;
 }) {
-	const [query, setQuery] = useState<Query>(() => parse(initial).query);
-	const [advanced, setAdvanced] = useState<string | null>(null);
-	const [selOpen, setSelOpen] = useState(false);
+	const key = "pulsar.broadcast:" + initial;
+	const [saved] = useState(() => restoreBroadcast(key));
+	const initialSelector = saved?.selector ?? initial;
+	const [query, setQuery] = useState<Query>(() => parse(initialSelector).query);
+	const [advanced, setAdvanced] = useState<string | null>(
+		parse(initialSelector).error ? initialSelector : null,
+	);
+	const [selOpen, setSelOpen] = useState(!!parse(initialSelector).error);
 	const [who, setWho] = useState<string | null>(null);
 	const [addText, setAddText] = useState("");
 	const [facets, setFacets] = useState<Record<string, Facet>>({});
@@ -157,9 +195,9 @@ function BuilderImpl({
 	const [picker, setPicker] = useState<string | null>(null);
 	const [preview, setPreview] = useState<AgentsPage | null>(null);
 	const [items, setItems] = useState<AgentRow[]>([]);
-	const [body, setBody] = useState("");
-	const [priority, setPriority] = useState<Priority>("fyi");
-	const [expectReply, setExpectReply] = useState(true);
+	const [body, setBody] = useState(saved?.body ?? "");
+	const [priority, setPriority] = useState<Priority>(saved?.priority ?? "fyi");
+	const [expectReply, setExpectReply] = useState(saved?.expectReply ?? true);
 	const [dry, setDry] = useState<SendResult | null>(null);
 	const [drift, setDrift] = useState(false);
 	const [phase, setPhase] = useState<
@@ -171,15 +209,24 @@ function BuilderImpl({
 	const [error, setError] = useState<string | null>(null);
 	/** The send that failed (same client id), for Retry: the daemon sends it once. */
 	const [failed, setFailed] = useState<SendRequest | null>(null);
-	const [sent, setSent] = useState<{
-		id: string;
-		total: number;
-		req: SendRequest;
-	} | null>(null);
-
+	const [sent, setSent] = useState<BroadcastResult | null>(saved?.sent ?? null);
 	const selector = serialize(query);
+	useEffect(() => {
+		try {
+			sessionStorage.setItem(
+				key,
+				JSON.stringify({
+					selector: advanced ?? selector,
+					body,
+					priority,
+					expectReply,
+					sent,
+				} satisfies BroadcastDraft),
+			);
+		} catch {}
+	}, [key, selector, advanced, body, priority, expectReply, sent]);
 	const debounced = useDebounced(selector, 150);
-	const advParse = advanced !== null ? parse(advanced) : null;
+	const selectorError = parse(advanced ?? selector).error;
 
 	// Live count and preview window over the stream.
 	useEffect(() => {
@@ -312,6 +359,7 @@ function BuilderImpl({
 
 	/** The dry run happens here, folded into Send: its token goes with the send. */
 	const startSend = async () => {
+		if (phase !== "idle" || selectorError) return;
 		if (!body.trim()) {
 			setError("Write a message first.");
 			document.getElementById("bc-body")?.focus();
@@ -477,14 +525,14 @@ function BuilderImpl({
 		</h2>
 	);
 
-	const selectorEl = !mobile && (
+	const selectorEl = (
 		<div className="bc-sel">
 			<code title="The exact selector">{selector}</code>
 			<button
 				type="button"
 				className="bc-link"
 				aria-expanded={selOpen}
-				onClick={() => setSelOpen(!selOpen)}
+				onClick={() => setSelOpen(!selOpen || !!selectorError)}
 			>
 				{selOpen ? "Done" : "Edit selector"}
 			</button>
@@ -497,21 +545,23 @@ function BuilderImpl({
 						spellCheck={false}
 						// biome-ignore lint/a11y/noAutofocus: opened to type in it
 						autoFocus
-						onFocus={() => setAdvanced(selector)}
+						onFocus={() => setAdvanced(advanced ?? selector)}
 						onChange={(e) => {
 							const v = (e.target as HTMLInputElement).value;
 							setAdvanced(v);
 							const p = parse(v);
 							if (!p.error) setQuery(p.query);
 						}}
-						onBlur={() => setAdvanced(null)}
+						onBlur={() => {
+							if (!selectorError) setAdvanced(null);
+						}}
 					/>
 					<span
-						className={`validity${advParse?.error ? " bad" : ""}`}
+						className={`validity${selectorError ? " bad" : ""}`}
 						data-testid="validity"
 					>
-						{advParse?.error
-							? advParse.error
+						{selectorError
+							? selectorError
 							: total === undefined
 								? ""
 								: `Valid, ${num(total)}`}
@@ -617,7 +667,7 @@ function BuilderImpl({
 					className={
 						mobile ? "m-btn wide bc-send-btn" : "d-btn primary bc-send-btn"
 					}
-					disabled={phase !== "idle" || !total}
+					disabled={phase !== "idle" || !total || !!selectorError}
 					onClick={startSend}
 				>
 					<SendIcon aria-hidden="true" />
@@ -700,7 +750,7 @@ function BuilderImpl({
 				onEscape={() => {
 					if (who === null && !selOpen) return false;
 					setWho(null);
-					setSelOpen(false);
+					setSelOpen(!!selectorError);
 					return true;
 				}}
 				initialFocus={(e) => {
@@ -725,6 +775,7 @@ function BuilderImpl({
 			<div className="bc bc--phone">
 				<header className="bc-head">
 					{sentenceEl}
+					{selectorEl}
 					{whoEl}
 				</header>
 				{audienceEl}
