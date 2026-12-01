@@ -5,8 +5,8 @@
  */
 
 import { Segmented, SegmentedButton } from "konsta/react";
-import { useContext } from "react";
-import type { ChangesMode } from "../api/types.ts";
+import { useContext, useState } from "react";
+import type { ChangedFile, ChangesMode } from "../api/types.ts";
 import { useSubagent } from "../data/index.ts";
 import { navigate } from "../lib/router.ts";
 import { observer } from "../lib/signals.ts";
@@ -21,8 +21,31 @@ import { MODE_LABEL, splitPath, unavailableText } from "./model.ts";
 import { changesMode, setChangesMode } from "./panel-state.ts";
 import "./changes.css";
 
+/** A marker follows the same revision key that invalidates the cached diff. */
+function useFileReview(id: string, mode: ChangesMode, cursor?: string) {
+	const prefix = JSON.stringify([id, mode, cursor ?? ""]);
+	const [, refresh] = useState(0);
+	const key = (f: ChangedFile) => `pulsar.review.${prefix}:${f.path}`;
+	const reviewed = (f: ChangedFile) => {
+		try {
+			return localStorage.getItem(key(f)) === f.key;
+		} catch {
+			return false;
+		}
+	};
+	function toggle(f: ChangedFile) {
+		try {
+			if (reviewed(f)) localStorage.removeItem(key(f));
+			else localStorage.setItem(key(f), f.key);
+			refresh((n) => n + 1);
+		} catch {}
+	}
+	return { reviewed, toggle };
+}
+
 function ListPage({ id, mode }: { id: string; mode: ChangesMode }) {
 	const cursor = useContext(ChangesCursor);
+	const review = useFileReview(id, mode, cursor);
 	const q = useChanges(id, mode);
 	const s = q.data?.agent === id && q.data.mode === mode ? q.data : undefined;
 	return (
@@ -102,8 +125,15 @@ function ListPage({ id, mode }: { id: string; mode: ChangesMode }) {
 					<FileList
 						files={s.files}
 						label="Changed files"
+						reviewed={review.reviewed}
 						onSelect={(f) =>
-							navigate({ view: "changes", id, file: f.path, cursor })
+							navigate({
+								view: "changes",
+								id,
+								file: f.path,
+								...(id.includes("/sub:") ? {} : { mode }),
+								cursor,
+							})
 						}
 					/>
 					{s.truncated && (
@@ -130,6 +160,7 @@ function FilePage({
 	const s = q.data?.agent === id && q.data.mode === mode ? q.data : undefined;
 	const file = s?.files.find((f) => f.path === path);
 	const cursor = useContext(ChangesCursor);
+	const review = useFileReview(id, mode, cursor);
 	if (!s && q.isError)
 		return (
 			<p className="cv-empty" role="alert">
@@ -150,6 +181,10 @@ function FilePage({
 					: "This file has no changes any more."}
 			</p>
 		);
+	const others = s.files
+		.slice(s.files.indexOf(file) + 1)
+		.concat(s.files.slice(0, s.files.indexOf(file)));
+	const next = others.find((f) => !review.reviewed(f));
 	return (
 		<div className="cv-phone cv-phone-file">
 			<h2 className="cv-section-head">
@@ -163,6 +198,25 @@ function FilePage({
 				</span>
 				<Counts file={file} />
 			</h2>
+			<div className="cv-review-actions">
+				<button
+					type="button"
+					aria-pressed={review.reviewed(file)}
+					onClick={() => review.toggle(file)}
+				>
+					{review.reviewed(file) ? "Reviewed" : "Mark reviewed"}
+				</button>
+				{next && (
+					<button
+						type="button"
+						onClick={() =>
+							navigate({ view: "changes", id, file: next.path, mode, cursor })
+						}
+					>
+						Next unreviewed file
+					</button>
+				)}
+			</div>
 			<FileDiff agentId={id} mode={mode} file={file} layout="unified" />
 		</div>
 	);
@@ -171,15 +225,19 @@ function FilePage({
 function ChangesPageImpl({
 	id,
 	file,
+	mode: requestedMode,
 	cursor,
 }: {
 	id: string;
 	file?: string;
+	mode?: ChangesMode;
 	cursor?: string;
 }) {
 	const isChild = id.includes("/sub:");
 	const child = useSubagent(isChild ? id : null);
-	const mode = isChild ? "worktree" : changesMode.value;
+	const mode = isChild
+		? "worktree"
+		: (file && requestedMode) || changesMode.value;
 	const a = isChild ? child.data : findAgent(id);
 	const route = {
 		view: "changes" as const,
@@ -194,7 +252,7 @@ function ChangesPageImpl({
 				name={
 					file ? splitPath(file).name : isChild ? "Recorded edits" : "Changes"
 				}
-				sub={!file && a ? a.name : undefined}
+				sub={file && !isChild ? MODE_LABEL[mode] : a?.name}
 				compactBack={false}
 				className="p-sub-header p-changes-header"
 			/>

@@ -18,12 +18,13 @@ import type { ReactNode } from "react";
 import { useState } from "react";
 import type { FailureKind } from "../api/client.ts";
 import { offlineCopy } from "../lib/reach.ts";
+import { navigate } from "../lib/router.ts";
 import { observer } from "../lib/signals.ts";
 import { failure, hello, lastKnown, retry } from "../lib/store.ts";
 import { IonContent } from "./ionic.ts";
 import { linkWord } from "./rows.tsx";
 import { GroupedList, ListItem } from "./ui/GroupedList.tsx";
-import { RowIcon, ValueRow } from "./ui/rows.tsx";
+import { LinkRow, RowIcon, ValueRow } from "./ui/rows.tsx";
 
 const ICON = {
 	offline: WifiOffIcon,
@@ -172,6 +173,22 @@ function FirstRun() {
 					)}
 				</p>
 			</div>
+			<GroupedList>
+				{h?.features.includes("launch") && (
+					<LinkRow
+						title="New agent"
+						onClick={() => navigate({ view: "page", name: "new" })}
+					/>
+				)}
+				<LinkRow
+					title="Search sessions"
+					onClick={() => navigate({ view: "page", name: "search" })}
+				/>
+				<LinkRow
+					title="Settings"
+					onClick={() => navigate({ view: "settings" })}
+				/>
+			</GroupedList>
 			<GroupedList title="Get Started">
 				<Step n={1}>
 					On each machine, run <code>npx pulsar setup</code> and turn on the

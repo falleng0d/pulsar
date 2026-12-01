@@ -11,6 +11,7 @@ import {
 	toolKind,
 	toolPath,
 } from "../transcripts/describe.ts";
+import { applied } from "../transcripts/edit-pieces.ts";
 import type { TranscriptEvent } from "../transcripts/types.ts";
 import { clean, clip, SUMMARY_MAX, type TurnSummary } from "./push-copy.ts";
 
@@ -43,9 +44,15 @@ export function summarizeTurn(
 	const files = new Set<string>();
 	let last = "";
 	let error = "";
-	for (const e of events.slice(start + 1)) {
-		if (e.sidechain) continue;
+	const turn = events.slice(start + 1).filter((e) => !e.sidechain);
+	const results = new Map(
+		turn
+			.filter((e) => e.kind === "tool_result" && e.tool?.callId)
+			.map((e) => [e.tool!.callId, e]),
+	);
+	for (const e of turn) {
 		if (e.kind === "tool_call" && e.tool) {
+			if (!applied(e, results.get(e.tool.callId))) continue;
 			const k = toolKind(e.tool.name);
 			if (k === "edit" || k === "write" || k === "notebook" || k === "patch") {
 				const p = toolPath(e.tool.input);
@@ -54,9 +61,10 @@ export function summarizeTurn(
 					for (const f of patchFiles(patchText(e.tool.input)))
 						files.add(f.path);
 			}
-		} else if (e.kind === "text" && e.role === "assistant" && e.text.trim())
+		} else if (e.kind === "text" && e.role === "assistant" && e.text.trim()) {
 			last = e.text;
-		else if (e.kind === "system" || e.role === "system")
+			out.event = e.id;
+		} else if (e.kind === "system" || e.role === "system")
 			if (e.text.trim()) error = e.text;
 	}
 	if (files.size) out.files = files.size;

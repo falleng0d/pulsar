@@ -115,8 +115,12 @@ function DraftImpl({
 		: null;
 	const elapsed = useElapsed(launch ? launch.startedAt : null);
 
-	// Machines: this one and every other with agents.
+	// Older daemons only expose machines through agent facets.
 	useEffect(() => {
+		if (h?.workers) {
+			setMachines(h.workers);
+			return;
+		}
 		let live = true;
 		api
 			.facets({ selector: "*", facet: "machine", top: 100 })
@@ -125,7 +129,7 @@ function DraftImpl({
 		return () => {
 			live = false;
 		};
-	}, []);
+	}, [h?.workers]);
 
 	// What the machine offers; a project from the link picks its folder.
 	useEffect(() => {

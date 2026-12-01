@@ -293,6 +293,7 @@ export interface AgentsPage extends Page<AgentRow> {
 
 /** What this daemon serves; the app hides what is missing. */
 export type Feature =
+	| "catch-up"
 	| "tree"
 	| "facets"
 	| "send"
@@ -335,7 +336,9 @@ export interface Hello {
 	you?: { login: string; node: string; name?: string };
 	/** The app's URL ("Open on phone"): the pool name later, this node now. */
 	appUrl: string;
-	/** Pool totals: this machine plus linked machines with agents; live agents. */
+	/** Reachable workers, including ones with no agents. Older nodes omit this. */
+	workers?: string[];
+	/** Pool totals. */
 	machines: number;
 	agents: number;
 	/** True until the daemon has seen any agent. */
@@ -632,7 +635,20 @@ export type TurnKind = "finished" | "failed";
  * What an ended turn did, read from the end of its log (src/service/turn-summary.ts):
  * the text of its notification. Text is redacted and at most 200 characters.
  */
+export interface CatchUpItem {
+	id: string;
+	at: number;
+	name: string;
+	machine: string;
+	project: string | null;
+	text: string;
+	files: number;
+	event?: string;
+}
+
 export interface TurnSummary {
+	/** Transcript event that shows the result. */
+	event?: string;
 	/** The agent's last message, plain text. */
 	text?: string;
 	/** When the turn started (the prompt), ms. */
@@ -1826,7 +1842,7 @@ export interface FileContent {
 	/** `no_cwd`, `workspace_missing`, `not_found`, `not_file`, `refused` (in `.git`), `unavailable`, `unsupported`. */
 	reason?: string;
 	/** `sensitive`: the name looks like a secret; ask again with `reveal=1` to show it. */
-	kind?: "text" | "image" | "binary" | "too_large" | "sensitive";
+	kind?: "text" | "image" | "pdf" | "binary" | "too_large" | "sensitive";
 	/** Bytes on disk. */
 	size?: number;
 	text?: string;

@@ -738,6 +738,15 @@ function HomeImpl() {
 					<ConnectionBanner />
 					<InstallHint />
 				</div>
+				{hello.value?.features.includes("catch-up") && (
+					<button
+						className="d-btn"
+						type="button"
+						onClick={() => navigate({ view: "page", name: "catch-up" })}
+					>
+						Catch up
+					</button>
+				)}
 				<NeedsSummary />
 				{loading ? <SkeletonRows count={9} section /> : <HomeList />}
 			</div>

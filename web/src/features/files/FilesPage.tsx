@@ -27,6 +27,7 @@ import type { PageProps } from "../../lib/registry.tsx";
 import { backBy, navigate, stack } from "../../lib/router.ts";
 import { findAgent } from "../../lib/store.ts";
 import { toast } from "../../lib/toast.ts";
+import { DocumentCard } from "../../session/media.tsx";
 import { useGitStatus } from "../git/run.ts";
 import { FileReader } from "./FileReader.tsx";
 import { moveFileFocus } from "./file-keys.ts";
@@ -269,7 +270,12 @@ function Actions({
 					type="button"
 					className="fv-btn"
 					onClick={() =>
-						navigate({ view: "changes", id: agentId, file: repoPath })
+						navigate({
+							view: "changes",
+							id: agentId,
+							file: repoPath,
+							mode: "worktree",
+						})
 					}
 				>
 					<FileDiffIcon aria-hidden="true" />
@@ -361,7 +367,17 @@ export const EntryIcon = ({ e }: { e: FileEntry }) =>
 	);
 
 /** An image file's bytes as a blob: URL (they need this tab's headers). */
-function ImageView({ agentId, path }: { agentId: string; path: string }) {
+function MediaView({
+	agentId,
+	path,
+	pdf,
+	size,
+}: {
+	agentId: string;
+	path: string;
+	pdf: boolean;
+	size?: number;
+}) {
 	const [src, setSrc] = useState<string | null>(null);
 	const [failed, setFailed] = useState(false);
 	useEffect(() => {
@@ -372,6 +388,13 @@ function ImageView({ agentId, path }: { agentId: string; path: string }) {
 		api
 			.fileImage(agentId, path, ac.signal)
 			.then((b) => {
+				if (ac.signal.aborted) return;
+				if (
+					pdf
+						? b.type !== "application/pdf"
+						: !/^image\/(png|jpeg|gif|webp)$/.test(b.type)
+				)
+					throw new Error("File type changed");
 				url = URL.createObjectURL(b);
 				setSrc(url);
 			})
@@ -382,18 +405,30 @@ function ImageView({ agentId, path }: { agentId: string; path: string }) {
 			ac.abort();
 			if (url) URL.revokeObjectURL(url);
 		};
-	}, [agentId, path]);
+	}, [agentId, path, pdf]);
 	if (failed)
 		return (
 			<p className="fv-empty" role="alert">
-				Couldn't load this image.
+				Couldn't load this preview.
 			</p>
 		);
 	if (!src)
 		return (
 			<div className="fv-loading" aria-busy="true">
-				<span className="fv-sr">Loading image</span>
+				<span className="fv-sr">Loading preview</span>
 			</div>
+		);
+	if (pdf)
+		return (
+			<DocumentCard
+				doc={{
+					id: path,
+					name: nameOf(path),
+					mediaType: "application/pdf",
+					url: src,
+					bytes: size,
+				}}
+			/>
 		);
 	return (
 		<div className="fv-image">
@@ -440,8 +475,16 @@ export function FileBody({
 			</p>
 		);
 	const size = formatBytes(content.size ?? 0);
-	if (content.kind === "image")
-		return <ImageView agentId={agentId} path={path} />;
+	if (content.kind === "image" || content.kind === "pdf")
+		return (
+			<MediaView
+				key={path}
+				agentId={agentId}
+				path={path}
+				pdf={content.kind === "pdf"}
+				size={content.size}
+			/>
+		);
 	if (content.kind === "binary")
 		return (
 			<p className="fv-empty" role="status">

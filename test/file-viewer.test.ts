@@ -189,6 +189,19 @@ describe("content", () => {
 		expect((await read("logo.svg")).kind).toBe("text");
 	});
 
+	test("opens a generated workspace PDF by its content", async () => {
+		const data = "%PDF-1.7\n%fixture\n";
+		writeFileSync(join(repo, "report.pdf"), data);
+		expect(await read("report.pdf")).toMatchObject({
+			kind: "pdf",
+			mediaType: "application/pdf",
+		});
+		const res = await api(
+			`/agents/${encodeURIComponent(agentId)}/files/content?path=report.pdf&raw=1`,
+		);
+		expect(res.headers.get("content-type")).toContain("application/pdf");
+		expect(await res.text()).toBe(data);
+	});
 	test("an image: kind on the JSON read, inert bytes with raw=1", async () => {
 		expect(await read("shot.png")).toMatchObject({
 			kind: "image",

@@ -50,6 +50,7 @@ export type SendResult = SendDone;
 
 /** What this daemon serves. */
 const FEATURES: Feature[] = [
+	"catch-up",
 	"tree",
 	"facets",
 	"send",
@@ -134,6 +135,12 @@ export class AppApi {
 	hello(p: Principal): Omit<Hello, "appUrl"> {
 		authorize(p, "hello");
 		const { id, name } = this.machine();
+		const workers = [
+			name,
+			...(this.registry.pool?.machines() ?? [])
+				.filter((m) => m.link === "tailnet" && m.machineId !== id)
+				.map((m) => m.name),
+		];
 		return {
 			version: VERSION,
 			machineId: id,
@@ -149,11 +156,8 @@ export class AppApi {
 						},
 					}
 				: {}),
-			machines:
-				1 +
-				(this.registry.pool
-					?.machines()
-					.filter((m) => m.link === "tailnet" && m.agents > 0).length ?? 0),
+			workers,
+			machines: workers.length,
 			agents:
 				this.registry.live().length +
 				this.registry.remoteAgents().filter((a) => a.status !== "gone").length,

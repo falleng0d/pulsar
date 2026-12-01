@@ -72,14 +72,18 @@ export function FileReader({
 		const row = code.current?.querySelector("code")?.children[selected - 1];
 		if (!row) return;
 		row.classList.add("fv-hl");
+		return () => row.classList.remove("fv-hl");
+	}, [selected, text]);
+	useEffect(() => {
+		const row = code.current?.querySelector("code")?.children[selected - 1];
+		if (!row) return;
 		if (
 			selected !== 1 ||
 			line ||
 			code.current?.contains(document.activeElement)
 		)
 			row.scrollIntoView({ block: "nearest", inline: "nearest" });
-		return () => row.classList.remove("fv-hl");
-	}, [line, selected, text]);
+	}, [line, selected, path]);
 	useEffect(() => {
 		if (tool) {
 			input.current?.focus();

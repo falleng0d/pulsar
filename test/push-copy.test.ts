@@ -450,12 +450,22 @@ describe("summarizeTurn", () => {
 				ev({
 					kind: "tool_call",
 					text: "",
-					tool: { name: "Edit", callId: "1", input: { file_path: "/r/a.ts" } },
+					tool: {
+						name: "Edit",
+						done: true,
+						callId: "1",
+						input: { file_path: "/r/a.ts" },
+					},
 				}),
 				ev({
 					kind: "tool_call",
 					text: "",
-					tool: { name: "Write", callId: "2", input: { file_path: "/r/b.ts" } },
+					tool: {
+						name: "Write",
+						done: true,
+						callId: "2",
+						input: { file_path: "/r/b.ts" },
+					},
 				}),
 				ev({
 					kind: "tool_call",
@@ -468,11 +478,12 @@ describe("summarizeTurn", () => {
 					tool: { name: "Read", callId: "4", input: { file_path: "/r/c.ts" } },
 				}),
 				ev({ text: "sub", sidechain: "t1" }),
-				ev({ text: `Done. Set API_KEY=${TOKEN} in .env` }),
+				ev({ id: "end", text: `Done. Set API_KEY=${TOKEN} in .env` }),
 			],
 			false,
 		);
 		expect(s).toEqual({
+			event: "end",
 			startedAt: 100,
 			files: 2,
 			text: "Done. Set API_KEY=[redacted] in .env",
@@ -483,11 +494,15 @@ describe("summarizeTurn", () => {
 		const s = summarizeTurn(
 			[
 				ev({ role: "user", text: "go", ts: 5 }),
-				ev({ text: "API Error: 529 overloaded" }),
+				ev({ id: "err", text: "API Error: 529 overloaded" }),
 			],
 			true,
 		);
-		expect(s).toEqual({ startedAt: 5, error: "API Error: 529 overloaded" });
+		expect(s).toEqual({
+			event: "err",
+			startedAt: 5,
+			error: "API Error: 529 overloaded",
+		});
 	});
 });
 

@@ -52,7 +52,12 @@ function Actions({
 					inline
 					className="p-tonal fv-kbtn"
 					onClick={() =>
-						navigate({ view: "changes", id: agentId, file: repoPath })
+						navigate({
+							view: "changes",
+							id: agentId,
+							file: repoPath,
+							mode: "worktree",
+						})
 					}
 				>
 					<FileDiffIcon aria-hidden="true" />

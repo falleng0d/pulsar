@@ -1456,6 +1456,10 @@ describe("pool-wide attention, idle waits and stop", () => {
 				},
 			})}\n`,
 		);
+		appendFileSync(
+			c.files.get("fed-ask-1")!,
+			`${JSON.stringify({ type: "message", id: "result-1", timestamp: new Date().toISOString(), message: { role: "toolResult", toolCallId: "call-1", toolName: "edit", isError: false, content: [{ type: "text", text: "Updated" }] } })}\n`,
+		);
 		const address = `${c.service.machineId}/${logged.id}`;
 		await until(() => b.service.registry.find(address) !== undefined, 8000);
 		// The user's ask (`pulsar ask` on B): askPool, as socket `lookup` runs it.

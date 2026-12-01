@@ -1,3 +1,4 @@
+import { route } from "../lib/router.ts";
 import { observer } from "../lib/signals.ts";
 import { failure, hello, streamState, toast } from "../lib/store.ts";
 import {
@@ -22,16 +23,13 @@ function DesktopAppImpl() {
 	if (f) return <FailureScreen kind={f.kind} detail={f.detail} />;
 	// A skeleton of the shell (same boxes as the loaded layout) until hello.
 	if (!h) return <ShellSkeleton />;
-	if (h.firstRun || h.agents === 0)
-		return (
-			<>
-				<FirstRun onQr={() => (showQr.value = true)} />
-				{showQr.value && <QrModal onClose={() => (showQr.value = false)} />}
-			</>
-		);
 	return (
 		<>
-			<Desktop />
+			{h.agents === 0 && route.value.view === "home" ? (
+				<FirstRun onQr={() => (showQr.value = true)} />
+			) : (
+				<Desktop />
+			)}
 			{streamState.value === "retrying" ? (
 				<div className="toast" role="status">
 					Reconnecting…

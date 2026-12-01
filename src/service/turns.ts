@@ -61,6 +61,7 @@ export interface TurnsOptions {
 	resolve: (
 		agent: Agent,
 	) => ResolvedTranscript | null | Promise<ResolvedTranscript | null>;
+	onTurn?: (turn: TurnRecord & { agentId: string }) => void;
 	graceMs?: number;
 }
 
@@ -95,6 +96,7 @@ export class Turns {
 			this.pending.set(s.agentId, t);
 		});
 		const offTurn = this.o.events.on("agent:turn", (t) => {
+			this.o.onTurn?.(t);
 			const key = `${t.agentId}@${t.at}`;
 			if (this.seen.has(key) || !this.o.interest.has(t.agentId)) return;
 			this.seen.add(key);

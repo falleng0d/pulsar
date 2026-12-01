@@ -26,6 +26,7 @@ const VIEW_IMAGES = new Set([
 ]);
 const CONTENT_KINDS = new Set([
 	"text",
+	"pdf",
 	"image",
 	"binary",
 	"too_large",
@@ -112,7 +113,8 @@ export class RemoteFilesRelay {
 				? { text: c.text.slice(0, TEXT_MAX) }
 				: {}),
 			...(c.truncated === true ? { truncated: true } : {}),
-			...(kind === "image" && VIEW_IMAGES.has(String(c.mediaType))
+			...((kind === "image" && VIEW_IMAGES.has(String(c.mediaType))) ||
+			(kind === "pdf" && c.mediaType === "application/pdf")
 				? { mediaType: String(c.mediaType) }
 				: {}),
 			repoPath: str(c.repoPath, 4096) ?? null,
@@ -135,7 +137,8 @@ export class RemoteFilesRelay {
 			typeof r.data === "string" ? Buffer.from(r.data, "base64") : null;
 		if (
 			!data ||
-			!VIEW_IMAGES.has(String(r.mediaType)) ||
+			(!VIEW_IMAGES.has(String(r.mediaType)) &&
+				r.mediaType !== "application/pdf") ||
 			data.length > IMAGE_MAX
 		)
 			throw new RpcError("unsupported_media", "the home node sent no image");

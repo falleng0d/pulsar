@@ -181,7 +181,13 @@ for (const f of files)
 		problems.push(`${relative(DIST, f)}: only woff2 fonts ship`);
 
 // Heavy libraries must stay out of the initial route.
-const initialSrc = [...initial].map((f) => readFileSync(f, "utf8")).join("\n");
+// Vite lists lazy assets in a preload manifest. Only executable library code
+// or a dependency in the static closure counts toward the initial route.
+const initialSrc = [...initial]
+	.map((f) =>
+		readFileSync(f, "utf8").replace(/["_']_app\/[\w.-]+\.(?:js|css)["']/g, ""),
+	)
+	.join("\n");
 for (const [name, marker] of [
 	["streamdown", "streamdown"],
 	["shiki", "shiki"],
@@ -190,7 +196,10 @@ for (const [name, marker] of [
 	["simplewebauthn", "WebAuthn"],
 	["uqr", "QrCode"],
 ] as const) {
-	if (initialSrc.includes(marker))
+	if (
+		[...initial].some((f) => relative(DIST, f).startsWith(`_app/${name}.`)) ||
+		initialSrc.includes(marker)
+	)
 		problems.push(`${name} is in the initial route`);
 }
 

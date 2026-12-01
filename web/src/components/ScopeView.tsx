@@ -1,7 +1,8 @@
 import { FolderIcon, LaptopIcon, MegaphoneIcon, UsersIcon } from "lucide-react";
 import { useEffect, useState } from "react";
-import { api } from "../api/client.ts";
+import { api, request } from "../api/client.ts";
 import type { AgentRow, AgentsPage, TreeNode } from "../api/types.ts";
+import { useLive } from "../data/hooks.ts";
 import { useAgents as useLiveAgents } from "../data/index.ts";
 import { AgentAvatar, AgentStatus, Skeleton } from "../ds/index.ts";
 import {
@@ -169,6 +170,71 @@ function broadSelector(n: TreeNode) {
 	return n.project === null ? n.selector : `project=${n.project}`;
 }
 
+function OverlappingEdits({
+	project,
+	machine,
+}: {
+	project: string;
+	machine?: string;
+}) {
+	const [open, setOpen] = useState(false);
+	const q = useLive(
+		{
+			queryKey: ["overlaps", project, machine ?? ""],
+			poll: false,
+			queryFn: () =>
+				request<{
+					items: {
+						machine: string;
+						path: string;
+						agents: { id: string; name: string }[];
+					}[];
+					skipped: number;
+				}>(
+					`/project-overlaps?${new URLSearchParams({ project, ...(machine && { machine }) })}`,
+				),
+		},
+		{ enabled: open },
+	);
+	return (
+		<details onToggle={(e) => setOpen(e.currentTarget.open)}>
+			<summary>Overlapping edits</summary>
+			{open &&
+				(q.isPending ? (
+					<p>Checking recent edits…</p>
+				) : q.isError ? (
+					<button type="button" onClick={() => void q.refetch()}>
+						Retry
+					</button>
+				) : (
+					<>
+						{!q.data?.items.length && (
+							<p>No overlapping edits in the sessions checked.</p>
+						)}
+						{q.data?.items.map((item) => (
+							<div key={JSON.stringify([item.machine, item.path])}>
+								<strong>{item.path}</strong> · {item.machine}
+								{item.agents.map((a) => (
+									<button
+										className="d-btn sm"
+										type="button"
+										key={a.id}
+										onClick={() => navigate({ view: "agent", id: a.id })}
+									>
+										{a.name}
+									</button>
+								))}
+							</div>
+						))}
+						{!!q.data?.skipped && (
+							<p>{plural(q.data.skipped, "session")} could not be checked.</p>
+						)}
+					</>
+				))}
+		</details>
+	);
+}
+
 function ScopeViewImpl({ id, mobile }: { id: string; mobile: boolean }) {
 	// Reading the version subscribes to tree changes (a bare read statement
 	// would be dropped by the minifier).
@@ -287,6 +353,13 @@ function ScopeViewImpl({ id, mobile }: { id: string; mobile: boolean }) {
 						)
 						.join(" · ")}
 				</p>
+			)}
+			{n.kind === "project" && n.project && (
+				<OverlappingEdits
+					key={selector}
+					project={n.project}
+					machine={wide ? undefined : (n.machineId ?? undefined)}
+				/>
 			)}
 			<Preview page={page} />
 			<Composer

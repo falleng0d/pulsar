@@ -47,10 +47,8 @@ function FilesButton({
 	);
 }
 
-// Parent chats on the phone already offer Files in their action menu.
 registerSlot("session.header", {
 	id: "files",
-	only: "desktop",
 	component: FilesButton,
 });
 registerSlot("subagent.header", { id: "files", component: FilesButton });

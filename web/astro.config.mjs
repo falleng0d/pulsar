@@ -198,6 +198,24 @@ export default defineConfig({
 			ionicReactPure(),
 			ionicModeStyles(),
 			sonnerNoInlineStyle(),
+			// Ship large grammars as object literals. A quoted JSON copy escapes every
+			// regex twice and makes the browser parse the grammar again on first use.
+			{
+				name: "shiki-grammar-literals",
+				enforce: "pre",
+				transform(code, id) {
+					if (!id.includes("/@shikijs/langs/dist/") || !id.endsWith(".mjs"))
+						return null;
+					return code.replace(
+						/^const lang = Object.freeze\(JSON.parse\((.+)\)\)$/m,
+						(_, encoded) => {
+							const grammar = JSON.parse(encoded);
+							if (grammar.includes('"__proto__"')) return _;
+							return `const lang = Object.freeze(${grammar})`;
+						},
+					);
+				},
+			},
 			// KaTeX fonts as woff2 only (every browser the app supports): drops
 			// the woff and ttf copies, ~0.8 MB of the package.
 			{
@@ -308,10 +326,10 @@ export default defineConfig({
 												id,
 											),
 									},
-									// Layouts and file/history navigation share these four tiny icons.
+									// Common navigation icons share one small request.
 									{
-										name: "chevrons",
-										test: /node_modules\/lucide-react\/dist\/esm\/icons\/chevron-(down|left|right|up)\.mjs$/,
+										name: "navigation-icons",
+										test: /node_modules\/lucide-react\/dist\/esm\/icons\/(chevron-(down|left|right|up)|arrow-left|inbox|folder|laptop|settings|wifi-off|clock|check|megaphone)\.mjs$/,
 									},
 									// DOMPurify (Mermaid's only) under a stable name: the e2e
 									// fixture names it among Mermaid's sources of WebKit CSP

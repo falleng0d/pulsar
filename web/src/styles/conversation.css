@@ -294,6 +294,14 @@
 	gap: var(--ds-space-3);
 	min-width: 0;
 }
+.ds-work-group > summary {
+	cursor: pointer;
+	color: var(--ds-muted);
+	padding-block: var(--ds-space-2);
+}
+.ds-work-group[open] > * + * {
+	margin-top: var(--ds-space-2);
+}
 .ds-parts > .ds-prose + .ds-prose {
 	margin-top: var(--ds-space-1);
 }

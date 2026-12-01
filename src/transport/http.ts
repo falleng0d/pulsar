@@ -1018,6 +1018,49 @@ export class HttpTransport {
 			const q = parse(Q.children, c.req.query());
 			return c.json(svc.children(who(c), c.req.param("nodeId"), q));
 		});
+		api.get("/project-overlaps", async (c) => {
+			const me = who(c);
+			this.service.authorize(me, "agents");
+			const q = parse(
+				z
+					.object({
+						project: z.string().min(1).max(512),
+						machine: z.string().max(256).optional(),
+					})
+					.strict(),
+				c.req.query(),
+			);
+			return c.json(await this.service.ask.overlaps(q.project, q.machine, me));
+		});
+		api.get("/catch-up", async (c) => {
+			const me = who(c);
+			const service = this.service;
+			const requests = svc.attention(me).items;
+			await service.catchUp.seed(
+				[
+					...service.registry.live(),
+					...service.registry.remoteAgents().filter((a) => a.status !== "gone"),
+				],
+				service.transcripts,
+				me,
+			);
+			return c.json({ items: service.catchUp.list(me.login), requests });
+		});
+		api.post("/catch-up/read", async (c) => {
+			const me = who(c);
+			this.service.authorize(me, "attention");
+			const { id, at } = parse(
+				z
+					.object({
+						id: z.string().min(1).max(1024),
+						at: z.number().int().nonnegative(),
+					})
+					.strict(),
+				await jsonBody(c),
+			);
+			this.service.catchUp.read(me.login, id, at);
+			return c.json({ ok: true });
+		});
 		api.get("/attention", (c) => c.json(svc.attention(who(c))));
 		api.get("/sessions/saved", async (c) => {
 			const { q, scope } = parse(Q.saved, c.req.query());

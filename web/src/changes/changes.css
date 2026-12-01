@@ -432,3 +432,15 @@
 	gap: 8px;
 	padding: 8px 12px;
 }
+
+.cv-review-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+	padding: 0 12px 8px;
+}
+.cv-review-actions button {
+	border: 1px solid var(--ds-border);
+	border-radius: 6px;
+	padding: 6px 10px;
+}

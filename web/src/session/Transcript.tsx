@@ -27,6 +27,7 @@ import {
 } from "react";
 import { attachedUploadId } from "../../../src/attached-text.ts";
 import { describeCall } from "../../../src/transcripts/describe.ts";
+import { applied } from "../../../src/transcripts/edit-pieces.ts";
 import { visibleSystemTitle } from "../../../src/transcripts/system-title.ts";
 import type { SubagentRow, TranscriptEvent } from "../api/types.ts";
 import { MessageResponse } from "../components/ai-elements/message.tsx";
@@ -177,6 +178,7 @@ export const Transcript = memo(function Transcript({
 	}, [messages]);
 	// The last turn is still going: working, or stopped on a prompt for you.
 	const busy = agent?.state === "busy" || agent?.state === "needs-you";
+	const lastUser = messages.findLastIndex((m) => m.kind === "user");
 	const turns = useMemo(
 		() => turnSummaries(messages, agent?.cwd, busy),
 		[messages, agent?.cwd, busy],
@@ -246,6 +248,7 @@ export const Transcript = memo(function Transcript({
 									key={m.id}
 									m={m}
 									prev={messages[i - 1]}
+									finished={!!agent?.state && (!busy || i < lastUser)}
 									changes={turns.get(m.id)}
 								/>
 							))}
@@ -354,11 +357,13 @@ function AuthorLine({ end, children }: { end?: boolean; children: ReactNode }) {
 }
 
 function MessageView({
+	finished,
 	m,
 	prev,
 	changes,
 }: {
 	m: ChatMessage;
+	finished: boolean;
 	prev?: ChatMessage;
 	/** What the turn this message ends changed (its last assistant message only). */
 	changes?: TurnChangeSet;
@@ -489,9 +494,7 @@ function MessageView({
 						</div>
 					)}
 					<div className="ds-parts">
-						{m.parts.map((p, i) => (
-							<PartView key={p.key} part={p} next={m.parts[i + 1]} />
-						))}
+						<TurnParts parts={m.parts} finished={finished} />
 					</div>
 					{changes && (
 						<Suspense fallback={null}>
@@ -510,6 +513,47 @@ function MessageView({
 }
 
 // ------------------------------------------------------------------ parts
+
+function TurnParts({ parts, finished }: { parts: Item[]; finished: boolean }) {
+	const { promptAt } = useContext(C);
+	const rows: ReactNode[] = [];
+	const routine = (p: Item) =>
+		finished &&
+		p.t === "tool" &&
+		p.call &&
+		applied(p.call, p.result) &&
+		(!promptAt || p.call.tool?.callId !== promptAt.callId) &&
+		!p.result?.tool?.detail?.spawnedChildKey &&
+		!p.result?.images?.length &&
+		!p.result?.documents?.length;
+	for (let i = 0; i < parts.length; ) {
+		const start = i;
+		while (i < parts.length && routine(parts[i]!)) i++;
+		if (i === start) i++;
+		const cards = parts
+			.slice(start, i)
+			.map((p, n) => (
+				<PartView key={p.key} part={p} next={parts[start + n + 1]} />
+			));
+		if (i - start < 3) rows.push(...cards);
+		else {
+			const last = parts[i - 1]!;
+			const elapsed =
+				(last.t === "tool" ? (last.result?.ts ?? tsOf(last) ?? 0) : 0) -
+				(tsOf(parts[start]) ?? 0);
+			rows.push(
+				<details className="ds-work-group" key={parts[start]!.key}>
+					<summary>
+						{elapsed >= 1000 ? `Worked for ${duration(elapsed)} · ` : ""}
+						{i - start} actions
+					</summary>
+					{cards}
+				</details>,
+			);
+		}
+	}
+	return rows;
+}
 
 function tsOf(p: Item | undefined): number | undefined {
 	if (!p) return undefined;

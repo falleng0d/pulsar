@@ -14,7 +14,7 @@ import { KonstaProvider } from "konsta/react";
 import { useEffect } from "react";
 import { Toasts } from "../components/Toasts.tsx";
 import { lazy } from "../lib/lazy.tsx";
-import { seatHome } from "../lib/router.ts";
+import { route, seatHome } from "../lib/router.ts";
 import { effect, observer } from "../lib/signals.ts";
 import { failure, hello, toast } from "../lib/store.ts";
 import { toast as showToast } from "../lib/toast.ts";
@@ -88,7 +88,7 @@ function PhoneAppImpl() {
 	const h = hello.value;
 	const body = f ? (
 		<Screens kind="failure" />
-	) : h && (h.firstRun || h.agents === 0) ? (
+	) : h && h.agents === 0 && route.value.view === "home" ? (
 		<Screens kind="first-run" />
 	) : (
 		<>

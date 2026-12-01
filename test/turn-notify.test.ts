@@ -202,6 +202,32 @@ function setup(opts: { graceMs?: number } = {}) {
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 describe("turn rules", () => {
+	test("Catch up preserves unread results across clients and closed sessions", () => {
+		const { service, pi } = setup();
+		const a = pi("history");
+		const turn = (at: number) =>
+			service.events.emit("agent:turn", {
+				agentId: a.id,
+				kind: "finished",
+				at,
+				summary: { text: "Done", event: String(at) },
+			});
+		turn(1);
+		turn(2);
+		const feed = service.catchUp;
+		expect(feed.list("owner").map((t) => t.at)).toEqual([2]);
+		feed.read("owner", a.id, 2);
+		expect(feed.list("owner")).toEqual([]);
+		turn(3);
+		turn(4);
+		feed.read("owner", a.id, 200);
+		expect(feed.list("owner").map((t) => t.event)).toEqual(["3"]);
+		service.registry.setStatus(a, "gone");
+		feed.read("owner", a.id, 3);
+		feed.read("owner", a.id, 1);
+		expect(feed.list("owner").map((t) => t.at)).toEqual([4]);
+		expect(feed.list("other").map((t) => t.at)).toEqual([4]);
+	});
 	test("busy → idle after the hold and the grace is a finished turn", async () => {
 		const { service, turns, pi } = setup();
 		const a = pi("s1");

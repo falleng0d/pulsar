@@ -82,6 +82,7 @@ import {
 	type Principal,
 } from "./caller.ts";
 import type { CatalogPorts } from "./catalog.ts";
+import { CatchUp } from "./catch-up.ts";
 import { Changes } from "./changes.ts";
 import { ClaudeChildHooks } from "./claude-child-hooks.ts";
 import { type ControlPorts, Controls } from "./controls.ts";
@@ -326,6 +327,7 @@ export class PulsarService {
 	readonly interest: Interest;
 	/** Finished and failed turns (`agent:turn`, `notify`). */
 	readonly turns: Turns;
+	readonly catchUp: CatchUp;
 	/** Who may be in the pool (by Tailscale node id), held here. */
 	readonly poolMembers: PoolMembers;
 	/** `pulsar mesh allow|deny|forget|owner`: resolve, confirm at the terminal, audit, announce. */
@@ -692,7 +694,18 @@ export class PulsarService {
 							: driverMissing(agent)),
 			},
 		);
+		this.catchUp = new CatchUp(this.store);
 		this.turns = new Turns({
+			onTurn: (t) => {
+				const agent = this.registry.find(t.agentId);
+				if (agent)
+					this.catchUp.record(
+						agent,
+						t.at,
+						t.summary ?? {},
+						t.kind === "failed",
+					);
+			},
 			events: this.events,
 			registry: this.registry,
 			interest: this.interest,

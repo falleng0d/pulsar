@@ -53,11 +53,13 @@ export function Counts({ file }: { file: ChangedFile }) {
 export function FileList({
 	files,
 	selected,
+	reviewed,
 	onSelect,
 	label,
 }: {
 	files: ChangedFile[];
 	selected?: string | null;
+	reviewed?: (file: ChangedFile) => boolean;
 	onSelect: (f: ChangedFile) => void;
 	label: string;
 }) {
@@ -81,6 +83,11 @@ export function FileList({
 								<span className="cv-base">{name}</span>
 								<Dir dir={dir} />
 							</span>
+							{reviewed?.(f) && (
+								<span role="img" aria-label="Reviewed">
+									✓
+								</span>
+							)}
 							<Counts file={f} />
 						</button>
 					</li>

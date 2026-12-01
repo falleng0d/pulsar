@@ -1,6 +1,7 @@
 import type { AgentRow, AskRequest, AskResponse } from "../http/wire.ts";
 import type { TranscriptEvent } from "../transcripts/types.ts";
 import { type AgentWork, parseQuestion, rank, workFrom } from "./ask-core.ts";
+import type { Principal } from "./caller.ts";
 import type { Transcripts } from "./transcripts.ts";
 import type { Views } from "./views.ts";
 
@@ -75,9 +76,63 @@ export class Lookup {
 		return rank(q.question, intent, rows, (r) => work.get(r.id) ?? null);
 	}
 
+	/** A project can span machines and worktrees. Group only identical absolute
+	 * paths on the same machine, and report sessions whose history was unavailable. */
+	async overlaps(project: string, machine: string | undefined, as: Principal) {
+		const rows = this.views
+			.matching("*")
+			.filter(
+				(r) => r.project === project && (!machine || r.machineId === machine),
+			);
+		const paths = new Map<
+			string,
+			{ path: string; machine: string; agents: { id: string; name: string }[] }
+		>();
+		const candidates = rows.slice(0, MAX_READ);
+		let skipped = rows.length - candidates.length;
+		let index = 0;
+		const worker = async () => {
+			while (index < candidates.length) {
+				const row = candidates[index++]!;
+				try {
+					const work = await this.workFor(row, as);
+					if (!work) {
+						skipped++;
+						continue;
+					}
+					for (const touch of work.touches) {
+						if (!touch.path.startsWith("/")) continue;
+						const key = JSON.stringify([row.machineId, touch.path]);
+						const item = paths.get(key) ?? {
+							machine: row.machine ?? row.machineId,
+							path: touch.path,
+							agents: [],
+						};
+						item.agents.push({ id: row.id, name: row.name });
+						paths.set(key, item);
+					}
+				} catch {
+					skipped++;
+				}
+			}
+		};
+		await Promise.all(
+			Array.from({ length: Math.min(CONCURRENCY, rows.length) }, worker),
+		);
+		return {
+			items: [...paths.values()]
+				.filter((p) => p.agents.length > 1)
+				.sort((a, b) => a.path.localeCompare(b.path)),
+			skipped,
+		};
+	}
+
 	/** What an agent's recent log says it touched; cached by fingerprint. */
-	async workFor(row: AgentRow): Promise<AgentWork | null> {
-		const stamp = await this.transcripts.stamp(row.id);
+	async workFor(row: AgentRow, as?: Principal): Promise<AgentWork | null> {
+		const stamp =
+			as && row.id.includes("/")
+				? `remote:${row.lastSeen}:${Math.floor(Date.now() / 30_000)}`
+				: await this.transcripts.stamp(row.id);
 		if (!stamp) return null;
 		const hit = this.cache.get(row.id);
 		if (hit?.stamp === stamp) {
@@ -90,9 +145,9 @@ export class Lookup {
 			let cursor: string | null = null;
 			for (let i = 0; i < PAGES; i++) {
 				this.reads++;
-				const page = await this.transcripts.page(row.id, cursor);
+				const page = await this.transcripts.page(row.id, cursor, as);
 				if (!page.available) return null;
-				events.push(...page.events);
+				events.unshift(...page.events);
 				cursor = page.cursor;
 				if (!cursor) break;
 			}

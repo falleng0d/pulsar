@@ -14,7 +14,7 @@ import {
 } from "lucide-react";
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { ChangedFile, ChangesSummary } from "../api/types.ts";
-import { navigate } from "../lib/router.ts";
+import { navigate, route } from "../lib/router.ts";
 import { observer } from "../lib/signals.ts";
 import { ChangesCursor, useChanges } from "./data.ts";
 import { FileDiff } from "./FileDiff.tsx";
@@ -138,7 +138,12 @@ function ChangesPanelImpl({
 }) {
 	const cursor = useContext(ChangesCursor);
 	const child = id.includes("/sub:");
-	const mode = child ? "worktree" : changesMode.value;
+	const currentRoute = route.value;
+	const linked =
+		currentRoute.view === "changes" && currentRoute.id === id
+			? currentRoute
+			: null;
+	const mode = child ? "worktree" : (linked?.mode ?? changesMode.value);
 	const q = useChanges(id, mode);
 	const s = q.data?.agent === id && q.data.mode === mode ? q.data : undefined;
 	const files = s?.files ?? [];
@@ -174,9 +179,15 @@ function ChangesPanelImpl({
 	}, [expandAll]);
 
 	const pick = (f: ChangedFile) => {
-		if (cursor)
+		if (cursor || linked)
 			navigate(
-				{ view: "changes", id, file: f.path, cursor },
+				{
+					view: "changes",
+					id,
+					file: f.path,
+					cursor,
+					...(child ? {} : { mode }),
+				},
 				{ replace: true },
 			);
 		setSelected(f.path);
@@ -266,7 +277,14 @@ function ChangesPanelImpl({
 											? `What the branch changed since ${s?.base?.ref ?? "the default branch"}, plus uncommitted work`
 											: "Staged, unstaged and untracked changes since the last commit"
 									}
-									onClick={() => setChangesMode(m)}
+									onClick={() => {
+										setChangesMode(m);
+										if (linked)
+											navigate(
+												{ view: "changes", id, mode: m },
+												{ replace: true },
+											);
+									}}
 								>
 									{MODE_LABEL[m]}
 									{m === "base" && s?.base && s.base.ahead > 0 && (

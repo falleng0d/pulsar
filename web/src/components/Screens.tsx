@@ -12,8 +12,10 @@ import type { FailureKind } from "../api/client.ts";
 import { Kbd } from "../ds/index.ts";
 import { age, plural, rollupOf } from "../lib/format.ts";
 import { offlineCopy } from "../lib/reach.ts";
+import { navigate } from "../lib/router.ts";
 import { observer } from "../lib/signals.ts";
 import { attention, hello, lastKnown, retry } from "../lib/store.ts";
+import { showPalette, showSettings } from "./chrome.tsx";
 import { NeedsRow } from "./desktop/Home.tsx";
 import { Layer } from "./desktop/Layer.tsx";
 
@@ -154,6 +156,35 @@ function FirstRunImpl({ onQr }: { onQr: () => void }) {
 						"No agents are running yet."
 					)}
 				</p>
+				<div className="cv-review-actions">
+					{h?.features.includes("launch") && (
+						<button
+							className="d-btn primary"
+							type="button"
+							onClick={() => navigate({ view: "page", name: "new" })}
+						>
+							New agent
+						</button>
+					)}
+					<button
+						className="d-btn"
+						type="button"
+						onClick={() => {
+							showPalette.value = true;
+						}}
+					>
+						Search sessions
+					</button>
+					<button
+						className="d-btn"
+						type="button"
+						onClick={() => {
+							showSettings.value = true;
+						}}
+					>
+						Settings
+					</button>
+				</div>
 				<ol className="d-steps">
 					<li>
 						<span className="d-step-n" aria-hidden="true">

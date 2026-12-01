@@ -203,7 +203,9 @@ const CSP =
 	"default-src 'self'; script-src 'self'; img-src 'self' data: blob:; frame-src blob:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'; object-src 'none'";
 
 /** The daemon's features (src/service/app.ts), plus any from PULSAR_MOCK_FEATURES. */
+const mockRead = new Map<string, number>();
 const FEATURES: Feature[] = [
+	"catch-up",
 	...new Set<Feature>([
 		"tree",
 		"facets",
@@ -713,6 +715,9 @@ function hello(): Hello {
 		features: FEATURES,
 		you: { login: LOGIN, node: "localhost" },
 		appUrl: "https://studio.tail1234.ts.net:7337/",
+		workers: machines
+			.filter((m) => m.link === "tailnet" || m.link === "local")
+			.map((m) => m.name),
 		machines: machines.length,
 		agents: agents.filter((a) => a.status !== "offline").length,
 		firstRun: false,
@@ -2768,6 +2773,33 @@ async function route(
 			),
 		);
 	}
+	if (GET && path === "/catch-up")
+		return json({
+			requests: attention().items,
+			items: agents
+				.filter(
+					(a) =>
+						a.status === "idle" &&
+						a.activity &&
+						(mockRead.get(a.id) ?? 0) < a.lastActive,
+				)
+				.map((a) => ({
+					id: a.id,
+					name: a.name,
+					project: a.project,
+					machine: a.machine,
+					at: a.lastActive,
+					text: a.activity,
+					files: 0,
+				})),
+		});
+	if (POST && path === "/catch-up/read") {
+		const { id, at } = (await req.json()) as { id: string; at: number };
+		mockRead.set(id, Math.max(at, mockRead.get(id) ?? 0));
+		return json({ ok: true });
+	}
+	if (GET && path === "/project-overlaps")
+		return json({ items: [], skipped: 0 });
 	if (GET && path === "/attention") return json(attention());
 	if (GET && path === "/recent")
 		return json({

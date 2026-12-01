@@ -12,6 +12,7 @@ import type {
 	AskResponse,
 	TranscriptEvent,
 } from "../http/wire.ts";
+import { applied } from "../transcripts/edit-pieces.ts";
 import { shortPath } from "../transcripts/summary.ts";
 
 /** One file an agent changed, from a tool call in its transcript. */
@@ -132,13 +133,35 @@ export function workFrom(
 	const byPath = new Map<string, Touch>();
 	let lastText: string | null = null;
 	let lastTextAt: number | null = null;
+	const key = (e: TranscriptEvent) =>
+		JSON.stringify([e.sidechain, e.tool?.callId]);
+	const results = new Map(
+		events
+			.filter((e) => e.kind === "tool_result" && e.tool)
+			.map((e) => [key(e), e]),
+	);
 	for (const e of events) {
-		if (e.kind === "tool_call" && e.tool)
-			for (const t of callTouches(e.tool.name, e.tool.input, cwd)) {
+		const result = results.get(key(e));
+		if (e.kind === "tool_call" && e.tool && applied(e, result)) {
+			const dir = e.tool.cwd ?? cwd;
+			const edits = result?.tool?.detail?.edits ?? e.tool.detail?.edits;
+			const touches = edits
+				? edits.flatMap((edit) => [
+						...(edit.oldPath
+							? [{ path: resolvePath(edit.oldPath, dir), verb: "Moved" }]
+							: []),
+						{
+							path: resolvePath(edit.path, dir),
+							verb: edit.status === "deleted" ? "Deleted" : "Edited",
+						},
+					])
+				: callTouches(e.tool.name, e.tool.input, dir);
+			for (const t of touches) {
 				const prev = byPath.get(t.path);
 				if (!prev || prev.at <= e.ts)
 					byPath.set(t.path, { path: t.path, verb: t.verb, at: e.ts });
 			}
+		}
 		if (
 			e.role === "assistant" &&
 			e.kind === "text" &&

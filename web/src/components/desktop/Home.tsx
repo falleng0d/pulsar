@@ -140,6 +140,15 @@ function HomeImpl() {
 					</p>
 				</header>
 
+				{h.features.includes("catch-up") && (
+					<button
+						className="d-btn"
+						type="button"
+						onClick={() => navigate({ view: "page", name: "catch-up" })}
+					>
+						Catch up
+					</button>
+				)}
 				<section className="d-block" aria-labelledby="home-needs">
 					<div className="d-block-head">
 						<h2 id="home-needs">Needs you</h2>

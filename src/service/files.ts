@@ -246,11 +246,15 @@ export class Files {
 		if (!reveal && (looksSecret(rel) || looksSecret(file)))
 			return { ...out, kind: "sensitive" };
 		const head = await readHead(file, Math.min(size, TEXT_MAX));
-		const image = sniffImage(head);
+		const image = viewerMediaType(head);
 		if (image)
 			return size > IMAGE_MAX
 				? { ...out, kind: "too_large" }
-				: { ...out, kind: "image", mediaType: image };
+				: {
+						...out,
+						kind: image === "application/pdf" ? "pdf" : "image",
+						mediaType: image,
+					};
 		if (head.subarray(0, 8000).includes(0)) return { ...out, kind: "binary" };
 		const truncated = size > TEXT_MAX;
 		let text: string;
@@ -277,11 +281,11 @@ export class Files {
 		const opened = await this.openFile(agent, path);
 		if (!opened.ok) throw new RpcError("not_found", "no such file");
 		if (opened.size > IMAGE_MAX)
-			throw new RpcError("too_large", "the image is over 10 MB");
+			throw new RpcError("too_large", "the file is over 10 MB");
 		const data = await readHead(opened.file, opened.size);
-		const mediaType = sniffImage(data);
+		const mediaType = viewerMediaType(data);
 		if (!mediaType)
-			throw new RpcError("unsupported_media", "the file is not an image");
+			throw new RpcError("unsupported_media", "unsupported preview format");
 		return { mediaType, data };
 	}
 
@@ -548,4 +552,12 @@ function scoreWord(path: string, w: string): number | null {
 		at = next;
 	}
 	return Math.max(1, 20 - gaps * 0.5);
+}
+
+function viewerMediaType(data: Buffer) {
+	return /^%PDF-(?:1\.[0-7]|2\.0)\s/.test(
+		data.subarray(0, 10).toString("latin1"),
+	)
+		? "application/pdf"
+		: sniffImage(data);
 }
