@@ -135,6 +135,29 @@ async function code(p: Promise<unknown>): Promise<string | null> {
 }
 
 describe("approvals", () => {
+	test("overlapping Claude dialogs cannot be dismissed by session status or a duplicate tool result", async () => {
+		const { service, agent } = setup({
+			probe: () => async (allowSessionStatus) => allowSessionStatus === true,
+		});
+		const first = ask(service, agent.id),
+			second = ask(service, agent.id, {
+				...BASH,
+				input: { command: "different" },
+			});
+		await service.approvals.checkLocal();
+		expect(service.approvals.pendingFor(agent.id)).toHaveLength(2);
+		second.close();
+		await service.approvals.checkLocal();
+		expect(service.approvals.current(agent.id)?.requestId).toBe(first.id);
+		first.close();
+		const same = setup({ probe: () => () => true });
+		const a = ask(same.service, same.agent.id),
+			b = ask(same.service, same.agent.id);
+		await same.service.approvals.checkLocal();
+		expect(same.service.approvals.pendingFor(same.agent.id)).toHaveLength(2);
+		b.close();
+		a.close();
+	});
 	test("a request shows as needs-you with the exact prompt, then allow-once releases the hook", async () => {
 		const { service, agent } = setup();
 		const auth = await enroll(service);
@@ -852,6 +875,50 @@ describe("Claude local-answer probe", () => {
 		expect(await check()).toBe(true);
 	});
 
+	test("a newer busy status does not answer an unseen or overlapping dialog", async () => {
+		const f = fixture();
+		f.record("busy", 1100);
+		const check = claudeLocalAnswer(f.sessions, agent, prompt(1000, null));
+		expect(await check()).toBe(false);
+		expect(await check()).toBe(false);
+		f.record("waiting", 1200);
+		expect(await check()).toBe(false);
+		f.record("busy", 1300);
+		expect(await check(false)).toBe(false);
+		expect(await check(false)).toBe(false);
+	});
+	test("an identical result from another Claude turn cannot dismiss a pending card", async () => {
+		const f = fixture();
+		const hook = { ...prompt(1000, f.transcript), promptId: "own" };
+		const use = {
+			type: "assistant",
+			message: {
+				content: [
+					{ type: "tool_use", id: "t1", name: "Bash", input: hook.input },
+				],
+			},
+		};
+		const result = {
+			type: "user",
+			timestamp: new Date(1500).toISOString(),
+			message: { content: [{ type: "tool_result", tool_use_id: "t1" }] },
+			permissionDecision: { source: "user_temporary" },
+		};
+		writeFileSync(
+			f.transcript,
+			`${[use, { ...result, promptId: "other" }]
+				.map((x) => JSON.stringify(x))
+				.join("\n")}\n`,
+		);
+		const check = claudeLocalAnswer(f.sessions, agent, hook);
+		expect(await check()).toBe(false);
+		writeFileSync(
+			f.transcript,
+			`${JSON.stringify({ ...result, promptId: "own" })}\n`,
+			{ flag: "a" },
+		);
+		expect(await check()).toBe(true);
+	});
 	test("a status from before the prompt doesn't count", async () => {
 		const f = fixture();
 		f.record("busy", 500);

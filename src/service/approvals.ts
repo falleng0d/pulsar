@@ -188,6 +188,13 @@ interface Waiting {
 	resolve: (d: InteractionResult | null) => void;
 	timer: NodeJS.Timeout;
 	check: LocalAnswerCheck | null;
+	hook?: {
+		agentId: string;
+		promptId: string | null;
+		tool: string;
+		inputHash: string;
+		overlap: boolean;
+	};
 	off: () => void;
 }
 
@@ -717,15 +724,43 @@ export class Approvals {
 					check =
 						this.o.probe?.(agent, {
 							tool: rec.tool,
+							promptId: rec.promptId,
 							input: rec.input,
 							createdAt: now,
 							transcriptPath: rec.transcriptPath,
 						}) ?? null;
 				} catch {}
+			const hook =
+				rec.source === "hook"
+					? {
+							agentId: agent.id,
+							promptId: rec.promptId,
+							tool: rec.tool,
+							inputHash,
+							overlap: false,
+						}
+					: undefined;
+			if (hook)
+				for (const other of this.waiting.values()) {
+					if (other.hook?.agentId !== hook.agentId) continue;
+					// A session-wide status transition cannot identify either dialog.
+					hook.overlap = other.hook.overlap = true;
+					if (
+						other.hook.promptId === hook.promptId &&
+						other.hook.tool === hook.tool &&
+						other.hook.inputHash === hook.inputHash
+					) {
+						// Claude omits tool_use_id on PermissionRequest. Identical calls in
+						// the same turn cannot be distinguished by their transcript results.
+						other.check = null;
+						check = null;
+					}
+				}
 			this.waiting.set(id, {
 				resolve,
 				timer,
 				check,
+				hook,
 				off: () => caller.closed.removeEventListener("abort", onClose),
 			});
 			this.ensurePolling();
@@ -765,7 +800,12 @@ export class Approvals {
 			for (const [id, w] of [...this.waiting]) {
 				let answered = false;
 				try {
-					answered = (await w.check?.()) ?? false;
+					const check = w.check,
+						overlap = w.hook?.overlap;
+					answered =
+						!!(await check?.(!overlap)) &&
+						w.check === check &&
+						w.hook?.overlap === overlap;
 				} catch {}
 				if (answered && this.waiting.has(id))
 					this.finish(id, "answered-locally", { answeredBy: "local" }, null);

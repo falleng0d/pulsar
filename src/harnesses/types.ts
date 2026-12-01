@@ -211,6 +211,8 @@ export interface ServerReply {
 
 /** One relayed permission prompt, as a driver's local-answer probe sees it. */
 export interface PromptRef {
+	/** Native user turn that owns this permission prompt. */
+	promptId?: string | null;
 	tool: string;
 	input: Record<string, unknown>;
 	createdAt: number;
@@ -223,7 +225,9 @@ export interface PromptRef {
  * about twice a second while the prompt is pending; true once the local
  * prompt was answered (allowed there, or anything that is not this hook).
  */
-export type LocalAnswerCheck = () => boolean | Promise<boolean>;
+export type LocalAnswerCheck = (
+	allowSessionStatus?: boolean,
+) => boolean | Promise<boolean>;
 
 /**
  * The part of a driver the MCP server, hook and extension use: which process

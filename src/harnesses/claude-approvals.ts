@@ -139,6 +139,7 @@ export function claudeLocalAnswer(
 		? new LineReader(prompt.transcriptPath, "lookback")
 		: null;
 	let goneReads = 0;
+	let sawPermission = false;
 
 	const transcriptSays = async (): Promise<boolean> => {
 		if (!reader) return false;
@@ -148,6 +149,8 @@ export function claudeLocalAnswer(
 			let r: {
 				type?: string;
 				timestamp?: string;
+				promptId?: string;
+				sessionId?: string;
 				message?: { content?: unknown };
 				permissionDecision?: { source?: string };
 			};
@@ -156,6 +159,8 @@ export function claudeLocalAnswer(
 			} catch {
 				continue;
 			}
+			if (r.sessionId && agent.sessionId && r.sessionId !== agent.sessionId)
+				continue;
 			const content = Array.isArray(r.message?.content)
 				? (r.message.content as Block[])
 				: [];
@@ -175,6 +180,7 @@ export function claudeLocalAnswer(
 					b.type === "tool_result" &&
 					b.tool_use_id &&
 					calls.has(b.tool_use_id) &&
+					(!prompt.promptId || r.promptId === prompt.promptId) &&
 					r.permissionDecision &&
 					r.permissionDecision.source !== "hook" &&
 					Date.parse(r.timestamp ?? "") >= prompt.createdAt
@@ -185,12 +191,15 @@ export function claudeLocalAnswer(
 		return false;
 	};
 
-	return async () => {
-		const s = await readStatus(sessionsDir, agent);
+	return async (allowSessionStatus = true) => {
+		const s = allowSessionStatus && (await readStatus(sessionsDir, agent));
 		if (s) {
 			const showing = s.status === "waiting";
+			if (showing) sawPermission = s.waitingFor === "permission prompt";
 			goneReads =
-				!showing && s.statusUpdatedAt >= prompt.createdAt ? goneReads + 1 : 0;
+				sawPermission && !showing && s.statusUpdatedAt >= prompt.createdAt
+					? goneReads + 1
+					: 0;
 			if (goneReads >= SETTLE_READS) return true;
 		}
 		return transcriptSays();
