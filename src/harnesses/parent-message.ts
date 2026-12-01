@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto";
-import { VIBE_CHILD_ID } from "./vibe-child-address.ts";
 import { antigravityChildRecipient } from "./antigravity-child-message.ts";
 import {
 	codexChildRecipient,
 	codexParentMessage,
 } from "./codex-child-message.ts";
 import { KIMI_CHILD, KIMI_SESSION } from "./kimi-state.ts";
+import { VIBE_CHILD_ID } from "./vibe-child-address.ts";
 
 function harnessOf(parentId: string) {
 	return parentId.slice(parentId.lastIndexOf("/") + 1).split(":", 1)[0];

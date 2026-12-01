@@ -5,7 +5,6 @@ import {
 	managedAcpSubagentDriver,
 } from "../harnesses/acp-child-index.ts";
 import { acpTranscriptPath } from "../harnesses/acp-transcript.ts";
-import { vibeAgentPath } from "../harnesses/vibe-child-address.ts";
 import { nativeChildEdits } from "../harnesses/antigravity-child-edits.ts";
 import { attachedDriver, driverFor, pushFor } from "../harnesses/index.ts";
 import { kimiManagedChildren } from "../harnesses/kimi-children.ts";
@@ -18,6 +17,7 @@ import {
 import { piResumeSession } from "../harnesses/pi-child-resume.ts";
 import { qwenManagedChildren } from "../harnesses/qwen-children.ts";
 import type { FoundSubagent, HarnessDriver } from "../harnesses/types.ts";
+import { vibeAgentPath } from "../harnesses/vibe-child-address.ts";
 import type {
 	SubagentCounts,
 	SubagentList,

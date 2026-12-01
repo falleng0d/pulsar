@@ -240,6 +240,10 @@ test("managed ACP sends prompts, renders transcript, binds MCP tools, denies per
 	}
 
 	async function selectPlan() {
+		// The transcript can show the last image before its ACP prompt resolves.
+		await until(
+			async () => (await control().modes(agentId)).canSwitch === true,
+		);
 		expect(await control().modes(agentId)).toMatchObject({
 			current: "ask",
 			live: true,
