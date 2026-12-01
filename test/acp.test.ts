@@ -1539,12 +1539,16 @@ test("managed ACP sends prompts, renders transcript, binds MCP tools, denies per
 			),
 		);
 		await until(async () =>
-			(await daemon.service.transcripts.page(savedChild)).events.some(
-				(event) => event.documents?.length,
+			(await daemon.service.transcripts.page(savedChild)).events.some((event) =>
+				event.text.includes("Provider history is partial"),
 			),
 		);
 		const recoveredChildPage =
 			await daemon.service.transcripts.page(savedChild);
+		expect(recoveredChildPage.events.at(-1)).toMatchObject({
+			kind: "system",
+			text: expect.stringContaining("history is partial"),
+		});
 		const savedDiagram = recoveredChildPage.events.flatMap(
 			(e) => e.images ?? [],
 		)[0];

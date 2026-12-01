@@ -326,6 +326,12 @@ for await (const line of lines) {
 					messageId: "saved-diagram",
 					content: pdfResource,
 				});
+				if (mode === "provider-archive-load")
+					emitUpdate("image-child", {
+						sessionUpdate: "agent_message_chunk",
+						messageId: "oversized-child-history",
+						content: { type: "text", text: "c".repeat(1_100_000) },
+					});
 				emitUpdate("fixture/unrelated", {
 					sessionUpdate: "agent_message_chunk",
 					content: { type: "text", text: "Wrong archive data" },
