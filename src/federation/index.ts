@@ -2757,6 +2757,7 @@ export class Federation implements PoolView {
 				);
 				return { ok: true, lines };
 			}
+			case "attachments.progress":
 			case "attachments.chunk": {
 				const agent = String(action.agent);
 				if (user.kind !== "human")
@@ -2764,6 +2765,18 @@ export class Federation implements PoolView {
 						"forbidden",
 						"only the human operator attaches files on other machines",
 					);
+				const upload = String(action.upload).slice(0, 100);
+				const index = Number(action.index);
+				if (action.op === "attachments.progress")
+					return {
+						ok: true,
+						...(await this.service.attachments.localProgress(
+							user.login,
+							agent,
+							upload,
+							index,
+						)),
+					};
 				const data = Buffer.from(String(action.data ?? ""), "base64");
 				if (data.length > ATTACH_LIMITS.chunkBytes)
 					return fail("too_large", "chunk over 1 MB");
@@ -2771,10 +2784,11 @@ export class Federation implements PoolView {
 				const r = await this.service.attachments.write(
 					user.login,
 					agent,
-					String(action.upload).slice(0, 100),
-					Number(action.index),
+					upload,
+					index,
 					Number(action.offset),
 					data,
+					action.resume === true,
 				);
 				return { ok: true, ...r };
 			}

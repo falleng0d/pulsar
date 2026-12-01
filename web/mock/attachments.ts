@@ -5,7 +5,9 @@
  */
 import { createHash, randomBytes } from "node:crypto";
 import type {
+	AttachmentProgress,
 	AttachmentPut,
+	AttachmentSaved,
 	AttachmentUpload,
 	FileHit,
 } from "../../src/http/wire.ts";
@@ -17,36 +19,75 @@ import { sniffImage } from "../../src/transcripts/tailer.ts";
 interface MockUpload {
 	agent: string;
 	files: { name: string; type: string; size: number; sha256: string }[];
-	saved: Set<number>;
+	expiresAt: number;
+	partial: Map<number, Buffer>;
+	saved: Map<number, AttachmentSaved>;
+	flaked: Set<number>;
 }
 
 const uploads = new Map<string, MockUpload>();
-const flaked = new Set<string>();
 
 export function openUpload(agent: string, params: unknown): AttachmentUpload {
 	const m = parseManifest(params);
 	const id = randomBytes(12).toString("base64url");
-	uploads.set(id, { agent, files: m.files, saved: new Set() });
+	const now = Date.now();
+	for (const [key, upload] of uploads)
+		if (upload.expiresAt <= now) uploads.delete(key);
+	const expiresAt = now + 15 * 60_000;
+	uploads.set(id, {
+		agent,
+		files: m.files,
+		expiresAt,
+		partial: new Map(),
+		saved: new Map(),
+		flaked: new Set(),
+	});
 	return {
 		upload: id,
-		expiresAt: Date.now() + 15 * 60_000,
+		resumable: true,
+		expiresAt,
 		files: m.files.map((f, index) => ({ index, name: safeName(f.name) })),
 	};
+}
+
+function uploadFile(agent: string, upload: string, index: number) {
+	const u = uploads.get(upload);
+	if (!u || u.agent !== agent)
+		throw new RpcError("not_found", "no such upload");
+	if (u.expiresAt <= Date.now())
+		throw new RpcError("gone", "the upload expired");
+	const f = u.files[index];
+	if (!f) throw new RpcError("not_found", "no such file in the upload");
+	return { u, f };
+}
+
+export function fileProgress(
+	agent: string,
+	upload: string,
+	index: number,
+): AttachmentProgress {
+	const { u } = uploadFile(agent, upload, index);
+	const file = u.saved.get(index) ?? null;
+	return { received: file?.size ?? u.partial.get(index)?.length ?? 0, file };
 }
 
 export function putFile(
 	agent: string,
 	upload: string,
 	index: number,
-	bytes: Uint8Array,
+	suffix: Uint8Array,
+	offset?: number,
 ): AttachmentPut {
-	const u = uploads.get(upload);
-	if (!u || u.agent !== agent)
-		throw new RpcError("not_found", "no such upload");
-	const f = u.files[index];
-	if (!f) throw new RpcError("not_found", "no such file in the upload");
-	if (f.name.startsWith("flaky") && !flaked.has(`${upload}/${index}`)) {
-		flaked.add(`${upload}/${index}`);
+	const { u, f } = uploadFile(agent, upload, index);
+	const saved = u.saved.get(index);
+	if (saved) return { received: saved.size, file: saved };
+	const prefix = offset === undefined ? undefined : u.partial.get(index);
+	if (offset !== undefined && offset !== (prefix?.length ?? 0))
+		throw new RpcError("conflict", "the confirmed offset changed");
+	const bytes = prefix ? Buffer.concat([prefix, suffix]) : Buffer.from(suffix);
+	if (f.name.startsWith("flaky") && !u.flaked.has(index)) {
+		u.flaked.add(index);
+		u.partial.set(index, bytes.subarray(0, Math.floor(bytes.length / 2)));
 		throw new RpcError("unreachable", "the connection dropped");
 	}
 	if (bytes.length !== f.size)
@@ -59,25 +100,23 @@ export function putFile(
 			"bad_request",
 			`'${safeName(f.name)}' changed in transit; attach it again`,
 		);
-	u.saved.add(index);
-	if (u.saved.size === u.files.length) uploads.delete(upload);
+	u.partial.delete(index);
 	const image = sniffImage(bytes);
 	const name = safeName(f.name);
 	const id = randomBytes(18).toString("base64url");
-	return {
-		received: bytes.length,
-		file: {
-			...(image && { imageRef: id, imageDelivery: "path" as const }),
-			name,
-			type:
-				image ??
-				(f.type && !f.type.startsWith("image/")
-					? f.type
-					: "application/octet-stream"),
-			size: f.size,
-			path: `/Users/mock/.local/state/pulsar/attachments/${agent.replace(/[^\w.-]/g, "_")}/up_${id}-${name}`,
-		},
+	const file: AttachmentSaved = {
+		...(image && { imageRef: id, imageDelivery: "path" as const }),
+		name,
+		type:
+			image ??
+			(f.type && !f.type.startsWith("image/")
+				? f.type
+				: "application/octet-stream"),
+		size: f.size,
+		path: `/Users/mock/.local/state/pulsar/attachments/${agent.replace(/[^\w.-]/g, "_")}/up_${id}-${name}`,
 	};
+	u.saved.set(index, file);
+	return { received: bytes.length, file };
 }
 
 const PATHS = [

@@ -20,6 +20,7 @@ import {
 	type ApprovalDecision,
 	type ApprovalOptions,
 	type AttachmentManifest,
+	type AttachmentProgress,
 	type AttachmentPut,
 	type AttachmentUpload,
 	type AttentionList,
@@ -880,6 +881,21 @@ export type ActingOp =
 	| "agents.mode"
 	| "agents.command";
 
+function attachmentPath(agentId: string, upload: string, index: number) {
+	return `/agents/${enc(agentId)}/attachments/${enc(upload)}/${index}`;
+}
+
+export function attachmentProgress(
+	agentId: string,
+	upload: string,
+	index: number,
+	signal?: AbortSignal,
+) {
+	return request<AttachmentProgress>(attachmentPath(agentId, upload, index), {
+		signal,
+	});
+}
+
 /**
  * One attached file's bytes into an open upload (`PUT`, streamed; XHR for
  * upload progress). Rejects with an ApiError like `request`.
@@ -891,19 +907,21 @@ export function uploadAttachment(
 	file: Blob,
 	onProgress?: (fraction: number) => void,
 	signal?: AbortSignal,
+	offset?: number,
 ): Promise<AttachmentPut> {
 	return new Promise((resolve, reject) => {
 		const xhr = new XMLHttpRequest();
-		xhr.open(
-			"PUT",
-			`${API_BASE}/agents/${enc(agentId)}/attachments/${enc(upload)}/${index}`,
-		);
+		if (signal?.aborted) return reject(signal.reason);
+		xhr.open("PUT", API_BASE + attachmentPath(agentId, upload, index));
 		xhr.setRequestHeader(API_HEADER, "1");
 		if (sessionToken)
 			xhr.setRequestHeader("Authorization", `Bearer ${sessionToken}`);
 		xhr.setRequestHeader("Content-Type", "application/octet-stream");
+		if (offset !== undefined)
+			xhr.setRequestHeader("Upload-Offset", String(offset));
 		xhr.upload.onprogress = (e) => {
-			if (e.lengthComputable && onProgress) onProgress(e.loaded / e.total);
+			if (e.lengthComputable && onProgress)
+				onProgress(Math.min(1, (e.loaded + (offset ?? 0)) / file.size));
 		};
 		xhr.onload = () => {
 			let body: unknown = null;
@@ -922,8 +940,10 @@ export function uploadAttachment(
 		};
 		xhr.onerror = () => reject(new ApiError("offline", 0, null));
 		xhr.onabort = () => reject(new DOMException("aborted", "AbortError"));
-		signal?.addEventListener("abort", () => xhr.abort(), { once: true });
-		xhr.send(file);
+		const abort = () => xhr.abort();
+		xhr.onloadend = () => signal?.removeEventListener("abort", abort);
+		signal?.addEventListener("abort", abort, { once: true });
+		xhr.send(offset === undefined ? file : file.slice(offset));
 	});
 }
 

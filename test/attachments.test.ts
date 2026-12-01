@@ -637,6 +637,46 @@ describe("HTTP", () => {
 		).toBe("the upload ended before the whole file arrived");
 	});
 
+	test("GET confirms the saved prefix and PUT appends only at that byte offset", async () => {
+		const data = Buffer.from("the whole resumable attachment");
+		const up = await open({
+			nonce: nonce(),
+			files: [spec("resume.txt", data)],
+		});
+		expect(up.resumable).toBe(true);
+		const path = `/agents/${encodeURIComponent(agentId)}/attachments/${up.upload}/0`;
+		const put = (offset: number, body: Buffer) =>
+			api(path, {
+				method: "PUT",
+				headers: { "Upload-Offset": String(offset) },
+				body,
+			});
+		expect((await put(0, data.subarray(0, 8))).status).toBe(400);
+		const get = await api(path);
+		expect(get.headers.get("Cache-Control")).toBe("no-store");
+		expect(await get.json()).toEqual({ received: 8, file: null });
+		expect((await put(0, data)).status).toBe(409);
+		expect((await put(9, data.subarray(9))).status).toBe(409);
+		expect(await (await api(path)).json()).toEqual({ received: 8, file: null });
+		await expect(
+			service.attachments.progress(
+				{ ...USER, login: "someone-else@example.com" },
+				agentId,
+				up.upload,
+				0,
+			),
+		).rejects.toMatchObject({ code: "not_found" });
+		const result = await put(8, data.subarray(8));
+		expect(result.status).toBe(200);
+		const saved = (await result.json()) as {
+			received: number;
+			file: { path: string };
+		};
+		expect(saved.received).toBe(data.length);
+		expect(readFileSync(saved.file.path)).toEqual(data);
+		expect(await (await api(path)).json()).toEqual(saved);
+	});
+
 	test("a PUT repeated after its answer was lost answers the saved file", async () => {
 		const data = Buffer.from("saved once");
 		const up = await open({ nonce: nonce(), files: [spec("twice.txt", data)] });

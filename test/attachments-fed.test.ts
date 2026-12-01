@@ -247,6 +247,72 @@ describe("attachments for an agent on another machine", () => {
 		});
 	});
 
+	test("an interrupted upload resumes from the home machine's confirmed byte offset", async () => {
+		const data = Buffer.concat([
+			Buffer.alloc(ATTACH_LIMITS.chunkBytes, 26),
+			Buffer.from("saved only after checking the whole hash"),
+		]);
+		const up = await openRemote({
+			nonce: "federated-resume-bytes-01",
+			files: [
+				{ name: "resume.bin", type: "", size: data.length, sha256: sha(data) },
+			],
+		});
+		expect(up.resumable).toBe(true);
+		const readProgress = () =>
+			relay.service.attachments.progress(USER, address(), up.upload, 0);
+		let read = false;
+		const interrupted = new ReadableStream(
+			{
+				pull(controller) {
+					if (read) throw new Error("fixture transfer interrupted");
+					read = true;
+					controller.enqueue(data.subarray(0, ATTACH_LIMITS.chunkBytes));
+				},
+			},
+			{ highWaterMark: 0 },
+		);
+		await expect(
+			relay.service.attachments.receive(
+				USER,
+				address(),
+				up.upload,
+				0,
+				interrupted,
+				0,
+			),
+		).rejects.toThrow("fixture transfer interrupted");
+		expect(await readProgress()).toEqual({
+			received: ATTACH_LIMITS.chunkBytes,
+			file: null,
+		});
+		await expect(
+			relay.service.attachments.receive(
+				USER,
+				address(),
+				up.upload,
+				0,
+				streamOf(data),
+				0,
+			),
+		).rejects.toMatchObject({ code: "conflict" });
+		expect(await readProgress()).toEqual({
+			received: ATTACH_LIMITS.chunkBytes,
+			file: null,
+		});
+		const saved = await relay.service.attachments.receive(
+			USER,
+			address(),
+			up.upload,
+			0,
+			streamOf(data.subarray(ATTACH_LIMITS.chunkBytes)),
+			ATTACH_LIMITS.chunkBytes,
+		);
+		expect(saved.received).toBe(data.length);
+		expect(readFileSync(saved.file.path)).toEqual(data);
+		expect(await readProgress()).toEqual(saved);
+	});
+
 	test("the remote home resolves an uploaded image only for the identified recipient and sender", async () => {
 		const bytes = Buffer.from("89504e470d0a1a0a00000000", "hex");
 		const upload = await openRemote({

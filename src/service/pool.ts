@@ -6,7 +6,7 @@ import type {
 	ApprovalDecision,
 	AskRequest,
 	AskResponse,
-	AttachmentSaved,
+	AttachmentProgress,
 	ChangesMode,
 	ChangesSummary,
 	DecideResponse,
@@ -329,11 +329,22 @@ export interface RemoteAttachments {
 		as: Principal,
 		session?: string,
 	): Promise<string[]>;
+	progress(
+		address: string,
+		file: { upload: string; index: number },
+		as: Principal,
+	): Promise<AttachmentProgress>;
 	chunk(
 		address: string,
-		chunk: { upload: string; index: number; offset: number; data: Uint8Array },
+		chunk: {
+			upload: string;
+			index: number;
+			offset: number;
+			data: Uint8Array;
+			resume?: boolean;
+		},
 		as: Principal,
-	): Promise<{ received: number; file: AttachmentSaved | null }>;
+	): Promise<AttachmentProgress>;
 	files(address: string, q: string, as?: Principal): Promise<FileSearch>;
 	/** The file viewer's reads (src/service/files.ts), by the home node. */
 	tree(address: string, path: string, as?: Principal): Promise<FileTree>;

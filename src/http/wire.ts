@@ -1764,6 +1764,8 @@ export interface AttachmentManifest {
 /** The upload the home node opened: then `PUT …/attachments/:upload/:index` per file. */
 export interface AttachmentUpload {
 	upload: string;
+	/** The home can report saved offsets and accept the remaining bytes. */
+	resumable?: true;
 	/** Until then the upload takes bytes (ms since epoch). */
 	expiresAt: number;
 	files: { index: number; name: string }[];
@@ -1783,6 +1785,12 @@ export interface AttachmentSaved {
 	size: number;
 	/** Absolute path on the agent's machine. */
 	path: string;
+}
+
+/** The home machine's confirmation of bytes written for this file. */
+export interface AttachmentProgress {
+	received: number;
+	file: AttachmentSaved | null;
 }
 
 /** The answer to one `PUT …/attachments/:upload/:index`. */

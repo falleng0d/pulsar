@@ -296,6 +296,13 @@ export type FedAction =
 			index: number;
 			offset: number;
 			data: string;
+			resume?: boolean;
+	  }
+	| {
+			op: "attachments.progress";
+			agent: string;
+			upload: string;
+			index: number;
 	  }
 	| {
 			op: "attachments.forward";

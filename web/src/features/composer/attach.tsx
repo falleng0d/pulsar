@@ -29,6 +29,7 @@ import { createPortal } from "react-dom";
 import {
 	ApiError,
 	api,
+	attachmentProgress,
 	ProveCancelled,
 	uploadAttachment,
 } from "../../api/client.ts";
@@ -91,6 +92,7 @@ const uploads = new Map<
 		upload: string;
 		index: number;
 		expiresAt: number;
+		resumable: boolean;
 		forwarded: boolean;
 	}
 >();
@@ -216,41 +218,68 @@ async function uploadBatch(
 			upload: up.upload,
 			index,
 			expiresAt: up.expiresAt,
+			resumable: up.resumable === true,
 			forwarded: !!forwardTo,
 		}),
 	);
 	for (const f of ok) await putFile(draft, f.key);
 }
 
-async function putFile(draft: ComposerDraft, key: string) {
+async function putFile(draft: ComposerDraft, key: string, retrying = false) {
 	const u = uploads.get(key);
 	const f = draft.files.value.find((x) => x.key === key);
 	if (!u || !f?.file) return;
 	const abort = new AbortController();
-	draft.update(key, { state: "uploading", progress: 0, error: null, abort });
+	draft.update(key, {
+		state: "uploading",
+		progress: retrying ? f.progress : 0,
+		error: null,
+		abort,
+	});
 	// Removed (or the draft cleared) while it uploaded: nothing more to show.
 	const gone = () =>
 		abort.signal.aborted || !draft.files.value.some((x) => x.key === key);
 	try {
-		const r = await uploadAttachment(
-			u.agent,
-			u.upload,
-			u.index,
-			f.file,
-			(p) => !gone() && draft.update(key, { progress: p }),
-			abort.signal,
-		);
+		const status =
+			retrying && u.resumable
+				? await attachmentProgress(u.agent, u.upload, u.index, abort.signal)
+				: undefined;
+		if (gone()) return;
+		const offset = status?.received ?? (u.resumable ? 0 : undefined);
+		if (
+			offset !== undefined &&
+			(!Number.isSafeInteger(offset) || offset < 0 || offset > f.size)
+		)
+			throw new Error(
+				"The home machine returned an invalid attachment offset.",
+			);
+		if (status) draft.update(key, { progress: status.received / f.size });
+		const saved =
+			status?.file ??
+			(
+				await uploadAttachment(
+					u.agent,
+					u.upload,
+					u.index,
+					f.file,
+					(p) => !gone() && draft.update(key, { progress: p }),
+					abort.signal,
+					offset,
+				)
+			).file;
+		if (!saved || saved.size !== f.size)
+			throw new Error("The home machine did not confirm this attachment.");
 		uploads.delete(key);
 		if (gone()) return;
-		if (u.forwarded && !r.file.forwardRef)
+		if (u.forwarded && !saved.forwardRef)
 			throw new Error(
 				"The home machine did not verify this forwarded attachment.",
 			);
-		if (f.preview) attachedPreviews.set(r.file.path, f.preview);
+		if (f.preview) attachedPreviews.set(saved.path, f.preview);
 		draft.update(key, {
 			state: "done",
 			progress: 1,
-			saved: r.file,
+			saved,
 			abort: null,
 		});
 	} catch (e) {
@@ -259,9 +288,11 @@ async function putFile(draft: ComposerDraft, key: string) {
 			return;
 		}
 		// The upload is gone (expired, or the daemon restarted): Retry opens a new one.
-		if (e instanceof ApiError && (e.code === "gone" || e.code === "not_found"))
-			uploads.delete(key);
+		const grantLost =
+			e instanceof ApiError && (e.code === "gone" || e.code === "not_found");
+		if (grantLost) uploads.delete(key);
 		draft.update(key, { state: "failed", error: errorText(e), abort: null });
+		return grantLost;
 	}
 }
 
@@ -273,7 +304,9 @@ async function retry(
 	forwardTo?: string,
 ) {
 	const u = uploads.get(key);
-	if (u && u.expiresAt > Date.now() + 10_000) return putFile(draft, key);
+	if (u && (u.resumable || u.expiresAt > Date.now() + 10_000)) {
+		if (!(await putFile(draft, key, true))) return;
+	}
 	uploads.delete(key);
 	const f = draft.files.value.find((x) => x.key === key);
 	if (!f) return;

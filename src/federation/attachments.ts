@@ -1,5 +1,6 @@
 import { splitAttached } from "../attached-text.ts";
 import type {
+	AttachmentProgress,
 	AttachmentSaved,
 	FileContent,
 	FileEntry,
@@ -7,6 +8,7 @@ import type {
 	FileTree,
 } from "../http/wire.ts";
 import { RpcError } from "../rpc.ts";
+import { ATTACH_LIMITS } from "../service/attachments.ts";
 import type { Principal } from "../service/caller.ts";
 // The viewer's own caps, so a peer can't send more.
 import { IMAGE_MAX, TEXT_MAX, TREE_MAX } from "../service/files.ts";
@@ -210,11 +212,31 @@ export class RemoteAttachmentsRelay
 		return r.lines as string[];
 	}
 
+	async progress(
+		address: string,
+		file: { upload: string; index: number },
+		as: Principal,
+	): Promise<AttachmentProgress> {
+		return progressOf(
+			await this.fed.act(
+				address,
+				{ op: "attachments.progress", agent: localId(address), ...file },
+				as,
+			),
+		);
+	}
+
 	async chunk(
 		address: string,
-		chunk: { upload: string; index: number; offset: number; data: Uint8Array },
+		chunk: {
+			upload: string;
+			index: number;
+			offset: number;
+			data: Uint8Array;
+			resume?: boolean;
+		},
 		as: Principal,
-	): Promise<{ received: number; file: AttachmentSaved | null }> {
+	): Promise<AttachmentProgress> {
 		const r = await this.fed.act(
 			address,
 			{
@@ -224,13 +246,20 @@ export class RemoteAttachmentsRelay
 				index: chunk.index,
 				offset: chunk.offset,
 				data: Buffer.from(chunk.data).toString("base64"),
+				...(chunk.resume && { resume: true }),
 			},
 			as,
 		);
-		return {
-			received: Number(r.received) || 0,
-			file: savedFile(r.file),
-		};
+		const progress = progressOf(r);
+		if (
+			!progress.file &&
+			progress.received !== chunk.offset + chunk.data.length
+		)
+			throw new RpcError(
+				"unreachable",
+				"Invalid attachment offset from the home machine",
+			);
+		return progress;
 	}
 
 	async files(address: string, q: string, as?: Principal): Promise<FileSearch> {
@@ -275,6 +304,25 @@ function localId(address: string): string {
 	const target = splitAddress(address);
 	if (!target) throw new RpcError("not_found", `no agent ${address}`);
 	return target.localId;
+}
+
+/** Checks the offset and saved-file metadata from the home node. */
+function progressOf(reply: Record<string, unknown>): AttachmentProgress {
+	const received = reply.received;
+	const file = savedFile(reply.file);
+	if (
+		typeof received !== "number" ||
+		!Number.isSafeInteger(received) ||
+		received < 0 ||
+		received > ATTACH_LIMITS.fileBytes ||
+		(reply.file != null && !file) ||
+		(file && file.size !== received)
+	)
+		throw new RpcError(
+			"unreachable",
+			"Invalid attachment progress from the home machine",
+		);
+	return { received, file };
 }
 
 /** A saved file as the home node reported it, checked for shape. */

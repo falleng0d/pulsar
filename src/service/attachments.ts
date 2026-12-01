@@ -15,6 +15,7 @@ import { attachedLine } from "../attached-text.ts";
 import type {
 	AttachmentFileSpec,
 	AttachmentManifest,
+	AttachmentProgress,
 	AttachmentSaved,
 	AttachmentUpload,
 } from "../http/wire.ts";
@@ -278,6 +279,7 @@ export class Attachments {
 		this.uploads.set(upload.id, upload);
 		return {
 			upload: upload.id,
+			resumable: true,
 			expiresAt: upload.expiresAt,
 			files: upload.files.map((f, index) => ({
 				index,
@@ -286,11 +288,37 @@ export class Attachments {
 		};
 	}
 
-	/**
-	 * Writes one chunk of a file at `offset` (the bytes received so far; 0
-	 * starts the file over). Returns the bytes received and, once the file
-	 * is complete and matches its manifest entry, the saved file.
-	 */
+	private async uploadFile(
+		login: string,
+		agent: string,
+		uploadId: string,
+		index: number,
+	) {
+		const upload = this.uploads.get(uploadId);
+		if (!upload || upload.login !== login || upload.agent !== agent)
+			throw new RpcError("not_found", "no such upload");
+		if (upload.expiresAt <= this.now()) {
+			if (!upload.files.some((file) => file.busy)) await this.drop(upload);
+			throw new RpcError("gone", "the upload expired; attach the files again");
+		}
+		const file = Number.isInteger(index) ? upload.files[index] : undefined;
+		if (!file) throw new RpcError("not_found", "no such file in the upload");
+		return { upload, file };
+	}
+
+	/** Reports only bytes the home has accepted under this signed grant. */
+	async localProgress(
+		login: string,
+		agent: string,
+		uploadId: string,
+		index: number,
+	): Promise<AttachmentProgress> {
+		const { file } = await this.uploadFile(login, agent, uploadId, index);
+		if (file.busy) throw new RpcError("conflict", "that file is being written");
+		return { received: file.received, file: file.saved };
+	}
+
+	/** Writes one chunk and returns its confirmed offset or the saved file. */
 	async write(
 		login: string,
 		agent: string,
@@ -298,31 +326,32 @@ export class Attachments {
 		index: number,
 		offset: number,
 		data: Uint8Array,
-	): Promise<{ received: number; file: AttachmentSaved | null }> {
-		const upload = this.uploads.get(uploadId);
-		if (!upload || upload.login !== login || upload.agent !== agent)
-			throw new RpcError("not_found", "no such upload");
-		if (upload.expiresAt <= this.now()) {
-			await this.drop(upload);
-			throw new RpcError("gone", "the upload expired; attach the files again");
-		}
-		const f = Number.isInteger(index) ? upload.files[index] : undefined;
-		if (!f) throw new RpcError("not_found", "no such file in the upload");
-		if (f.busy) throw new RpcError("bad_request", "that file is being written");
+		resume = false,
+	): Promise<AttachmentProgress> {
+		const { upload, file: f } = await this.uploadFile(
+			login,
+			agent,
+			uploadId,
+			index,
+		);
+		if (f.busy) throw new RpcError("conflict", "that file is being written");
 		if (f.saved) {
 			// A retry of a file already saved (its answer was lost): the saved
 			// file, checked against the signed hash already.
-			if (offset === 0 || (offset === f.spec.size && data.length === 0))
+			if (
+				(!resume && offset === 0) ||
+				(offset === f.spec.size && data.length === 0)
+			)
 				return { received: f.received, file: f.saved };
 			throw new RpcError("bad_request", "that file is complete");
 		}
 		f.busy = true;
 		try {
-			if (offset === 0 && f.received > 0) await this.reset(f);
+			if (!resume && offset === 0 && f.received > 0) await this.reset(f);
 			if (offset !== f.received)
 				throw new RpcError(
-					"bad_request",
-					`expected offset ${f.received}, not ${offset}`,
+					resume ? "conflict" : "bad_request",
+					`expected offset ${f.received}, got ${offset}`,
 				);
 			if (f.received + data.length > f.spec.size)
 				throw tooLarge(f.spec.name, !!f.image);
@@ -330,19 +359,29 @@ export class Attachments {
 				f.handle = await open(`${f.path}.part`, "w", 0o600);
 				f.hash = createHash("sha256");
 			}
-			if (!f.image && f.header.length < 12 && data.length) {
-				f.header = Buffer.concat([
-					f.header,
-					data.subarray(0, 12 - f.header.length),
-				]);
-				f.image = sniffImage(f.header);
-				if (f.image && f.spec.size > ATTACH_LIMITS.imageBytes) {
+			if (data.length) {
+				const header =
+					f.header.length < 12
+						? Buffer.concat([f.header, data.subarray(0, 12 - f.header.length)])
+						: f.header;
+				const image = f.image ?? sniffImage(header);
+				if (image && f.spec.size > ATTACH_LIMITS.imageBytes) {
 					await this.reset(f);
 					throw tooLarge(f.spec.name, true);
 				}
-			}
-			if (data.length) {
-				await f.handle.write(data);
+				for (let written = 0; written < data.length; ) {
+					const result = await f.handle.write(
+						data,
+						written,
+						data.length - written,
+						f.received + written,
+					);
+					if (!result.bytesWritten)
+						throw new Error("Could not write attachment bytes");
+					written += result.bytesWritten;
+				}
+				f.header = header;
+				f.image = image;
 				f.hash!.update(data);
 				f.received += data.length;
 				// A slow link keeps its upload open while bytes still arrive.
@@ -350,7 +389,12 @@ export class Attachments {
 			}
 			if (f.received < f.spec.size) return { received: f.received, file: null };
 			const digest = f.hash!.digest("hex");
-			await f.handle.close();
+			try {
+				await f.handle.close();
+			} catch (error) {
+				await this.reset(f);
+				throw error;
+			}
 			f.handle = null;
 			f.hash = null;
 			if (digest !== f.spec.sha256) {
@@ -440,19 +484,7 @@ export class Attachments {
 		);
 	}
 
-	/**
-	 * `PUT /agents/:id/attachments/:upload/:index`: one file's bytes from the
-	 * browser. Here: straight to disk. Another machine's agent: forwarded in
-	 * chunks of `chunkBytes` to its home node. Reading stops (`too_large`)
-	 * past the largest file allowed, whatever the request claims.
-	 */
-	async receive(
-		as: Principal,
-		agentId: string,
-		uploadId: string,
-		index: number,
-		body: ReadableStream<Uint8Array> | null,
-	): Promise<{ received: number; file: AttachmentSaved }> {
+	private transferTarget(as: Principal, agentId: string, uploadId: string) {
 		if (as.kind !== "human")
 			throw new RpcError("forbidden", "only the human operator attaches files");
 		const address = splitAddress(agentId);
@@ -461,16 +493,53 @@ export class Attachments {
 		const id = localAddress && address ? address.localId : agentId;
 		// A signed grant already established exact local child ownership.
 		const local = this.uploads.has(uploadId) && (!address || localAddress);
-		const remote = address && !localAddress && this.remote;
+		const remote = address && !localAddress ? this.remote : null;
 		if (!local && !remote && !this.o.isLocal(id))
 			throw new RpcError("not_found", `no agent ${agentId}`);
+		return { id, login: as.login, remote };
+	}
+
+	async progress(
+		as: Principal,
+		agentId: string,
+		uploadId: string,
+		index: number,
+	): Promise<AttachmentProgress> {
+		const { id, login, remote } = this.transferTarget(as, agentId, uploadId);
+		return remote
+			? remote.progress(agentId, { upload: uploadId, index }, as)
+			: this.localProgress(login, id, uploadId, index);
+	}
+
+	/** Streams a file, or its suffix when the caller has a confirmed offset. */
+	async receive(
+		as: Principal,
+		agentId: string,
+		uploadId: string,
+		index: number,
+		body: ReadableStream<Uint8Array> | null,
+		start?: number,
+	): Promise<{ received: number; file: AttachmentSaved }> {
+		if (
+			start !== undefined &&
+			(!Number.isSafeInteger(start) ||
+				start < 0 ||
+				start > ATTACH_LIMITS.fileBytes)
+		)
+			throw new RpcError("bad_request", "invalid upload offset");
+		const { id, login, remote } = this.transferTarget(as, agentId, uploadId);
+		const resume = start !== undefined;
 		const send = async (offset: number, data: Uint8Array) =>
 			remote
-				? remote.chunk(agentId, { upload: uploadId, index, offset, data }, as)
-				: this.write(as.login, id, uploadId, index, offset, data);
-		let offset = 0;
-		let last: { received: number; file: AttachmentSaved | null } = {
-			received: 0,
+				? remote.chunk(
+						agentId,
+						{ upload: uploadId, index, offset, data, resume },
+						as,
+					)
+				: this.write(login, id, uploadId, index, offset, data, resume);
+		let offset = start ?? 0;
+		let last: AttachmentProgress = {
+			received: offset,
 			file: null,
 		};
 		let pending: Uint8Array[] = [];
@@ -518,7 +587,8 @@ export class Attachments {
 			reader?.releaseLock();
 		}
 		// An empty body for a file already saved answers what was saved.
-		if (!last.file && offset === 0) last = await send(0, new Uint8Array(0));
+		if (!last.file && offset === (start ?? 0))
+			last = await send(offset, new Uint8Array(0));
 		if (!last.file)
 			throw new RpcError(
 				"bad_request",
@@ -569,7 +639,8 @@ export class Attachments {
 	private async expire() {
 		const now = this.now();
 		for (const u of [...this.uploads.values()])
-			if (u.expiresAt <= now) await this.drop(u);
+			if (u.expiresAt <= now && !u.files.some((file) => file.busy))
+				await this.drop(u);
 	}
 
 	private async drop(u: Upload) {

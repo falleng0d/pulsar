@@ -1135,12 +1135,30 @@ export class HttpTransport {
 				),
 			);
 		});
+		api.get("/agents/:id/attachments/:upload/:index", async (c) => {
+			c.header("Cache-Control", "no-store");
+			return c.json(
+				await this.service.attachments.progress(
+					who(c),
+					c.req.param("id"),
+					c.req.param("upload").slice(0, 100),
+					Number(c.req.param("index")),
+				),
+			);
+		});
 		api.put("/agents/:id/attachments/:upload/:index", async (c) => {
 			const index = Number(c.req.param("index"));
 			if (!Number.isInteger(index) || index < 0 || index > 99)
 				throw new RpcError("bad_request", "index");
+			const offsetHeader = c.req.header("Upload-Offset");
+			if (offsetHeader !== undefined && !/^\d+$/.test(offsetHeader))
+				throw new RpcError("bad_request", "invalid upload offset");
+			const offset =
+				offsetHeader === undefined ? undefined : Number(offsetHeader);
+			if (offset !== undefined && !Number.isSafeInteger(offset))
+				throw new RpcError("bad_request", "invalid upload offset");
 			const length = Number(c.req.header("content-length") ?? 0);
-			if (length > ATTACH_LIMITS.fileBytes)
+			if (length + (offset ?? 0) > ATTACH_LIMITS.fileBytes)
 				throw new RpcError("too_large", "the file is over 25 MB");
 			return c.json(
 				await this.service.attachments.receive(
@@ -1149,6 +1167,7 @@ export class HttpTransport {
 					c.req.param("upload").slice(0, 100),
 					index,
 					c.req.raw.body,
+					offset,
 				),
 			);
 		});

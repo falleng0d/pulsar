@@ -237,9 +237,13 @@ export function composerSuite(platform: "desktop" | "phone") {
 			await composer.getByRole("button", { name: `Remove f${i}.txt` }).click();
 		await expect(tiles).toHaveCount(0);
 
-		// The mock drops a `flaky…` file's first upload.
+		// The mock loses the first request after saving the first four bytes.
 		await input.setInputFiles([
-			{ name: "flaky.txt", mimeType: "text/plain", buffer: Buffer.from("x") },
+			{
+				name: "flaky.txt",
+				mimeType: "text/plain",
+				buffer: Buffer.from("12345678"),
+			},
 		]);
 		await expect(tiles.first()).toHaveAttribute("data-state", "failed");
 		const send = composer.getByRole("button", { name: "Send", exact: true });
@@ -249,10 +253,64 @@ export function composerSuite(platform: "desktop" | "phone") {
 			"title",
 			"Remove or retry the file that failed",
 		);
+		const status = page.waitForRequest(
+			(r) => r.method() === "GET" && r.url().includes("/attachments/"),
+		);
+		const remaining = page.waitForRequest(
+			(r) => r.method() === "PUT" && r.url().includes("/attachments/"),
+		);
 		await composer.getByRole("button", { name: /^Retry flaky\.txt/ }).click();
+		const [confirmed, resumed] = await Promise.all([status, remaining]);
+		expect(resumed.url()).toBe(confirmed.url());
+		expect(resumed.headers()["upload-offset"]).toBe("4");
+		expect(resumed.postData()).toBe("5678");
 		await expect(tiles.first()).toHaveAttribute("data-state", "done");
 		await expect(send).toBeEnabled();
 		// The dropped upload logged its 503.
+		errors.splice(
+			0,
+			errors.length,
+			...errors.filter((e) => !/status of 503/.test(e)),
+		);
+	});
+
+	test(`retry recovers a saved attachment when its response was lost (${platform})`, async ({
+		page,
+		request,
+		errors,
+	}) => {
+		const composer = await openAgent(page, request, "name=apparish-auth");
+		let writes = 0;
+		let checks = 0;
+		await page.route(/\/attachments\/[^/]+\/\d+$/, async (route) => {
+			if (route.request().method() === "GET") {
+				checks++;
+				return route.continue();
+			}
+			writes++;
+			if (writes !== 1) return route.continue();
+			const response = await route.fetch();
+			expect(response.ok()).toBe(true);
+			await route.fulfill({
+				status: 503,
+				json: { error: { code: "unreachable", message: "connection dropped" } },
+			});
+		});
+		await composer
+			.getByTestId("attach-files")
+			.setInputFiles([
+				{
+					name: "saved.txt",
+					mimeType: "text/plain",
+					buffer: Buffer.from("saved once"),
+				},
+			]);
+		const tile = composer.getByTestId("attachment");
+		await expect(tile).toHaveAttribute("data-state", "failed");
+		await composer.getByRole("button", { name: /^Retry saved\.txt/ }).click();
+		await expect(tile).toHaveAttribute("data-state", "done");
+		expect(checks).toBe(1);
+		expect(writes).toBe(1);
 		errors.splice(
 			0,
 			errors.length,

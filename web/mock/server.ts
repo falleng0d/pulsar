@@ -97,7 +97,12 @@ import type {
 	UserSessionInfo,
 	Wake,
 } from "../src/api/types.ts";
-import { openUpload, putFile, searchFiles } from "./attachments.ts";
+import {
+	fileProgress,
+	openUpload,
+	putFile,
+	searchFiles,
+} from "./attachments.ts";
 import {
 	changeFile,
 	changesSummary,
@@ -2219,6 +2224,8 @@ const actTarget = (t: { agent?: string }) =>
 
 const ATTACH_STATUS: Record<string, number> = {
 	not_found: 404,
+	gone: 410,
+	conflict: 409,
 	too_large: 413,
 	unreachable: 503,
 };
@@ -2960,15 +2967,20 @@ async function route(
 				);
 				return json(openUpload(id, b.manifest));
 			}
-			if (req.method === "PUT" && seg.length === 5)
+			if (GET && seg.length === 5)
+				return json(fileProgress(id, seg[3]!, Number(seg[4])));
+			if (req.method === "PUT" && seg.length === 5) {
+				const offset = req.headers.get("Upload-Offset");
 				return json(
 					putFile(
 						id,
 						seg[3]!,
 						Number(seg[4]),
 						new Uint8Array(await req.arrayBuffer()),
+						offset === null ? undefined : Number(offset),
 					),
 				);
+			}
 		} catch (e) {
 			if (e instanceof RpcError)
 				throw new ApiError(ATTACH_STATUS[e.code] ?? 400, e.code, e.message);
