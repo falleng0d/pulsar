@@ -39,6 +39,21 @@ export interface IndexState {
 	top: number;
 }
 
+/** Marker for a poll source's newest page, independent of its changing text. */
+export interface PollHead {
+	last: string | null;
+	older: string | null;
+}
+export interface PollProgress {
+	covered: PollHead | null;
+	scan: {
+		head: PollHead;
+		cursor: string;
+		cycleAnchor: string;
+		cycleLength: number;
+		cyclePower: number;
+	} | null;
+}
 /**
  * What the stored rows were made with. Bump it when what is stored changes
  * (redaction, which events are kept): rows from another version are dropped
@@ -340,7 +355,7 @@ export class MessageIndex {
 	upsert(docs: Doc[]) {
 		if (docs.length === 0) return;
 		const get = this.db.prepare(
-			"SELECT id, text, cursor FROM search_docs WHERE agent_id = ? AND event_id = ?",
+			"SELECT id, text, cursor, ts, role, sender FROM search_docs WHERE agent_id = ? AND event_id = ?",
 		);
 		const insert = this.db.prepare(
 			"INSERT INTO search_docs (agent_id, event_id, ts, role, sender, text, cursor) VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -369,6 +384,14 @@ export class MessageIndex {
 					continue;
 				}
 				const cursor = d.cursor ?? (old.cursor as string | null);
+				if (
+					old.text === d.text &&
+					old.cursor === cursor &&
+					old.ts === d.ts &&
+					old.role === d.role &&
+					old.sender === d.from
+				)
+					continue;
 				update.run(d.ts, d.role, d.from, d.text, cursor, Number(old.id));
 				if (old.text !== d.text)
 					this.engine.put(
@@ -444,6 +467,15 @@ export class MessageIndex {
 		return this.deleteWhere("agent_id = ?", agentId);
 	}
 
+	/** A complete provider snapshot can also remove deleted rows. */
+	removeAbsent(agentId: string, ids: string[]) {
+		return this.deleteWhere(
+			"agent_id=? AND event_id NOT IN (SELECT value FROM json_each(?))",
+			agentId,
+			JSON.stringify(ids),
+		);
+	}
+
 	/** Forgets events older than `cutoff`. */
 	prune(cutoff: number): Promise<number> {
 		return this.deleteWhere("ts < ?", cutoff);
@@ -479,11 +511,41 @@ export class MessageIndex {
 			: null;
 	}
 
+	pollProgress(agentId: string): PollProgress | null {
+		const row = this.db
+			.prepare("SELECT poll FROM search_state WHERE agent_id = ?")
+			.get(agentId) as Row | undefined;
+		return typeof row?.poll === "string"
+			? (JSON.parse(row.poll) as PollProgress)
+			: null;
+	}
+	savePollProgress(agentId: string, state: PollProgress) {
+		this.db
+			.prepare(`INSERT INTO search_state(agent_id,path,top,updated_at,poll) VALUES (?,NULL,0,?,?)
+        ON CONFLICT(agent_id) DO UPDATE SET path=NULL,top=0,updated_at=excluded.updated_at,poll=excluded.poll`)
+			.run(agentId, Date.now(), JSON.stringify(state));
+	}
+	/** A provider edit may turn a searchable event into private or empty content. */
+	removeEvents(agentId: string, ids: string[]) {
+		if (!ids.length) return;
+		this.tx(() => {
+			const rows = this.db
+				.prepare(
+					"SELECT id,text FROM search_docs WHERE agent_id=? AND event_id IN (SELECT value FROM json_each(?))",
+				)
+				.all(agentId, JSON.stringify(ids)) as Row[];
+			const del = this.db.prepare("DELETE FROM search_docs WHERE id=?");
+			for (const row of rows) {
+				this.engine.drop(Number(row.id), { agentId, text: String(row.text) });
+				del.run(Number(row.id));
+			}
+		});
+	}
 	setState(agentId: string, s: IndexState) {
 		this.db
 			.prepare(
 				`INSERT INTO search_state (agent_id, path, top, updated_at) VALUES (?, ?, ?, ?)
-				 ON CONFLICT(agent_id) DO UPDATE SET path = excluded.path, top = excluded.top, updated_at = excluded.updated_at`,
+				 ON CONFLICT(agent_id) DO UPDATE SET path = excluded.path, top = excluded.top, poll = NULL, updated_at = excluded.updated_at`,
 			)
 			.run(agentId, s.path, s.top, Date.now());
 	}

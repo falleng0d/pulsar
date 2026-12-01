@@ -495,6 +495,12 @@ CREATE INDEX IF NOT EXISTS usage_native_owner ON usage_native_responses(response
 		END;`,
 			)
 			.join(""),
+	{
+		ensure: (db) => {
+			if (!hasColumn(db, "search_state", "poll"))
+				db.exec("ALTER TABLE search_state ADD COLUMN poll TEXT");
+		},
+	},
 ];
 
 /** The schema version this pulsar writes. */

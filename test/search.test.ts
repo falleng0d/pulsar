@@ -1183,3 +1183,159 @@ test("Find in a live poll-backed chat reaches checkpoints beyond its indexed new
 		store.db.close();
 	}
 });
+
+test.each(["fts5", "memory"] as const)(
+	"global %s poll history resumes, fills moving head gaps and removes hidden edits",
+	async (engine) => {
+		const path = join(tempDir(`poll-global-${engine}`), "search.db"),
+			id = "native:root",
+			now = Date.now();
+		let store = new Store(path),
+			top = 20,
+			hidden = false;
+		const reads: (string | null)[] = [];
+		const make = () =>
+			new MessageSearch({
+				store,
+				engine,
+				registry: { find: () => ({ status: "idle" }) } as never,
+				views: {} as never,
+				transcripts: {
+					source: async () => ({ kind: "poll" }),
+					page: async (_id: string, cursor: string | null) => {
+						reads.push(cursor);
+						const at = cursor === null ? top : Number(cursor),
+							e: TranscriptEvent = {
+								id: `id${at}`,
+								ts: at === 0 ? now - RETENTION_MS - 1 : now,
+								role: "assistant",
+								kind: "text",
+								text: `indexedquokka ${at}`,
+							};
+						if (at === 2) e.text = "GITHUB_TOKEN=secretsecretsecretsecret";
+						if (at === 3) e.kind = "thinking";
+						if (at === top && hidden) e.kind = "thinking";
+						return {
+							available: true,
+							cursor: at === 0 ? null : String(at - 1),
+							events: [e],
+						};
+					},
+				} as never,
+			});
+		try {
+			let search = make();
+			const run = async () => {
+				reads.length = 0;
+				await search.backfillAgent(id);
+				expect(reads.length).toBeLessThanOrEqual(7);
+				return [...reads];
+			};
+			expect(await run()).toEqual([null, "19", "18", "17", "16", "15", "14"]);
+			store.close();
+			store = new Store(path);
+			search = make();
+			top = 29;
+			expect((await run())[1]).toBe("13");
+			for (let i = 0; i < 8; i++) await run();
+			expect(await run()).toEqual([null]);
+			const hit = search.local("indexedquokka", {
+				agentId: id,
+				limit: 100,
+			}).hits;
+			expect(hit.length).toBe(27);
+			expect(hit.find((r) => r.eventId === "id1")?.cursor).toBe("1");
+			expect(search.local("secretsecret").hits).toEqual([]);
+			hidden = true;
+			expect(await run()).toEqual([null]);
+			expect(
+				search
+					.local("indexedquokka", { agentId: id, limit: 100 })
+					.hits.some((h) => h.eventId === "id29"),
+			).toBeFalse();
+		} finally {
+			store.close();
+		}
+	},
+);
+
+test("global poll backfill ends cyclic opaque cursors and refuses oversized cursors", async () => {
+	const store = new Store(":memory:"),
+		reads: (string | null)[] = [];
+	let first = "A";
+	const search = new MessageSearch({
+		store,
+		registry: { find: () => ({ status: "idle" }) } as never,
+		views: {} as never,
+		transcripts: {
+			source: async () => ({ kind: "poll" }),
+			page: async (_id: string, c: string | null) => {
+				reads.push(c);
+				return {
+					available: true,
+					events: [],
+					cursor: c === null ? first : c === "B" ? "A" : "B",
+				};
+			},
+		} as never,
+	});
+	try {
+		await search.backfillAgent("native:a");
+		expect(reads.length).toBeLessThan(8);
+		reads.length = 0;
+		await search.backfillAgent("native:a");
+		expect(reads).toEqual([null]);
+		reads.length = 0;
+		first = "x".repeat(10000);
+		await search.backfillAgent("native:b");
+		expect(reads).toEqual([null]);
+	} finally {
+		store.close();
+	}
+});
+
+test("poll search abandons an invalid continuation and removes deleted events from a complete snapshot", async () => {
+	const store = new Store(":memory:"),
+		reads: (string | null)[] = [];
+	let cursor: string | null = "stale",
+		eventId = "before";
+	const search = new MessageSearch({
+		store,
+		registry: { find: () => ({ status: "idle" }) } as never,
+		views: {} as never,
+		transcripts: {
+			source: async () => ({ kind: "poll" }),
+			page: async (_id: string, c: string | null) => {
+				reads.push(c);
+				if (c === "stale")
+					throw new RpcError("bad_cursor", "expired native cursor");
+				return {
+					available: true,
+					cursor,
+					events: [
+						{
+							id: eventId,
+							ts: Date.now(),
+							role: "assistant",
+							kind: "text",
+							text: "nativeaardvark",
+						},
+					],
+				};
+			},
+		} as never,
+	});
+	try {
+		await search.backfillAgent("n1");
+		await search.backfillAgent("n1");
+		expect(reads).toEqual([null, "stale", null]);
+		cursor = null;
+		eventId = "after";
+		await search.backfillAgent("n1");
+		expect(search.local("nativeaardvark").hits.map((h) => h.eventId)).toEqual([
+			"after",
+		]);
+	} finally {
+		store.close();
+	}
+});

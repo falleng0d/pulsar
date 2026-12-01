@@ -83,7 +83,10 @@ describe("migrations", () => {
 		old.close();
 
 		const store = new Store(path);
-		expect(SCHEMA_VERSION).toBe(21);
+		expect(SCHEMA_VERSION).toBe(22);
+		expect(
+			store.db.prepare("SELECT poll FROM search_state LIMIT 1").get(),
+		).toBeUndefined();
 		expect(
 			store.db.prepare("SELECT COUNT(*) AS n FROM usage_native_responses").get()
 				?.n,

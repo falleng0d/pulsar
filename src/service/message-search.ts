@@ -6,7 +6,13 @@ import type {
 } from "../http/wire.ts";
 import { debugLog } from "../log.ts";
 import { RpcError } from "../rpc.ts";
-import { type Doc, type DocRole, MessageIndex } from "../search/index.ts";
+import {
+	type Doc,
+	type DocRole,
+	MessageIndex,
+	type PollHead,
+	type PollProgress,
+} from "../search/index.ts";
 import { redactSecrets } from "../search/redact.ts";
 import {
 	matches,
@@ -31,6 +37,8 @@ export const BACKFILL_MS = 60_000;
 export const RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 /** Pages read back the first time an agent is indexed (about 200 events each). */
 export const FIRST_PASS_PAGES = 25;
+/** Older provider pages processed per agent per scheduled pass. */
+const POLL_HISTORY_PAGES = 6;
 /** Rows the backfill writes per transaction. */
 const WRITE_CHUNK = 25;
 /** Longest text kept for one event. */
@@ -75,6 +83,7 @@ export class MessageSearch {
 	private readonly now: () => number;
 	private readonly scopedPages = new Map<string, ScopedPage>();
 	private scopedPageBytes = 0;
+	private readonly polling = new Map<string, Promise<number>>();
 
 	constructor(deps: {
 		store: Store;
@@ -138,7 +147,7 @@ export class MessageSearch {
 	/** The tailer's live feed: this machine's agents only. */
 	tap = (agentId: string, events: TranscriptEvent[]) => {
 		if (this.off || agentId.includes("/") || !this.liveAgent(agentId)) return;
-		this.index.upsert(this.docsFrom(agentId, events, null));
+		this.index.upsert(this.polledDocs(agentId, events, null));
 	};
 
 	/**
@@ -169,17 +178,139 @@ export class MessageSearch {
 		}
 	}
 
+	private polledDocs(
+		id: string,
+		events: TranscriptEvent[],
+		cursor: string | null,
+	) {
+		// A batch can contain more than one revision of a provider event.
+		const latest = [...new Map(events.map((e) => [e.id, e])).values()];
+		const docs = this.docsFrom(id, latest, cursor),
+			publicIds = new Set(docs.map((d) => d.eventId));
+		this.index.removeEvents(
+			id,
+			latest.filter((e) => !publicIds.has(e.id)).map((e) => e.id),
+		);
+		return docs;
+	}
+	private async backfillPoll(id: string) {
+		const latest = await this.transcripts.page(id, null);
+		if (!latest.available || !this.liveAgent(id)) return 0;
+		if (this.index.state(id)?.path) await this.index.forgetAgent(id);
+		await this.write(this.polledDocs(id, latest.events, null));
+		const cursor = latest.cursor;
+		if (cursor !== null && !safePollCursor(cursor)) return latest.events.length;
+		const head: PollHead = {
+			last: latest.events.length
+				? searchAnchor(latest.events.at(-1)!.id)
+				: null,
+			older: cursor,
+		};
+		if (cursor === null) {
+			await this.index.removeAbsent(
+				id,
+				latest.events.map((e) => e.id),
+			);
+		}
+		const stored = this.index.pollProgress(id);
+		const progress: PollProgress = stored ?? { covered: null, scan: null };
+		let read = latest.events.length;
+		// Finish the saved window first, even if the newest page has moved.
+		// The next pass fills the gap from that newer head to this window.
+		if (!progress.scan || cursor === null) {
+			const covered = progress.covered;
+			if (
+				!cursor ||
+				(covered && covered.older === cursor && reachesHead(latest, covered))
+			) {
+				if (
+					progress.covered?.last !== head.last ||
+					progress.covered?.older !== head.older ||
+					progress.scan
+				)
+					this.index.savePollProgress(id, { covered: head, scan: null });
+				return read;
+			}
+			progress.scan = {
+				head,
+				cursor,
+				cycleAnchor: cursor,
+				cycleLength: 0,
+				cyclePower: 1,
+			};
+		}
+		const scan = progress.scan;
+		// On a small append the previous head is still visible, but its oldest events
+		// may have moved one page back. Refresh that adjacent page's deep links once.
+		const bridgeAdjacent =
+			!!progress.covered &&
+			scan.cursor === cursor &&
+			scan.head.last === head.last &&
+			progress.covered.last !== head.last &&
+			reachesHead(latest, progress.covered);
+		for (let i = 0; i < POLL_HISTORY_PAGES; i++) {
+			const at = scan.cursor;
+			let page: TranscriptPageResult;
+			try {
+				page = await this.transcripts.page(id, at);
+			} catch (e) {
+				if (e instanceof RpcError && e.code === "bad_cursor") {
+					// Retry from a changed head. An unchanged invalid cursor cannot make progress.
+					this.index.savePollProgress(id, {
+						covered: scan.head.older === head.older ? scan.head : null,
+						scan: null,
+					});
+					return read;
+				}
+				throw e;
+			}
+			if (!page.available || !this.liveAgent(id)) break;
+			await this.write(this.polledDocs(id, page.events, at));
+			read += page.events.length;
+			const next = page.cursor;
+			const expired =
+				page.events.length > 0 &&
+				page.events.every((e) => e.ts > 0 && e.ts < this.now() - RETENTION_MS);
+			if (
+				!next ||
+				!safePollCursor(next) ||
+				expired ||
+				bridgeAdjacent ||
+				reachesHead(page, progress.covered) ||
+				next === at ||
+				next === scan.cycleAnchor
+			) {
+				progress.covered = scan.head;
+				progress.scan = null;
+				break;
+			}
+			// Brent's cycle detector persists across passes, with constant space.
+			if (++scan.cycleLength === scan.cyclePower) {
+				scan.cycleAnchor = next;
+				scan.cyclePower *= 2;
+				scan.cycleLength = 0;
+			}
+			scan.cursor = next;
+			await yieldLoop();
+		}
+		this.index.savePollProgress(id, progress);
+		return read;
+	}
+
 	/** Indexes what is new in one agent's transcript; returns events read. */
 	async backfillAgent(agentId: string): Promise<number> {
 		if (this.off || !this.liveAgent(agentId)) return 0;
 		const src = await this.transcripts.source(agentId);
 		if (!src) return 0;
 		if (src.kind === "poll") {
-			// A harness API: its newest page, as the live poll would see it.
-			const page = await this.transcripts.page(agentId, null);
-			if (!page.available || !this.liveAgent(agentId)) return 0;
-			await this.write(this.docsFrom(agentId, page.events, null));
-			return page.events.length;
+			let work = this.polling.get(agentId);
+			if (!work) {
+				work = this.backfillPoll(agentId).finally(() =>
+					this.polling.delete(agentId),
+				);
+				this.polling.set(agentId, work);
+			}
+			return work;
 		}
 		let state = this.index.state(agentId);
 		if (state && (state.path !== src.path || src.size < state.top)) {
@@ -275,8 +406,7 @@ export class MessageSearch {
 			sourceId = archived;
 		}
 		const source = await this.transcripts.source(sourceId, true);
-		// Poll-backed agents only contribute their newest page to the global
-		// index. Find in this chat must also read their older native pages.
+		// Search native history immediately, including older pages still being indexed.
 		if (live && source?.kind !== "poll") {
 			if (continuation)
 				throw new RpcError("bad_cursor", "Invalid live search cursor");
@@ -473,6 +603,23 @@ export class MessageSearch {
 			...(missing.length ? { partial: true as const, missing } : {}),
 		};
 	}
+}
+
+function safePollCursor(value: string): boolean {
+	return (
+		typeof value === "string" &&
+		value.length > 0 &&
+		value.length <= 2048 &&
+		!/\p{Cc}/u.test(value)
+	);
+}
+function reachesHead(page: TranscriptPageResult, head: PollHead | null) {
+	if (!head) return false;
+	return (
+		(head.last !== null &&
+			page.events.some((e) => searchAnchor(e.id) === head.last)) ||
+		(head.last === null && head.older === page.cursor)
+	);
 }
 
 function searchAnchor(eventId: string): string {
