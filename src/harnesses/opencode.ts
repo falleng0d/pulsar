@@ -3,7 +3,11 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { exec } from "../exec.ts";
 import { lazyCrypto } from "../lazy.ts";
-import { type ProcessInfo, processSnapshot } from "../processes.ts";
+import {
+	freshProcessSnapshot,
+	type ProcessInfo,
+	processSnapshot,
+} from "../processes.ts";
 import { jsonAction, skillFor } from "../setup/actions.ts";
 import { exists, getPath, readJsonc, which } from "../setup/files.ts";
 import { type Agent, isFolderGuess } from "../types.ts";
@@ -48,6 +52,8 @@ interface SessionInfo {
 
 /** OpenCode subcommands that are not a TUI session. */
 const NOT_TUI = new Set([
+	"attach",
+	"service",
 	"serve",
 	"api",
 	"run",
@@ -74,8 +80,8 @@ const NOT_TUI = new Set([
 
 /**
  * OpenCode TUI processes that use the shared service: `opencode`,
- * `opencode <folder>` or `opencode attach`, never a `--standalone` one
- * (that runs its own private server, out of reach).
+ * `opencode <folder>`. A client with an explicit server or a private
+ * standalone server does not prove that it uses the background service.
  */
 export function opencodeTuis(table: Map<number, ProcessInfo>): ProcessInfo[] {
 	return [...table.values()].filter((p) => isOpenCodeTui(p.args));
@@ -84,7 +90,15 @@ export function opencodeTuis(table: Map<number, ProcessInfo>): ProcessInfo[] {
 export function isOpenCodeTui(args: string): boolean {
 	if (!opencodeIdent.matchProcess(args)) return false;
 	const argv = args.split(/\s+/);
-	return !NOT_TUI.has(argv[1] ?? "") && !argv.includes("--standalone");
+	return (
+		!NOT_TUI.has(argv[1] ?? "") &&
+		!argv.some(
+			(arg) =>
+				arg === "--standalone" ||
+				arg === "--server" ||
+				arg.startsWith("--server="),
+		)
+	);
 }
 
 /** Working folders of processes, by pid (a process keeps its folder: cached). */
@@ -105,11 +119,17 @@ async function processCwds(
 	}
 	if (want.length > 0) {
 		// `-a -d cwd`: only the cwd entry of each process; exits 1 when one is gone.
-		const r = await exec(
-			"lsof",
-			["-a", "-d", "cwd", "-Fpn", "-p", want.join(",")],
-			{ timeoutMs: 4000 },
-		);
+		const args = ["-a", "-d", "cwd", "-Fpn", "-p", want.join(",")];
+		const options = { timeoutMs: 4000 };
+		let r = await exec("lsof", args, options);
+		// macOS puts lsof in sbin, which may be missing from the daemon's PATH.
+		if (
+			process.platform === "darwin" &&
+			r.code === null &&
+			!r.timedOut &&
+			!r.overflow
+		)
+			r = await exec("/usr/sbin/lsof", args, options);
 		let pid = 0;
 		for (const line of r.stdout.split("\n")) {
 			if (line.startsWith("p")) pid = Number(line.slice(1));
@@ -303,6 +323,27 @@ function hasOpenCodeTarget(agent: Agent): boolean {
 	);
 }
 
+/** A scan-backed idle target can lose its pane or its tab before the next scan. */
+async function stillOwnsTab(
+	agent: Agent,
+	table: Awaited<ReturnType<typeof processSnapshot>>,
+): Promise<boolean> {
+	const tuis = opencodeTuis(table);
+	const pid = Number(agent.meta.tuiPid);
+	const tui = tuis.find((entry) => entry.pid === pid);
+	if (!agent.cwd || !tui || requestedTab(tui.args) !== agent.sessionId)
+		return false;
+	const [cwds, tabs] = await Promise.all([
+		processCwds(tuis.map((entry) => entry.pid)),
+		soleTabs(),
+	]);
+	return (
+		cwds.get(pid) === agent.cwd &&
+		[...cwds.values()].filter((cwd) => cwd === agent.cwd).length === 1 &&
+		tabs.get(agent.cwd) === agent.sessionId
+	);
+}
+
 export const opencode: HarnessDriver = {
 	...opencodeIdent,
 	readSession: readOpencodeSession,
@@ -342,12 +383,22 @@ export const opencode: HarnessDriver = {
 		canPush: hasOpenCodeTarget,
 		canSteer: hasOpenCodeTarget,
 		async deliver(agent, text, priority) {
-			const table = await processSnapshot(2000, "user");
-			if (!opencodeServiceRunning(table))
+			const tab = agent.meta.sessionFrom === "tab";
+			const table = tab
+				? await freshProcessSnapshot(0, "user")
+				: await processSnapshot(2000, "user");
+			if (!table || !opencodeServiceRunning(table))
 				return {
 					ok: false,
 					via: "opencode-api",
 					detail: "OpenCode service is not running",
+				};
+			if (tab && !(await stillOwnsTab(agent, table)))
+				return {
+					ok: false,
+					via: "opencode-api",
+					detail:
+						"OpenCode no longer confirms this session as the local terminal tab.",
 				};
 			const id = `msg_pulsar_${lazyCrypto().randomUUID()}`;
 			const r = await opencodeRequest(

@@ -64,6 +64,10 @@ echo "${TUI_IDLE} 1 opencode --session ses_old"
 echo "${TUI_BUSY} 1 /usr/local/bin/opencode /work/busy"
 echo "${TUI_STANDALONE} 1 opencode --standalone"
 echo "${RUN} 1 opencode run hi"
+echo "99906 1 opencode --server http://127.0.0.1:5601 --session ses_old"
+echo "99907 1 opencode --server=http://127.0.0.1:5601 --session ses_old"
+echo "99908 1 opencode service status"
+echo "99909 1 opencode attach http://127.0.0.1:5601"
 `,
 );
 stub(
@@ -268,8 +272,16 @@ describe("OpenCode scan", () => {
 				meta: { sessionFrom: "tab", tuiPid: String(TUI_IDLE) },
 			});
 			expect(selected.ses_new).toBeUndefined();
+			const agent = agentRecord(selected.ses_old);
+			expect(
+				await opencode.push!.deliver(agent, "wake", "normal", "m1"),
+			).toMatchObject({ ok: true });
 			for (const tabs of [["ses_old", "ses_new"], ["ses_new"]]) {
 				setTabs(tabs);
+				expect(
+					await opencode.push!.deliver(agent, "stale", "normal", "m2"),
+				).toMatchObject({ ok: false });
+				expect(posts).toHaveLength(1);
 				const ambiguous = byId(await scanOpencode());
 				expect(ambiguous.ses_old).toBeUndefined();
 				expect(ambiguous.ses_new?.meta.sessionFrom).toBe("folder");
