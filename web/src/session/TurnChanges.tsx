@@ -5,7 +5,7 @@
  * from the turn's edit calls (turn-changes.ts), so nothing is fetched.
  */
 import { ChevronRightIcon, FileDiffIcon } from "lucide-react";
-import { lazy, memo, Suspense, useState } from "react";
+import { lazy, memo, type ReactNode, Suspense, useState } from "react";
 import { plural } from "../lib/format.ts";
 import { DiffBody } from "./Diff.tsx";
 import { langForPath, useTokens } from "./highlight.tsx";
@@ -95,12 +95,14 @@ export const TurnChanges = memo(function TurnChanges({
 	layout,
 	agentId,
 	initiallyOpen = false,
+	fileActions,
 }: {
 	changes: Changes;
 	layout: "split" | "unified";
 	/** Set in the app: each file links to the file viewer when there is one. */
 	agentId?: string;
 	initiallyOpen?: boolean;
+	fileActions?: (file: TurnFile) => ReactNode;
 }) {
 	const [open, setOpen] = useState(initiallyOpen);
 	const [shown, setShown] = useState<ReadonlySet<string>>(() => new Set());
@@ -190,7 +192,12 @@ export const TurnChanges = memo(function TurnChanges({
 											</Suspense>
 										)}
 									</div>
-									{on && <FileDiffView file={f} layout={layout} />}
+									{on && (
+										<>
+											<FileDiffView file={f} layout={layout} />
+											{fileActions?.(f)}
+										</>
+									)}
 								</li>
 							);
 						})}

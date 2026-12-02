@@ -6,7 +6,7 @@
  *   imports + that layout's app chunk) gzipped (the .gz sidecars
  *   finish-dist.ts writes, which the daemon serves): the phone (Ionic shell,
  *   with its mode's Ionic styles) ≤ 183 KB, the desktop ≤ 130 KB.
- * - Package: dist/web ≤ 9 MB and ≤ 420 files unpacked, not counting the
+ * - Package: dist/web ≤ 9 MB and ≤ 432 files unpacked, not counting the
  *   precompressed .br/.gz sidecars, which have their own ≤ 4 MB budget
  *   (Shiki languages and KaTeX fonts are trimmed in astro.config.mjs;
  *   Mermaid loads lazily).
@@ -50,7 +50,8 @@ const PACKAGE_BYTES = 9 * 1024 * 1024;
 // of them, so the cap has headroom instead (raised from 260 at 258, and
 // from 300 to 340 at 271 for the lazy chunks of new features, then to 420 at
 // 335 as more features landed as lazy chunks).
-const PACKAGE_FILES = 420;
+// The lazy handoff, turn review and broadcast results pages add eight files.
+const PACKAGE_FILES = 432;
 const SIDECAR_BYTES = 4 * 1024 * 1024;
 const problems: string[] = [];
 
