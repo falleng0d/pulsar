@@ -58,7 +58,7 @@ Run `pulsar setup` to install the native hooks and the rule that asks Antigravit
 tmux new-window 'exec agy'
 ```
 
-A verified hook can report turn activity and accept queued input while the CLI works. An idle relay can wake the exact conversation. If a relay disconnects after submission, Pulsar reports unknown delivery and requires an explicit retry. A child relay can wake just that child after Antigravity verifies its relationship to the parent. Resuming a conversation in a second process does not send input into the original terminal. Google Remote Control requires separate activation in the original session. [Antigravity CLI hooks](https://antigravity.google/docs/hooks#antigravity-cli) · [Google Remote Control](https://antigravity.google/docs/remote-control/)
+A verified hook can report turn activity and accept queued input while the CLI works. An idle relay can wake the exact conversation. If a relay disconnects after submission, Pulsar reports unknown delivery and requires an explicit retry. A child relay can wake just that child after Antigravity verifies its relationship to the parent. Resuming a conversation in a second process does not send input into the original terminal. To answer native terminal approvals from a phone using Google Remote Control, enter `/remote-control on` while the original terminal accepts input. Open the session link it prints on your phone and sign in with the same Google account. Managed ACP sessions send supported approval requests directly to Pulsar. [Antigravity CLI hooks](https://antigravity.google/docs/hooks#antigravity-cli) · [Google Remote Control](https://antigravity.google/docs/remote-control/)
 
 <a name="harness-smoke-checks"></a>
 
