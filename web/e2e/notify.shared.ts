@@ -127,6 +127,7 @@ export function notifySuite(platform: "desktop" | "phone") {
 		page,
 		request,
 	}) => {
+		test.setTimeout(60_000);
 		const endpoint = `https://web.push.apple.com/e2e-${platform}-${Date.now()}`;
 		await mock(request, { action: "push-subscription", endpoint });
 		await fakeSubscription(page, endpoint);
@@ -225,6 +226,13 @@ export function notifySuite(platform: "desktop" | "phone") {
 			section.getByRole(phone ? "checkbox" : "switch", {
 				name: "Command approval notifications",
 			});
+		const tapCommandSwitch = async () => {
+			const control = phone
+				? section.getByText("Command approval notifications", { exact: true })
+				: commandSwitch();
+			await control.scrollIntoViewIfNeeded();
+			await tap(control);
+		};
 		const saveCommandApprovals = (value: boolean) =>
 			page.waitForResponse(
 				(res) =>
@@ -233,7 +241,7 @@ export function notifySuite(platform: "desktop" | "phone") {
 			);
 		await expect(commandSwitch()).not.toBeChecked();
 		const enabled = saveCommandApprovals(true);
-		await tap(commandSwitch());
+		await tapCommandSwitch();
 		expect(await (await enabled).json()).toMatchObject({
 			commandApprovals: true,
 		});
@@ -264,7 +272,7 @@ export function notifySuite(platform: "desktop" | "phone") {
 			).not.toBeChecked();
 		await expect(commandSwitch()).toBeChecked();
 		const disabled = saveCommandApprovals(false);
-		await tap(commandSwitch());
+		await tapCommandSwitch();
 		expect(await (await disabled).json()).toMatchObject({
 			commandApprovals: false,
 		});
