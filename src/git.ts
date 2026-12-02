@@ -1,5 +1,5 @@
-import { stat } from "node:fs/promises";
-import { basename, dirname, join, resolve } from "node:path";
+import { realpath, stat } from "node:fs/promises";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { exec, type Lane } from "./exec.ts";
 
 export interface GitInfo {
@@ -22,6 +22,7 @@ interface CachedGit {
 	/** The repo's HEAD file and its mtime when read: a checkout changes it. */
 	head: string | null;
 	headMtime: number;
+	repository?: { common: string; top: string };
 }
 
 /** How long a folder's git info is trusted when its HEAD did not move. */
@@ -42,6 +43,25 @@ async function headMtime(head: string | null): Promise<number> {
 /** The cached git info for a folder, if any (never runs git). */
 export function cachedGitInfo(cwd: string): GitInfo | null {
 	return gitCache.get(cwd)?.info ?? null;
+}
+
+/** Verified worktree and shared Git directory for same-machine comparisons. */
+export async function worktreeIdentity(cwd: string) {
+	await gitInfoAsync(cwd);
+	const current = gitCache.get(cwd);
+	if (
+		!current?.repository ||
+		!isAbsolute(current.repository.common) ||
+		!isAbsolute(current.repository.top) ||
+		(await headMtime(current.head)) !== current.headMtime
+	)
+		return;
+	const [common, top, folder] = await Promise.all([
+		realpath(current.repository.common).catch(() => null),
+		realpath(current.repository.top).catch(() => null),
+		realpath(cwd).catch(() => null),
+	]);
+	return common && top && folder ? { common, top, folder } : undefined;
 }
 
 /**
@@ -123,7 +143,7 @@ async function readGit(cwd: string, lane: Lane): Promise<GitInfo> {
 		gitDir && gitDir !== common && top ? slug(basename(top)) || null : null;
 	const info = { project: slug(basename(root)) || null, branch, worktree };
 	const head = gitDir ? join(gitDir, "HEAD") : null;
-	remember(cwd, info, head, await headMtime(head));
+	remember(cwd, info, head, await headMtime(head), { common, top });
 	return info;
 }
 
@@ -132,9 +152,16 @@ function remember(
 	info: GitInfo,
 	head: string | null,
 	mtime: number,
+	repository?: CachedGit["repository"],
 ) {
 	gitCache.delete(cwd);
-	gitCache.set(cwd, { info, at: Date.now(), head, headMtime: mtime });
+	gitCache.set(cwd, {
+		info,
+		at: Date.now(),
+		head,
+		headMtime: mtime,
+		repository,
+	});
 	if (gitCache.size > MAX_CACHED) {
 		const oldest = gitCache.keys().next().value;
 		if (oldest !== undefined) gitCache.delete(oldest);

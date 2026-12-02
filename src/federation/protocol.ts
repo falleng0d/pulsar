@@ -191,6 +191,7 @@ export interface FedReceipt {
 export const RECEIPTS2 = "receipts2";
 export const UNKNOWN_RECEIPTS = "unknown-receipts";
 export const SAVED_MESSAGE_SEARCH = "saved-message-search";
+export const PROJECT_OVERLAPS = "project-overlaps";
 
 /** This node's hello features. */
 export const FED_FEATURES = [
@@ -203,6 +204,7 @@ export const FED_FEATURES = [
 	RECEIPTS2,
 	UNKNOWN_RECEIPTS,
 	SAVED_MESSAGE_SEARCH,
+	PROJECT_OVERLAPS,
 ];
 
 /** A new receipt state as a peer without `receipts2` understands it. */
@@ -245,6 +247,7 @@ export function fedReceipt(
 
 /** A user action on an agent, forwarded to the agent's home node. */
 export type FedAction =
+	| { op: "project.overlaps"; project: string; limit: number }
 	| { op: "sessions.saved"; q: string }
 	| { op: "search.saved"; q: string; limit: number; cursor?: string }
 	| { op: "sessions.detail"; agent: string }

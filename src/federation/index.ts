@@ -6,6 +6,8 @@ import type {
 	DecideResponse,
 	MessageHit,
 	NeedsYou,
+	ProjectEditOverlap,
+	ProjectOverlaps,
 	QueueItem,
 	QueueState,
 	SavedSessionHit,
@@ -62,6 +64,7 @@ import {
 	type FrameResult,
 	fedReceipt,
 	negotiate,
+	PROJECT_OVERLAPS,
 	parseHello,
 	portOf,
 	RECEIPTS2,
@@ -655,6 +658,90 @@ export class Federation implements PoolView {
 				?.filter((s) => typeof s.id === "string" && s.id && !s.id.includes("/"))
 				.map((s) => ({ ...s, id: `${machineId}/${s.id}` })),
 		};
+	}
+
+	/** Ask the home machine to compare its own verified Git worktrees. */
+	async projectOverlaps(
+		machineId: string,
+		project: string,
+		as: Principal,
+		limit: number,
+	): Promise<ProjectOverlaps | null> {
+		const peer = this.state.peers.get(machineId);
+		if (!peer?.hello?.features.includes(PROJECT_OVERLAPS)) return null;
+		try {
+			const { result } = await this.act(
+				`${machineId}/`,
+				{ op: "project.overlaps", project, limit },
+				as,
+				this.iv.askTimeoutMs,
+			);
+			const reply = result as Partial<ProjectOverlaps> | undefined;
+			if (
+				!Array.isArray(reply?.items) ||
+				!Array.isArray(reply?.counterparts) ||
+				typeof reply.skipped !== "number" ||
+				!Number.isSafeInteger(reply.skipped) ||
+				reply.skipped < 0
+			)
+				throw new RpcError(
+					"unreachable",
+					"The home machine returned invalid overlap evidence",
+				);
+			const qualify = (items: ProjectEditOverlap[]) =>
+				items.flatMap((item) => {
+					if (
+						!item ||
+						typeof item.path !== "string" ||
+						!Array.isArray(item.agents)
+					)
+						return [];
+					const agents = new Map<
+						string,
+						ProjectEditOverlap["agents"][number]
+					>();
+					for (const agent of item.agents.slice(0, limit)) {
+						if (
+							!agent ||
+							typeof agent.id !== "string" ||
+							typeof agent.name !== "string" ||
+							!agent.id.includes(":") ||
+							splitAddress(agent.id) ||
+							clean(agent.id, 1024) !== agent.id
+						)
+							continue;
+						agents.set(agent.id, {
+							id: `${machineId}/${agent.id}`,
+							name: clean(agent.name, 120),
+							...(typeof agent.event === "string" &&
+								clean(agent.event, 1024) === agent.event && {
+									event: agent.event,
+								}),
+						});
+					}
+					return agents.size > 1
+						? [
+								{
+									path: clean(item.path, 4096),
+									machine: peer.name,
+									agents: [...agents.values()],
+								},
+							]
+						: [];
+				});
+			return {
+				items: qualify(reply.items),
+				counterparts: qualify(reply.counterparts),
+				skipped: reply.skipped,
+			};
+		} catch (error) {
+			if (
+				error instanceof RpcError &&
+				["unsupported", "bad_request"].includes(error.code)
+			)
+				return null;
+			throw error;
+		}
 	}
 
 	/** Archive searches are explicit and stay on each archive's home machine. */
@@ -3110,6 +3197,28 @@ export class Federation implements PoolView {
 					{ localOnly: true },
 				);
 				return { ok: true, response };
+			}
+			case "project.overlaps": {
+				authorize(user, "transcript.read");
+				if (
+					typeof action.project !== "string" ||
+					!action.project ||
+					action.project.length > 512 ||
+					!Number.isInteger(action.limit) ||
+					action.limit < 1 ||
+					action.limit > 150
+				)
+					return fail("bad_request", "Invalid overlap scope");
+				const result = await this.service.ask.overlaps(
+					action.project,
+					undefined,
+					user,
+					{
+						localOnly: true,
+						limit: action.limit,
+					},
+				);
+				return { ok: true, result };
 			}
 			case "search.saved": {
 				authorize(user, "transcript.read");

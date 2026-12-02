@@ -1,7 +1,15 @@
-import type { AgentRow, AskRequest, AskResponse } from "../http/wire.ts";
+import { isAbsolute, join, normalize, relative, sep } from "node:path";
+import { worktreeIdentity } from "../git.ts";
+import type {
+	AgentRow,
+	AskRequest,
+	AskResponse,
+	ProjectOverlaps,
+} from "../http/wire.ts";
 import type { TranscriptEvent } from "../transcripts/types.ts";
 import { type AgentWork, parseQuestion, rank, workFrom } from "./ask-core.ts";
 import type { Principal } from "./caller.ts";
+import { type PoolView, splitAddress } from "./pool.ts";
 import type { Transcripts } from "./transcripts.ts";
 import type { Views } from "./views.ts";
 
@@ -13,6 +21,13 @@ const PAGES = 2;
 const MAX_CACHED = 300;
 const CONCURRENCY = 8;
 
+function inside(root: string, path: string) {
+	const rel = relative(root, path);
+	return isAbsolute(rel) || rel === ".." || rel.startsWith(`..${sep}`)
+		? null
+		: rel;
+}
+
 /**
  * Ask, answered locally: who works on a file, a PR, a branch or a project,
  * from the registry and a touched-files index built from session logs.
@@ -23,14 +38,20 @@ const CONCURRENCY = 8;
 export class Lookup {
 	private readonly views: Views;
 	private readonly transcripts: Transcripts;
+	private readonly pool?: () => PoolView | null;
 	/** Agent id → its work at a transcript fingerprint; Map order is LRU. */
 	private cache = new Map<string, { stamp: string; work: AgentWork }>();
 	/** Log reads done so far (tests check the cache). */
 	reads = 0;
 
-	constructor(deps: { views: Views; transcripts: Transcripts }) {
+	constructor(deps: {
+		views: Views;
+		transcripts: Transcripts;
+		pool?: () => PoolView | null;
+	}) {
 		this.views = deps.views;
 		this.transcripts = deps.transcripts;
+		this.pool = deps.pool;
 	}
 
 	/** Answers a question from this node's agents. */
@@ -76,39 +97,133 @@ export class Lookup {
 		return rank(q.question, intent, rows, (r) => work.get(r.id) ?? null);
 	}
 
-	/** A project can span machines and worktrees. Group only identical absolute
-	 * paths on the same machine, and report sessions whose history was unavailable. */
-	async overlaps(project: string, machine: string | undefined, as: Principal) {
+	/** Each home node verifies the Git identity of its own linked worktrees.
+	 * An older peer can still supply same-path evidence via transcript reads. */
+	async overlaps(
+		project: string,
+		machine: string | undefined,
+		as: Principal,
+		opts: { localOnly?: boolean; limit?: number } = {},
+	): Promise<ProjectOverlaps> {
 		const rows = this.views
 			.rows("normal", true)
 			.filter(
-				(r) => r.project === project && (!machine || r.machineId === machine),
+				(r) =>
+					r.project === project &&
+					(!machine || r.machineId === machine) &&
+					(!opts.localOnly || !splitAddress(r.id)),
 			);
+		type Participant = { id: string; name: string; event?: string };
+		const counterparts = new Map<
+			string,
+			{
+				path: string;
+				machine: string;
+				roots: Set<string>;
+				agents: Participant[];
+			}
+		>();
 		const paths = new Map<
 			string,
-			{ path: string; machine: string; agents: { id: string; name: string }[] }
+			{ path: string; machine: string; agents: Participant[] }
 		>();
-		const candidates = rows.slice(0, MAX_READ);
+		const candidates = rows.slice(
+			0,
+			Math.min(MAX_READ, opts.limit ?? MAX_READ),
+		);
 		let skipped = rows.length - candidates.length;
+		const peerResults: ProjectOverlaps[] = [];
+		const completed = new Set<string>();
+		const linkedUnavailable: string[] = [];
+		const pool = opts.localOnly ? null : this.pool?.();
+		if (pool?.projectOverlaps) {
+			const groups = new Map<string, number>();
+			for (const row of candidates)
+				if (splitAddress(row.id))
+					groups.set(row.machineId, (groups.get(row.machineId) ?? 0) + 1);
+			const queued = groups.entries();
+			await Promise.all(
+				Array.from({ length: Math.min(CONCURRENCY, groups.size) }, async () => {
+					for (const [machineId, count] of queued) {
+						try {
+							const result = await pool.projectOverlaps!(
+								machineId,
+								project,
+								as,
+								count,
+							);
+							if (!result) {
+								linkedUnavailable.push(
+									pool.machine(machineId)?.name ?? machineId,
+								);
+								continue;
+							}
+							peerResults.push(result);
+							completed.add(machineId);
+						} catch {
+							completed.add(machineId);
+							skipped += count;
+						}
+					}
+				}),
+			);
+		}
 		let index = 0;
 		const worker = async () => {
 			while (index < candidates.length) {
 				const row = candidates[index++]!;
+				if (completed.has(row.machineId)) continue;
 				try {
 					const work = await this.workFor(row, as);
 					if (!work) {
 						skipped++;
 						continue;
 					}
+					const repo =
+						row.cwd && !splitAddress(row.id) && work.touches.length
+							? await worktreeIdentity(row.cwd)
+							: null;
 					for (const touch of work.touches) {
-						if (!touch.path.startsWith("/")) continue;
-						const key = JSON.stringify([row.machineId, touch.path]);
+						const remote = splitAddress(row.id);
+						if (remote ? !touch.path.startsWith("/") : !isAbsolute(touch.path))
+							continue;
+						const raw = remote ? touch.path : normalize(touch.path);
+						const fromCwd = repo && row.cwd ? inside(row.cwd, raw) : null;
+						const absolute =
+							repo && fromCwd !== null ? join(repo.folder, fromCwd) : raw;
+						const key = JSON.stringify([row.machineId, absolute]);
 						const item = paths.get(key) ?? {
 							machine: row.machine ?? row.machineId,
-							path: touch.path,
+							path: absolute,
 							agents: [],
 						};
-						item.agents.push({ id: row.id, name: row.name });
+						const participant = {
+							id: row.id,
+							name: row.name,
+							event: touch.event,
+						};
+						if (!item.agents.some((agent) => agent.id === row.id))
+							item.agents.push(participant);
+						if (repo) {
+							const path = inside(repo.top, absolute);
+							if (path) {
+								const groupKey = JSON.stringify([
+									row.machineId,
+									repo.common,
+									path,
+								]);
+								const group = counterparts.get(groupKey) ?? {
+									path: path.split(sep).join("/"),
+									machine: item.machine,
+									roots: new Set<string>(),
+									agents: [],
+								};
+								group.roots.add(repo.top);
+								if (!group.agents.some((agent) => agent.id === row.id))
+									group.agents.push(participant);
+								counterparts.set(groupKey, group);
+							}
+						}
 						paths.set(key, item);
 					}
 				} catch {
@@ -120,10 +235,27 @@ export class Lookup {
 			Array.from({ length: Math.min(CONCURRENCY, rows.length) }, worker),
 		);
 		return {
-			items: [...paths.values()]
-				.filter((p) => p.agents.length > 1)
-				.sort((a, b) => a.path.localeCompare(b.path)),
-			skipped,
+			items: [
+				...[...paths.values()].filter((p) => p.agents.length > 1),
+				...peerResults.flatMap((result) => result.items),
+			].sort(
+				(a, b) =>
+					a.path.localeCompare(b.path) || a.machine.localeCompare(b.machine),
+			),
+			counterparts: [
+				...[...counterparts.values()]
+					.filter((group) => group.roots.size > 1)
+					.map(({ path, machine, agents }) => ({ path, machine, agents })),
+				...peerResults.flatMap((result) => result.counterparts),
+			].sort(
+				(a, b) =>
+					a.path.localeCompare(b.path) || a.machine.localeCompare(b.machine),
+			),
+			skipped:
+				skipped + peerResults.reduce((sum, result) => sum + result.skipped, 0),
+			...(linkedUnavailable.length && {
+				linkedUnavailable: linkedUnavailable.sort(),
+			}),
 		};
 	}
 

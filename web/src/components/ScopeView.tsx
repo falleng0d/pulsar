@@ -1,7 +1,12 @@
 import { FolderIcon, LaptopIcon, MegaphoneIcon, UsersIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api, request } from "../api/client.ts";
-import type { AgentRow, AgentsPage, TreeNode } from "../api/types.ts";
+import type {
+	AgentRow,
+	AgentsPage,
+	ProjectOverlaps,
+	TreeNode,
+} from "../api/types.ts";
 import { useLive } from "../data/hooks.ts";
 import { useAgents as useLiveAgents } from "../data/index.ts";
 import { AgentAvatar, AgentStatus, Skeleton } from "../ds/index.ts";
@@ -13,7 +18,7 @@ import {
 	type WAKE_LABEL,
 	wakeTotals,
 } from "../lib/format.ts";
-import { back, navigate } from "../lib/router.ts";
+import { back, hrefFor, navigate } from "../lib/router.ts";
 import { observer } from "../lib/signals.ts";
 import { nodes, treeVersion } from "../lib/store.ts";
 import { CloseX } from "./CloseX.tsx";
@@ -183,14 +188,7 @@ function OverlappingEdits({
 			queryKey: ["overlaps", project, machine ?? ""],
 			poll: false,
 			queryFn: () =>
-				request<{
-					items: {
-						machine: string;
-						path: string;
-						agents: { id: string; name: string }[];
-					}[];
-					skipped: number;
-				}>(
+				request<ProjectOverlaps>(
 					`/project-overlaps?${new URLSearchParams({ project, ...(machine && { machine }) })}`,
 				),
 		},
@@ -208,26 +206,65 @@ function OverlappingEdits({
 					</button>
 				) : (
 					<>
-						{!q.data?.items.length && (
+						{!q.data?.items.length && !q.data?.counterparts?.length && (
 							<p>No overlapping edits in the sessions checked.</p>
 						)}
-						{q.data?.items.map((item) => (
-							<div key={JSON.stringify([item.machine, item.path])}>
-								<strong>{item.path}</strong> · {item.machine}
+						{[
+							...(q.data?.items ?? []).map((item) => ({
+								...item,
+								label: "Same file",
+							})),
+							...(q.data?.counterparts ?? []).map((item) => ({
+								...item,
+								label: "Separate worktrees",
+							})),
+						].map((item) => (
+							<div
+								key={JSON.stringify([
+									item.label,
+									item.machine,
+									item.path,
+									item.agents.map((agent) => agent.id),
+								])}
+							>
+								<small>
+									{item.label} · {item.machine}
+								</small>
+								<p>
+									<strong>{item.path}</strong>
+								</p>
 								{item.agents.map((a) => (
-									<button
+									<a
 										className="d-btn sm"
-										type="button"
 										key={a.id}
-										onClick={() => navigate({ view: "agent", id: a.id })}
+										href={hrefFor({
+											view: a.id.includes("/sub:") ? "subagent" : "agent",
+											id: a.id,
+											event: a.event,
+										})}
 									>
 										{a.name}
-									</button>
+									</a>
 								))}
+								<button
+									type="button"
+									className="d-btn sm"
+									onClick={() =>
+										navigate({ view: "ids", ids: item.agents.map((a) => a.id) })
+									}
+								>
+									Message these agents
+								</button>
 							</div>
 						))}
 						{!!q.data?.skipped && (
 							<p>{plural(q.data.skipped, "session")} could not be checked.</p>
+						)}
+						{!!q.data?.linkedUnavailable?.length && (
+							<p>
+								Linked worktree checks are unavailable on{" "}
+								{q.data.linkedUnavailable.join(", ")}.
+							</p>
 						)}
 					</>
 				))}

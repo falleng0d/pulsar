@@ -17,6 +17,8 @@ Use the **Agents**, **Needs You**, **Usage**, and **Settings** tabs. Open an age
 
 The Agents list groups sessions by machine and project. Filter by a word or a selector such as `project=apparish status=busy`. Pin a machine, project, or agent to keep it at the top.
 
+Open a project and select **Overlapping edits** to see files that multiple agents recently edited. Pulsar distinguishes the same file from matching paths in separate worktrees linked to the same Git repository on one machine. Select a contributor to open the edit in its conversation, or choose **Message these agents** to address just that group.
+
 Open **Needs You** for permissions, plans, questions, and prompts that need an answer in a terminal. Select the request to open it in its conversation.
 
 ### Catch up

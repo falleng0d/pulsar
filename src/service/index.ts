@@ -840,6 +840,7 @@ export class PulsarService {
 		this.ask = new Lookup({
 			views: this.app.views,
 			transcripts: this.transcripts,
+			pool: () => this.registry.pool,
 		});
 		this.usageOpts = opts.usage;
 		this.usage = new Usage(this.store, opts.usage);

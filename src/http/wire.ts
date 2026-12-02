@@ -58,6 +58,22 @@ export interface NeedsYou {
 	detail: string | null;
 }
 
+export interface ProjectEditOverlap {
+	machine: string;
+	path: string;
+	agents: { id: string; name: string; event?: string }[];
+}
+
+export interface ProjectOverlaps {
+	/** Same absolute path on one machine. */
+	items: ProjectEditOverlap[];
+	/** The same repository-relative path in separate linked worktrees. */
+	counterparts: ProjectEditOverlap[];
+	skipped: number;
+	/** Older peers can supply same-file evidence but cannot verify linked worktrees. */
+	linkedUnavailable?: string[];
+}
+
 export interface SavedSessionHit {
 	/** Home machine of a federated result. */
 	machine?: string;

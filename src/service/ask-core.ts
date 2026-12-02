@@ -18,6 +18,7 @@ import { shortPath } from "../transcripts/summary.ts";
 
 /** One file an agent changed, from a tool call in its transcript. */
 export interface Touch {
+	event?: string;
 	/** Absolute when the agent's folder is known, else as the tool gave it. */
 	path: string;
 	at: number;
@@ -65,14 +66,19 @@ function str(v: unknown): string | undefined {
 }
 
 function resolvePath(path: string, cwd: string | null): string {
-	if (path.startsWith("/") || !cwd) return path;
-	const parts = `${cwd}/${path}`.split("/");
+	const windows = (value: string) =>
+		/^[a-z]:[\\/]/i.test(value) || value.startsWith("\\\\");
+	if (path.startsWith("/") || windows(path) || !cwd) return path;
+	const win = windows(cwd);
+	const combined = `${cwd}/${path}`;
+	const parts = (win ? combined.replaceAll("\\", "/") : combined).split("/");
 	const out: string[] = [];
 	for (const p of parts) {
 		if (p === "..") out.pop();
 		else if (p && p !== ".") out.push(p);
 	}
-	return `/${out.join("/")}`;
+	const prefix = win ? (cwd.startsWith("\\\\") ? "//" : "") : "/";
+	return prefix + out.join("/");
 }
 
 /** Files named in an `apply_patch` envelope (`*** Update File: x`). */
@@ -185,7 +191,12 @@ export function workFrom(
 			for (const t of confirmedTouches(e, result, cwd)) {
 				const prev = byPath.get(t.path);
 				if (!prev || prev.at <= e.ts)
-					byPath.set(t.path, { path: t.path, verb: t.verb, at: e.ts });
+					byPath.set(t.path, {
+						path: t.path,
+						verb: t.verb,
+						at: e.ts,
+						event: e.id,
+					});
 			}
 		}
 		if (

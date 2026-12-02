@@ -40,6 +40,7 @@ import type {
 	FileDiff,
 	MessageSearchResponse,
 	Page,
+	ProjectOverlaps,
 	ReceiptsPage,
 	SavedSessionHit,
 	TreeNode,
@@ -51,7 +52,7 @@ import type { TranscriptEvent } from "../src/transcripts/types.ts";
 import { HttpTransport } from "../src/transport/http.ts";
 import type { Agent, DeliveredMessage } from "../src/types.ts";
 import { FakeTailnet } from "./fake-tailnet.ts";
-import { cleanupRepos, gitRepo } from "./git-repo.ts";
+import { cleanupRepos, g, gitRepo } from "./git-repo.ts";
 import { registration, restoreEnv, until } from "./helpers.ts";
 import { rec, writeClaudeSub, writeClaudeTeam } from "./subagent-fixtures.ts";
 import { SoftAuthenticator } from "./webauthn.ts";
@@ -1677,6 +1678,148 @@ describe("pool-wide attention, idle waits and stop", () => {
 		}
 		// A slow answer does not count as the machine being down.
 		expect(b.fed.machine(c.service.machineId)?.link).toBe("tailnet");
+	});
+
+	test("project overlap evidence is verified at the peer with exact transcript links", async () => {
+		const repo = gitRepo();
+		const sibling = `${repo}-sibling`;
+		const unrelated = gitRepo();
+		g(repo, "worktree", "add", "--detach", "-q", sibling);
+		const project = "peer-overlap-scope";
+		const add = (node: Node, cwd: string, name: string) => {
+			const sessionId = `overlap-${name}`;
+			const log = join(node.dir, `${sessionId}.jsonl`);
+			const timestamp = new Date().toISOString();
+			const toolCallId = "edit-call";
+			const entries = [
+				{ type: "session", version: 3, id: sessionId, timestamp, cwd },
+				{
+					type: "message",
+					id: `${name}-edit`,
+					timestamp,
+					message: {
+						role: "assistant",
+						content: [
+							{
+								type: "toolCall",
+								id: toolCallId,
+								name: "edit",
+								arguments: {
+									path: join(cwd, "peer.ts"),
+									oldText: "old",
+									newText: "new",
+								},
+							},
+						],
+					},
+				},
+				{
+					type: "message",
+					id: `${name}-result`,
+					timestamp,
+					message: {
+						role: "toolResult",
+						toolName: "edit",
+						toolCallId,
+						isError: false,
+						content: [{ type: "text", text: "Edited" }],
+					},
+				},
+			];
+			writeFileSync(
+				log,
+				`${entries.map((row) => JSON.stringify(row)).join("\n")}\n`,
+			);
+			node.files.set(sessionId, log);
+			return node.service.registry.upsert({
+				harness: "pi",
+				sessionId,
+				pid: null,
+				name,
+				cwd,
+				project,
+				branch: "main",
+				tags: [],
+				meta: {},
+				registered: false,
+			});
+		};
+		const first = add(c, repo, "first");
+		const shared = add(c, repo, "same-file");
+		const second = add(c, sibling, "linked");
+		const third = add(c, unrelated, "unrelated");
+		const elsewhere = add(b, repo, "different-machine");
+		try {
+			const firstAddress = `${c.service.machineId}/${first.id}`;
+			const secondAddress = `${c.service.machineId}/${second.id}`;
+			const sharedAddress = `${c.service.machineId}/${shared.id}`;
+			await until(
+				() =>
+					!!b.service.registry.find(firstAddress) &&
+					!!b.service.registry.find(secondAddress) &&
+					!!b.service.registry.find(sharedAddress),
+				5000,
+			);
+			// The receiving node cannot establish scope from absolute paths
+			// or project names. The remote registry does not publish cwd.
+			expect(b.service.registry.find(firstAddress)?.cwd).toBeNull();
+			const response = await api<ProjectOverlaps>(
+				"b",
+				`/project-overlaps?project=${project}`,
+			);
+			expect(response.status).toBe(200);
+			expect(response.body.items).toHaveLength(1);
+			expect(
+				response.body.items[0]?.agents.map((row) => row.id).sort(),
+			).toEqual([firstAddress, sharedAddress].sort());
+			expect(response.body.counterparts).toHaveLength(1);
+			const group = response.body.counterparts[0]!;
+			expect(group).toMatchObject({ machine: "c", path: "peer.ts" });
+			expect(group.agents.map((row) => row.id).sort()).toEqual(
+				[firstAddress, secondAddress, sharedAddress].sort(),
+			);
+			for (const row of group.agents) {
+				const transcript = await api<{ events: TranscriptEvent[] }>(
+					"b",
+					`/agents/${encodeURIComponent(row.id)}/transcript`,
+				);
+				expect(
+					transcript.body.events.find((entry) => entry.id === row.event)?.kind,
+				).toBe("tool_call");
+			}
+			await expect(
+				b.fed.act(
+					`${c.service.machineId}/`,
+					{ op: "project.overlaps", project, limit: 3 },
+					{
+						kind: "agent",
+						agentId: elsewhere.id,
+					},
+				),
+			).rejects.toMatchObject({ code: "forbidden" });
+			const peer = b.fed.state.peers.get(c.service.machineId)!;
+			const features = peer.hello!.features;
+			try {
+				peer.hello!.features = features.filter(
+					(feature) => feature !== "project-overlaps",
+				);
+				const legacy = await api<ProjectOverlaps>(
+					"b",
+					`/project-overlaps?project=${project}&machine=${encodeURIComponent(c.service.machineId)}`,
+				);
+				expect(legacy.status).toBe(200);
+				expect(legacy.body.counterparts).toEqual([]);
+				expect(legacy.body.items).toHaveLength(1);
+				expect(legacy.body.linkedUnavailable).toEqual(["c"]);
+			} finally {
+				peer.hello!.features = features;
+			}
+		} finally {
+			for (const row of [first, shared, second, third])
+				c.service.registry.setStatus(row, "gone");
+			b.service.registry.setStatus(elsewhere, "gone");
+			g(repo, "worktree", "remove", "-f", sibling);
+		}
 	});
 
 	test("a forwarded stop from a non-owner user is refused at the home node", async () => {

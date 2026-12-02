@@ -18,6 +18,7 @@ import type {
 	Link,
 	MessageHit,
 	NeedsYou,
+	ProjectOverlaps,
 	QueueItem,
 	SavedSearchCoverage,
 	SavedSessionHit,
@@ -126,6 +127,12 @@ export interface PoolView extends ActingRelay {
 		answers: { machineId: string; hits: MessageHit[] }[];
 		missing: string[];
 	}>;
+	projectOverlaps?(
+		machineId: string,
+		project: string,
+		as: Principal,
+		limit: number,
+	): Promise<ProjectOverlaps | null>;
 	searchSavedMessages?(
 		q: string,
 		as: Principal,

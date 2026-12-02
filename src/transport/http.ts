@@ -1021,7 +1021,7 @@ export class HttpTransport {
 		});
 		api.get("/project-overlaps", async (c) => {
 			const me = who(c);
-			this.service.authorize(me, "agents");
+			this.service.authorize(me, "transcript.read");
 			const q = parse(
 				z
 					.object({
