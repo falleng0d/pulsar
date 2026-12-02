@@ -81,12 +81,19 @@ html.md .p-home .p-section h2 {
 }
 
 /* ------------------------------------------------------------ needs
-   "2 need you ›": one row, above the tree. */
+   Pending requests and Catch up share one inset group above the tree. */
 .p-vrow.is-summary {
 	margin-block: 8px 4px;
 	/* Always laid out: an estimated height above a restored scroll
 	   position would move the list when the real one lands. */
 	content-visibility: visible;
+}
+.p-icon.is-catch-up {
+	width: 2.353rem;
+	height: 2.353rem;
+	border-radius: 10px;
+	background: var(--p-fill);
+	color: var(--p-label-2);
 }
 .p-needs-sum .p-title strong {
 	color: var(--p-needs-text);

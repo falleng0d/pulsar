@@ -73,7 +73,10 @@ test.describe("agents tab", () => {
 		page,
 	}) => {
 		await ready(page);
-		const sum = page.getByTestId("needs-summary");
+		const group = page.locator(".is-summary .p-cell");
+		const sum = group.getByTestId("needs-summary");
+		const catchUp = group.getByRole("button", { name: "Catch up" });
+		await expect(catchUp).toBeVisible();
 		await expect(sum).toBeVisible();
 		// The row's native button (Ionic moves aria-label onto it) is named.
 		await expect(
@@ -84,8 +87,12 @@ test.describe("agents tab", () => {
 		const field = page.getByLabel("Search agents and messages");
 		await field.fill("studio");
 		await expect(sum).toHaveCount(0);
+		await expect(catchUp).toHaveCount(0);
 		await field.fill("");
 		await expect(sum).toBeVisible();
+		await catchUp.click();
+		await expect(page).toHaveURL(/#\/catch-up$/);
+		await page.goBack();
 		await sum.click();
 		await expect(page).toHaveURL(/#\/needs$/);
 		await expect(page.getByTestId("tab-needs")).toHaveAttribute(

@@ -10,6 +10,7 @@
 import {
 	BellDotIcon,
 	CloudOffIcon,
+	HistoryIcon,
 	SearchIcon,
 	SquarePenIcon,
 	XIcon,
@@ -486,53 +487,74 @@ const PoolFooter = observer(PoolFooterImpl);
 
 /* ------------------------------------------------------------ needs */
 
-/** "2 need you ›": the Needs You tab from Agents, so approvals are never only behind a tab. */
-function NeedsSummaryImpl() {
+function ActivitySummaryImpl() {
 	const n = attention.value.length;
 	// While searching, the list is the results.
-	if (!n || filter.value.trim()) return null;
+	const catchUp = hello.value?.features.includes("catch-up");
+	if ((!n && !catchUp) || filter.value.trim()) return null;
 	const permissions = attention.value.filter(
 		(item) => attentionType(item) === "permission",
 	).length;
 	return (
 		<div className="p-vrow is-summary gf gl">
 			<div className="p-cell">
-				<IonItem
-					button
-					detail
-					lines="none"
-					className="p-needs-sum"
-					data-testid="needs-summary"
-					aria-label={`${num(n)} ${n === 1 ? "needs" : "need"} you`}
-					onClick={() => navigate({ view: "needs" })}
-				>
-					<RowShell
-						kind="group"
-						lead={
-							<span className="p-icon is-needs" aria-hidden="true">
-								<BellDotIcon />
-							</span>
-						}
-						title={
-							<>
-								<strong>{num(n)}</strong> {n === 1 ? "needs" : "need"} you
-							</>
-						}
-						trail={
-							permissions ? (
-								<span className="p-quiet">
-									{num(permissions)}{" "}
-									{permissions === 1 ? "permission" : "permissions"}
+				{n > 0 && (
+					<IonItem
+						button
+						detail
+						lines={catchUp ? "inset" : "none"}
+						className="p-needs-sum"
+						data-testid="needs-summary"
+						aria-label={`${num(n)} ${n === 1 ? "needs" : "need"} you`}
+						onClick={() => navigate({ view: "needs" })}
+					>
+						<RowShell
+							kind="group"
+							lead={
+								<span className="p-icon is-needs" aria-hidden="true">
+									<BellDotIcon />
 								</span>
-							) : undefined
-						}
-					/>
-				</IonItem>
+							}
+							title={
+								<>
+									<strong>{num(n)}</strong> {n === 1 ? "needs" : "need"} you
+								</>
+							}
+							trail={
+								permissions ? (
+									<span className="p-quiet">
+										{num(permissions)}{" "}
+										{permissions === 1 ? "permission" : "permissions"}
+									</span>
+								) : undefined
+							}
+						/>
+					</IonItem>
+				)}
+				{catchUp && (
+					<IonItem
+						button
+						detail
+						lines="none"
+						aria-label="Catch up"
+						onClick={() => navigate({ view: "page", name: "catch-up" })}
+					>
+						<RowShell
+							kind="group"
+							lead={
+								<span className="p-icon is-catch-up" aria-hidden="true">
+									<HistoryIcon />
+								</span>
+							}
+							title="Catch up"
+						/>
+					</IonItem>
+				)}
 			</div>
 		</div>
 	);
 }
-const NeedsSummary = observer(NeedsSummaryImpl);
+const ActivitySummary = observer(ActivitySummaryImpl);
 
 /* ------------------------------------------------------------ page */
 
@@ -742,16 +764,7 @@ function HomeImpl() {
 					<ConnectionBanner />
 					<InstallHint />
 				</div>
-				{hello.value?.features.includes("catch-up") && (
-					<button
-						className="d-btn"
-						type="button"
-						onClick={() => navigate({ view: "page", name: "catch-up" })}
-					>
-						Catch up
-					</button>
-				)}
-				<NeedsSummary />
+				<ActivitySummary />
 				{query.trim() && <Slot name="home.search" query={query} />}
 				{loading ? <SkeletonRows count={9} section /> : <HomeList />}
 			</div>
