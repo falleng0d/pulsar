@@ -201,7 +201,7 @@ test.describe("realtime", () => {
 			state: "nacked",
 			detail: "Delivery unknown: provider disconnected.",
 		});
-		await expect(note).toHaveText("Delivery unconfirmed", { timeout: LIVE_MS });
+		await expect(note).toHaveText("Delivery unknown", { timeout: LIVE_MS });
 		await expect(note.getByRole("button", { name: "Retry" })).toHaveCount(0);
 		const reply = `rt-reply-${Date.now().toString(36)}`;
 		await change(request, { action: "receipt", state: "replied", reply });

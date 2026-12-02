@@ -439,7 +439,21 @@ test.describe("desktop UI", () => {
 			for (const [name, open] of SCREENS) {
 				await open(page, id);
 				await page.waitForTimeout(400);
-				const lum = await pageLuminance(page);
+				// The centered approval buttons and code examples can be dark in
+				// either theme. Use the session's gutter to measure its background.
+				const session =
+					name === "session"
+						? await page.locator(".d-main .session").boundingBox()
+						: null;
+				const lum = await pageLuminance(
+					page,
+					session
+						? {
+								x: session.x + session.width - 10,
+								y: session.y + session.height / 2,
+							}
+						: undefined,
+				);
 				if (scheme === "dark") expect(lum, name).toBeLessThan(0.05);
 				else expect(lum, name).toBeGreaterThan(0.8);
 				expect(
