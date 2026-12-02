@@ -321,8 +321,12 @@ describe("service hand-off", () => {
 			expect(status.app.error).toContain(
 				"failed to connect to local Tailscale service",
 			);
-			const log = readFileSync(join(s.state, "daemon.log"), "utf8");
-			expect(log).toContain("(retrying in 5 s)");
+			const log = join(s.state, "daemon.log");
+			await until(
+				() =>
+					existsSync(log) &&
+					readFileSync(log, "utf8").includes("(retrying in 5 s)"),
+			);
 			expect(d.exitCode).toBeNull();
 		}, 30_000);
 	}

@@ -3,7 +3,7 @@
  * Claude Code's cached `/usage` answer and OpenCode Go hard stops in
  * OpenCode's database. All samples are synthetic.
  */
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import {
 	mkdirSync,
 	mkdtempSync,
@@ -509,6 +509,7 @@ describe("the scanner", () => {
 	});
 
 	test("an answer without OpenCode Go waits longer each time", async () => {
+		using _clock = spyOn(Date, "now").mockReturnValue(NOW);
 		let asked = 0;
 		store.close();
 		store = new Store(join(dir, "pulsar4.db"));

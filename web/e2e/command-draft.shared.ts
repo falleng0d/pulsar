@@ -6,6 +6,10 @@ export function commandDraftTest() {
 		request,
 	}) => {
 		const id = await agentId(request, "name=apparish-auth");
+		// Only the four scripted commands belong to this transcript.
+		await page.route("**/api/v1/events**", (route) =>
+			route.fulfill({ contentType: "text/event-stream", body: "" }),
+		);
 		const at = Date.now();
 		const tool = (
 			id: string,
@@ -76,7 +80,7 @@ export function commandDraftTest() {
 			if ((await header.getAttribute("aria-expanded")) !== "true")
 				await header.click();
 		}
-		const retry = page.getByRole("button", {
+		const retry = tools.getByRole("button", {
 			name: "Draft retry",
 			exact: true,
 		});
