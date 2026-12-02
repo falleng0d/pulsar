@@ -46,7 +46,11 @@ try {
 } catch {}
 // Unknown files first (they may be slow), then the slowest known ones.
 const weight = (f: string) => times[f] ?? 1e9 + statSync(join(ROOT, f)).size;
-const queue = [...files].sort((a, b) => weight(b) - weight(a));
+// Measure daemon latency without competing with the test runner's other daemons.
+const latencyTest = "test/event-loop.test.ts";
+const queue = files
+	.filter((file) => file !== latencyTest)
+	.sort((a, b) => weight(b) - weight(a));
 
 interface Result {
 	file: string;
@@ -90,14 +94,18 @@ const started = performance.now();
 const results: Result[] = [];
 const secs = (ms: number) => `${(ms / 1000).toFixed(1)}s`;
 
-async function lane() {
-	for (let file = queue.shift(); file; file = queue.shift()) {
-		const r = await run(file);
-		results.push(r);
-		if (r.ok) console.log(`✓ ${file} ${r.pass} pass (${secs(r.ms)})`);
-		else console.log(`✗ ${file} (${secs(r.ms)})\n${r.output.trimEnd()}\n`);
-	}
+async function runAndReport(file: string) {
+	const r = await run(file);
+	results.push(r);
+	if (r.ok) console.log(`✓ ${file} ${r.pass} pass (${secs(r.ms)})`);
+	else console.log(`✗ ${file} (${secs(r.ms)})\n${r.output.trimEnd()}\n`);
 }
+
+async function lane() {
+	for (let file = queue.shift(); file; file = queue.shift())
+		await runAndReport(file);
+}
+if (files.includes(latencyTest)) await runAndReport(latencyTest);
 await Promise.all(Array.from({ length: jobs }, lane));
 
 if (filters.length === 0) {

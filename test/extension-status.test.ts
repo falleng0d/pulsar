@@ -504,7 +504,7 @@ describe("omp: busy for the whole user turn", () => {
 				await pause(60);
 				expect(now).toEqual(["busy"]);
 				// A dev server never finishes: idle once the grace is over.
-				await pause(250);
+				await until(() => now.at(-1) === "idle");
 			},
 			{ bashGraceMs: 200 },
 		);
@@ -519,7 +519,7 @@ describe("omp: busy for the whole user turn", () => {
 				await host.fire("agent_end", { messages: [], willContinue: true });
 				await pause(60);
 				expect(now).toEqual(["busy"]);
-				await pause(250);
+				await until(() => now.at(-1) === "idle");
 			},
 			{ continueGraceMs: 200 },
 		);
