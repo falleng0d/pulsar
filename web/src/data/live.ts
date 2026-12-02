@@ -440,6 +440,10 @@ export class LiveSync {
 			}
 			case "receipts":
 				if ("missing" in e.data) break;
+				void c.cancelQueries({
+					queryKey: keys.receipts(e.data.messageId),
+					exact: true,
+				});
 				c.setQueryData(keys.receipts(e.data.messageId), e.data);
 				this.emit("receipts", e.data);
 				break;
@@ -447,6 +451,10 @@ export class LiveSync {
 				this.queueTranscript(e.data.agent, e.data.events);
 				break;
 			case "queue":
+				void c.cancelQueries({
+					queryKey: keys.queue(e.data.agentId),
+					exact: true,
+				});
 				c.setQueryData(keys.queue(e.data.agentId), e.data);
 				break;
 			case "changes":

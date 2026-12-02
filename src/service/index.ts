@@ -684,6 +684,8 @@ export class PulsarService {
 			{
 				...opts.transcripts,
 				previews: new OutgoingPreviews(this.store),
+				onInput: (id, message, attempt) =>
+					this.store.confirmTranscriptDelivery(id, message, attempt),
 				isHomeAddress: (id) => id.startsWith(`${this.machineId}/`),
 				resolve: (agent) =>
 					agent.meta.subagentOf

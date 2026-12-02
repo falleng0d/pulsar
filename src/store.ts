@@ -1274,6 +1274,29 @@ export class Store {
 		).map(toMessage);
 	}
 
+	/** The addressed input appeared in the harness transcript for this delivery attempt. */
+	confirmTranscriptDelivery(
+		agentId: string,
+		messageId: string,
+		attempt: number,
+	) {
+		const result = this.db
+			.prepare(
+				`UPDATE receipts SET state = 'delivered', updated_at = ?
+			 WHERE agent_id = ? AND message_id = ? AND attempt = ? AND state = 'sent'
+			 AND (via IS NULL OR via NOT IN (?, ?))`,
+			)
+			.run(
+				Date.now(),
+				agentId,
+				messageId,
+				attempt,
+				PI_STEER_OWNED,
+				ACP_STEER_OWNED,
+			);
+		if (result.changes) this.writes++;
+	}
+
 	/**
 	 * Messages waiting for an agent, oldest first. A message pushed into the
 	 * agent's conversation is `delivered`, not waiting, so it is not repeated.

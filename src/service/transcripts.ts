@@ -7,7 +7,11 @@ import {
 	type TranscriptListener,
 	TranscriptTailer,
 } from "../transcripts/tailer.ts";
-import type { MediaType, TranscriptPage } from "../transcripts/types.ts";
+import type {
+	MediaType,
+	TranscriptEvent,
+	TranscriptPage,
+} from "../transcripts/types.ts";
 import type { Agent } from "../types.ts";
 import type { Principal } from "./caller.ts";
 import { OPERATOR_ID } from "./caller.ts";
@@ -85,6 +89,11 @@ export function subagentMissing(agent: Agent): TranscriptMissing {
 export class Transcripts {
 	readonly tailer: TranscriptTailer;
 	private readonly previews?: OutgoingPreviews;
+	private readonly onInput?: (
+		agentId: string,
+		messageId: string,
+		attempt: number,
+	) => void;
 	private readonly lookup: (agentId: string) => Agent | undefined;
 	private readonly resolve: (
 		agent: Agent,
@@ -112,6 +121,7 @@ export class Transcripts {
 		opts: {
 			pollMs?: number;
 			previews?: OutgoingPreviews;
+			onInput?: (agentId: string, messageId: string, attempt: number) => void;
 			resolveMs?: number;
 			/** Why an agent has no transcript; the driver's answer by default. */
 			missing?: (agent: Agent) => TranscriptMissing;
@@ -124,6 +134,7 @@ export class Transcripts {
 	) {
 		this.lookup = lookup;
 		this.previews = opts.previews;
+		this.onInput = opts.onInput;
 		this.isHomeAddress = opts.isHomeAddress ?? (() => false);
 		this.ensure = opts.ensure ?? (async () => {});
 		const resolve = opts.resolve ?? driverTranscript;
@@ -139,6 +150,20 @@ export class Transcripts {
 			...(opts.pollMs ? { pollMs: opts.pollMs } : {}),
 			...(opts.resolveMs ? { resolveMs: opts.resolveMs } : {}),
 		});
+	}
+
+	private events(agentId: string, events: TranscriptEvent[]) {
+		for (const event of events)
+			if (
+				(event.role === "user" || event.role === "peer") &&
+				event.pulsar?.messageId
+			)
+				this.onInput?.(
+					agentId,
+					event.pulsar.messageId,
+					event.pulsar.attempt ?? 1,
+				);
+		return this.previews?.events(agentId, events) ?? events;
 	}
 
 	private agent(agentId: string): Agent {
@@ -234,7 +259,7 @@ export class Transcripts {
 		return page
 			? {
 					...page,
-					events: this.previews?.events(agent.id, page.events) ?? page.events,
+					events: this.events(agent.id, page.events),
 					available: true,
 				}
 			: {
@@ -281,10 +306,8 @@ export class Transcripts {
 	/** Live events for an agent; returns the unsubscribe function. */
 	subscribe(agentId: string, fn: TranscriptListener): () => void {
 		if (this.remoteId(agentId)) return this.remote!.subscribe(agentId, fn);
-		const listener: TranscriptListener = this.previews
-			? (events) =>
-					fn(this.previews!.events(this.lookup(agentId)?.id ?? agentId, events))
-			: fn;
+		const listener: TranscriptListener = (events) =>
+			fn(this.events(this.lookup(agentId)?.id ?? agentId, events));
 		if (!this.lookup(agentId)) {
 			// Resolve a saved conversation or discover a child before following it.
 			let off: (() => void) | null = null;

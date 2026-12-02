@@ -206,6 +206,32 @@ describe("what the queue lists", () => {
 		}
 	});
 
+	test("transcript delivery clears only the matching handed-off attempt and keeps the final reply", async () => {
+		const t = setup();
+		try {
+			const { agent } = t.connect("extension");
+			const msg = await t.userSend(
+				agent.id,
+				"already in the conversation",
+				USER,
+				"urgent",
+			);
+			const state = () => t.store.receipt(msg.id, agent.id)?.state;
+			expect(state()).toBe("sent");
+			t.store.confirmTranscriptDelivery("other", msg.id, 1);
+			t.store.confirmTranscriptDelivery(agent.id, msg.id, 2);
+			expect(state()).toBe("sent");
+			t.store.confirmTranscriptDelivery(agent.id, msg.id, 1);
+			expect(state()).toBe("delivered");
+			expect(await t.list(agent.id)).toEqual([]);
+			t.store.markReplied(agent.id, msg.id, Date.now());
+			t.store.confirmTranscriptDelivery(agent.id, msg.id, 1);
+			expect(state()).toBe("replied");
+		} finally {
+			t.done();
+		}
+	});
+
 	test.each(["pi", "dirac"])(
 		"a %s-owned steer survives a daemon restart and is never offered for a second delivery",
 		async (harness) => {

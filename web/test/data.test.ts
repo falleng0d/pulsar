@@ -377,6 +377,38 @@ describe("stream events patch the right keys", () => {
 		);
 	});
 
+	test("an old HTTP response cannot put a completed message back in the queue", async () => {
+		const { client, live } = rig();
+		const pending = Promise.withResolvers<unknown>();
+		const receiptFetch = client.fetchQuery({
+			queryKey: keys.receipts("m"),
+			queryFn: () => pending.promise,
+		});
+		const queueFetch = client.fetchQuery({
+			queryKey: keys.queue("a"),
+			queryFn: () => pending.promise,
+		});
+		live.onEvent({
+			type: "queue",
+			data: { agentId: "a", items: [] },
+		});
+		const receipt = {
+			messageId: "m",
+			totals: { done: 1 },
+			full: false,
+			message: { id: "m" } as never,
+			items: [],
+			total: 1,
+			replies: [],
+			nextCursor: null,
+		};
+		live.onEvent({ type: "receipts", data: receipt });
+		pending.resolve({ state: "queued" });
+		await Promise.allSettled([receiptFetch, queueFetch]);
+		expect(client.getQueryData(keys.queue("a"))).toMatchObject({ items: [] });
+		expect(client.getQueryData(keys.receipts("m"))).toEqual(receipt);
+	});
+
 	test("attention, count, receipts, results and approvals land on their keys", () => {
 		const { client, live } = rig();
 		const item = {
