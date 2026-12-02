@@ -160,6 +160,7 @@ test("native pi uploads and transcripts use only the exact first-level SDK sessi
 		off = svc.transcripts.subscribe(target, (batch) => {
 			for (const event of batch) liveText.push(event.text);
 		});
+		await svc.transcripts.ready(target);
 		const human = {
 			kind: "human",
 			login: "fixture@example.test",

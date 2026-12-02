@@ -38,6 +38,7 @@ import { driverMissing, subagentMissing } from "../src/service/transcripts.ts";
 import { Store } from "../src/store.ts";
 import {
 	dedupe,
+	MAX_READ,
 	type ResolvedTranscript,
 	TranscriptTailer,
 } from "../src/transcripts/tailer.ts";
@@ -1022,6 +1023,46 @@ describe("tailer", () => {
 		off();
 	});
 
+	test("catch-up pauses at a partial long record and resumes at its newline", async () => {
+		const file = join(dir, "pi.jsonl");
+		writeFileSync(file, "");
+		sources.set("p", fileSource(file));
+		make({ pollMs: 60_000 });
+		const c = collector();
+		tailer.subscribe("p", c.fn);
+		await tailer.ready("p");
+
+		appendFileSync(file, line("large", "x".repeat(MAX_READ)).trimEnd());
+		await tailer.poke("p");
+		expect(c.events).toHaveLength(0);
+		appendFileSync(file, `\n${line("following", "hello")}`);
+		await tailer.poke("p");
+		await c.wait(2);
+		expect(c.events.map((e) => e.id)).toEqual(["large", "following"]);
+	});
+
+	test("unsubscribing during resolution discards the pending file attachment", async () => {
+		const file = join(dir, "pi.jsonl");
+		writeFileSync(file, line("existing", "previous turn"));
+		const pending = Promise.withResolvers<ResolvedTranscript>();
+		make({ resolve: () => pending.promise });
+		const off = tailer.subscribe("p", () => {});
+		const ready = tailer.ready("p");
+		off();
+
+		let parsed = false;
+		pending.resolve({
+			...fileSource(file),
+			parse: () => {
+				parsed = true;
+				return [];
+			},
+		});
+		await ready;
+		expect(parsed).toBe(false);
+		expect(tailer.watching).toBe(0);
+	});
+
 	test("results appended live find calls written before subscribing", async () => {
 		const file = join(dir, "pi.jsonl");
 		const lines = readFileSync(PI, "utf8").split("\n");
@@ -1219,6 +1260,40 @@ describe("tailer", () => {
 		appendFileSync(file, line("k2", "two"));
 		await c.wait(1);
 		expect(c.events.map((e) => e.id)).toEqual(["k2"]);
+	});
+
+	test("ready waits for a poll source to establish its initial history", async () => {
+		const started = Promise.withResolvers<void>();
+		const firstPage = Promise.withResolvers<TranscriptPage>();
+		sources.set("oc", {
+			source: {
+				kind: "poll",
+				fetch: () => {
+					started.resolve();
+					return firstPage.promise;
+				},
+			},
+			parse: () => [],
+		});
+		make();
+		const c = collector();
+		tailer.subscribe("oc", c.fn);
+		let ready = false;
+		const attached = tailer.ready("oc").then(() => {
+			ready = true;
+		});
+		await started.promise;
+		await new Promise<void>((resolve) => setImmediate(resolve));
+		expect(ready).toBe(false);
+		firstPage.resolve({
+			events: [
+				{ id: "old", ts: 1, role: "user", kind: "text", text: "history" },
+			],
+			cursor: null,
+		});
+		await attached;
+		expect(ready).toBe(true);
+		expect(c.events).toHaveLength(0);
 	});
 
 	test("poll sources: pages pass through; live emits new and changed events", async () => {

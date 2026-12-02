@@ -480,7 +480,6 @@ class Watcher {
 	private state: ParseState = newParseState();
 	// Poll sources.
 	private seen = new Map<string, string>();
-	private inFlight = false;
 	private closed = false;
 	/** The first attach follows the file from its end; later ones read it from the start. */
 	private attached = false;
@@ -538,12 +537,9 @@ class Watcher {
 				`transcript resolve ${this.agentId} failed: ${(e as Error).message}`,
 			);
 		}
+		if (this.closed) return;
 		this.resolved = resolved;
-		if (!resolved) return;
-		if (resolved.source.kind === "poll") {
-			void this.poll(true);
-			return;
-		}
+		if (!resolved || resolved.source.kind === "poll") return;
 		this.path = resolved.source.path;
 		const st = await statOrNull(this.path);
 		if (!st) {
@@ -640,16 +636,17 @@ class Watcher {
 	private watchFile() {
 		this.fsWatch?.close();
 		this.fsWatch = null;
-		if (!this.path) return;
+		if (this.closed || !this.path) return;
 		try {
-			this.fsWatch = watch(
+			const watcher = watch(
 				this.path,
 				{ persistent: false },
 				() => void this.tick(),
 			);
-			this.fsWatch.on("error", () => {
-				this.fsWatch?.close();
-				this.fsWatch = null;
+			this.fsWatch = watcher;
+			watcher.on("error", () => {
+				watcher.close();
+				if (this.fsWatch === watcher) this.fsWatch = null;
 			});
 		} catch {
 			// The poll still runs.
@@ -657,7 +654,7 @@ class Watcher {
 	}
 
 	private emit(events: TranscriptEvent[]) {
-		if (events.length === 0) return;
+		if (this.closed || events.length === 0) return;
 		for (const sub of this.subs) sub.push(events);
 		this.onEmit(this.agentId, events);
 	}
@@ -682,15 +679,16 @@ class Watcher {
 
 	private async step() {
 		try {
+			const attaching = !this.resolved;
 			if (!this.resolved) {
 				const initial = !this.attached;
 				this.attached = true;
 				await this.attach(initial);
 				if (!this.resolved || this.closed) return;
 			}
-			if (this.resolved.source.kind === "poll") await this.poll(false);
+			if (this.resolved.source.kind === "poll") await this.poll(attaching);
 			else {
-				await this.readFile(this.resolved);
+				if (await this.readFile(this.resolved)) this.again = true;
 				if (
 					this.resolved &&
 					!this.closed &&
@@ -736,14 +734,12 @@ class Watcher {
 		}
 		if (st.size <= this.offset) return;
 		const end = Math.min(st.size, this.offset + MAX_READ);
-		// More than one chunk behind: read the next one right after, not a tick later.
-		if (end < st.size) this.again = true;
 		let buf = await readRange(path, this.offset, end);
 		if (this.skipping) {
 			const first = buf.indexOf(NEWLINE);
 			if (first < 0) {
 				this.offset += buf.length;
-				return;
+				return buf.length > 0 && this.offset < st.size;
 			}
 			this.skipping = false;
 			this.offset += first + 1;
@@ -762,11 +758,11 @@ class Watcher {
 				this.offset += buf.length;
 				this.skipping = true;
 				this.emit([gapEvent()]);
-				return;
+				return this.offset < st.size;
 			}
 		}
 		if (nl < 0) return; // The line is still being written.
-		if (validate && !(await validate())) return;
+		if ((validate && !(await validate())) || this.closed) return;
 		const complete = buf.subarray(0, nl + 1);
 		const base = this.offset;
 		this.offset += complete.length;
@@ -779,15 +775,16 @@ class Watcher {
 			out.push(...events);
 		}
 		this.emit(out);
+		// Continue catching up only when this read advanced past a complete line.
+		return end < st.size && this.offset < st.size;
 	}
 
 	private async poll(prime: boolean) {
 		const source = this.resolved?.source;
-		if (source?.kind !== "poll" || this.inFlight) return;
-		this.inFlight = true;
+		if (source?.kind !== "poll") return;
 		try {
 			const page = await (source.poll ? source.poll() : source.fetch(null));
-			if (!page) return;
+			if (!page || this.closed) return;
 			this.images.urls(this.agentId, page.events);
 			const fresh: TranscriptEvent[] = [];
 			for (const e of page.events) {
@@ -805,8 +802,6 @@ class Watcher {
 			if (!prime && !this.closed) this.emit(fresh);
 		} catch (e) {
 			debugLog(`transcript poll ${this.agentId}: ${(e as Error).message}`);
-		} finally {
-			this.inFlight = false;
 		}
 	}
 
