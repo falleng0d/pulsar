@@ -229,8 +229,9 @@ export function composerSuite(platform: "desktop" | "phone") {
 		await composer.locator(".composer-input").fill("Look at these");
 		await send.click();
 		await expect(tiles).toHaveCount(0);
-		const bubble = page.locator(".ds-turn--user").last();
-		await expect(bubble).toContainText("Look at these");
+		const bubble = page.locator(".ds-turn--user").filter({
+			has: page.getByText("Look at these", { exact: true }),
+		});
 		const files = bubble.getByRole("list", { name: "Attachments" });
 		await expect(files).toContainText("notes.txt");
 		await expect(files.locator("img")).toHaveAttribute("alt", "shot.png");
