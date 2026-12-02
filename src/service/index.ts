@@ -81,6 +81,7 @@ import {
 	type Caller,
 	OPERATOR_ID,
 	type Principal,
+	principalLabel,
 } from "./caller.ts";
 import type { CatalogPorts } from "./catalog.ts";
 import { CatchUp } from "./catch-up.ts";
@@ -127,6 +128,7 @@ import {
 	SessionHistory,
 } from "./session-history.ts";
 import { Sessions } from "./sessions.ts";
+import { SessionSharing } from "./sharing.ts";
 import { Subagents } from "./subagents.ts";
 import {
 	driverMissing,
@@ -266,6 +268,7 @@ function kimiActorResult(
 
 export class PulsarService {
 	readonly store: Store;
+	readonly sharing: SessionSharing;
 	readonly events = new EventBus();
 	readonly sessions = new Sessions();
 	private readonly piChildren = new PiChildren(this);
@@ -366,6 +369,7 @@ export class PulsarService {
 
 	constructor(opts: ServiceOptions) {
 		this.store = opts.store;
+		this.sharing = new SessionSharing(this.store);
 		this.scan = opts.scan ?? true;
 		this.searchBackfillMs = opts.search?.backfillMs ?? BACKFILL_MS;
 		this.serviceMode = opts.serviceMode ?? false;
@@ -388,6 +392,7 @@ export class PulsarService {
 			events: this.events,
 		});
 		this.registry.hasNativePiChildren = (agent) => this.piChildren.has(agent);
+		this.registry.markedShared = (agent) => this.sharing.marked(agent);
 		this.subagents.piHostRows = (agent, key) =>
 			this.piChildren.list(agent, key);
 		this.registry.onAttentionChange = (id) => {
@@ -660,6 +665,21 @@ export class PulsarService {
 				);
 			},
 			onAgent: (id) => this.interest.note(id),
+			shareAgent: (agent, user) => {
+				const owner = this.sharing.homeOperator;
+				if (!owner)
+					throw new RpcError(
+						"unsupported",
+						"Session sharing requires a configured server",
+					);
+				this.sharing.change(
+					agent,
+					owner,
+					true,
+					this.sharing.get(agent, owner).revision,
+					principalLabel(user),
+				);
+			},
 			...opts.launch,
 		});
 		const hostedWrites = new HostedWrites(this.store, undefined, (provider) =>
@@ -1063,6 +1083,12 @@ export class PulsarService {
 	 * machines that did not answer.
 	 */
 	async askPool(q: AskRequest, as: Principal): Promise<AskResponse> {
+		const caller =
+			as.kind === "agent" ? this.registry.get(as.agentId) : undefined;
+		if (caller && this.registry.sharedActor(caller))
+			return withoutTranscriptText(
+				await this.ask.local(q, { sharedOnly: true }),
+			);
 		const answer = await this.askPoolAll(q, as);
 		// What other agents said is their transcript: agents (who read only
 		// their own) get the metadata and touched files, not the text.
@@ -2046,6 +2072,16 @@ export class PulsarService {
 		}
 		switch (method) {
 			case "status":
+				if (
+					callerId &&
+					registry.get(callerId) &&
+					registry.sharedActor(registry.get(callerId)!)
+				)
+					return {
+						version: VERSION,
+						protocol: PROTOCOL_VERSION,
+						agents: registry.live().filter((a) => registry.isShared(a)).length,
+					};
 				return {
 					version: VERSION,
 					protocol: PROTOCOL_VERSION,
@@ -2075,13 +2111,19 @@ export class PulsarService {
 				};
 			}
 			case "list":
-				return registry.list(String(p.selector ?? "*"), Boolean(p.includeGone));
+				return registry.list(
+					String(p.selector ?? "*"),
+					Boolean(p.includeGone),
+					claudeChild ?? (callerId ? registry.get(callerId) : undefined),
+				);
 			case "send":
+				if (p.replyTo != null)
+					throw new RpcError("bad_request", "use reply to answer a message");
 				return await mailbox.send(claudeChild ?? registry.sender(caller), {
 					to: String(p.to ?? ""),
 					body: String(p.body ?? ""),
 					priority: (p.priority as Priority) ?? "normal",
-					replyTo: (p.replyTo as string) ?? null,
+					replyTo: null,
 					expectReply: Boolean(p.expectReply),
 				});
 			case "reply":
@@ -2310,7 +2352,7 @@ export class PulsarService {
 						throw new RpcError("bad_request", "Invalid Kimi read arguments.");
 					if (p.kind === "list") {
 						const candidates = registry
-							.list("*")
+							.list("*", false, sender)
 							.filter(
 								(a) =>
 									a.id !== sender.id &&
@@ -2371,7 +2413,7 @@ export class PulsarService {
 						rows.push({
 							value: {
 								id: message.id,
-								from: message.fromId,
+								from: registry.messageFor(message, sender).fromId,
 								body: message.body.slice(start, end),
 								offset: start,
 								bodyTruncated: split,
@@ -2988,14 +3030,41 @@ export class PulsarService {
 		if (this.tails.has(caller) || caller.closed.aborted) return;
 		this.tails.add(caller);
 		const off = this.events.onAny((event, data) => {
-			if (event === "agent") caller.emit(event, data);
+			if (event === "agent") {
+				const id = agentIdOf(caller.principal);
+				const viewer = id && this.registry.get(id);
+				const info = data as ServiceEvents["agent"];
+				const target = this.registry.get(info.agent.id);
+				if (!viewer || (target && this.registry.canDiscover(viewer, target)))
+					caller.emit(event, data);
+			}
 			if (event !== "message") return;
 			const me = agentIdOf(caller.principal);
-			const { message, recipients } = data as ServiceEvents["message"];
+			const { message } = data as ServiceEvents["message"];
 			if (me && me !== OPERATOR_ID) {
-				const name = this.registry.get(me)?.name;
-				if (message.fromId !== me && !(name && recipients.includes(name)))
+				if (message.fromId !== me) {
+					if (
+						!Object.hasOwn(this.store.replyRefs(message.id) ?? {}, me) &&
+						!this.store.receipt(message.id, me)
+					)
+						return;
+					caller.emit(event, {
+						message: this.registry.messageFor(
+							{ ...message, to: me },
+							this.registry.self(caller),
+						),
+						recipients: [me],
+					});
 					return;
+				}
+				const view = this.registry.messageFor(
+					message,
+					this.registry.self(caller),
+				);
+				if (view.to !== message.to) {
+					caller.emit(event, { message: view, recipients: [view.to] });
+					return;
+				}
 			}
 			caller.emit(event, data);
 		});

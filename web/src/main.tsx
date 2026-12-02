@@ -84,11 +84,18 @@ if (vv) {
 const root = document.getElementById("app");
 if (root) {
 	root.textContent = "";
-	createRoot(root).render(<App />);
+	const appRoot = createRoot(root);
+	if (location.pathname === "/shared") {
+		void import("./features/sharing/SharedPage.tsx").then(({ SharedPage }) =>
+			appRoot.render(<SharedPage />),
+		);
+	} else {
+		appRoot.render(<App />);
+		void boot();
+	}
 	// The boot guard (public/boot.js) stops treating errors as a failed boot.
 	document.documentElement.setAttribute("data-booted", "");
 }
-void boot();
 
 // End-to-end tests only: a test's init script sets `__pulsarE2E` before the
 // app loads (never set otherwise), and gets the toast and registry APIs.

@@ -53,6 +53,7 @@ export interface SavedSearchPeer extends SavedSearchCoverage {
  * first part is a local agent id (`harness:…`, never a bare machine id).
  */
 export interface PoolView extends ActingRelay {
+	sharedSessionUrl?(address: string): string | null;
 	/** This node's machine id. */
 	readonly machineId: string;
 	/** Remote agents, including those on machines that can't be reached now. */

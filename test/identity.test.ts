@@ -65,6 +65,19 @@ function runner(results: Record<string, RunResult>) {
 }
 
 describe("tailscale parsing", () => {
+	test("team admission binds an untagged user ID to the provider domain", () => {
+		const user = fixture("whois.json");
+		expect(parseWhois(user, "tail1234.ts.net")?.sharedOperator).toBe(
+			JSON.stringify(["tailscale", "tail1234.ts.net", "1234567890"]),
+		);
+		expect(parseWhois(user, "ts.net")?.sharedOperator).toBeUndefined();
+		expect(parseWhois(user)?.sharedOperator).toBeUndefined();
+		expect(
+			parseWhois(fixture("whois-tagged.json"), "tail1234.ts.net")
+				?.sharedOperator,
+		).toBeUndefined();
+	});
+
 	test("whois gives the login, short node name and stable id", () => {
 		expect(parseWhois(fixture("whois.json"))).toEqual({
 			login: "me@example.com",

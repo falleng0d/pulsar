@@ -594,7 +594,7 @@ export class Deliveries {
 			expectReply: false,
 			createdAt: Date.now(),
 		};
-		this.store.addMessage(note);
+		this.store.addAddressedMessage(note, [sender.id]);
 		this.events.emit("message", { message: note, recipients: [sender.name] });
 		const from: Agent = {
 			...this.registry.operator(),
@@ -611,6 +611,7 @@ export class Deliveries {
 		const r = this.store.receipt(messageId, me.id);
 		if (
 			!r ||
+			this.store.deliveryRevoked(messageId, me.id) ||
 			!inConversation(me, this.store.receiptResumeKey(messageId, me.id))
 		)
 			throw new RpcError("not_found", `no message ${messageId} for you`);

@@ -814,6 +814,7 @@ describe.skipIf(!HAS_TMUX)("launching on this node", () => {
 			cwd: "~/proj",
 			harness: "pi",
 			workspace: "current",
+			shared: true,
 			prompt: "fix the login bug",
 			name: "login-fixer",
 		});
@@ -830,7 +831,7 @@ describe.skipIf(!HAS_TMUX)("launching on this node", () => {
 		// Not registered yet: nothing goes out, however long it waits.
 		await new Promise((r) => setTimeout(r, 300));
 		expect(sends.length).toBe(before);
-		const { agent, close } = register(home, s);
+		const { agent, close } = register(home, s, "pi", "team-launch-session");
 		try {
 			// Registered but busy: still waiting.
 			home.service.registry.setStatus(agent, "busy");
@@ -840,6 +841,10 @@ describe.skipIf(!HAS_TMUX)("launching on this node", () => {
 			home.service.registry.setStatus(agent, "idle");
 			await until(() => now(home, s.id).step === "done", 5000);
 			const done = now(home, s.id);
+			expect(
+				home.service.sharing.get(agent, home.service.sharing.homeOperator!)
+					.shared,
+			).toBe(true);
 			expect(done).toMatchObject({
 				agentId: agent.id,
 				sent: true,

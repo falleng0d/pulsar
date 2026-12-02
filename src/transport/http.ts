@@ -718,9 +718,12 @@ export class HttpTransport {
 				.then(
 					(id) => {
 						const keep = !!id && (provider.confirmed?.(addr) ?? true);
-						if (!keep && this.identities.get(socket) === lookup)
+						const team =
+							id?.sharedOperator &&
+							!isOwner(id, this.opts.owner, this.opts.ownerId ?? null);
+						if ((!keep || team) && this.identities.get(socket) === lookup)
 							this.identities.delete(socket);
-						return id;
+						return team && !keep ? null : id;
 					},
 					(e) => {
 						if (this.identities.get(socket) === lookup)
@@ -825,7 +828,38 @@ export class HttpTransport {
 					"not_owner",
 					"could not identify this connection",
 				);
-			if (!isOwner(who, this.opts.owner, this.opts.ownerId ?? null))
+			const owner = isOwner(who, this.opts.owner, this.opts.ownerId ?? null);
+			const sharedPath =
+				c.req.path === "/api/v1/shared" ||
+				c.req.path.startsWith("/api/v1/shared/");
+			const shellPath =
+				c.req.method === "GET" &&
+				([
+					"/",
+					"/shared",
+					"/boot.js",
+					"/prefs.js",
+					"/preload.js",
+					"/icon.svg",
+					"/manifest.webmanifest",
+				].includes(c.req.path) ||
+					c.req.path.startsWith("/_app/"));
+			const proofPath =
+				c.req.method === "POST" &&
+				[
+					"/api/v1/session/options",
+					"/api/v1/session/verify",
+					"/api/v1/passkeys/register/options",
+					"/api/v1/passkeys/register/verify",
+				].includes(c.req.path);
+			if (
+				!owner &&
+				!(
+					who.sharedOperator &&
+					(sharedPath || proofPath || shellPath) &&
+					sharing.any(sharingOwner)
+				)
+			)
 				return refuse(
 					c,
 					403,
@@ -840,17 +874,19 @@ export class HttpTransport {
 					"not_owner",
 					`${who.node} is denied from this pool`,
 				);
+			if (!owner && c.req.path === "/") return c.redirect("/shared");
 			// A passkey session (Authorization: Bearer) marks the user as present.
 			const bearer = /^Bearer\s+(\S+)$/i.exec(
 				c.req.header("authorization") ?? "",
 			)?.[1];
+			const login = owner ? who.login : who.sharedOperator!;
 			const session = bearer
-				? this.service.userSessions.check(bearer, who.login, who.nodeId)
+				? this.service.userSessions.check(bearer, login, who.nodeId)
 				: null;
 			c.set("session", session);
 			c.set("principal", {
 				kind: "human",
-				login: who.login,
+				login,
 				node: who.node,
 				nodeId: who.nodeId,
 				name: operatorName(who.displayName, who.login),
@@ -1113,6 +1149,226 @@ export class HttpTransport {
 		api.get("/agents", (c) => {
 			const q = parse(Q.agents, c.req.query());
 			return c.json(svc.agents(who(c), q));
+		});
+		const sharing = this.service.sharing;
+		const homeSession = (id: string) => {
+			const agent = this.service.registry.get(id);
+			if (!agent)
+				throw new RpcError("not_found", "No local session with that ID");
+			return agent;
+		};
+		const sharingOwner = JSON.stringify([
+			this.opts.rpId ?? this.opts.publicName ?? "local",
+			this.opts.ownerId ?? this.opts.owner,
+		]);
+		sharing.homeOperator = sharingOwner;
+		this.service.registry.localShared = (agent) =>
+			sharing.visible(agent, sharingOwner)?.revision ?? 0;
+		const sharedSession = (id: string, revision: number) => {
+			const agent = this.service.registry.get(id);
+			if (
+				!agent ||
+				agent.status === "gone" ||
+				!sharing.visible(agent, sharingOwner, revision)
+			)
+				throw new RpcError("not_found", "No such shared session");
+			return agent;
+		};
+		api.get("/shared", (c) =>
+			c.json({
+				sessions: this.service.registry.live(true).flatMap((agent) => {
+					const state = sharing.visible(agent, sharingOwner);
+					return state
+						? [
+								{
+									id: agent.id,
+									name: agent.name,
+									harness: agent.harness,
+									revision: state.revision,
+								},
+							]
+						: [];
+				}),
+			}),
+		);
+		const rev = z.number().int().positive();
+		api.get("/shared/:id/transcript", async (c) => {
+			requireSession(c);
+			const q = parse(
+				z
+					.object({
+						revision: z.coerce.number().int().positive(),
+						cursor: z.string().optional(),
+					})
+					.strict(),
+				c.req.query(),
+			);
+			const id = c.req.param("id");
+			sharedSession(id, q.revision);
+			const page = await this.service.transcripts.page(
+				id,
+				q.cursor ?? null,
+				who(c),
+			);
+			sharedSession(id, q.revision);
+			return c.json(page);
+		});
+		api.post("/shared/:id/send", async (c) => {
+			requireSession(c);
+			const body = parse(
+				z
+					.object({
+						body: z.string().min(1).max(LIMITS.maxBody),
+						revision: rev,
+					})
+					.strict(),
+				await jsonBody(c),
+			);
+			const agent = sharedSession(c.req.param("id"), body.revision);
+			return c.json(
+				await svc.send(who(c), { ids: [agent.id], body: body.body }),
+			);
+		});
+		api.post("/shared/:id/stop", async (c) => {
+			requireSession(c);
+			const body = parse(
+				z.object({ revision: rev }).strict(),
+				await jsonBody(c),
+			);
+			return c.json(
+				await this.service.stopAgent(
+					who(c),
+					sharedSession(c.req.param("id"), body.revision).id,
+				),
+			);
+		});
+		api.get("/shared/:id/approvals", (c) => {
+			requireSession(c);
+			const q = parse(
+				z.object({ revision: z.coerce.number().int().positive() }).strict(),
+				c.req.query(),
+			);
+			const agent = sharedSession(c.req.param("id"), q.revision);
+			return c.json(this.service.approvals.recentFor(agent.id, 120_000, agent));
+		});
+		api.post("/shared/:id/approvals/:prompt", async (c) => {
+			requireSession(c);
+			const body = parse(
+				DecideBody.extend({ revision: rev }),
+				await jsonBody(c),
+			);
+			const agent = sharedSession(c.req.param("id"), body.revision);
+			const id = c.req.param("prompt");
+			if (
+				!this.service.approvals
+					.recentFor(agent.id, 120_000, agent)
+					.some((a) => a.requestId === id)
+			)
+				throw new RpcError("not_found", "No such approval");
+			return c.json(
+				await this.service.approvals.decide(who(c), this.relyingParty(), id, {
+					decision: body.decision,
+					note: body.note,
+					answer: body.answer,
+					inputHash: body.inputHash,
+					sessionRules: body.sessionRules,
+					session: c.get("session"),
+				}),
+			);
+		});
+		api.get("/agents/:id/sharing", (c) => {
+			const id = c.req.param("id");
+			const url = this.service.registry.pool?.sharedSessionUrl?.(id);
+			if (url) return c.json({ shared: true, url });
+			const agent = this.service.registry.get(id);
+			return c.json(
+				agent && sharing.supported(agent)
+					? sharing.get(agent, sharingOwner)
+					: { available: false },
+			);
+		});
+		api.get("/shared/:id/queue", async (c) => {
+			requireSession(c);
+			const id = c.req.param("id");
+			const revision = parse(
+				z.coerce.number().int().positive(),
+				c.req.query("revision"),
+			);
+			sharedSession(id, revision);
+			const result = await this.service.queue.list(who(c), id);
+			const agent = sharedSession(id, revision);
+			return c.json(
+				result.items.map((item) => {
+					const message = this.service.store.getMessage(item.messageId);
+					const view =
+						message && this.service.registry.messageFor(message, agent);
+					return {
+						messageId: item.messageId,
+						name: item.mine ? "You" : view?.fromName,
+						body: item.body,
+						state: item.state,
+						canWithdraw: item.canWithdraw,
+						canPromote: item.canPromote,
+					};
+				}),
+			);
+		});
+		api.get("/shared/:id/modes", async (c) => {
+			requireSession(c);
+			const revision = parse(
+				z.coerce.number().int().positive(),
+				c.req.query("revision"),
+			);
+			const id = c.req.param("id");
+			sharedSession(id, revision);
+			const modes = await this.service.controls.modes(id, who(c));
+			sharedSession(id, revision);
+			return c.json(modes);
+		});
+		api.post("/shared/:id/act", async (c) => {
+			requireSession(c);
+			const body = parse(
+				z
+					.object({
+						revision: rev,
+						op: z.enum(ACTING_OPS),
+						params: z.record(z.string(), z.unknown()),
+					})
+					.strict(),
+				await jsonBody(c),
+			);
+			const id = c.req.param("id");
+			sharedSession(id, body.revision);
+			return c.json(
+				await this.service.acting.runShared(
+					who(c),
+					body.op,
+					id,
+					body.params,
+					() => sharedSession(id, body.revision),
+				),
+			);
+		});
+		api.put("/agents/:id/sharing", async (c) => {
+			requireSession(c);
+			const change = parse(
+				z
+					.object({
+						shared: z.boolean(),
+						revision: z.number().int().nonnegative(),
+					})
+					.strict(),
+				await jsonBody(c),
+			);
+			return c.json(
+				sharing.change(
+					homeSession(c.req.param("id")),
+					sharingOwner,
+					change.shared,
+					change.revision,
+					principalLabel(who(c)),
+				),
+			);
 		});
 		api.get("/agents/:id", async (c) =>
 			c.json(await svc.agent(who(c), c.req.param("id"))),

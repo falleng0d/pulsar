@@ -787,16 +787,17 @@ describe("idempotency", () => {
 		expect(thread.messages.filter((m) => m.replyTo === q.id)).toHaveLength(1);
 	});
 
-	test("a different second reply is a normal follow-up", async () => {
+	test("a recipient needs a new message before sending another answer", async () => {
 		const a = await session("s-a");
 		const b = await session("s-b");
 		const q = await ask(a, b.agent.name, "status?");
 		await until(() => b.pushes.length === 1);
 		await b.call("reply", { messageId: q.id, body: "running" });
 		await q.waiting;
-		await b.call("reply", { messageId: q.id, body: "finished" });
-		// The ask settled on the first reply; the follow-up is pushed as usual.
-		await until(() => a.pushes.some((p) => p.message.body === "finished"));
+		await expect(
+			b.call("reply", { messageId: q.id, body: "finished" }),
+		).rejects.toThrow("already answered");
+		expect(a.pushes.some((p) => p.message.body === "finished")).toBe(false);
 	});
 });
 

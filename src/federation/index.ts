@@ -1,3 +1,4 @@
+import { createHmac, randomBytes } from "node:crypto";
 import type { Identity } from "../http/identity.ts";
 import type {
 	AgentRow,
@@ -70,7 +71,9 @@ import {
 	parseHello,
 	portOf,
 	RECEIPTS2,
+	REPLY_REFS,
 	SAVED_MESSAGE_SEARCH,
+	SHARED_SESSIONS,
 	UNKNOWN_RECEIPTS,
 	type UpFrame,
 } from "./protocol.ts";
@@ -134,10 +137,13 @@ interface ServedStream {
 	machineId: string;
 	/** Opened with the user role (approvals, transcripts, changes). */
 	asOwner: boolean;
+	team: boolean;
 	end: () => void;
 }
 
 export interface FederationOptions {
+	/** Returns an admitted, provider-scoped operator for a team peer. */
+	sharedOperator?: (node: TailnetNode) => string | null;
 	tailnet: Tailnet;
 	/** The pool owner's login; read from the tailnet's self node by default. */
 	owner?: string;
@@ -243,6 +249,8 @@ const ACTING_RUN_TIMEOUT_MS = 180_000;
 export class Federation implements PoolView {
 	readonly state = new PoolState();
 	readonly feed: LocalFeed;
+	private readonly teamFeed: LocalFeed;
+	private readonly sharedOperator: (node: TailnetNode) => string | null;
 	readonly transcripts: RemoteTranscriptReader;
 	readonly changes: RemoteChangesReader;
 	readonly usage: RemoteUsage;
@@ -354,6 +362,8 @@ export class Federation implements PoolView {
 		};
 		service.onPoolChange = () => this.recheckServed();
 		this.feed = new LocalFeed(service, opts.feedLog);
+		this.teamFeed = new LocalFeed(service, opts.feedLog, true);
+		this.sharedOperator = opts.sharedOperator ?? (() => null);
 		this.transcripts = new RemoteTranscriptReader(this, (notice) =>
 			this.service.events.emit("sessionNotice", notice),
 		);
@@ -455,6 +465,19 @@ export class Federation implements PoolView {
 	}
 
 	// --- PoolView ---
+
+	sharedSessionUrl(address: string): string | null {
+		const target = splitAddress(address);
+		const peer = target && this.state.peers.get(target.machineId);
+		if (
+			!target ||
+			!peer ||
+			peer.link !== "tailnet" ||
+			!peer.fed.get(target.localId)?.shared
+		)
+			return null;
+		return `${this.rpFor(peer).origins[0]}/shared#${encodeURIComponent(target.localId)}`;
+	}
 
 	observedSubagent(address: string) {
 		return this.state.observedSubagent(address);
@@ -1150,6 +1173,15 @@ export class Federation implements PoolView {
 		fromUser: boolean,
 		targets: Agent[],
 	): Pick<Receipt, "state" | "detail" | "via"> {
+		const peer = this.state.peers.get(machineId);
+		const teamOperator = peer && this.teamOperator(peer);
+		if (teamOperator && (fromUser || sender.id === "cli:operator"))
+			return {
+				state: "refused",
+				via: "pool",
+				detail:
+					"Open the shared session on its home server to send as an operator.",
+			};
 		const now = Date.now();
 		this.service.store.outboxAdd(
 			machineId,
@@ -1157,7 +1189,15 @@ export class Federation implements PoolView {
 			targets.map((t) => t.meta.localId ?? t.id.slice(t.id.indexOf("/") + 1)),
 			now,
 			now + this.iv.outboxExpiryMs,
-			JSON.stringify(this.senderFrame(sender, fromUser)),
+			JSON.stringify({
+				...this.senderFrame(sender, fromUser),
+				teamOperator,
+				targetRevisions: Object.fromEntries(
+					targets
+						.filter((t) => t.shared)
+						.map((t) => [t.meta.localId, t.sharedRevision]),
+				),
+			}),
 		);
 		setImmediate(() => this.flushSafe(machineId));
 		return {
@@ -1210,6 +1250,18 @@ export class Federation implements PoolView {
 			timeoutMs?: number;
 		} = {},
 	): Promise<Response> {
+		if (!this.personalPeer(node) && !this.teamPeer(node))
+			throw new RpcError("forbidden", "Peer is no longer admitted");
+		if (
+			this.teamPeer(node) &&
+			!["/fed/v1/hello", "/fed/v1/stream", "/fed/v1/frames"].includes(
+				path.split("?")[0]!,
+			)
+		)
+			throw new RpcError(
+				"forbidden",
+				"Open the shared session on its home server",
+			);
 		const { version, stream, timeoutMs, ...rest } = init;
 		const signals = [rest.signal].filter((s): s is AbortSignal => Boolean(s));
 		if (!stream)
@@ -1233,6 +1285,11 @@ export class Federation implements PoolView {
 		frames: UpFrame[],
 		timeoutMs?: number,
 	): Promise<FrameResult[]> {
+		if (this.teamPeer(peer.node) && frames.some((f) => f.type === "act"))
+			throw new RpcError(
+				"forbidden",
+				"Use the shared session on its home server",
+			);
 		const res = await this.request(peer.node, "/fed/v1/frames", {
 			method: "POST",
 			body: JSON.stringify({ frames }),
@@ -1311,6 +1368,54 @@ export class Federation implements PoolView {
 		return this.discovering;
 	}
 
+	private personalPeer(node: TailnetNode): boolean {
+		return (
+			this.members.admits(node, this.owner, this.ownerId) &&
+			(node.tags.length > 0 ||
+				(!!this.owner && isOwner(node, this.owner, this.ownerId)))
+		);
+	}
+
+	private teamPeer(node: TailnetNode): boolean {
+		return (
+			!this.personalPeer(node) &&
+			this.members.entry(node.nodeId)?.verdict !== "deny" &&
+			!!this.sharedOperator(node)
+		);
+	}
+
+	private teamOperator(peer: Peer) {
+		return this.teamPeer(peer.node) ? this.sharedOperator(peer.node) : null;
+	}
+
+	private peerFeed(peer: Peer) {
+		if (this.personalPeer(peer.node)) return this.feed;
+		if (this.teamPeer(peer.node)) return this.teamFeed;
+		throw new RpcError("forbidden", "Peer is no longer admitted");
+	}
+
+	private admitsPeer(peer: Peer, who: Identity) {
+		if (
+			this.state.peers.get(peer.machineId) !== peer ||
+			!this.owner ||
+			peer.node.nodeId !== who.nodeId ||
+			peer.node.login !== who.login ||
+			(peer.node.userId && peer.node.userId !== who.userId)
+		)
+			return false;
+		if (this.personalPeer(peer.node))
+			return this.members.admitsCaller(who, this.owner, this.ownerId);
+		return (
+			this.teamPeer(peer.node) &&
+			this.features.includes(SHARED_SESSIONS) &&
+			this.features.includes(REPLY_REFS) &&
+			!!who.sharedOperator &&
+			this.sharedOperator(peer.node) === who.sharedOperator &&
+			!!peer.hello?.features.includes(SHARED_SESSIONS) &&
+			!!peer.hello.features.includes(REPLY_REFS)
+		);
+	}
+
 	private async discoverOnce() {
 		if (this.stopped) return;
 		const st = await this.tailnet.status();
@@ -1331,8 +1436,16 @@ export class Federation implements PoolView {
 		for (const node of st.peers) {
 			if (node.nodeId === st.self.nodeId) continue;
 			const known = this.state.byNode.get(node.nodeId);
-			const peer = known ? this.state.peers.get(known) : undefined;
-			if (!this.members.admits(node, this.owner, this.ownerId)) {
+			let peer = known ? this.state.peers.get(known) : undefined;
+			if (
+				peer &&
+				(this.personalPeer(peer.node) !== this.personalPeer(node) ||
+					this.sharedOperator(peer.node) !== this.sharedOperator(node))
+			) {
+				this.state.remove(peer.machineId);
+				peer = undefined;
+			}
+			if (!this.personalPeer(node) && !this.teamPeer(node)) {
 				if (peer) this.state.remove(peer.machineId);
 				continue;
 			}
@@ -1428,6 +1541,15 @@ export class Federation implements PoolView {
 		}
 		this.probeBackoff.delete(node.nodeId);
 		if (hello.machineId === this.machineId) return null;
+		if (
+			this.teamPeer(node) &&
+			(!hello.features.includes(SHARED_SESSIONS) ||
+				!hello.features.includes(REPLY_REFS))
+		) {
+			const known = this.state.byNode.get(node.nodeId);
+			if (known) this.state.remove(known);
+			return null;
+		}
 		// A peer's machine name is its Tailscale name, not what its hello says.
 		hello = { ...hello, name: node.name };
 		if (this.claimsAnother(node, hello)) return null;
@@ -1642,6 +1764,8 @@ export class Federation implements PoolView {
 		if (peer.link === "upgrade" && peer.version === null) return;
 		peer.stream?.abort();
 		peer.stream = null;
+		if (peer.agents.size && this.teamPeer(peer.node))
+			this.state.snapshot(peer, this.teamFeed.bootId, 0, []);
 		if (!this.state.setLink(peer, link)) return;
 		// Receipts of what waits for it now say why.
 		for (const e of this.service.store.outboxFor(peer.machineId))
@@ -1659,6 +1783,8 @@ export class Federation implements PoolView {
 	private tick() {
 		if (this.stopped) return;
 		this.feed.tick();
+		if ([...this.state.peers.values()].some((p) => this.teamPeer(p.node)))
+			this.teamFeed.tick();
 		const now = Date.now();
 		for (const peer of this.state.peers.values()) {
 			if (peer.version === null || peer.link === "asleep") continue;
@@ -1682,7 +1808,7 @@ export class Federation implements PoolView {
 		peer.nextHeartbeat = Date.now() + jitter(this.iv.heartbeatMs);
 		try {
 			const [r] = await this.post(peer, [
-				{ type: "digest", digest: this.feed.digest(this.machineId) },
+				{ type: "digest", digest: this.peerFeed(peer).digest(this.machineId) },
 			]);
 			if (!r?.ok) throw new Error(r ? r.message : "no answer");
 			this.heard(peer);
@@ -1758,6 +1884,21 @@ export class Federation implements PoolView {
 			frame = JSON.parse(data) as Record<string, unknown>;
 		} catch {
 			return;
+		}
+		if (this.teamPeer(peer.node)) {
+			// A team peer can publish its own shared agents. Approval and child events are private-pool features.
+			for (const field of ["agents", "upserts"]) {
+				const rows = frame[field];
+				if (Array.isArray(rows))
+					frame[field] = rows
+						.filter(
+							(row) =>
+								row?.shared === true &&
+								Number.isSafeInteger(row.sharedRevision) &&
+								row.sharedRevision > 0,
+						)
+						.map(({ approvals, childStatuses, turn, ...row }) => row);
+			}
 		}
 		const bootId = String(frame.bootId ?? "");
 		const seq = Number(frame.seq);
@@ -1845,7 +1986,27 @@ export class Federation implements PoolView {
 					[];
 				for (const entry of entries) {
 					const message = store.getMessage(entry.messageId);
-					if (message) batch.push({ entry, message });
+					if (
+						(this.parseSender(entry.sender)?.teamOperator ?? null) !==
+						this.teamOperator(peer)
+					) {
+						for (const id of entry.targetIds)
+							this.writeRemoteReceipt(peer, entry.messageId, {
+								agentId: id,
+								agentName: id,
+								state: "refused",
+								via: "pool",
+								detail: "The destination operator changed",
+								updatedAt: Date.now(),
+							});
+						store.outboxDone(machineId, entry.messageId);
+						continue;
+					}
+					entry.targetIds = entry.targetIds.filter(
+						(id) =>
+							!store.deliveryRevoked(entry.messageId, `${machineId}/${id}`),
+					);
+					if (message && entry.targetIds.length) batch.push({ entry, message });
 					else store.outboxDone(machineId, entry.messageId);
 				}
 				if (batch.length === 0) continue;
@@ -1858,13 +2019,14 @@ export class Federation implements PoolView {
 					try {
 						results = await this.post(
 							peer,
-							batch.map(({ entry, message }) => ({
-								type: "deliver",
-								message,
-								targets: entry.targetIds,
-								from:
+							batch.map(({ entry, message }) =>
+								this.deliveryFrame(
+									peer,
+									message,
+									entry.targetIds,
 									this.parseSender(entry.sender) ?? this.storedSender(message),
-							})),
+								),
+							),
 						);
 					} catch (e) {
 						const error = (e as Error).message;
@@ -1930,8 +2092,112 @@ export class Federation implements PoolView {
 		return jitter(Math.min(1000 * 2 ** attempts, 60_000));
 	}
 
+	private aliasSecret?: string;
+	private returnAlias(peer: string, thread: string, sender: string) {
+		if (!this.aliasSecret) {
+			const store = this.service.store;
+			store.metaSetOnce("team_return_secret", randomBytes(32).toString("hex"));
+			this.aliasSecret = store.metaGet("team_return_secret")!;
+		}
+		return (
+			"return:" +
+			createHmac("sha256", this.aliasSecret)
+				.update(JSON.stringify([peer, thread, sender]))
+				.digest("hex")
+		);
+	}
+
+	private deliveryFrame(
+		peer: Peer,
+		message: Message,
+		targets: string[],
+		from: FedSender,
+	): UpFrame {
+		const {
+			targetRevisions,
+			teamOperator: _audience,
+			...wireSender
+		} = from as FedSender & {
+			targetRevisions?: Record<string, number>;
+			teamOperator?: string | null;
+		};
+		from = wireSender;
+		const common = {
+			type: "deliver" as const,
+			targets,
+			...(targetRevisions && { targetRevisions }),
+			...this.replyFields(peer.machineId, message, targets, targetRevisions),
+		};
+		if (this.personalPeer(peer.node)) return { ...common, message, from };
+		if (!this.teamPeer(peer.node))
+			throw new RpcError("forbidden", "Peer access changed");
+		const agent = this.service.registry.get(message.fromId);
+		if (from.kind !== "agent")
+			throw new RpcError("forbidden", "Team agents must send from a session");
+		if (agent && this.service.registry.isShared(agent))
+			return {
+				...common,
+				message: { ...message, to: targets.join(",") },
+				from,
+			};
+		const id = this.returnAlias(
+			peer.machineId,
+			message.threadId,
+			message.fromId,
+		);
+		return {
+			...common,
+			message: {
+				...message,
+				fromId: id,
+				fromName: "Personal agent",
+				to: targets.join(","),
+			},
+			from: {
+				kind: "agent",
+				id,
+				name: "Personal agent",
+				harness: "unknown",
+				project: null,
+			},
+		};
+	}
+
+	private replyFields(
+		machineId: string,
+		message: Message,
+		targets: string[],
+		revisions?: Record<string, number>,
+	) {
+		if (!this.peerHas(machineId, REPLY_REFS)) return {};
+		const store = this.service.store;
+		const refs = store.replyRefs(message.id);
+		const replyProof = message.replyTo
+			? store.replyRefs(message.replyTo)?.[message.fromId]
+			: undefined;
+		if (refs) {
+			for (const id of targets)
+				store.requireReplyProof(
+					message.id,
+					`${machineId}/${id}`,
+					revisions?.[id],
+					this.teamOperator(this.state.peers.get(machineId)!),
+				);
+		}
+		return {
+			...(refs && {
+				replyRefs: Object.fromEntries(
+					targets.map((id) => [id, refs[`${machineId}/${id}`]!]),
+				),
+			}),
+			...(replyProof && { replyProof }),
+		};
+	}
+
 	/** The sender frame stored with an outbox entry. */
-	private parseSender(raw: string | null): FedSender | null {
+	private parseSender(
+		raw: string | null,
+	): (FedSender & { teamOperator?: string | null }) | null {
 		if (!raw) return null;
 		try {
 			const f = JSON.parse(raw) as FedSender;
@@ -2059,10 +2325,20 @@ export class Federation implements PoolView {
 		const byPeer = new Map<string, ReceiptUpdate[]>();
 		for (const t of tracked) {
 			const id = t.messageId;
+			const peer = this.state.peers.get(t.machineId);
+			if (
+				!peer ||
+				this.teamOperator(peer) !== this.service.store.originOperator(id)
+			)
+				continue;
 			const targets = new Set(t.targets);
 			const receipts = this.service.store
 				.receiptsFor(id)
-				.filter((r) => targets.has(r.agentId));
+				.filter(
+					(r) =>
+						targets.has(r.agentId) &&
+						!this.service.store.deliveryRevoked(id, r.agentId),
+				);
 			const sig = receiptSig(receipts);
 			if (sig === t.sig) continue;
 			const receipts2 = this.peerHas(t.machineId, RECEIPTS2);
@@ -2123,7 +2399,12 @@ export class Federation implements PoolView {
 				"not_ready",
 				"this node does not know its pool owner yet",
 			);
-		if (!this.members.admitsCaller(who, owner, this.ownerId))
+		if (
+			!this.members.admitsCaller(who, owner, this.ownerId) &&
+			!(
+				who.sharedOperator && this.members.entry(who.nodeId)?.verdict !== "deny"
+			)
+		)
 			return refuse(403, "not_in_pool", `${who.node} is not in this pool`);
 		if (path === "/fed/v1/hello" && req.method === "GET") {
 			const hello: FedHello = {
@@ -2149,7 +2430,7 @@ export class Federation implements PoolView {
 			who,
 			portOf(req.headers.get(FED_PORT_HEADER)),
 		);
-		if (!peer)
+		if (!peer || !this.admitsPeer(peer, who))
 			return refuse(
 				403,
 				"unknown_peer",
@@ -2181,8 +2462,11 @@ export class Federation implements PoolView {
 						"`frames` must be an array of at most 500",
 					);
 				const results: FrameResult[] = [];
-				for (const f of frames)
+				for (const f of frames) {
+					if (!this.admitsPeer(peer, who))
+						return refuse(403, "forbidden", "Peer access changed");
 					results.push(await this.frame(peer, principal, f, userCapable));
+				}
 				return json({ results });
 			}
 			if (path === "/fed/v1/stream" && req.method === "GET") {
@@ -2243,7 +2527,7 @@ export class Federation implements PoolView {
 		if (known) return this.state.peers.get(known) ?? null;
 		const st = await this.tailnet.status();
 		const node = st?.peers.find((n) => n.nodeId === who.nodeId);
-		if (!node || !st || !this.members.admits(node, this.owner, this.ownerId))
+		if (!node || !st || (!this.personalPeer(node) && !this.teamPeer(node)))
 			return null;
 		// One inline probe per node per 10 s: an admitted node with no pulsar
 		// answering can't make every request run `tailscale status` and probes.
@@ -2278,7 +2562,13 @@ export class Federation implements PoolView {
 		asOwner: boolean,
 		end: () => void,
 	): () => void {
-		const s: ServedStream = { who, machineId, asOwner, end };
+		const s: ServedStream = {
+			who,
+			machineId,
+			asOwner,
+			team: this.teamPeer(this.state.peers.get(machineId)!.node),
+			end,
+		};
 		this.served.add(s);
 		return () => this.served.delete(s);
 	}
@@ -2291,10 +2581,12 @@ export class Federation implements PoolView {
 	private recheckServed() {
 		const owner = this.owner;
 		for (const s of [...this.served]) {
+			const peer = this.state.peers.get(s.machineId);
 			const ok =
-				owner !== null &&
-				this.state.peers.has(s.machineId) &&
-				this.members.admitsCaller(s.who, owner, this.ownerId) &&
+				peer &&
+				owner &&
+				this.admitsPeer(peer, s.who) &&
+				s.team === this.teamPeer(peer.node) &&
 				(!s.asOwner || isOwner(s.who, owner, this.ownerId));
 			if (ok) continue;
 			this.served.delete(s);
@@ -2317,7 +2609,8 @@ export class Federation implements PoolView {
 			`stream:${machineId}`,
 			MAX_STREAMS_PER_PEER,
 		);
-		this.feed.tick();
+		const feed = this.peerFeed(this.state.peers.get(machineId)!);
+		feed.tick();
 		const strip = (agents: FedAgent[]) =>
 			userCapable
 				? agents
@@ -2335,13 +2628,16 @@ export class Federation implements PoolView {
 						: {}),
 				});
 			const [bootId = "", seqText = ""] = (since ?? "").split(":");
-			const replay = since ? this.feed.since(bootId, Number(seqText)) : null;
+			const replay =
+				since && feed !== this.teamFeed
+					? feed.since(bootId, Number(seqText))
+					: null;
 			if (replay)
 				for (const d of replay)
-					send("delta", { type: "delta", bootId: this.feed.bootId, ...d });
-			else send("snapshot", { type: "snapshot", ...this.feed.snapshot() });
-			const off = this.feed.listen((d) =>
-				send("delta", { type: "delta", bootId: this.feed.bootId, ...d }),
+					send("delta", { type: "delta", bootId: feed.bootId, ...d });
+			else send("snapshot", { type: "snapshot", ...feed.snapshot() });
+			const off = feed.listen((d) =>
+				send("delta", { type: "delta", bootId: feed.bootId, ...d }),
 			);
 			return () => {
 				off();
@@ -2483,7 +2779,10 @@ export class Federation implements PoolView {
 					authorize(principal, "fed.digest");
 					this.heard(peer);
 					this.gossip(peer, f.digest);
-					return { ok: true, digest: this.feed.digest(this.machineId) };
+					return {
+						ok: true,
+						digest: this.peerFeed(peer).digest(this.machineId),
+					};
 				}
 				case "deliver":
 					authorize(principal, "fed.deliver");
@@ -2492,7 +2791,15 @@ export class Federation implements PoolView {
 				case "receipts": {
 					authorize(principal, "fed.receipts");
 					const message = this.service.store.getMessage(String(f.messageId));
-					if (!message || this.service.store.originOf(message.id))
+					if (
+						!message ||
+						this.service.store.originOf(message.id) ||
+						(this.teamPeer(peer.node) &&
+							!this.service.store.receiptIdsWithPrefix(
+								message.id,
+								`${peer.machineId}/`,
+							).size)
+					)
 						return fail(
 							"not_found",
 							`no message ${String(f.messageId)} sent here`,
@@ -2608,7 +2915,9 @@ export class Federation implements PoolView {
 			// registry stream), or the person at its terminal. Never a name
 			// it made up, never another machine's agent.
 			const address = `${peer.machineId}/${m.fromId}`;
-			if (m.fromId === "cli:operator")
+			if (this.teamPeer(peer.node) && /^return:[a-f0-9]{64}$/.test(m.fromId))
+				sender = this.sender(address, "Personal agent")!;
+			else if (m.fromId === "cli:operator" && !this.teamPeer(peer.node))
 				sender = {
 					...this.sender(address, `operator@${peer.name}`)!,
 					harness: "cli",
@@ -2705,19 +3014,130 @@ export class Federation implements PoolView {
 		}
 		// A reply counts as one only from a recipient of the message it answers:
 		// a peer can't settle another agent's `ask` by naming any message id.
+		if (
+			!copy.replyTo &&
+			targets.some((id) => {
+				const team = this.teamPeer(peer.node);
+				const revision = f.targetRevisions?.[id];
+				if (!team && revision === undefined && !registry.sharedActor(sender))
+					return false;
+				const target = registry.get(id);
+				return (
+					!target ||
+					!registry.isShared(target) ||
+					((team || revision !== undefined) &&
+						revision !== registry.localShared(target))
+				);
+			})
+		)
+			return fail("no_recipients", "no eligible recipient");
+		const wireTargets = [...targets];
+		let privateRecipient: string | null = null;
+		if (this.teamPeer(peer.node) && !f.replyRefs)
+			return fail("forbidden", "Missing recipient reply paths");
 		if (copy.replyTo) {
 			const recipients = store.receiptIdsWithPrefix(copy.replyTo, sender.id);
-			if (!recipients.has(sender.id)) copy.replyTo = null;
+			const original = store.getMessage(copy.replyTo);
+			if (
+				original &&
+				this.teamPeer(peer.node) &&
+				targets.length === 1 &&
+				targets[0] ===
+					this.returnAlias(peer.machineId, original.threadId, original.fromId)
+			) {
+				privateRecipient = targets[0];
+				targets[0] = original.fromId;
+			}
+			if (
+				!original ||
+				!recipients.has(sender.id) ||
+				store.deliveryRevoked(original.id, sender.id) ||
+				(!already &&
+					[
+						"done",
+						"nacked",
+						"expired",
+						"dead",
+						"withdrawn",
+						"refused",
+					].includes(store.receipt(original.id, sender.id)?.state ?? "")) ||
+				targets.length !== 1 ||
+				targets[0] !== original.fromId
+			)
+				return fail("forbidden", "invalid reply destination or recipient");
+			if (this.teamPeer(peer.node) && !privateRecipient) {
+				const localSender = registry.get(original.fromId);
+				if (!localSender || !registry.isShared(localSender))
+					return fail("forbidden", "invalid reply destination");
+			}
+
+			const grant = store.replyGrant(original.id, sender.id);
+			if (
+				(grant.required && grant.operator !== this.teamOperator(peer)) ||
+				(grant.revision !== null && sender.sharedRevision !== grant.revision)
+			)
+				return fail("forbidden", "The reply path has expired");
+			const refs = store.replyRefs(original.id);
+			if (this.teamPeer(peer.node) && !refs)
+				return fail("forbidden", "No reply path");
+			if (
+				refs &&
+				(grant.required || this.peerHas(peer.machineId, REPLY_REFS)) &&
+				(!Object.hasOwn(refs, sender.id) || refs[sender.id] !== f.replyProof)
+			)
+				return fail("forbidden", "invalid reply proof");
+			if (
+				!already &&
+				store.repliesTo(original.id).some((reply) => reply.fromId === sender.id)
+			)
+				return fail("conflict", "this recipient already answered the message");
+			copy.threadId = original.threadId;
 		}
+		if (
+			f.replyRefs !== undefined &&
+			(!f.replyRefs ||
+				typeof f.replyRefs !== "object" ||
+				wireTargets.some(
+					(id) =>
+						!Object.hasOwn(f.replyRefs!, id) ||
+						typeof f.replyRefs![id] !== "string" ||
+						!/^[0-9a-f-]{36}$/.test(f.replyRefs![id]!),
+				))
+		)
+			return fail("bad_request", "invalid reply references");
 		const isNew = store.addMessage(copy, {
 			originMachine: peer.machineId,
+			originOperator: this.teamOperator(peer),
 			receivedAt: now,
+			...(f.replyRefs && {
+				replyRefs: Object.fromEntries(
+					targets.map((id, index) => [id, f.replyRefs![wireTargets[index]!]!]),
+				),
+			}),
 		});
 		const stored = store.getMessage(copy.id)!;
+		const wireReceipt = (r: Receipt) =>
+			fedReceipt(
+				privateRecipient
+					? {
+							...r,
+							agentId: privateRecipient,
+							agentName: "Personal agent",
+							detail: null,
+							result: null,
+							via: null,
+						}
+					: r,
+				receipts2,
+				this.peerHas(peer.machineId, UNKNOWN_RECEIPTS),
+			);
 		if (!isNew) {
 			// Only the peer that delivered it first may redeliver it: an id is
 			// no secret (broadcasts carry it pool-wide), its receipts are.
-			if (store.originOf(stored.id) !== peer.machineId)
+			if (
+				store.originOf(stored.id) !== peer.machineId ||
+				store.originOperator(stored.id) !== this.teamOperator(peer)
+			)
 				return fail("conflict", `message id ${copy.id} is already taken`);
 			// A redelivery (our earlier answer was lost): report, never push again.
 			const wanted = new Set(targets);
@@ -2727,13 +3147,7 @@ export class Federation implements PoolView {
 				receipts: store
 					.receiptsFor(stored.id)
 					.filter((r) => wanted.has(r.agentId))
-					.map((r) =>
-						fedReceipt(
-							r,
-							receipts2,
-							this.peerHas(peer.machineId, UNKNOWN_RECEIPTS),
-						),
-					),
+					.map(wireReceipt),
 			};
 		}
 
@@ -2774,26 +3188,29 @@ export class Federation implements PoolView {
 			);
 		}
 		this.service.events.emit("message", { message: copy, recipients: names });
-		if (parent) waiters.resolveReplies(parent.id, delivered(copy, sender));
-		store.trackSet({
-			messageId: copy.id,
-			machineId: peer.machineId,
-			targets,
-			sig: receiptSig(receipts),
-			// A tracked message's receipts go back until it can no longer change.
-			until: copy.tracked
-				? now + this.service.deliveries.config.ttlMs + 60_000
-				: now + 30 * 60_000,
-		});
+		if (parent) {
+			const target = registry.get(parent.fromId);
+			waiters.resolveReplies(
+				parent.id,
+				target
+					? registry.deliveredTo(copy, target, sender)
+					: delivered(copy, sender),
+			);
+		}
+		if (!privateRecipient)
+			store.trackSet({
+				messageId: copy.id,
+				machineId: peer.machineId,
+				targets,
+				sig: receiptSig(receipts),
+				// A tracked message's receipts go back until it can no longer change.
+				until: copy.tracked
+					? now + this.service.deliveries.config.ttlMs + 60_000
+					: now + 30 * 60_000,
+			});
 		return {
 			ok: true,
-			receipts: receipts.map((r) =>
-				fedReceipt(
-					r,
-					receipts2,
-					this.peerHas(peer.machineId, UNKNOWN_RECEIPTS),
-				),
-			),
+			receipts: receipts.map(wireReceipt),
 		};
 	}
 

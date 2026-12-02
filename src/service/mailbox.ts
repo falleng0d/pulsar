@@ -235,6 +235,11 @@ export class Mailbox {
 					targets.push(child);
 			}
 		}
+		if (
+			!input.replyTo &&
+			targets.some((target) => !this.registry.canDiscover(sender, target))
+		)
+			throw new RpcError("no_recipients", "no eligible recipient");
 		if (targets.length === 0) {
 			if (!resolved && !this.registry.human(sender.id))
 				return await this.toOperator(sender, input);
@@ -247,7 +252,15 @@ export class Mailbox {
 		this.recordSend(sender, broadcast);
 
 		const parent = input.replyTo ? this.store.getMessage(input.replyTo) : null;
-		if (parent) this.checkChildReply(sender, parent);
+		if (input.replyTo) {
+			if (!parent) throw new RpcError("not_found", "unknown parent message");
+			this.recipient(sender, parent.id);
+			if (targets.length !== 1 || targets[0]?.id !== parent.fromId)
+				throw new RpcError(
+					"forbidden",
+					"a reply can only reach its original sender",
+				);
+		}
 		// The same reply again (a redelivered ask answered twice): the first one stands.
 		if (parent) {
 			const same = this.sameReply(sender, parent.id, body);
@@ -268,7 +281,10 @@ export class Mailbox {
 			createdAt: Date.now(),
 			...(tracked ? { tracked } : {}),
 		};
-		this.store.addMessage(message);
+		this.store.addAddressedMessage(
+			message,
+			targets.map((target) => target.id),
+		);
 		if (parent) this.store.markReplied(sender.id, parent.id, Date.now());
 		this.events.emit("message", {
 			message,
@@ -284,8 +300,27 @@ export class Mailbox {
 			...this.router.deliverRemote(message, sender, remote),
 		];
 		if (parent)
-			this.waiters.resolveReplies(parent.id, delivered(message, sender));
-		return { message, receipts };
+			this.waiters.resolveReplies(
+				parent.id,
+				this.registry.deliveredTo(message, targets[0]!, sender),
+			);
+		return this.sentView(message, receipts, sender);
+	}
+
+	private sentView(message: Message, receipts: Receipt[], sender: Agent) {
+		const view = this.registry.messageFor(message, sender, sender);
+		return view.to === message.to
+			? { message, receipts }
+			: {
+					message: view,
+					receipts: receipts.map((r) => ({
+						...r,
+						agentId: view.to,
+						agentName: "Personal agent",
+						detail: null,
+						result: undefined,
+					})),
+				};
 	}
 
 	/**
@@ -303,7 +338,15 @@ export class Mailbox {
 		const want = aliasKey(input.to);
 		const ids = recent.map((m) => m.id).join(", ");
 		if (this.operatorAliases(recent).has(want)) {
-			const latest = recent[0];
+			const matching = OPERATOR_WORDS.has(want)
+				? recent
+				: recent.filter((m) => this.operatorAliases([m]).has(want));
+			if (new Set(matching.map((m) => m.fromId)).size > 1)
+				throw new RpcError(
+					"bad_request",
+					"Several operators sent messages. Reply with the original message ID.",
+				);
+			const latest = matching[0];
 			if (!latest)
 				throw new RpcError(
 					"no_recipients",
@@ -350,28 +393,31 @@ export class Mailbox {
 	): { message: Message; receipts: Receipt[] } | null {
 		const earlier = this.store
 			.repliesTo(parentId)
-			.find((m) => m.fromId === sender.id && m.body === body);
-		return earlier
-			? { message: earlier, receipts: this.store.receiptsFor(earlier.id) }
-			: null;
-	}
-
-	private checkChildReply(sender: Agent, original: Message) {
-		if (
-			isLocalSubagentId(sender.id) &&
-			sender.id !== original.fromId &&
-			!this.store.receipt(original.id, sender.id)
-		)
+			.find((m) => m.fromId === sender.id);
+		if (earlier && earlier.body !== body)
 			throw new RpcError(
-				"forbidden",
-				"that message does not belong to this subagent",
+				"conflict",
+				"this recipient already answered the message",
 			);
+		if (!earlier) {
+			const state = this.store.receipt(parentId, sender.id)?.state;
+			if (
+				state &&
+				["done", "nacked", "expired", "dead", "withdrawn", "refused"].includes(
+					state,
+				)
+			)
+				throw new RpcError("conflict", "this request is closed");
+		}
+		return earlier
+			? this.sentView(earlier, this.store.receiptsFor(earlier.id), sender)
+			: null;
 	}
 
 	reply(sender: Agent, messageId: string, body: string, priority: Priority) {
 		const original = this.store.getMessage(messageId);
 		if (!original) throw new RpcError("not_found", `no message ${messageId}`);
-		this.checkChildReply(sender, original);
+		this.recipient(sender, original.id);
 		const same = this.sameReply(sender, original.id, body.trim());
 		if (same) return same;
 		// A copy a peer delivered: the reply goes back to the sender's machine,
@@ -397,13 +443,17 @@ export class Mailbox {
 		}
 		const target = this.registry.deliveryAgent(original.fromId);
 		if (target && target.status !== "gone")
-			return this.send(sender, {
-				to: target.id,
-				body,
-				priority,
-				replyTo: original.id,
-				expectReply: false,
-			});
+			return this.send(
+				sender,
+				{
+					to: target.id,
+					body,
+					priority,
+					replyTo: original.id,
+					expectReply: false,
+				},
+				[target],
+			);
 		// A human sender (the operator, or the user from the app) reads replies
 		// later (`pulsar inbox`, the app); store it for them.
 		const human = this.registry.human(original.fromId);
@@ -424,7 +474,7 @@ export class Mailbox {
 			expectReply: false,
 			createdAt: Date.now(),
 		};
-		this.store.addMessage(message);
+		this.store.addAddressedMessage(message, [human.id]);
 		this.store.markReplied(sender.id, original.id, Date.now());
 		const r = writeReceipt(this.store, message.id, human, "queued", null, null);
 		this.events.emit("message", { message, recipients: [human.name] });
@@ -452,7 +502,10 @@ export class Mailbox {
 
 	/** Only a recipient acks or nacks: a receipt for anyone else would hand them the message. */
 	private recipient(me: Agent, messageId: string) {
-		if (!this.store.receipt(messageId, me.id))
+		if (
+			!this.store.receipt(messageId, me.id) ||
+			this.store.deliveryRevoked(messageId, me.id)
+		)
 			throw new RpcError("not_found", `no message ${messageId} for you`);
 	}
 
@@ -473,7 +526,7 @@ export class Mailbox {
 		}
 		return {
 			messages: messages.map((m) => {
-				const d = delivered(m, this.registry.from(m.fromId, m.fromName));
+				const d = this.registry.deliveredTo(m, me);
 				const attempt = this.store.receipt(m.id, me.id)?.attempt ?? 1;
 				return attempt > 1 ? { ...d, attempt } : d;
 			}),
@@ -495,15 +548,19 @@ export class Mailbox {
 		const limit = clampInt(p.limit, 30, 1, 200);
 		// Agents read this: no `[human operator]` look-alikes in bodies or names.
 		const shown = (ms: Message[]) =>
-			ms.map((m) => ({
-				...m,
-				body: neutralizeHumanTag(m.body),
-				fromName: neutralizeHumanTag(m.fromName),
-			}));
+			ms
+				.map((raw) => this.registry.messageFor(raw, me))
+				.map((m) => ({
+					...m,
+					body: neutralizeHumanTag(m.body),
+					fromName: neutralizeHumanTag(m.fromName),
+				}));
+		const scope = me.id === OPERATOR_ID ? null : me.id;
 		if (typeof p.threadId === "string" && p.threadId) {
-			if (!this.inThread(me, p.threadId))
+			const messages = this.store.thread(p.threadId, limit, scope);
+			if (!messages.length)
 				throw new RpcError("not_found", `no thread ${p.threadId}`);
-			return { messages: shown(this.store.thread(p.threadId, limit)) };
+			return { messages: shown(messages) };
 		}
 		// A message id given as the search text (`inbox --query m_...`).
 		const query = String(p.query ?? "").trim();
@@ -516,32 +573,25 @@ export class Mailbox {
 		if (messageId) {
 			const m = this.store.getMessage(messageId);
 			// Another agents' thread reads as missing.
-			if (!m || !this.inThread(me, m.threadId))
+			if (
+				!m ||
+				(scope && m.fromId !== scope && !this.store.receipt(m.id, scope))
+			)
 				throw new RpcError("not_found", `no message ${messageId}`);
 			return {
-				messages: shown(this.store.thread(m.threadId, limit)),
-				receipts: this.store.receiptsFor(m.id),
+				messages: shown(this.store.thread(m.threadId, limit, scope)),
+				receipts: this.sentView(
+					m,
+					this.store.receiptsFor(m.id),
+					me,
+				).receipts.filter(
+					(r) => !scope || m.fromId === scope || r.agentId === scope,
+				),
 			};
 		}
-		const scope = me.id === OPERATOR_ID ? null : me.id;
 		return {
 			messages: shown(this.store.search(scope, query, limit)),
 		};
-	}
-
-	/**
-	 * True when `me` sent or received a message of the thread. The operator
-	 * (the human at the terminal) reads every thread.
-	 */
-	private inThread(me: Agent, threadId: string): boolean {
-		if (me.id === OPERATOR_ID) return true;
-		return this.store
-			.thread(threadId, 500)
-			.some(
-				(m) =>
-					m.fromId === me.id ||
-					this.store.receiptsFor(m.id).some((r) => r.agentId === me.id),
-			);
 	}
 
 	/**
@@ -584,17 +634,16 @@ export class Mailbox {
 		} else if (forWhat.startsWith("reply:")) {
 			kind = "reply";
 			target = forWhat.slice(6);
+			const message = this.store.getMessage(target);
+			if (!message || (me.id !== OPERATOR_ID && message.fromId !== me.id))
+				throw new RpcError("not_found", "unknown request");
 			const existing = this.store.repliesTo(target)[0];
 			if (existing)
 				return Promise.resolve({
 					event: "reply",
-					message: delivered(
-						existing,
-						this.registry.from(existing.fromId, existing.fromName),
-					),
+					message: this.registry.deliveredTo(existing, me),
 				});
-			const message = this.store.getMessage(target);
-			if (message?.fromId === me.id && message.tracked === 2) {
+			if (message.fromId === me.id && message.tracked === 2) {
 				const receipt = this.store.receiptsFor(target)[0];
 				const event = receipt && terminalReplyEvent(receipt.state);
 				if (event) return Promise.resolve({ event, receipt });
@@ -611,10 +660,7 @@ export class Mailbox {
 				this.onRead(me, [queued]);
 				return Promise.resolve({
 					event: "message",
-					message: delivered(
-						queued,
-						this.registry.from(queued.fromId, queued.fromName),
-					),
+					message: this.registry.deliveredTo(queued, me),
 				});
 			}
 		}

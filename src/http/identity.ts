@@ -16,6 +16,8 @@ import {
  * anything inside the request.
  */
 export interface Identity {
+	/** Provider-scoped identity admitted for shared sessions. */
+	sharedOperator?: string;
 	/**
 	 * The user's login: `me@example.com` on tailscale.com; on Headscale the
 	 * user's email, else its bare name (`ada`). `tagged-devices` for tagged nodes.
@@ -114,7 +116,10 @@ function stripDot(name: string) {
  * user name). A node with tags is always `tagged-devices`, whatever user
  * the control server names. Null when the shape is missing a login or a node.
  */
-export function parseWhois(json: unknown): Identity | null {
+export function parseWhois(
+	json: unknown,
+	domain?: string | null,
+): Identity | null {
 	if (!json || typeof json !== "object") return null;
 	const w = json as {
 		Node?: {
@@ -149,6 +154,21 @@ export function parseWhois(json: unknown): Identity | null {
 		node,
 		nodeId,
 		...(userId ? { userId } : {}),
+		...(domain &&
+		userId &&
+		!tagged &&
+		login !== "tagged-devices" &&
+		fqdn &&
+		stripDot(fqdn).toLowerCase().split(".").slice(1).join(".") ===
+			domain.toLowerCase()
+			? {
+					sharedOperator: JSON.stringify([
+						"tailscale",
+						domain.toLowerCase(),
+						userId,
+					]),
+				}
+			: {}),
 		...(displayName ? { displayName } : {}),
 		...(os ? { os } : {}),
 	};
@@ -366,6 +386,7 @@ export class TailscaleIdentity implements IdentityProvider {
 	private running = 0;
 	private queue: Array<() => void> = [];
 	private readonly ttlMs: number;
+	private readonly domain: string | null;
 	private readonly run: TailscaleRunner;
 	private readonly maxConcurrent: number;
 	private readonly maxQueued: number;
@@ -380,6 +401,7 @@ export class TailscaleIdentity implements IdentityProvider {
 
 	constructor(
 		opts: {
+			domain?: string | null;
 			ttlMs?: number;
 			run?: TailscaleRunner;
 			maxConcurrent?: number;
@@ -398,6 +420,7 @@ export class TailscaleIdentity implements IdentityProvider {
 	) {
 		// A Tailscale address keeps its node: re-asking every 30 s cost a whois per
 		// client under load; 5 min still notices a reassigned address soon.
+		this.domain = opts.domain ?? null;
 		this.ttlMs = opts.ttlMs ?? 300_000;
 		this.run = opts.run ?? runTailscale;
 		this.maxConcurrent = opts.maxConcurrent ?? 4;
@@ -458,7 +481,7 @@ export class TailscaleIdentity implements IdentityProvider {
 			const left = deadline - Date.now();
 			const r = await this.whois(addr, Math.max(500, Math.min(8000, left)));
 			if (r.ok) {
-				const value = parseWhois(parseJson(r.stdout));
+				const value = parseWhois(parseJson(r.stdout), this.domain);
 				if (value) {
 					const now = Date.now();
 					if (this.cache.size > 1000) this.prune(now);

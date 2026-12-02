@@ -17,7 +17,7 @@ export interface InteractionRendererProps<
 > {
 	approval: Approval;
 	prompt: P;
-	agent: AgentRow;
+	agent?: AgentRow;
 	/** Phone (Ionic sheet) or desktop (dialog / inline card). */
 	mobile: boolean;
 	/** True while signing or sending, or when this device can't sign. */

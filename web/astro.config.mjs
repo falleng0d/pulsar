@@ -329,7 +329,7 @@ export default defineConfig({
 									// Common navigation icons share one small request.
 									{
 										name: "navigation-icons",
-										test: /node_modules\/lucide-react\/dist\/esm\/icons\/(chevron-(down|left|right|up)|arrow-left|inbox|folder|laptop|settings|wifi-off|clock|check|megaphone)\.mjs$/,
+										test: /node_modules\/lucide-react\/dist\/esm\/icons\/(chevron-(down|left|right|up)|arrow-left|inbox|folder|laptop|settings|wifi-off|clock|check|megaphone|message-circle-question-mark|external-link|circle-slash)\.mjs$/,
 									},
 									// DOMPurify (Mermaid's only) under a stable name: the e2e
 									// fixture names it among Mermaid's sources of WebKit CSP

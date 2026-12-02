@@ -309,6 +309,7 @@ export interface AgentsPage extends Page<AgentRow> {
 
 /** What this daemon serves; the app hides what is missing. */
 export type Feature =
+	| "session-sharing"
 	| "catch-up"
 	| "tree"
 	| "facets"
@@ -1931,6 +1932,7 @@ export interface LaunchSettings {
 }
 
 export interface LaunchParams extends LaunchSettings {
+	shared?: boolean;
 	nonce: string;
 	/** An absolute folder on that machine (`~/` is its home). */
 	cwd: string;

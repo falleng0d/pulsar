@@ -171,6 +171,12 @@ export function cleanFedAgent(raw: unknown): FedAgent | null {
 		id,
 		name,
 		harness,
+		...(a.shared === true &&
+			Number.isSafeInteger(a.sharedRevision) &&
+			Number(a.sharedRevision) > 0 && {
+				shared: true,
+				sharedRevision: Number(a.sharedRevision),
+			}),
 		project: text(a.project, 200),
 		branch: text(a.branch, 300),
 		...(repoUrl ? { repoUrl } : {}),
@@ -383,6 +389,10 @@ function cleanApproval(raw: unknown, agentId: string): Approval | null {
 function toAgent(peer: Peer, f: FedAgent): Agent {
 	return {
 		id: `${peer.machineId}/${f.id}`,
+		...(f.shared === true && {
+			shared: true,
+			sharedRevision: f.sharedRevision,
+		}),
 		name: RESERVED_NAMES.has(f.name.toLowerCase()) ? `${f.name}-agent` : f.name,
 		harness: f.harness,
 		...(f.capabilities ? { capabilities: f.capabilities } : {}),

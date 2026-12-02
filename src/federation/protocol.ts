@@ -192,6 +192,8 @@ export interface FedReceipt {
 }
 
 /** Hello feature: the peer understands acked/done/nacked/expired/dead and attempts. */
+export const SHARED_SESSIONS = "shared-sessions-v1";
+export const REPLY_REFS = "reply-refs";
 export const RECEIPTS2 = "receipts2";
 export const UNKNOWN_RECEIPTS = "unknown-receipts";
 export const SAVED_MESSAGE_SEARCH = "saved-message-search";
@@ -206,6 +208,8 @@ export const FED_FEATURES = [
 	"saved-sessions",
 	"stop",
 	RECEIPTS2,
+	REPLY_REFS,
+	SHARED_SESSIONS,
 	UNKNOWN_RECEIPTS,
 	SAVED_MESSAGE_SEARCH,
 	PROJECT_OVERLAPS,
@@ -411,6 +415,9 @@ export type UpFrame =
 			type: "deliver";
 			message: Message;
 			targets: string[];
+			replyRefs?: Record<string, string>;
+			replyProof?: string;
+			targetRevisions?: Record<string, number>;
 			from: FedSender;
 	  }
 	/** Receipts for a message the receiver sent. */

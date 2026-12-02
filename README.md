@@ -64,6 +64,10 @@ pulsar mesh on
 
 The computers discover each other. An agent on your laptop can find and message one on your workstation the same way it would a local session. Provider credentials stay on the computer that runs the agent. [Mesh setup](https://github.com/yocontra/pulsar/blob/main/docs/federation.md) · [Security model](https://github.com/yocontra/pulsar/blob/main/SECURITY.md)
 
+### Share a session with your team
+
+Sessions start personal. Select **Share session** on a running session, or select the sharing option when you launch one. People admitted by the home daemon can open **Shared sessions** on that machine. They can read the conversation, send instructions, stop a turn, and answer approval requests with their own passkey. Each workspace can contain both personal and shared sessions. [Shared session access](docs/federation.md#share-a-session)
+
 ## Control agents from your phone
 
 Open the mobile app to send instructions, review diffs, or approve a command with your passkey. **Needs You** shows which agents are waiting for an answer.

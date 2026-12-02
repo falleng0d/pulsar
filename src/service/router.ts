@@ -13,12 +13,7 @@ import { isLocalSubagentId, isRemote } from "./pool.ts";
 import type { Registry } from "./registry.ts";
 import { conversationScope, inConversation } from "./session-history.ts";
 import type { Sessions } from "./sessions.ts";
-import {
-	delivered,
-	formatPush,
-	type PushMessage,
-	writeReceipt,
-} from "./util.ts";
+import { formatPush, type PushMessage, writeReceipt } from "./util.ts";
 import type { Waiters } from "./waiters.ts";
 
 /** Stored per recipient because Send now promotes only that recipient's delivery. */
@@ -254,6 +249,8 @@ export class Router {
 		sender: Agent,
 		target: Agent,
 	): Promise<Receipt> {
+		if (this.store.deliveryRevoked(message.id, target.id))
+			return this.store.receipt(message.id, target.id)!;
 		// Remember now whether the user sent this with a passkey session: a
 		// held or queued copy is pushed later, when the sender object differs.
 		this.registry.noteMessageFraming(message.id, sender);
@@ -288,7 +285,7 @@ export class Router {
 			);
 		}
 		this.receipt(message.id, target, "queued", null, null);
-		const msg = delivered(message, sender);
+		const msg = this.registry.deliveredTo(message, target, sender);
 
 		// A reply that an `ask` is blocked on goes to that call only. Pushing it
 		// too would start a second prompt in the asker's session and interrupt it.
@@ -488,7 +485,20 @@ export class Router {
 		}
 	}
 
-	private frame(message: PushMessage, sender: Agent, name = sender.name) {
+	private frame(
+		message: PushMessage,
+		sender: Agent,
+		target: Agent,
+		name = sender.name,
+	) {
+		const view = this.registry.messageFor(message, target, sender);
+		if (view.fromId !== message.fromId)
+			return formatPush(view, {
+				name: view.fromName,
+				harness: "unknown",
+				project: null,
+				machine: undefined,
+			});
 		const framing = this.registry.messageFraming(message.id, sender);
 		return formatPush(
 			message,
@@ -616,7 +626,12 @@ export class Router {
 				continue;
 			const sender = this.registry.senderOf(m);
 			const attempt = pending?.attempt ?? 1;
-			const text = this.frame({ ...m, priority, attempt }, sender, m.fromName);
+			const text = this.frame(
+				{ ...m, priority, attempt },
+				sender,
+				target,
+				m.fromName,
+			);
 			const receipt = this.receipt(
 				m.id,
 				target,
@@ -669,6 +684,8 @@ export class Router {
 		sender: Agent,
 		target: Agent,
 	): Promise<Receipt> {
+		if (this.store.deliveryRevoked(message.id, target.id))
+			return this.store.receipt(message.id, target.id)!;
 		const resumeKey =
 			conversationScope(target) === undefined
 				? undefined
@@ -677,7 +694,7 @@ export class Router {
 			const queued = this.store.receipt(message.id, target.id);
 			if (queued) return queued;
 		}
-		const text = this.frame(message, sender);
+		const text = this.frame(message, sender, target);
 		const detail = message.priority === "urgent" ? URGENT_HANDOFF : null;
 		const ext = this.sessions.extensionFor(target.id);
 		const refs = message.imageRefs;
@@ -703,7 +720,10 @@ export class Router {
 			ext.emit("push", {
 				...(resumeKey && { resumeKey }),
 				...(images.length && { images }),
-				message: { ...delivered(message, sender), ...attemptOf(message) },
+				message: {
+					...this.registry.deliveredTo(message, target, sender),
+					...attemptOf(message),
+				},
 				text,
 			});
 			// The extension acks once the message is in the conversation.

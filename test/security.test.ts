@@ -71,6 +71,38 @@ describe("message reads are scoped to the caller", () => {
 		]);
 	});
 
+	test("a local personal sender stays hidden through a shared agent's inbox, history, and reply retry", async () => {
+		const personal = agent({
+			name: "private-origin",
+			sessionId: "private-conversation",
+		});
+		const shared = agent({
+			name: "team-target",
+			sessionId: "team-conversation",
+		});
+		service.registry.localShared = (a) => (a.id === shared.agent.id ? 1 : 0);
+		const { message } = await send(personal.c, shared.agent.id, "question");
+		const hidden = (value: unknown) => {
+			expect(JSON.stringify(value)).not.toContain(personal.agent.id);
+			expect(JSON.stringify(value)).not.toContain(personal.agent.name);
+		};
+		hidden(await service.handle(shared.c, "list", {}));
+		hidden(await service.handle(shared.c, "inbox", { markRead: false }));
+		for (let i = 0; i < 2; i++) {
+			const reply = (await service.handle(shared.c, "reply", {
+				messageId: message.id,
+				body: "answer",
+			})) as { message: Message };
+			hidden(reply);
+			hidden(
+				await service.handle(shared.c, "history", {
+					messageId: reply.message.id,
+				}),
+			);
+		}
+		await expect(send(shared.c, personal.agent.id, "direct")).rejects.toThrow();
+	});
+
 	test("history: another agents' thread reads as missing", async () => {
 		const a = agent({ name: "alice" });
 		const b = agent({ name: "bob" });

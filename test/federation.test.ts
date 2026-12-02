@@ -141,6 +141,7 @@ async function startNode(
 	name: string,
 	opts: {
 		protocol?: [number, number];
+		features?: string[];
 		intervals?: Partial<FederationIntervals>;
 		feedLog?: number;
 		owner?: string;
@@ -180,6 +181,10 @@ async function startNode(
 	const members = new PoolMembers(null);
 	const fed = new Federation(service, {
 		tailnet: tailnet.view(name),
+		...(name.startsWith("teams-") && {
+			sharedOperator: (node: { name: string; userId: string | null }) =>
+				node.name.startsWith("teams-") ? `test/${node.userId}` : null,
+		}),
 		members,
 		intervals: { ...FAST, ...opts.intervals },
 		...(process.env.FEDLOG
@@ -187,6 +192,7 @@ async function startNode(
 			: {}),
 		...(opts.owner ? { owner: opts.owner } : {}),
 		...(opts.protocol ? { protocol: opts.protocol } : {}),
+		...(opts.features && { features: opts.features }),
 		...(opts.feedLog ? { feedLog: opts.feedLog } : {}),
 		...(opts.tsPort ? { port: opts.tsPort } : {}),
 	});
@@ -504,6 +510,152 @@ describe("messaging across machines", () => {
 		expect(answer.event).toBe("reply");
 		expect(answer.message!.body).toBe("8443");
 		expect(answer.message!.from.name).toBe("bravo");
+	});
+
+	test("separate operators exchange a private request, a shared reply, and a follow-up", async () => {
+		const one = "teams-first",
+			two = "teams-second";
+		tailnet.add(one, { login: one });
+		tailnet.add(two, { login: two });
+		const source = await startNode(one, { owner: one });
+		const destination = await startNode(two, { owner: two });
+		try {
+			const personal = agent(source, "personal-alpha", "demo", "private-a");
+			const shared = agent(destination, "team-bravo", "demo", "public-b");
+			const sibling = agent(destination, "personal-bravo", "demo", "private-b");
+			const sharing = destination.service.sharing;
+			sharing.change(shared.agent, sharing.homeOperator!, true, 0, two);
+			await until(
+				() =>
+					!!source.service.registry.find(
+						`${destination.service.machineId}/${shared.agent.id}`,
+					),
+				5000,
+			);
+			expect(
+				source.service.registry.find(
+					`${destination.service.machineId}/${sibling.agent.id}`,
+				),
+			).toBeUndefined();
+			const ask = (await personal.call("send", {
+				to: "team-bravo",
+				body: "question",
+			})) as { message: { id: string } };
+			await until(
+				() => shared.pushes.some((p) => p.message.id === ask.message.id),
+				3000,
+			);
+			const request = shared.pushes.find(
+				(p) => p.message.id === ask.message.id,
+			)!.message;
+			expect(request.from.id).not.toContain(personal.agent.id);
+			await expect(
+				shared.call("send", { to: request.from.id, body: "unsolicited" }),
+			).rejects.toThrow();
+			const answer = (await shared.call("reply", {
+				messageId: ask.message.id,
+				body: "answer",
+			})) as { message: { id: string } };
+			await until(
+				() => personal.pushes.some((p) => p.message.id === answer.message.id),
+				3000,
+			);
+			const next = (await personal.call("reply", {
+				messageId: answer.message.id,
+				body: "follow up",
+			})) as { message: { id: string } };
+			await until(
+				() => shared.pushes.some((p) => p.message.id === next.message.id),
+				3000,
+			);
+			sharing.change(shared.agent, sharing.homeOperator!, false, 1, two);
+			sharing.change(shared.agent, sharing.homeOperator!, true, 2, two);
+			await expect(
+				shared.call("reply", {
+					messageId: next.message.id,
+					body: "stale reply",
+				}),
+			).rejects.toThrow();
+		} finally {
+			await stopNode(source);
+			await stopNode(destination);
+			tailnet.nodes.delete(one);
+			tailnet.nodes.delete(two);
+		}
+	});
+	test("an untracked broadcast has independent recipient replies and private branches", async () => {
+		const { message } = (await agents.a1!.call("send", {
+			to: "project=web",
+			body: "report status",
+		})) as { message: { id: string; threadId: string } };
+		await until(
+			() => agents.c1!.pushes.some((p) => p.message.id === message.id),
+			3000,
+		);
+		const refs = a.store.replyRefs(message.id)!;
+		expect(new Set(Object.values(refs)).size).toBe(2);
+		expect(c.store.replyRefs(message.id)).toEqual({
+			[agents.c1!.agent.id]:
+				refs[`${c.service.machineId}/${agents.c1!.agent.id}`]!,
+		});
+		const recipientId = `${c.service.machineId}/${agents.c1!.agent.id}`;
+		expect(a.store.replyGrant(message.id, recipientId).required).toBe(true);
+		const peer = c.fed.state.peers.get(a.service.machineId)!;
+		const [result] = await c.fed.post(peer, [
+			{
+				type: "deliver",
+				message: {
+					id: "m_badref",
+					threadId: message.threadId,
+					fromId: agents.c1!.agent.id,
+					fromName: "charlie",
+					to: "alpha",
+					body: "wrong reference",
+					priority: "normal",
+					replyTo: message.id,
+					expectReply: false,
+					createdAt: Date.now(),
+				},
+				targets: [agents.a1!.agent.id],
+				from: {
+					kind: "agent",
+					id: agents.c1!.agent.id,
+					name: "charlie",
+					harness: "pi",
+					project: null,
+				},
+				replyProof: refs[agents.a2!.agent.id],
+			},
+		]);
+		expect(result).toMatchObject({ ok: false, code: "forbidden" });
+		expect(a.store.getMessage("m_badref")).toBeNull();
+		const answer = (await agents.a2!.call("reply", {
+			messageId: message.id,
+			body: "local result",
+		})) as { message: { id: string } };
+		await expect(
+			agents.a2!.call("reply", {
+				messageId: message.id,
+				body: "changed answer",
+			}),
+		).rejects.toThrow();
+		await agents.c1!.call("reply", {
+			messageId: message.id,
+			body: "remote result",
+		});
+		await until(() => a.store.repliesTo(message.id).length === 2, 3000);
+		const history = (await agents.a2!.call("history", {
+			threadId: message.threadId,
+		})) as { messages: { body: string }[] };
+		expect(history.messages.map((m) => m.body)).toEqual([
+			"report status",
+			"local result",
+		]);
+		const followup = (await agents.a1!.call("reply", {
+			messageId: answer.message.id,
+			body: "thanks",
+		})) as { message: { threadId: string } };
+		expect(followup.message.threadId).toBe(message.threadId);
 	});
 
 	test("link drop mid-ask: the reply waits in the outbox and arrives after", async () => {
@@ -965,6 +1117,49 @@ describe("forwarded user actions", () => {
 });
 
 describe("trust and versions", () => {
+	test("a shared session survives restart and rejects a team peer without reply references", async () => {
+		const name = "teams-new",
+			old = "teams-old";
+		tailnet.add(name, { login: name });
+		tailnet.add(old, { login: old });
+		let home = await startNode(name, { owner: name });
+		const legacy = await startNode(old, {
+			owner: old,
+			features: ["registry", "deliver"],
+		});
+		try {
+			const target = agent(home, "persistent", "demo", "persisted-id");
+			home.service.sharing.change(
+				target.agent,
+				home.service.sharing.homeOperator!,
+				true,
+				0,
+				name,
+			);
+			const dir = home.dir;
+			await stopNode(home, true);
+			home = await startNode(name, { owner: name, dir });
+			const resumed = agent(home, "persistent", "demo", "persisted-id");
+			expect(home.service.registry.isShared(resumed.agent)).toBe(true);
+			expect(
+				home.service.registry.isShared(
+					agent(home, "other", "demo", "other-id").agent,
+				),
+			).toBe(false);
+			await home.fed.discover();
+			const response = await tailnet.request(old, name, "/fed/v1/stream", {
+				headers: { "x-pulsar-fed": "1" },
+			});
+			expect(response.status).toBe(403);
+			expect(legacy.service.registry.remoteAgents()).toHaveLength(0);
+		} finally {
+			await stopNode(home);
+			await stopNode(legacy);
+			tailnet.nodes.delete(name);
+			tailnet.nodes.delete(old);
+		}
+	});
+
 	test("a node of another Tailscale user is refused", async () => {
 		const res = await tailnet.request("intruder", "a", "/fed/v1/hello");
 		expect(res.status).toBe(403);
@@ -3091,7 +3286,7 @@ describe("fresh review: lows and M1", () => {
 			},
 		]);
 		expect((await waiting).event).toBe("timeout");
-		expect(a.store.getMessage("m-l4")!.replyTo).toBeNull();
+		expect(a.store.getMessage("m-l4")).toBeNull();
 	});
 
 	test("#13, L1: open session sign-ins are capped per requester; a flood drops only its own", async () => {

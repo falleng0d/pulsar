@@ -37,6 +37,7 @@ import { getPath } from "../setup/files.ts";
 import type { Store } from "../store.ts";
 import { capture, newSession, panePid, type TmuxOptions } from "../tmux.ts";
 import type { Agent, ReceiptState } from "../types.ts";
+import { isFolderGuess } from "../types.ts";
 import type { Acting, VerifiedUser } from "./acting.ts";
 import { type Principal, principalLabel } from "./caller.ts";
 import type { EventBus } from "./events.ts";
@@ -277,6 +278,7 @@ export function parseLaunchParams(raw: unknown): LaunchParams {
 		"cwd",
 		"harness",
 		"workspace",
+		"shared",
 		"resumeSessionId",
 		"branch",
 		"base",
@@ -304,6 +306,8 @@ export function parseLaunchParams(raw: unknown): LaunchParams {
 		!HARNESS_IDS.includes(harness as LaunchHarness)
 	)
 		throw new RpcError("bad_request", "launch: unknown harness");
+	if (o.shared !== undefined && typeof o.shared !== "boolean")
+		throw new RpcError("bad_request", "shared must be a boolean");
 	const workspace = o.workspace;
 	if (workspace !== "current" && workspace !== "worktree")
 		throw new RpcError("bad_request", "launch: bad workspace");
@@ -366,6 +370,7 @@ export function parseLaunchParams(raw: unknown): LaunchParams {
 		cwd,
 		harness: harness as LaunchHarness,
 		workspace,
+		...(o.shared === true && { shared: true }),
 		...(native && { native: true }),
 		...(resumeSessionId ? { resumeSessionId } : {}),
 		...(branch ? { branch } : {}),
@@ -435,6 +440,7 @@ export interface LaunchDeps {
 	 * finished and failed turns are worth a notification.
 	 */
 	onAgent?: (agentId: string) => void;
+	shareAgent?: (agent: Agent, user: VerifiedUser) => void;
 	/** Tests: a private tmux server (`-L`). */
 	tmux?: TmuxOptions;
 	/** Tests: the login shell (default: the operator's, from the passwd entry). */
@@ -955,6 +961,7 @@ export class Launches {
 		let last = "";
 		let quiet = 0;
 		let named = false;
+		let shared = false;
 		let terminalSince: number | null = null;
 		for (;;) {
 			await new Promise((r) => setTimeout(r, this.t.pollMs));
@@ -986,8 +993,15 @@ export class Launches {
 				run.params.resumeSessionId,
 				configured ? true : run.params.native ? false : run.resume?.acp,
 				run.resume,
+				run.params.shared,
 			);
 			if (agent) {
+				if (run.params.shared && !shared) {
+					if (!this.d.shareAgent)
+						return this.fail(run, user, "Session sharing is unavailable");
+					this.d.shareAgent(agent, user);
+					shared = true;
+				}
 				// The launcher knows the pane: Stop and typing reach it.
 				if (
 					!(s.harness === "codex" && run.resume?.acp === false) &&
@@ -1107,6 +1121,7 @@ export class Launches {
 		resumeSessionId?: string,
 		managed?: boolean,
 		resume?: Resume,
+		requireProcessMatch = false,
 	): Promise<Agent | null> {
 		const candidates = this.d.registry
 			.all()
@@ -1115,6 +1130,8 @@ export class Launches {
 					a.harness === s.harness &&
 					a.status !== "gone" &&
 					(managed === undefined || (a.meta.acp === "1") === managed) &&
+					(!requireProcessMatch ||
+						(!!archiveAddress(a) && !isFolderGuess(a))) &&
 					(!resumeSessionId ||
 						(archiveAddress(a) ===
 							this.d.registry.agentId(s.harness, resumeSessionId, null) &&
@@ -1207,7 +1224,7 @@ export class Launches {
 				}
 			}
 		}
-		if (resumeSessionId || managed === true) return null;
+		if (requireProcessMatch || resumeSessionId || managed === true) return null;
 		const recent = candidates.filter(
 			(a) => a.pid === null && a.cwd === s.cwd && a.createdAt >= since,
 		);

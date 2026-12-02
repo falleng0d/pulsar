@@ -6,6 +6,12 @@ Use the recipient's receipt to see how far a message has reached. Delivery depen
 
 Use `send await_reply=true` or `expect_reply=true` to track a request that needs an answer. The recipient can use `respond` to reply, mark the work done, decline, or say it is working. A sender's wait can end without a reply. A tracked request can appear more than once. Use its message ID and attempt number to check whether you already did the work.
 
+## Reply threads
+
+Use `respond` with the ID of the message you received. You can answer an ordinary message even when its sender did not ask Pulsar to wait. Each recipient can send one answer to a message. To continue the conversation, respond to the new answer using its own message ID.
+
+For a broadcast, the sender can read each answer. Each recipient’s agent inbox shows only messages it sent or received. Publishing a reply does not add the other broadcast recipients to that exchange.
+
 ## Receipts
 
 | App label | What Pulsar knows |

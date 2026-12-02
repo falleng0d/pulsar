@@ -50,6 +50,7 @@ import {
 import { isAddress, type RemoteApprovals } from "./pool.ts";
 import { type Confirmed, spendConfirmed } from "./presence.ts";
 import type { Registry } from "./registry.ts";
+import { archiveAddress } from "./session-history.ts";
 
 /**
  * Permission prompts relayed from harness hooks, decided in the app; first
@@ -691,8 +692,8 @@ export class Approvals {
 		this.o.store.db
 			.prepare(
 				`INSERT INTO approvals (id, agent_id, tool, input, input_hash, state, created_at, expires_at,
-				   harness, session_id, prompt_id, cwd, branch, session_grant, kind, prompt, source)
-				 VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				   harness, session_id, prompt_id, cwd, branch, session_grant, kind, prompt, source, conversation_key)
+				 VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			)
 			.run(
 				id,
@@ -711,6 +712,7 @@ export class Approvals {
 				rec.kind,
 				rec.prompt ? JSON.stringify(rec.prompt) : null,
 				rec.source,
+				archiveAddress(agent),
 			);
 		this.audit(
 			caller.principal,
@@ -1030,15 +1032,24 @@ export class Approvals {
 	}
 
 	/** An agent's pending prompts, and those decided in the last `recentMs` (federation). */
-	recentFor(agentId: string, recentMs: number): Approval[] {
+	recentFor(
+		agentId: string,
+		recentMs: number,
+		conversation?: Agent,
+	): Approval[] {
 		const since = this.now() - recentMs;
 		return (
 			this.o.store.db
 				.prepare(
-					`SELECT id FROM approvals WHERE agent_id = ? AND (state = 'pending' OR decided_at >= ?)
+					`SELECT id FROM approvals WHERE agent_id = ? AND (state = 'pending' OR decided_at >= ?) AND (? = 0 OR (conversation_key = ? AND source != 'presence'))
 					 ORDER BY created_at, rowid`,
 				)
-				.all(agentId, since) as Row[]
+				.all(
+					agentId,
+					since,
+					Number(!!conversation),
+					conversation ? archiveAddress(conversation) : null,
+				) as Row[]
 		).flatMap((r) => {
 			const a = this.get(String(r.id));
 			return a ? [a] : [];

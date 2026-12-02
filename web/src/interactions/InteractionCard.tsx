@@ -1,7 +1,15 @@
 import { MessageCircleQuestionIcon, ScanFaceIcon } from "lucide-react";
 import type { ReactNode } from "react";
-import type { AttentionItem, InteractionAnswer } from "../api/types.ts";
-import { ApprovalDetails, WhereLine } from "../approval/ApprovalDetails.tsx";
+import type {
+	Approval,
+	AttentionItem,
+	InteractionAnswer,
+} from "../api/types.ts";
+import {
+	ApprovalDetails,
+	Exact,
+	WhereLine,
+} from "../approval/ApprovalDetails.tsx";
 import { NextRequest, OutcomeLine } from "../approval/OutcomeLine.tsx";
 import {
 	ElsewhereNote,
@@ -222,5 +230,34 @@ export default function InteractionCard({
 			{body}
 			{status}
 		</article>
+	);
+}
+
+export function SharedPrompt({
+	approval,
+	harness,
+	disabled,
+	submit,
+}: {
+	approval: Approval;
+	harness: string;
+	disabled: boolean;
+	submit: (answer: InteractionAnswer) => void;
+}) {
+	const prompt = approval.prompt;
+	const Renderer = prompt && rendererFor(harness, prompt);
+	return (
+		<>
+			<Exact value={approval.input} />
+			{prompt && Renderer && approval.state === "pending" && (
+				<Renderer
+					approval={approval}
+					prompt={prompt}
+					mobile={false}
+					disabled={disabled || !!approval.readOnly}
+					submit={submit}
+				/>
+			)}
+		</>
 	);
 }

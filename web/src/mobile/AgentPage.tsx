@@ -5,6 +5,7 @@
  * title gets the room), and at 360 px or less git does too. A prompt waiting on it shows inline in the
  * conversation; the banner brings it into view.
  */
+
 import {
 	BookMarkedIcon,
 	ChartColumnIcon,
@@ -31,6 +32,7 @@ import { useChangesPeek } from "../changes/data.ts";
 import { useAgent } from "../data/index.ts";
 import { gitOffered, showGit } from "../features/git/open.ts";
 import { openFind } from "../features/search/state.ts";
+import { Share } from "../features/sharing/register.tsx";
 import { shortModel } from "../lib/format.ts";
 import { lazy } from "../lib/lazy.tsx";
 import { Slot } from "../lib/registry.tsx";
@@ -223,6 +225,9 @@ function AgentPageImpl({ id }: { id: string }) {
 				}
 				below={
 					<>
+						{a && !a.archived && can("session-sharing") && (
+							<Share key={a.id} agent={a} />
+						)}
 						{subagentsLabel(
 							a?.subagents,
 							Boolean(a?.archived) || showInactive.value,

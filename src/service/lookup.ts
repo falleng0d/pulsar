@@ -57,9 +57,11 @@ export class Lookup {
 	/** Answers a question from this node's agents. */
 	async local(
 		q: AskRequest,
-		opts: { localOnly?: boolean } = {},
+		opts: { localOnly?: boolean; sharedOnly?: boolean } = {},
 	): Promise<AskResponse> {
-		const matched = this.views.matching(q.selector?.trim() || "*");
+		const matched = this.views
+			.matching(q.selector?.trim() || "*")
+			.filter((row) => !opts.sharedOnly || row.shared === true);
 		// `localOnly`: this machine's agents (what federation serves to peers).
 		const rows = opts.localOnly
 			? matched.filter((r) => !r.id.includes("/"))

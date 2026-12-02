@@ -32,9 +32,11 @@ export class LocalFeed {
 	private readonly service: PulsarService;
 	private readonly logMax: number;
 
-	constructor(service: PulsarService, logMax = 500) {
+	private readonly sharedOnly: boolean;
+	constructor(service: PulsarService, logMax = 500, sharedOnly = false) {
 		this.service = service;
 		this.logMax = logMax;
+		this.sharedOnly = sharedOnly;
 	}
 
 	/** What one local agent looks like to peers. */
@@ -42,47 +44,85 @@ export class LocalFeed {
 		const { registry, store, turns } = this.service;
 		const views = this.service.app.views;
 		const full = store.fullInboxes(LIMITS.inboxCap);
-		return registry.live(true).map((agent) => {
-			const children = this.service.subagents.observations(agent.id);
-			const conversation = catchUpConversation(agent);
-			const row = views.row(agent, "normal", full);
-			return {
-				...(children.length ? { childStatuses: children } : {}),
-				id: agent.id,
-				...(conversation !== agent.id && { catchUpConversation: conversation }),
-				name: agent.name,
-				...(row.conversationTitle
-					? { conversationTitle: row.conversationTitle }
-					: {}),
-				harness: agent.harness,
-				project: agent.project,
-				branch: agent.branch,
-				...(agent.repoUrl ? { repoUrl: agent.repoUrl } : {}),
-				machine: agent.machine ?? this.service.machine,
-				// `needs:you` is projected from `needsYou` on the other side.
-				tags: agent.tags,
-				status: agent.status,
-				statusSince: registry.statusSince(agent),
-				model: agent.model,
-				activity: row.activity,
-				inbound: agent.inbound,
-				registered: agent.registered,
-				reach: agent.reach,
-				lastSeen: agent.lastSeen,
-				createdAt: agent.createdAt,
-				needsYou: row.needsYou,
-				wake: row.wake,
-				hasTranscript: row.hasTranscript,
-				capabilities: row.capabilities,
-				canStop: row.canStop,
-				...(row.subagents ? { subagents: row.subagents } : {}),
-				approvals: this.service.approvals.recentFor(
-					agent.id,
-					RECENT_APPROVALS_MS,
-				) as FedAgent["approvals"],
-				...(turns.lastTurn(agent.id) ? { turn: turns.lastTurn(agent.id) } : {}),
-			};
-		});
+		return registry
+			.live(true)
+			.filter((agent) => !this.sharedOnly || registry.isShared(agent))
+			.map((agent) => {
+				if (this.sharedOnly) {
+					const row = registry.view(agent);
+					return {
+						id: agent.id,
+						name: agent.name,
+						harness: agent.harness,
+						machine: this.service.machine,
+						shared: true,
+						sharedRevision: row.sharedRevision,
+						project: agent.project,
+						branch: null,
+						tags: agent.tags,
+						status: agent.status,
+						model: null,
+						activity: null,
+						inbound: agent.inbound,
+						registered: agent.registered,
+						reach: agent.reach,
+						lastSeen: agent.lastSeen,
+						createdAt: agent.createdAt,
+						needsYou: null,
+						wake: views.wakeOf(agent, "normal", full),
+						hasTranscript: false,
+					};
+				}
+				const children = this.service.subagents.observations(agent.id);
+				const conversation = catchUpConversation(agent);
+				const row = views.row(agent, "normal", full);
+				return {
+					...(children.length ? { childStatuses: children } : {}),
+					id: agent.id,
+					...(row.shared && {
+						shared: true,
+						sharedRevision: row.sharedRevision,
+					}),
+					...(conversation !== agent.id && {
+						catchUpConversation: conversation,
+					}),
+					name: agent.name,
+					...(row.conversationTitle
+						? { conversationTitle: row.conversationTitle }
+						: {}),
+					harness: agent.harness,
+					project: agent.project,
+					branch: agent.branch,
+					...(agent.repoUrl ? { repoUrl: agent.repoUrl } : {}),
+					machine: agent.machine ?? this.service.machine,
+					// `needs:you` is projected from `needsYou` on the other side.
+					tags: agent.tags,
+					status: agent.status,
+					statusSince: registry.statusSince(agent),
+					model: agent.model,
+					activity: row.activity,
+					inbound: agent.inbound,
+					registered: agent.registered,
+					reach: agent.reach,
+					lastSeen: agent.lastSeen,
+					createdAt: agent.createdAt,
+					needsYou: row.needsYou,
+					wake: row.wake,
+					hasTranscript: row.hasTranscript,
+					capabilities: row.capabilities,
+					canStop: row.canStop,
+					...(!this.sharedOnly && row.subagents
+						? { subagents: row.subagents }
+						: {}),
+					approvals: this.service.approvals.recentFor(
+						agent.id,
+						RECENT_APPROVALS_MS,
+					) as FedAgent["approvals"],
+					...(turns.lastTurn(agent.id)
+						? { turn: turns.lastTurn(agent.id) }
+						: {}),
+				};
+			});
 	}
 
 	/** Diffs the registry; publishes a delta when anything changed. */

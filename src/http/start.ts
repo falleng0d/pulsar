@@ -133,6 +133,7 @@ export async function startRemote(
 		// addresses kept across restarts: a deploy's first request no longer
 		// waits seconds for a whois on a loaded machine.
 		identity: new TailscaleIdentity({
+			domain: magicDnsSuffix(self.dnsName),
 			run: localApiRunner(),
 			file: join(stateDir(), "identity-cache.json"),
 		}),
@@ -157,7 +158,16 @@ export async function startRemote(
 		self.ips,
 		(ips) => opts.onAddressesChanged?.(ips),
 	);
+	const domain = magicDnsSuffix(self.dnsName);
 	const fed = new Federation(service, {
+		sharedOperator: (node) =>
+			domain &&
+			node.tags.length === 0 &&
+			node.login &&
+			node.userId &&
+			magicDnsSuffix(node.dnsName) === domain
+				? JSON.stringify(["tailscale", domain.toLowerCase(), node.userId])
+				: null,
 		tailnet,
 		owner,
 		...(ownerId ? { ownerId } : {}),

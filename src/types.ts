@@ -67,6 +67,9 @@ export interface SessionCapabilities {
 }
 
 export interface Agent {
+	/** Sharing is assigned by the session's home daemon. */
+	shared?: boolean;
+	sharedRevision?: number;
 	/** Observed on the owning node. Older peers omit this field. */
 	capabilities?: SessionCapabilities;
 	/** Stable id: `<harness>:<session id>` when known, else `<harness>:pid:<pid>`. */

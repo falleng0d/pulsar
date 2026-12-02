@@ -115,6 +115,9 @@ export class FakeTailnet {
 						node: n.name,
 						nodeId: n.nodeId,
 						...(n.userId ? { userId: n.userId } : {}),
+						...(n.name.startsWith("teams-") && {
+							sharedOperator: `test/${n.userId}`,
+						}),
 					};
 			return null;
 		},

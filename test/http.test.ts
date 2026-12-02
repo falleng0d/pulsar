@@ -109,8 +109,7 @@ function postAs(path: string, body: unknown) {
 let sessionToken = "";
 
 /** Registers a software passkey and signs a passkey session with it. */
-async function startSession(): Promise<string> {
-	const origin = base;
+async function startSession(origin = base): Promise<string> {
 	const headers = {
 		"X-Pulsar": "1",
 		"Content-Type": "application/json",
@@ -118,7 +117,7 @@ async function startSession(): Promise<string> {
 	};
 	const call = async <T>(path: string, body: unknown) =>
 		(await (
-			await fetch(`${base}/api/v1${path}`, {
+			await fetch(`${origin}/api/v1${path}`, {
 				method: "POST",
 				headers,
 				body: JSON.stringify(body),
@@ -639,6 +638,132 @@ describe("identity from the connection only", () => {
 		expect(r.body.you).toEqual({ login: OWNER, node: "phone", name: OWNER });
 	});
 
+	test("an independent operator can discover and direct only a shared session", async () => {
+		const peer = new HttpTransport(service, {
+			owner: OWNER,
+			hosts: ["127.0.0.1"],
+			port: 0,
+			webRoot: null,
+			identity: {
+				identify: async () => ({
+					login: "bob",
+					node: "peer",
+					nodeId: "other",
+					sharedOperator: "test/bob",
+				}),
+			},
+		});
+		await peer.listen();
+		const origin = `http://127.0.0.1:${peer.port}`;
+		const path = `/api/v1/agents/${extAgent.id}/sharing`;
+		const set = (shared: boolean, revision: number) =>
+			json(path, {
+				method: "PUT",
+				headers: { Authorization: `Bearer ${sessionToken}` },
+				body: JSON.stringify({ shared, revision }),
+			});
+		const headers = { "X-Pulsar": "1", "Content-Type": "application/json" };
+		try {
+			expect((await set(true, 0)).body).toEqual({ shared: true, revision: 1 });
+			const directory = await fetch(`${origin}/api/v1/shared`, { headers });
+			expect(
+				(
+					(await directory.json()) as { sessions: { id: string }[] }
+				).sessions.map((s: { id: string }) => s.id),
+			).toEqual([extAgent.id]);
+			expect((await fetch(`${origin}/api/v1/agents`, { headers })).status).toBe(
+				403,
+			);
+			const token = await startSession(origin);
+			const send = (revision: number) =>
+				fetch(`${origin}/api/v1/shared/${extAgent.id}/send`, {
+					method: "POST",
+					headers: { ...headers, Authorization: `Bearer ${token}` },
+					body: JSON.stringify({ body: "team test", revision }),
+				});
+			expect((await send(1)).status).toBe(200);
+			const pending = service.approvals.ask(extCaller, {
+				ref: "co-owner-race",
+				kind: "permission",
+				tool: "test",
+				input: { change: "race" },
+				prompt: null,
+				sessionRules: null,
+				timeoutMs: 5000,
+			});
+			const prompt = service.approvals.current(extAgent.id)!;
+			const decision = {
+				decision: "allow-once",
+				inputHash: prompt.inputHash,
+				revision: 1,
+			};
+			const decide = (host: string, bearer: string) =>
+				fetch(
+					`${host}/api/v1/shared/${extAgent.id}/approvals/${prompt.requestId}`,
+					{
+						method: "POST",
+						headers: { ...headers, Authorization: `Bearer ${bearer}` },
+						body: JSON.stringify(decision),
+					},
+				);
+			const decisions = await Promise.all([
+				decide(origin, token),
+				decide(base, sessionToken),
+			]);
+			expect(decisions.every((r) => r.ok)).toBe(true);
+			const outcomes = await Promise.all(
+				decisions.map(async (r) => (await r.json()) as { won: boolean }),
+			);
+			expect(outcomes.map((r) => r.won).sort()).toEqual([false, true]);
+			expect(await pending).toBeTruthy();
+			const presence = service.approvals.presenceCard(extCaller, extAgent, {
+				title: "Machine setting",
+				message: "Change mesh membership?",
+				input: {},
+				timeoutMs: 5000,
+			});
+			try {
+				const options = {
+					headers: { ...headers, Authorization: `Bearer ${token}` },
+				};
+				const list = await fetch(
+					`${origin}/api/v1/shared/${extAgent.id}/approvals?revision=1`,
+					options,
+				);
+				expect(await list.text()).not.toContain(presence.id);
+				const forged = await fetch(
+					`${origin}/api/v1/shared/${extAgent.id}/approvals/${presence.id}`,
+					{ ...options, method: "POST", body: JSON.stringify(decision) },
+				);
+				expect(forged.status).toBe(404);
+			} finally {
+				service.approvals.endPresence(presence.id, false, "test");
+				await presence.result;
+			}
+
+			const machineAct = await fetch(
+				`${origin}/api/v1/shared/${extAgent.id}/act`,
+				{
+					method: "POST",
+					headers: { ...headers, Authorization: `Bearer ${token}` },
+					body: JSON.stringify({
+						op: "agents.launch",
+						params: {},
+						revision: 1,
+					}),
+				},
+			);
+			expect(machineAct.status).toBe(403);
+
+			expect((await set(false, 1)).status).toBe(200);
+			expect((await send(1)).status).toBe(403);
+			expect((await set(true, 2)).status).toBe(200);
+			expect((await send(1)).status).toBe(404);
+		} finally {
+			await set(false, 3);
+			await peer.close();
+		}
+	});
 	test("an unidentified connection is refused", async () => {
 		const t = new HttpTransport(service, {
 			identity: { identify: async () => null },

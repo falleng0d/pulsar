@@ -43,6 +43,51 @@ async function open(page: Page, request: APIRequestContext, base = "") {
 }
 
 test.describe("real daemon @real", () => {
+	for (const mobile of [false, true]) {
+		test(`share a live session and open the shared conversation on ${mobile ? "phone" : "desktop"} @real`, async ({
+			page,
+			request,
+			context,
+		}) => {
+			if (mobile) await page.setViewportSize({ width: 390, height: 844 });
+			const { reviewer } = await agents(request);
+			await passkey(page, request, context);
+			await page.goto(`${LOCAL}/#/a/${encodeURIComponent(reviewer)}`);
+			await page
+				.getByRole("button", { name: "Share session", exact: true })
+				.click();
+			await page.getByRole("button", { name: "Confirm sharing" }).click();
+			await proveInSheet(page);
+			await expect(
+				page.getByRole("button", { name: "Shared", exact: true }),
+			).toBeVisible();
+			await page.getByRole("link", { name: "Shared sessions" }).click();
+			await page.getByLabel("Session", { exact: true }).selectOption(reviewer);
+			const prove = page.getByRole("button", {
+				name: "Prove human",
+				exact: true,
+			});
+			await expect(
+				page.getByLabel("Message", { exact: true }).or(prove),
+			).toBeVisible();
+			if (await prove.isVisible()) await prove.click();
+			await page
+				.getByLabel("Message", { exact: true })
+				.fill("team browser message");
+			const sent = page.waitForResponse(
+				(r) => r.url().includes("/shared/") && r.url().endsWith("/send"),
+			);
+			await page.getByRole("button", { name: "Send", exact: true }).click();
+			expect((await sent).ok()).toBe(true);
+			await page.goto(`${LOCAL}/#/a/${encodeURIComponent(reviewer)}`);
+			await page.getByRole("button", { name: "Shared", exact: true }).click();
+			if (await page.getByRole("dialog", { name: "Prove Human" }).isVisible())
+				await proveInSheet(page);
+			await expect(
+				page.getByRole("button", { name: "Share session", exact: true }),
+			).toBeVisible();
+		});
+	}
 	test("tree loads from the daemon @real", async ({ page, request }) => {
 		const h = await open(page, request);
 		expect(h.features).toContain("stop");

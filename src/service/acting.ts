@@ -185,6 +185,26 @@ export class Acting {
 		);
 	}
 
+	/** A co-owner acts at the session's home. Check the sharing revision after resolving its target. */
+	async runShared(
+		principal: Principal,
+		op: ActingOp,
+		id: string,
+		params: unknown,
+		check: () => void,
+	) {
+		if (ACTING_SCOPE[op] !== "agent")
+			throw new RpcError("forbidden", "This action requires machine access");
+		const where = await this.resolve(principal, op, { agent: id });
+		if (where.remote || where.agent !== id)
+			throw new RpcError(
+				"forbidden",
+				"Shared actions require the local session",
+			);
+		check();
+		return this.runHere(principal, op, id, params);
+	}
+
 	/** Request options from the home node for an op on another machine. */
 	async options(
 		principal: Principal,

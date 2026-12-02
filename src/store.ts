@@ -539,6 +539,32 @@ CREATE INDEX IF NOT EXISTS usage_native_owner ON usage_native_responses(response
 				);`);
 		},
 	},
+	{
+		ensure: (db) => {
+			if (!hasColumn(db, "approvals", "conversation_key"))
+				db.exec("ALTER TABLE approvals ADD COLUMN conversation_key TEXT");
+			if (!hasColumn(db, "messages", "origin_operator"))
+				db.exec("ALTER TABLE messages ADD COLUMN origin_operator TEXT");
+			if (!hasColumn(db, "messages", "reply_refs"))
+				db.exec("ALTER TABLE messages ADD COLUMN reply_refs TEXT");
+			if (!hasColumn(db, "receipts", "sharing_revoked"))
+				db.exec(
+					"ALTER TABLE receipts ADD COLUMN sharing_revoked INTEGER NOT NULL DEFAULT 0",
+				);
+			if (!hasColumn(db, "receipts", "reply_operator"))
+				db.exec("ALTER TABLE receipts ADD COLUMN reply_operator TEXT");
+			if (!hasColumn(db, "receipts", "reply_revision"))
+				db.exec("ALTER TABLE receipts ADD COLUMN reply_revision INTEGER");
+			if (!hasColumn(db, "receipts", "proof_required"))
+				db.exec(
+					"ALTER TABLE receipts ADD COLUMN proof_required INTEGER NOT NULL DEFAULT 0",
+				);
+		},
+	},
+	`CREATE TABLE IF NOT EXISTS session_sharing (
+		session TEXT PRIMARY KEY, operator TEXT NOT NULL, shared INTEGER NOT NULL,
+		revision INTEGER NOT NULL
+	);`,
 ];
 
 /** The schema version this pulsar writes. */
@@ -618,7 +644,7 @@ function scopeArgs(scope: string | null | undefined): [number, string | null] {
 
 const PENDING_SELECT = `SELECT r.*, m.tracked, m.created_at FROM receipts r
 	JOIN messages m ON m.id = r.message_id
-	WHERE m.tracked > 0 AND r.state NOT IN ${FINAL_SQL}`;
+	WHERE m.tracked > 0 AND r.sharing_revoked = 0 AND r.state NOT IN ${FINAL_SQL}`;
 
 /** Saved self-description that survives a restart of the same session. */
 interface SavedIdentity {
@@ -807,13 +833,18 @@ export class Store {
 	 */
 	addMessage(
 		m: Message,
-		opts: { originMachine?: string | null; receivedAt?: number } = {},
+		opts: {
+			originMachine?: string | null;
+			originOperator?: string | null;
+			receivedAt?: number;
+			replyRefs?: Record<string, string>;
+		} = {},
 	): boolean {
 		this.writes++;
 		const r = this.db
 			.prepare(
-				`INSERT OR IGNORE INTO messages (id, thread_id, from_id, from_name, to_spec, body, priority, reply_to, expect_reply, created_at, origin_machine, received_at, tracked, image_refs)
-				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				`INSERT OR IGNORE INTO messages (id, thread_id, from_id, from_name, to_spec, body, priority, reply_to, expect_reply, created_at, origin_machine, received_at, tracked, image_refs, reply_refs, origin_operator)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			)
 			.run(
 				m.id,
@@ -830,8 +861,87 @@ export class Store {
 				opts.receivedAt ?? m.createdAt,
 				m.tracked ?? 0,
 				m.imageRefs ? JSON.stringify(m.imageRefs) : null,
+				opts.replyRefs ? JSON.stringify(opts.replyRefs) : null,
+				opts.originOperator ?? null,
 			);
 		return Number(r.changes) > 0;
+	}
+
+	/** Return references stay in daemon storage and never enter a public Message. */
+	addAddressedMessage(message: Message, recipients: string[]) {
+		return this.addMessage(message, {
+			replyRefs: Object.fromEntries(recipients.map((id) => [id, randomUUID()])),
+		});
+	}
+
+	/** Called inside the same transaction as the visibility change. */
+	revokeSessionDeliveries(agentId: string) {
+		this.writes++;
+		// A local delivery can be waiting for a child or an attachment before its first receipt.
+		this.db
+			.prepare(`INSERT OR IGNORE INTO receipts(message_id,agent_id,agent_name,state,updated_at,sharing_revoked)
+			SELECT m.id, path.key, path.key, 'withdrawn', ?, 1 FROM messages m, json_each(m.reply_refs) path
+			WHERE (m.from_id=? OR path.key=?) AND NOT EXISTS (SELECT 1 FROM receipts WHERE message_id=m.id AND agent_id=path.key)`)
+			.run(Date.now(), agentId, agentId);
+		this.db
+			.prepare(`UPDATE receipts SET sharing_revoked=1,
+			state=CASE WHEN state IN ('queued','held') THEN 'withdrawn' ELSE state END,
+			due_at=NULL WHERE agent_id=? OR message_id IN (SELECT id FROM messages WHERE from_id=?)`)
+			.run(agentId, agentId);
+	}
+
+	deliveryRevoked(messageId: string, agentId: string): boolean {
+		return (
+			this.db
+				.prepare(
+					"SELECT sharing_revoked FROM receipts WHERE message_id=? AND agent_id=?",
+				)
+				.get(messageId, agentId)?.sharing_revoked === 1
+		);
+	}
+
+	requireReplyProof(
+		messageId: string,
+		agentId: string,
+		revision?: number,
+		operator?: string | null,
+	) {
+		this.db
+			.prepare(
+				"UPDATE receipts SET proof_required=1, reply_revision=?, reply_operator=? WHERE message_id=? AND agent_id=? AND proof_required=0",
+			)
+			.run(revision ?? null, operator ?? null, messageId, agentId);
+	}
+
+	replyGrant(messageId: string, agentId: string) {
+		const row = this.db
+			.prepare(
+				"SELECT proof_required, reply_revision, reply_operator FROM receipts WHERE message_id=? AND agent_id=?",
+			)
+			.get(messageId, agentId);
+		return {
+			required: row?.proof_required === 1,
+			operator:
+				typeof row?.reply_operator === "string" ? row.reply_operator : null,
+			revision:
+				typeof row?.reply_revision === "number" ? row.reply_revision : null,
+		};
+	}
+
+	originOperator(messageId: string): string | null {
+		const value = this.db
+			.prepare("SELECT origin_operator FROM messages WHERE id=?")
+			.get(messageId)?.origin_operator;
+		return typeof value === "string" ? value : null;
+	}
+
+	replyRefs(messageId: string): Record<string, string> | null {
+		const row = this.db
+			.prepare("SELECT reply_refs FROM messages WHERE id=?")
+			.get(messageId);
+		return typeof row?.reply_refs === "string"
+			? JSON.parse(row.reply_refs)
+			: null;
 	}
 
 	saveUploadedImage(
@@ -942,13 +1052,13 @@ export class Store {
 				   provider_thread = CASE WHEN COALESCE(?8, receipts.attempt) > receipts.attempt THEN NULL ELSE receipts.provider_thread END,
 				   provider_input = CASE WHEN COALESCE(?8, receipts.attempt) > receipts.attempt THEN NULL ELSE receipts.provider_input END,
 				   provider_check_at = CASE WHEN COALESCE(?8, receipts.attempt) > receipts.attempt THEN NULL ELSE receipts.provider_check_at END
-				 WHERE (receipts.state <> 'unknown' AND COALESCE(?8, receipts.attempt) > receipts.attempt)
+				 WHERE receipts.sharing_revoked=0 AND ((receipts.state <> 'unknown' AND COALESCE(?8, receipts.attempt) > receipts.attempt)
 				   OR (receipts.state = 'unknown' AND COALESCE(?8, receipts.attempt) = receipts.attempt
 				     AND excluded.state IN ('delivered', 'read', 'acked', 'replied', 'done')
 				     AND excluded.updated_at >= receipts.updated_at)
 				   OR (COALESCE(?8, receipts.attempt) = receipts.attempt AND receipts.state NOT IN ${FINAL_SQL}
 				     AND (excluded.state <> 'unknown' OR receipts.state IN ('queued', 'sent', 'held', 'failed'))
-				     AND NOT (receipts.state = 'acked' AND excluded.state IN ('sent', 'delivered', 'read')))`,
+				     AND NOT (receipts.state = 'acked' AND excluded.state IN ('sent', 'delivered', 'read'))))`,
 			)
 			.run(
 				r.messageId,
@@ -1611,7 +1721,19 @@ export class Store {
 		).map(toMessage);
 	}
 
-	thread(threadId: string, limit = 200): Message[] {
+	thread(
+		threadId: string,
+		limit = 200,
+		agentId: string | null = null,
+	): Message[] {
+		if (agentId) {
+			const rows = this.db
+				.prepare(`SELECT m.* FROM messages m WHERE thread_id = ?
+				AND (m.from_id = ? OR EXISTS (SELECT 1 FROM receipts r WHERE r.message_id = m.id AND r.agent_id = ?))
+				ORDER BY m.created_at ASC LIMIT ?`)
+				.all(threadId, agentId, agentId, limit) as Row[];
+			return rows.map(toMessage);
+		}
 		return (
 			this.db
 				.prepare(

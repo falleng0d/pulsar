@@ -123,6 +123,7 @@ function DraftImpl({
 		effort: initial?.params.effort,
 	});
 	const settingsId = useId();
+	const [shared, setShared] = useState(false);
 	const [workspace, setWorkspace] = useState<"current" | "worktree">(
 		initial?.params.workspace ?? "current",
 	);
@@ -338,6 +339,7 @@ function DraftImpl({
 		pending.current = text;
 		const p: LaunchParams = {
 			nonce: newNonce(),
+			...(shared && { shared: true }),
 			cwd,
 			harness,
 			workspace,
@@ -364,6 +366,7 @@ function DraftImpl({
 				harness: launch.harness,
 				workspace: "current",
 				native: true,
+				...(shared && { shared: true }),
 				...(prompt.trim() && { prompt }),
 			}))
 		)
@@ -464,6 +467,22 @@ function DraftImpl({
 				onChange={(v) => setWorkspace(v as "current" | "worktree")}
 				testId="launch-workspace"
 			/>
+			{hello.value?.features.includes("session-sharing") && (
+				<label>
+					<input
+						type="checkbox"
+						checked={shared}
+						onChange={(e) => setShared(e.target.checked)}
+					/>{" "}
+					Share session
+				</label>
+			)}
+			{shared && (
+				<p>
+					Everyone admitted by this server can read the full history, direct
+					this agent, and approve actions with its host access.
+				</p>
+			)}
 			{workspace === "worktree" && (
 				<Picker
 					label="Base branch"

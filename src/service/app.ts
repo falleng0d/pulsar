@@ -50,6 +50,7 @@ export type SendResult = SendDone;
 
 /** What this daemon serves. */
 const FEATURES: Feature[] = [
+	"session-sharing",
 	"catch-up",
 	"tree",
 	"facets",

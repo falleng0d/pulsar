@@ -30,6 +30,7 @@ import type {
 	Agent,
 	AgentStatus,
 	InboundPolicy,
+	Message,
 	PublicAgent,
 	Registration,
 } from "../types.ts";
@@ -48,7 +49,7 @@ import {
 	splitSubagentId,
 } from "./pool.ts";
 import type { Sessions } from "./sessions.ts";
-import { newId, storedSenderHarness, toPublic } from "./util.ts";
+import { delivered, newId, storedSenderHarness, toPublic } from "./util.ts";
 import type { Waiters } from "./waiters.ts";
 
 const RESERVED_NAMES = new Set(["operator", "user", "human", "system"]);
@@ -648,6 +649,12 @@ export class Registry {
 	 */
 	view(agent: Agent): PublicAgent {
 		const pub = toPublic(agent);
+		if (this.isShared(agent)) {
+			pub.shared = true;
+			pub.sharedRevision = isRemote(agent)
+				? agent.sharedRevision
+				: this.localShared(agent);
+		}
 		const activity = this.activity.get(agent);
 		if (activity && activity.resumeKey === agent.meta.resumeKey)
 			pub.activity ??= activity.label;
@@ -1671,7 +1678,34 @@ export class Registry {
 		return [...unique.values()];
 	}
 
-	list(selectorText: string, includeGone = false): PublicAgent[] {
+	markedShared: (agent: Agent) => boolean = () => false;
+	localShared: (agent: Agent) => number = () => 0;
+
+	isShared(agent: Agent) {
+		return isRemote(agent)
+			? agent.shared === true
+			: this.localShared(agent) > 0;
+	}
+
+	/** Children act with the access of the session that controls them. */
+	sharedActor(agent: Agent): boolean {
+		if (this.isShared(agent) || (!isRemote(agent) && this.markedShared(agent)))
+			return true;
+		const parent = agent.meta.subagentOf ?? splitSubagentId(agent.id)?.parentId;
+		if (!parent) return false;
+		const root = this.get(parent);
+		return !root || this.isShared(root) || this.markedShared(root);
+	}
+
+	canDiscover(caller: Agent, target: Agent) {
+		return !this.sharedActor(caller) || this.isShared(target);
+	}
+
+	list(
+		selectorText: string,
+		includeGone = false,
+		caller?: Agent,
+	): PublicAgent[] {
 		const selector = parseSelector(selectorText);
 		const local = [...this.agents.values()].filter(
 			(a) =>
@@ -1685,6 +1719,7 @@ export class Registry {
 				(a) => includeGone || a.status !== "gone",
 			),
 		]
+			.filter((a) => !caller || this.canDiscover(caller, a))
 			.map((a) => this.view(a))
 			.filter((a) => matches(a, selector))
 			.sort(
@@ -1698,7 +1733,10 @@ export class Registry {
 	resolveTargets(to: string, sender: Agent): Agent[] {
 		const selector = parseSelector(to);
 		const targets = this.live(selector.kind !== "all").filter(
-			(a) => a.id !== sender.id && matches(this.view(a), selector),
+			(a) =>
+				a.id !== sender.id &&
+				this.canDiscover(sender, a) &&
+				matches(this.view(a), selector),
 		);
 		return selector.kind === "name"
 			? this.byName(selector.value, targets, sender)
@@ -1720,6 +1758,7 @@ export class Registry {
 		].filter(
 			(a) =>
 				a.id !== sender.id &&
+				this.canDiscover(sender, a) &&
 				a.status !== "gone" &&
 				matches(this.view(a), selector),
 		);
@@ -1757,7 +1796,9 @@ export class Registry {
 			const child = remote
 				? this.pool?.observedSubagent?.(id)
 				: this.observedSubagent(id);
-			return child && child.id !== sender.id ? [child] : [];
+			return child && child.id !== sender.id && this.canDiscover(sender, child)
+				? [child]
+				: [];
 		}
 
 		const direct = this.resolvePool(to, sender);
@@ -1774,6 +1815,7 @@ export class Registry {
 				.filter(
 					(a) =>
 						a.id !== sender.id &&
+						this.canDiscover(sender, a) &&
 						(a.status !== "gone" || to === a.id) &&
 						matches(a, selector),
 				)
@@ -1851,6 +1893,47 @@ export class Registry {
 				meta: {},
 			}
 		);
+	}
+
+	/** The recipient's copy omits the directory identity of a personal sender. Routing keeps the original. */
+	messageFor<T extends Message>(
+		message: T,
+		recipient: Agent,
+		sender = this.senderOf(message),
+	): T {
+		if (!this.sharedActor(recipient)) return message;
+		if (message.fromId === recipient.id) {
+			if (message.replyTo) {
+				const destination = this.from(message.to);
+				if (
+					!destination ||
+					(!this.isShared(destination) && destination.harness !== "user")
+				)
+					return { ...message, to: `reply:${message.replyTo}` };
+			}
+			return message;
+		}
+		if (
+			this.isShared(sender) ||
+			sender.harness === "user" ||
+			sender.id === OPERATOR_ID
+		)
+			return { ...message, to: recipient.id };
+		return {
+			...message,
+			to: recipient.id,
+			fromId: `reply:${message.id}`,
+			fromName: "Personal agent",
+		};
+	}
+
+	deliveredTo(
+		message: Message,
+		recipient: Agent,
+		sender = this.senderOf(message),
+	) {
+		const view = this.messageFor(message, recipient, sender);
+		return delivered(view, view.fromId === message.fromId ? sender : undefined);
 	}
 
 	/**
