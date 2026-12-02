@@ -78,6 +78,27 @@ export function catchUpTest(phone: boolean) {
 							},
 						},
 						{
+							id: "recorded-patch",
+							ts: 35,
+							role: "tool",
+							kind: "tool_result",
+							text: "Recorded diff",
+							tool: {
+								name: "Edit",
+								callId: "patch-call",
+								done: true,
+								detail: {
+									edits: [
+										{
+											path: "with-patch.txt",
+											status: "modified",
+											patch: "@@ -1 +1 @@\n-old\n+new",
+										},
+									],
+								},
+							},
+						},
+						{
 							id: item.event,
 							ts: 40,
 							role: "assistant",
@@ -110,6 +131,9 @@ export function catchUpTest(phone: boolean) {
 			page.getByRole("heading", { name: "Confirmed edits without a diff" }),
 		).toBeVisible({ timeout: 15_000 });
 		await expect(page.getByText(/recorded-only\.txt/)).toBeVisible();
+		await expect(
+			page.getByRole("button", { name: /with-patch\.txt/ }),
+		).toBeVisible();
 		await expect(
 			page.getByRole("link", { name: "Open edit source" }),
 		).toHaveAttribute("href", /event=recorded-file/);
