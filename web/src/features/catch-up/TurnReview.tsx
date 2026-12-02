@@ -2,6 +2,8 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { request } from "../../api/client.ts";
 import type { CatchUpItem, TranscriptEvent } from "../../api/types.ts";
+import { canOpenChanges, useChangesPeek } from "../../changes/data.ts";
+import { ReviewLines } from "../../changes/ReviewLines.tsx";
 import { useAgent, useSubagent } from "../../data/hooks.ts";
 import { queryClient } from "../../data/runtime.ts";
 import { useChildMessageRoute } from "../../lib/child-message-route.ts";
@@ -9,9 +11,51 @@ import { addAgentDraftText } from "../../lib/composer-draft.ts";
 import { navigate } from "../../lib/router.ts";
 import { buildItems } from "../../session/items.ts";
 import { TurnChanges } from "../../session/TurnChanges.tsx";
+import type { TurnFile } from "../../session/turn-changes.ts";
 import { turnChanges } from "../../session/turn-changes.ts";
+import { openHandoff } from "../handoff/model.ts";
 import { openResult, returnToQueue } from "./navigation.ts";
+import { TurnEvidence } from "./TurnEvidence.tsx";
 
+/** Diff excerpts can contain several edits at different revisions of the same file. */
+function QuoteEdit({ file, item }: { file: TurnFile; item: CatchUpItem }) {
+	const [open, setOpen] = useState(false);
+	if (!file.items.some((row) => "sign" in row)) return null;
+	const lines = file.items.flatMap((row) =>
+		"sign" in row ? [row.sign + row.text] : "hunk" in row ? [row.hunk] : [],
+	);
+	return open ? (
+		<ReviewLines
+			agentId={item.id}
+			path={file.path}
+			source="recorded turn diff"
+			excerpt="diff"
+			at={1}
+			lines={lines}
+			onClose={() => setOpen(false)}
+			onHandoff={(quote) =>
+				openHandoff(item.id, item.event, { quote, catchUpAt: String(item.at) })
+			}
+		/>
+	) : (
+		<button type="button" className="d-btn sm" onClick={() => setOpen(true)}>
+			Quote lines
+		</button>
+	);
+}
+
+function CurrentDiff({ id }: { id: string }) {
+	const peek = useChangesPeek(id).data;
+	return canOpenChanges(peek) ? (
+		<button
+			type="button"
+			className="d-link"
+			onClick={() => navigate({ view: "changes", id })}
+		>
+			Current workspace diff
+		</button>
+	) : null;
+}
 function Review({
 	item,
 	events,
@@ -30,8 +74,11 @@ function Review({
 		: agent && !agent.archived && agent.status !== "gone"
 			? agent.id
 			: null;
-	const changes =
-		events && turnChanges(buildItems(events), agent?.cwd ?? child?.cwd);
+	const cwd = agent?.cwd ?? child?.cwd ?? null;
+	const changes = events && turnChanges(buildItems(events), cwd);
+	const patches =
+		changes?.files.filter((file) => file.items.some((row) => "sign" in row)) ??
+		[];
 	const [error, setError] = useState<string>();
 
 	function followUp(id: string) {
@@ -58,8 +105,13 @@ function Review({
 				{[item.project, item.machine].filter(Boolean).join(" · ")}
 			</p>
 			<p className="catch-up-summary">{item.text}</p>
-			{changes ? (
-				<TurnChanges changes={changes} layout="unified" initiallyOpen />
+			{changes && patches.length ? (
+				<TurnChanges
+					changes={{ ...changes, files: patches }}
+					layout="unified"
+					initiallyOpen
+					fileActions={(file) => <QuoteEdit file={file} item={item} />}
+				/>
 			) : (
 				<p className="d-card-sub">
 					{events
@@ -67,6 +119,15 @@ function Review({
 						: "The original turn is unavailable."}
 				</p>
 			)}
+			{events && (
+				<TurnEvidence
+					id={item.id}
+					cwd={cwd}
+					events={events}
+					patches={patches}
+				/>
+			)}
+			{agent && !isChild && <CurrentDiff id={agent.id} />}
 			<div className="catch-up-actions">
 				<button
 					type="button"

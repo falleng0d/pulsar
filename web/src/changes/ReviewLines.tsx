@@ -20,6 +20,7 @@ export function ReviewLines({
 	through = at,
 	lines,
 	onClose,
+	onHandoff,
 }: {
 	agentId: string;
 	path: string;
@@ -30,6 +31,7 @@ export function ReviewLines({
 	through?: number;
 	lines: string[];
 	onClose: () => void;
+	onHandoff?: (quote: string) => void;
 }) {
 	const [start, setStart] = useState(String(at));
 	const [end, setEnd] = useState(String(through));
@@ -271,6 +273,25 @@ export function ReviewLines({
 			>
 				Copy quote
 			</button>
+			{onHandoff && (
+				<button
+					type="button"
+					className="d-btn sm"
+					onClick={(e) => {
+						if (!e.currentTarget.form?.reportValidity()) return;
+						const quote = reviewText();
+						if (!quote) return;
+						try {
+							onHandoff(quote);
+							onClose();
+						} catch {
+							setError("Could not keep the selected quote. Try again.");
+						}
+					}}
+				>
+					Add to handoff
+				</button>
+			)}
 			<button type="button" className="d-btn sm" onClick={onClose}>
 				Cancel
 			</button>

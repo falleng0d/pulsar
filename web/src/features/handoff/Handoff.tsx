@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, SendCancelled } from "../../api/client.ts";
 import type {
-	AgentRow,
 	ChangesSummary,
 	ReceiptState,
 	TranscriptEvent,
@@ -11,16 +10,20 @@ import {
 	useAgents,
 	useReceipts,
 	useSearch,
+	useSubagent,
 } from "../../data/hooks.ts";
 import { RECEIPT_WORDS } from "../../lib/format.ts";
 import type { PageProps } from "../../lib/registry.tsx";
-import { hrefFor, navigate } from "../../lib/router.ts";
+import { back, hrefFor, navigate } from "../../lib/router.ts";
 import { observer } from "../../lib/signals.ts";
 import { approvalItem, can } from "../../lib/store.ts";
 import { PageShell } from "../../mobile/ui/PageShell.tsx";
+import { reviewRoute } from "../catch-up/navigation.ts";
 import { newNonce } from "../launch/state.ts";
 import {
 	conversation,
+	type HandoffSource,
+	handoffQuote,
 	handoffText,
 	recordHandoff,
 	sameWorkspace,
@@ -41,7 +44,9 @@ async function evidence(
 	selected: string | undefined,
 	signal: AbortSignal,
 ): Promise<Evidence> {
-	const changes = api.changes(id, "worktree").catch(() => undefined);
+	const changes = id.includes("/sub:")
+		? undefined
+		: api.changes(id, "worktree").catch(() => undefined);
 	const events: TranscriptEvent[] = [];
 	let cursor: string | null = null;
 	let available = true;
@@ -103,9 +108,13 @@ function readAttempt(key: string): Attempt | null {
 function HandoffReview({
 	source,
 	event,
+	quoteId,
+	catchUpAt,
 }: {
-	source: AgentRow;
+	source: HandoffSource;
 	event?: string;
+	quoteId?: string;
+	catchUpAt?: string;
 }) {
 	const [query, setQuery] = useState("");
 	const search = useSearch(can("search") ? query : "");
@@ -123,7 +132,8 @@ function HandoffReview({
 		(a, b) =>
 			Number(sameWorkspace(source, b)) - Number(sameWorkspace(source, a)),
 	);
-	const attemptKey = `pulsar:handoff-attempt:${JSON.stringify([source.id, event])}`;
+	const attemptKey = `pulsar:handoff-attempt:${JSON.stringify(quoteId ? [source.id, event, quoteId] : [source.id, event])}`;
+	const quote = handoffQuote(quoteId);
 	const [attempt, setAttempt] = useState(() => readAttempt(attemptKey));
 	const [targetId, setTargetId] = useState(attempt?.target ?? "");
 	const target = targets.find((item) => item.id === targetId);
@@ -151,8 +161,10 @@ function HandoffReview({
 					: undefined) ??
 				source.needsYou?.detail ??
 				undefined);
+	const withQuote = (text: string) =>
+		quote ? `${text}\n\nSelected historical diff quote:\n\n${quote}` : text;
 	const manualText = () =>
-		handoffText(source, [], event, undefined, outstanding);
+		withQuote(handoffText(source, [], event, undefined, outstanding));
 	useEffect(() => {
 		const controller = new AbortController();
 		void evidence(source.id, event, controller.signal)
@@ -175,12 +187,14 @@ function HandoffReview({
 					);
 					if (!attempt)
 						setBody(
-							handoffText(
-								source,
-								data.events,
-								event,
-								data.changes,
-								outstanding,
+							withQuote(
+								handoffText(
+									source,
+									data.events,
+									event,
+									data.changes,
+									outstanding,
+								),
 							),
 						);
 					if (data.incomplete)
@@ -216,17 +230,25 @@ function HandoffReview({
 	}, [result, receiptState, source.id, sourceEvent]);
 
 	function remember(value: Attempt | null) {
-		setAttempt(value);
 		try {
 			if (value) sessionStorage.setItem(attemptKey, JSON.stringify(value));
 			else sessionStorage.removeItem(attemptKey);
-		} catch {}
+		} catch {
+			if (value) return false;
+		}
+		setAttempt(value);
+		return true;
 	}
 
 	async function send(next: Attempt) {
+		if (!remember(next)) {
+			setError(
+				"Could not keep the send for recovery. Try again after freeing browser storage.",
+			);
+			return;
+		}
 		setWorking(true);
 		setError("");
-		remember(next);
 		try {
 			const response = await api.send({
 				ids: [next.target],
@@ -296,6 +318,19 @@ function HandoffReview({
 
 	return (
 		<div className="handoff">
+			{catchUpAt && (
+				<button
+					type="button"
+					className="d-link"
+					onClick={() =>
+						history.state?.handoffFromReview
+							? back()
+							: navigate(reviewRoute(source.id, catchUpAt), { replace: true })
+					}
+				>
+					Back to turn review
+				</button>
+			)}
 			<p>
 				<a href={hrefFor(conversation(source.id, sourceEvent))}>
 					Open source conversation
@@ -306,6 +341,9 @@ function HandoffReview({
 			) : (
 				<>
 					{notice && <p role="status">{notice}</p>}
+					{quoteId && !quote && !attempt && (
+						<p role="status">The selected quote is unavailable in this tab.</p>
+					)}
 					<label htmlFor="handoff-text">Review and edit the handoff</label>
 					<textarea
 						id="handoff-text"
@@ -431,20 +469,38 @@ function HandoffReview({
 }
 
 const Review = observer(({ params }: PageProps) => {
-	const { data: source, isError } = useAgent(params.source || null);
+	const id = params.source || null;
+	const isChild = id?.includes("/sub:");
+	const child = useSubagent(isChild ? id : null);
+	const agent = useAgent(isChild ? (child.data?.parentId ?? null) : id);
+	const source: HandoffSource | undefined = isChild
+		? child.data && (agent.data || agent.isError)
+			? {
+					id: child.data.id,
+					name: child.data.name,
+					harness: child.data.harness,
+					machine: agent.data?.machine,
+					machineId: agent.data?.machineId ?? "",
+					cwd: child.data.cwd ?? null,
+					needsYou: null,
+				}
+			: undefined
+		: agent.data;
 	if (!source)
 		return (
 			<p role="status">
-				{isError || !params.source
+				{(isChild ? child.isError : agent.isError) || !id
 					? "Source conversation unavailable."
 					: "Loading source conversation…"}
 			</p>
 		);
 	return (
 		<HandoffReview
-			key={JSON.stringify([source.id, params.event])}
+			key={JSON.stringify([source.id, params.event, params.quote])}
 			source={source}
 			event={params.event}
+			quoteId={params.quote}
+			catchUpAt={params.catchUpAt}
 		/>
 	);
 });
