@@ -332,10 +332,7 @@ export function searchSuite(platform: "desktop" | "phone") {
 			await expect(page.getByTestId("home-messages")).toHaveCount(0);
 			await box.fill("fake timers");
 			const list = page.getByRole("region", { name: "In messages" });
-			const first = list
-				.locator(".msr-row")
-				.filter({ has: page.getByText("Agent:", { exact: true }) })
-				.first();
+			const first = list.locator(".msr-row").first();
 			await expect(first).toBeVisible();
 			await expect(first.locator(".msr-who")).toHaveText("Agent:");
 			await expect(first.locator("mark").first()).toHaveText(/fake|timers/i);
