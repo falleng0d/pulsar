@@ -371,7 +371,7 @@ class Bridge {
 		checking?: Promise<void>;
 	};
 	private qwenSteering = false;
-	private qwenInput?: { item: QwenSteeringInput; prompt: Prompt };
+	private qwenInput?: { item: QwenSteeringInput; prompt: Prompt; turn: Turn };
 	private reconnect?: ReturnType<typeof setTimeout>;
 	private retryMs = 500;
 	private stopping = false;
@@ -523,7 +523,8 @@ class Bridge {
 					const turn = this.turn;
 					if (
 						!active ||
-						!turn?.providerPromptInFlight ||
+						active.turn !== turn ||
+						!turn.providerPromptInFlight ||
 						turn.cancelled ||
 						this.stopping
 					)
@@ -1412,16 +1413,14 @@ class Bridge {
 			return;
 		const turn = this.turn;
 		if (
-			turn &&
+			turn?.providerPromptInFlight &&
 			!turn.cancelled &&
 			(this.steeringProtocol ||
-				((this.antigravityPromptSteering ||
-					this.piSteering?.canSubmit ||
-					(this.diracSteering && !this.diracInput) ||
-					this.qwenSteering) &&
-					turn.providerPromptInFlight)) &&
-			(this.steeringProtocol !== "goose" || turn.gooseRunId) &&
-			(this.steeringProtocol !== "vibe" || turn.providerPromptInFlight)
+				this.antigravityPromptSteering ||
+				this.piSteering?.canSubmit ||
+				(this.diracSteering && !this.diracInput) ||
+				this.qwenSteering) &&
+			(this.steeringProtocol !== "goose" || turn.gooseRunId)
 		) {
 			const index = this.queue.findIndex(
 				(prompt) =>
@@ -1439,7 +1438,7 @@ class Bridge {
 							? this.steerAntigravity(index, turn)
 							: this.piSteering?.canSubmit
 								? this.steerPi(index, turn, this.piSteering)
-								: this.steer(index);
+								: this.steer(index, turn);
 				this.steering = delivery.finally(() => {
 					this.steering = undefined;
 					if (!this.turn && !this.queue.length)
@@ -1570,12 +1569,7 @@ class Bridge {
 		const { prompt } = input,
 			messageId = prompt.messageId!;
 		if (phase !== "uncertain") {
-			if (this.turn) {
-				this.confirmDelivery(this.turn);
-				this.writeBlock(this.turn);
-				this.turn.block = undefined;
-			}
-			this.recordPrompt(prompt);
+			this.recordSteeredPrompt(input.turn, prompt);
 		}
 		this.received.delete(messageId);
 		this.saveReceipt(messageId, {
@@ -1611,7 +1605,7 @@ class Bridge {
 				!turn.cancelled &&
 				!this.stopping
 			) {
-				this.qwenInput = { item, prompt };
+				this.qwenInput = { item, prompt, turn };
 				submitted = true;
 				const pending = item;
 				const timer = setTimeout(() => void pending.finish(), SETUP_TIMEOUT_MS);
@@ -1705,12 +1699,7 @@ class Bridge {
 		}
 		const finish = (phase: "injected" | "later" | "uncertain") => {
 			if (phase !== "uncertain") {
-				if (this.turn) {
-					this.confirmDelivery(this.turn);
-					this.writeBlock(this.turn);
-					this.turn.block = undefined;
-				}
-				this.recordPrompt(prompt);
+				this.recordSteeredPrompt(turn, prompt);
 			}
 			this.received.delete(messageId);
 			this.saveReceipt(messageId, {
@@ -1729,7 +1718,7 @@ class Bridge {
 		else if (result !== "retained") finish(result);
 	}
 
-	private async steer(index: number) {
+	private async steer(index: number, turn: Turn) {
 		const connection = this.connection;
 		const sessionId = this.sessionId;
 		const prompt = this.queue[index];
@@ -1738,7 +1727,7 @@ class Bridge {
 		this.queue.splice(index, 1);
 		let deferred = false;
 		const protocol = this.steeringProtocol;
-		const run = protocol === "goose" ? this.turn?.gooseRunId : undefined;
+		const run = protocol === "goose" ? turn.gooseRunId : undefined;
 		const requeue = () => {
 			if (this.stopping) return false;
 			prompt.urgent = undefined;
@@ -1750,6 +1739,15 @@ class Bridge {
 		let submitted = false;
 		try {
 			const content = await this.preparePrompt(prompt);
+			if (this.stopping) throw new Error("ACP session is closing");
+			if (
+				this.turn !== turn ||
+				turn.cancelled ||
+				!turn.providerPromptInFlight
+			) {
+				requeue();
+				return;
+			}
 			const inputId = protocol === "vibe" ? randomUUID() : undefined;
 			const refuseUsageSteer = inputId
 				? this.vibeUsage?.expectSteer(inputId)
@@ -1787,12 +1785,7 @@ class Bridge {
 						/^steer_[0-9a-f-]{36}$/.test(result.messageId)
 					: result?.outcome === "injected"
 			) {
-				if (this.turn) {
-					this.confirmDelivery(this.turn);
-					this.writeBlock(this.turn);
-					this.turn.block = undefined;
-				}
-				this.recordPrompt(prompt);
+				this.recordSteeredPrompt(turn, prompt);
 				this.receipt(messageId, true, undefined, true);
 			} else if (
 				!run &&
@@ -1913,13 +1906,7 @@ class Bridge {
 					sessionId,
 					prompt: content,
 				});
-				if (
-					this.antigravityPromptSteering ||
-					this.qwenSteering ||
-					this.diracSteering ||
-					this.steeringProtocol === "vibe"
-				)
-					this.drainQueue();
+				this.drainQueue();
 				const result = await response;
 				const usage = (result as { usage?: unknown }).usage;
 				this.recordTurnUsage(
@@ -2983,6 +2970,16 @@ class Bridge {
 			this.recordTurnPrompt(turn);
 			if (turn.confirmLaunch) this.receipt(turn.prompt.messageId, true);
 		}
+	}
+
+	private recordSteeredPrompt(owner: Turn, prompt: Prompt) {
+		// Pi and Dirac can confirm this input after a different prompt starts.
+		if (this.turn === owner && owner.providerPromptInFlight) {
+			this.confirmDelivery(owner);
+			this.writeBlock(owner);
+			owner.block = undefined;
+		}
+		this.recordPrompt(prompt);
 	}
 
 	private recordTurnPrompt(turn: Turn) {

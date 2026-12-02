@@ -106,3 +106,72 @@ exit 1
 		cleanup();
 	}
 });
+
+test("a late Dirac whisper confirms its own message when the next prompt is refused", async () => {
+	const { operator, startDaemon, until } = await import("./helpers.ts");
+	const { home, daemon, cleanup } = await startDaemon();
+	const op = await operator();
+	const cli = new URL("../src/cli.ts", import.meta.url).pathname;
+	const fixture = new URL("./fixtures/dirac-retained.ts", import.meta.url)
+		.pathname;
+	const session = "a95ffd69-7c24-4e72-a594-925712608378";
+	const agent = `dirac:${session}`;
+	await mkdir(join(home, "acp-session-runtime-configs"));
+	await mkdir(join(home, "tasks/12345"), { recursive: true });
+	await writeFile(
+		join(home, "acp-session-runtime-configs", `${session}.json`),
+		JSON.stringify({ cwd: home, taskId: "12345" }),
+	);
+	await writeFile(
+		join(home, "dirac"),
+		`#!/bin/sh\nexec "${process.execPath}" "${fixture}" "$@"\n`,
+		{ mode: 0o700 },
+	);
+	const bridge = Bun.spawn([process.execPath, cli, "acp", "dirac"], {
+		cwd: home,
+		env: {
+			...process.env,
+			HOME: home,
+			PATH: `${home}:${process.env.PATH}`,
+			DIRAC_DATA_DIR: home,
+		},
+		stdin: "pipe",
+		stdout: "ignore",
+		stderr: "pipe",
+	});
+	const send = (body: string, priority = "normal") =>
+		op.call<{ message: { id: string } }>("send", { to: agent, body, priority });
+	const receipt = (id: string) => daemon.store.receipt(id, agent);
+	try {
+		await until(
+			() => daemon.service.registry.get(agent)?.status === "idle",
+			4000,
+		);
+		await send("Start the original turn");
+		await until(() => daemon.service.registry.get(agent)?.status === "busy");
+		const { message: held } = await send("Keep this for later", "urgent");
+		await until(() => daemon.service.registry.get(agent)?.status === "idle");
+		const { message: next } = await send("Reject this prompt");
+		await until(() => receipt(held.id)?.state === "delivered");
+		expect(receipt(held.id)?.detail).toContain("later turn");
+		process.kill(daemon.service.registry.get(agent)!.pid!, "SIGUSR1");
+		await until(() => daemon.service.registry.get(agent)?.status === "idle");
+		expect(receipt(next.id)).toMatchObject({
+			state: "queued",
+			detail: expect.stringContaining("Next prompt refused"),
+		});
+		const page = await daemon.service.transcripts.page(agent);
+		expect(
+			page.events.filter((e) => e.pulsar?.messageId === held.id),
+		).toHaveLength(1);
+		expect(page.events.some((e) => e.pulsar?.messageId === next.id)).toBe(
+			false,
+		);
+	} finally {
+		bridge.kill("SIGTERM");
+		await bridge.exited;
+		op.close();
+		await daemon.stop();
+		cleanup();
+	}
+}, 12_000);
