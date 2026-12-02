@@ -19,7 +19,7 @@ import type {
 	TreeNode,
 } from "../api/types.ts";
 import { reachable, rememberMachine } from "../lib/reach.ts";
-import { route } from "../lib/router.ts";
+import { navigate, route } from "../lib/router.ts";
 import { effect } from "../lib/signals.ts";
 import * as store from "../lib/store.ts";
 import { putSubagents, subOpen } from "../lib/subagents.ts";
@@ -119,7 +119,16 @@ function onCacheEvent(key: readonly unknown[]) {
 		else if (q?.state.status === "error") failed(q.state.error);
 	} else if (name === "attention") {
 		if (data) {
-			store.attention.value = (data as AttentionList).items;
+			const list = data as AttentionList;
+			store.attention.value = list.items;
+			if (list.recentApprovals)
+				queryClient.setQueryData<ApprovalSeen[]>(
+					keys.approvals(),
+					list.recentApprovals.map((approval) => ({
+						approval,
+						at: Date.now(),
+					})),
+				);
 			store.setBadge((data as AttentionList).items.length);
 		}
 	} else if (name === "recent") {
@@ -132,7 +141,19 @@ function onCacheEvent(key: readonly unknown[]) {
 	} else if (name === "subagents") {
 		if (data) putSubagents(a, (data as ListData<SubagentRow>).items);
 	} else if (name === "agent") {
-		if (data) store.rememberAgent(data as AgentRow);
+		if (data) {
+			const row = data as AgentRow;
+			store.rememberAgent(row);
+			const current = route.peek();
+			if (
+				row.shared &&
+				(row.id.startsWith("shared:") || a.startsWith("shared:")) &&
+				row.id !== a &&
+				current.view === "agent" &&
+				current.id === a
+			)
+				navigate({ ...current, id: row.id }, { replace: true });
+		}
 	} else if (name === "count") {
 		const d = data as { total: number; machines: number } | undefined;
 		if (d && a === store.builderQuery.peek())
@@ -296,7 +317,12 @@ export function startBridge(firstHello?: Promise<Hello>) {
 		builderMounts(wanted);
 	});
 
-	startLive();
+	if (firstHello)
+		void firstHello.then(
+			(h) => startLive(!h.sharedAccess),
+			() => startLive(),
+		);
+	else startLive();
 }
 
 function mountAgents(selector: string, sort: AgentSort, limit: number) {

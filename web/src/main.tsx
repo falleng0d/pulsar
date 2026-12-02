@@ -85,11 +85,11 @@ const root = document.getElementById("app");
 if (root) {
 	root.textContent = "";
 	const appRoot = createRoot(root);
-	if (location.pathname === "/shared") {
-		void import("./features/sharing/SharedPage.tsx").then(({ SharedPage }) =>
-			appRoot.render(<SharedPage />),
+	if (location.pathname === "/shared")
+		location.replace(
+			location.hash.length > 1 ? `/#/a/${location.hash.slice(1)}` : "/",
 		);
-	} else {
+	else {
 		appRoot.render(<App />);
 		void boot();
 	}

@@ -72,11 +72,12 @@ const HIDDEN_CLOSE_MS = 10_000;
 let started = false;
 
 /** Opens the stream and wires visibility/online handling (once). */
-export function startLive() {
+export function startLive(stream = true) {
 	if (started) return;
 	started = true;
 	// Subscribes the client to focus and online changes (the provider would).
 	queryClient.mount();
+	if (!stream) return;
 	live.start();
 	if (typeof document === "undefined") return;
 	installPrefetch(document, prefetchAgent);

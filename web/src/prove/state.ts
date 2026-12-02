@@ -16,6 +16,8 @@ export type ProveReason =
 	| "notifications"
 	| "remove"
 	| "signout"
+	| "share"
+	| "read"
 	/** An acting op (attach, start an agent, commit, push, PR): api.acting. */
 	| "act"
 	/** Switch an agent's mode, or run a slash command in its session. */

@@ -365,11 +365,13 @@ export async function request<T>(
 }
 
 const enc = encodeURIComponent;
+let sharedAccess = false;
 
 export const api = {
 	hello: async () => {
 		const sent = sessionToken;
 		const h = await request<Hello>("/hello");
+		sharedAccess = !!h.sharedAccess;
 		helloToken.set(h, sent);
 		return h;
 	},
@@ -430,7 +432,7 @@ export const api = {
 			// session: unproven, Prove Human opens first. The operator may send
 			// without proof (framed as unverified) or cancel the send.
 			const prove = async () => {
-				const r = await proveHuman("send", { allowSkip: true });
+				const r = await proveHuman("send", { allowSkip: !sharedAccess });
 				if (r === "cancelled") throw new SendCancelled();
 				if (r === "skipped") skipProofForSends();
 			};
@@ -439,7 +441,11 @@ export const api = {
 					await request<SendResponse>("/send", { method: "POST", body }),
 				);
 			if (!body.dryRun && !sessionToken) await sessionReady();
-			if (!body.dryRun && !sessionToken && !skippedForSends.peek())
+			if (
+				!body.dryRun &&
+				!sessionToken &&
+				(sharedAccess || !skippedForSends.peek())
+			)
 				await prove();
 			try {
 				return await post();

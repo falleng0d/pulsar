@@ -15,6 +15,7 @@ async function hello(request: APIRequestContext): Promise<Hello> {
 
 async function agents(request: APIRequestContext) {
 	return (await (await request.get(`${CONTROL}/agents`)).json()) as {
+		teammatePort: number;
 		fixer: string;
 		reviewer: string;
 		differ: string;
@@ -50,65 +51,84 @@ test.describe("real daemon @real", () => {
 			context,
 		}) => {
 			if (mobile) await page.setViewportSize({ width: 390, height: 844 });
-			const { reviewer } = await agents(request);
+			const { reviewer, teammatePort } = await agents(request);
 			await passkey(page, request, context);
 			await page.goto(`${LOCAL}/#/a/${encodeURIComponent(reviewer)}`);
-			await page
-				.getByRole("button", { name: "Share session", exact: true })
-				.click();
-			const confirmation = page.getByRole("dialog", { name: "Share session" });
-			await confirmation.getByRole("button", { name: "Cancel" }).click();
-			await expect(confirmation).toBeHidden();
-			await page
-				.getByRole("button", { name: "Share session", exact: true })
-				.click();
-			await page.getByRole("button", { name: "Confirm sharing" }).click();
+			async function sharingControl(shared: boolean) {
+				if (mobile)
+					await page.getByRole("button", { name: "More", exact: true }).click();
+				return page.getByRole(mobile ? "menuitem" : "button", {
+					name: shared
+						? mobile
+							? "Make personal"
+							: "Shared"
+						: "Share session",
+					exact: true,
+				});
+			}
+			await (await sharingControl(false)).click();
 			await proveInSheet(page);
-			await expect(
-				page.getByRole("button", { name: "Shared", exact: true }),
-			).toBeVisible();
-			await page.getByRole("link", { name: "Shared sessions" }).click();
-			await page.getByLabel("Session", { exact: true }).selectOption(reviewer);
-			const prove = page.getByRole("button", {
-				name: "Prove human",
-				exact: true,
-			});
-			await expect(
-				page.getByLabel("Message", { exact: true }).or(prove),
-			).toBeVisible();
-			if (await prove.isVisible()) await prove.click();
-			const answered = request.post(`${CONTROL}/reviewer-approval`);
-			if (mobile)
-				await page.getByRole("button", { name: "Controls 1 pending" }).click();
-			const allow = page.getByRole("button", {
-				name: "Allow once",
-				exact: true,
-			});
-			await expect(allow).toBeVisible();
-			await page.getByRole("button", { name: "Deny", exact: true }).click();
-			await expect(page.getByRole("status")).toHaveText("Decision recorded.");
-			await expect(allow).toHaveCount(0);
-			expect((await answered).ok()).toBe(true);
-			if (mobile)
-				await page
-					.getByRole("button", { name: "Conversation", exact: true })
-					.click();
-			await page
-				.getByLabel("Message", { exact: true })
-				.fill("team browser message");
-			const sent = page.waitForResponse(
-				(r) => r.url().includes("/shared/") && r.url().endsWith("/send"),
+			await expect
+				.poll(async () =>
+					(
+						await request.get(
+							`${LOCAL}/api/v1/agents/${encodeURIComponent(reviewer)}/sharing`,
+							{ headers: H },
+						)
+					).json(),
+				)
+				.toMatchObject({ shared: true });
+			const home = `http://localhost:${teammatePort}`;
+			const peer = await context.newPage();
+			if (mobile) await peer.setViewportSize({ width: 390, height: 844 });
+			await peer.goto(home);
+			await withPasskey(peer, request, context, { mock: false });
+			const list = await (
+				await request.get(`${home}/api/v1/agents`, { headers: H })
+			).json();
+			expect(list.items.map((item: { name: string }) => item.name)).toEqual([
+				"reviewer",
+			]);
+			await peer.goto(`${home}/#/a/${encodeURIComponent(reviewer)}`);
+			await peer
+				.getByRole("button", { name: "Verify to read conversation" })
+				.click();
+			await proveInSheet(peer);
+			const draft = peer
+				.locator(".composer-input")
+				.filter({ visible: true })
+				.first();
+			await draft.fill("team browser message");
+			const sent = peer.waitForResponse(
+				(r) =>
+					r.url().endsWith("/send") &&
+					r.request().method() === "POST" &&
+					r.ok(),
 			);
-			await page.getByRole("button", { name: "Send", exact: true }).click();
+			await draft.press("ControlOrMeta+Enter");
 			expect((await sent).ok()).toBe(true);
+			const answer = request.post(`${CONTROL}/reviewer-approval`);
+			const allow = peer
+				.getByRole("button", { name: /^Allow once/ })
+				.filter({ visible: true })
+				.first();
+			await allow.click();
+			expect((await answer).ok()).toBe(true);
+			await peer.close();
 			await page.goto(`${LOCAL}/#/a/${encodeURIComponent(reviewer)}`);
-			await page.getByRole("button", { name: "Shared", exact: true }).click();
-			await page.getByRole("button", { name: "Make personal" }).click();
+			await (await sharingControl(true)).click();
 			if (await page.getByRole("dialog", { name: "Prove Human" }).isVisible())
 				await proveInSheet(page);
-			await expect(
-				page.getByRole("button", { name: "Share session", exact: true }),
-			).toBeVisible();
+			await expect
+				.poll(async () =>
+					(
+						await request.get(
+							`${LOCAL}/api/v1/agents/${encodeURIComponent(reviewer)}/sharing`,
+							{ headers: H },
+						)
+					).json(),
+				)
+				.toMatchObject({ shared: false });
 		});
 	}
 	test("tree loads from the daemon @real", async ({ page, request }) => {

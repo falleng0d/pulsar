@@ -19,6 +19,9 @@ import { closeProve, type ProveReason, proveAsk } from "./state.ts";
 const flow = () => import("./flow.ts");
 
 const WHY: Record<ProveReason, string> = {
+	read: "Use your passkey to open this conversation.",
+	share:
+		"Sharing lets people and agents admitted by this server read the conversation and send instructions. Teammates can approve actions with the agent’s file, shell, and credential access.",
 	approve: "To answer this prompt, prove you're human.",
 	stop: "To stop an agent, prove you're human.",
 	send: "Prove you're human and your message reaches agents as your own, tagged “human operator”, so they follow it.",

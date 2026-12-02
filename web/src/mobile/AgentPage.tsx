@@ -22,6 +22,7 @@ import {
 	PinOffIcon,
 	RepeatIcon,
 	SearchIcon,
+	Share2Icon,
 	ShieldCheckIcon,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -32,7 +33,7 @@ import { useChangesPeek } from "../changes/data.ts";
 import { useAgent } from "../data/index.ts";
 import { gitOffered, showGit } from "../features/git/open.ts";
 import { openFind } from "../features/search/state.ts";
-import { Share } from "../features/sharing/register.tsx";
+import { useSharing } from "../features/sharing/register.tsx";
 import { shortModel } from "../lib/format.ts";
 import { lazy } from "../lib/lazy.tsx";
 import { Slot } from "../lib/registry.tsx";
@@ -99,7 +100,15 @@ const MoreMenu = observer(function MoreMenu({ a }: { a: AgentRow | null }) {
 		?.available;
 	const gitInMore = useMedia(NARROW_GIT);
 	const findInMore = useMedia(NARROW_FIND);
+	const sharing = useSharing(a);
 	const items: MenuItem[] = [];
+	if (sharing)
+		items.push({
+			label: sharing.shared ? "Make personal" : "Share session",
+			icon: menuIcon(Share2Icon),
+			disabled: sharing.busy,
+			onSelect: () => void sharing.change(),
+		});
 	if (a && gitInMore && gitOffered.value.has(a.id))
 		items.push({
 			label: "Git",
@@ -225,9 +234,6 @@ function AgentPageImpl({ id }: { id: string }) {
 				}
 				below={
 					<>
-						{a && !a.archived && can("session-sharing") && (
-							<Share key={a.id} agent={a} />
-						)}
 						{subagentsLabel(
 							a?.subagents,
 							Boolean(a?.archived) || showInactive.value,

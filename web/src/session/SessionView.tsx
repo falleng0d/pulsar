@@ -8,6 +8,7 @@ import {
 	handoffLinks,
 	openHandoff,
 } from "../features/handoff/model.ts";
+import { proveHuman, proven } from "../prove/state.ts";
 import "../features/handoff/handoff.css";
 import { Slot } from "../lib/registry.tsx";
 import { hrefFor, navigate, route } from "../lib/router.ts";
@@ -16,6 +17,7 @@ import {
 	approvalItem,
 	can,
 	findAgent,
+	hello,
 	rememberAgent,
 	terminalItem,
 } from "../lib/store.ts";
@@ -52,6 +54,7 @@ function SessionViewImpl({
 	// The transcript lives in the query cache (data/hooks.ts useTranscript):
 	// a revisit or a hover prefetch shows it at once, refetching behind it,
 	// and an optimistic send lands in it.
+	const needsProof = hello.value?.sharedAccess && !proven.value;
 	const live = findAgent(id);
 	const row = useAgent(id).data;
 	const agent: AgentRow | null = row ?? live;
@@ -163,7 +166,16 @@ function SessionViewImpl({
 				{loading && events.length === 0 && (
 					<TranscriptSkeleton variant={mobile ? "phone" : "desktop"} />
 				)}
-				{t.error && !t.data && (
+				{needsProof && (
+					<button
+						type="button"
+						className={mobile ? "m-btn" : "d-btn"}
+						onClick={() => void proveHuman("read")}
+					>
+						Verify to read conversation
+					</button>
+				)}
+				{t.error && !needsProof && !t.data && (
 					<ConversationLoadError
 						error={t.error}
 						machine={agent?.machine}

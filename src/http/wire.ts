@@ -342,6 +342,8 @@ export type Feature =
 
 /** `GET /hello`. */
 export interface Hello {
+	/** This connection sees only sessions shared by this host. */
+	sharedAccess?: boolean;
 	version: string;
 	machineId: string;
 	/** This node's name, e.g. "studio". */
@@ -799,6 +801,8 @@ export interface TerminalPrompt {
 }
 
 export interface AttentionList {
+	/** Recently settled prompts when the caller polls a scoped session view. */
+	recentApprovals?: Approval[];
 	items: AttentionItem[];
 	total: number;
 }

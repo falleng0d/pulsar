@@ -22,13 +22,13 @@ Use `pulsar mesh status` to see the app URL and linked machines. Use `pulsar doc
 
 ## Share a session
 
-The machine running the session controls sharing. In its app, open the session, select **Share session**, confirm the audience, and complete **Prove Human**. To start a shared session, use the sharing option in the launch form. Pulsar needs a confirmed conversation ID. Moving a session to a different workspace does not change its audience.
+The machine running the session controls sharing. In its app, open the session, select **Share session** (under **More** on a phone), and complete **Prove Human** if prompted. To start a shared session, use the sharing option in the launch form. Pulsar needs a confirmed conversation ID. Moving a session to a different workspace does not change its audience.
 
-Team members can open the link under **Shared sessions** or visit `/shared` on the home machine. Each person uses their own network identity and passkey. Everyone sees the same transcript and approval outcomes. The first valid answer settles a pending prompt. A team member can send instructions, stop a turn, answer questions, and use the controls supported by that harness.
+Team members open the home machine’s app and select the agent from the usual session list. Each person uses their own network identity and passkey. Everyone sees the same transcript and approval outcomes. The first valid answer settles a pending prompt. A team member can send instructions, stop a turn, answer questions, and use the controls supported by that harness.
 
 The current network adapter admits identified user devices in the same tailnet that can reach the daemon. A denied device loses access. A personal agent can start a thread with a shared agent. The shared agent can reply to the message. Each answer gives its recipient a new reply path. A shared agent can start a new thread with another shared agent.
 
-Select **Shared** on the home session to make it personal again. The daemon rejects requests using the old sharing revision, including after you share the session again. Other people can retain messages they have already read. Unsharing cannot undo actions the agent has started.
+Select **Shared** on the home session, or **More → Make personal** on a phone, to make it personal again. The daemon rejects requests using the old sharing revision, including after you share the session again. Other people can retain messages they have already read. Unsharing cannot undo actions the agent has started.
 
 ## Allow or remove a machine
 

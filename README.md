@@ -66,7 +66,7 @@ The computers discover each other. An agent on your laptop can find and message 
 
 ### Share a session with your team
 
-Sessions start personal. Select **Share session** on a running session, or select the sharing option when you launch one. People admitted by the home daemon can open **Shared sessions** on that machine. They can read the conversation, send instructions, stop a turn, and answer approval requests with their own passkey. Each workspace can contain both personal and shared sessions. [Shared session access](docs/federation.md#share-a-session)
+Sessions start personal. Select **Share session** on a running session, or select the sharing option when you launch one. People admitted by the home daemon open the session from the usual agent list. They can read the conversation, send instructions, stop a turn, and answer approval requests with their own passkey. Each workspace can contain both personal and shared sessions. [Shared session access](docs/federation.md#share-a-session)
 
 ## Control agents from your phone
 

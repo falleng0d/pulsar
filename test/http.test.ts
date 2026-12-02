@@ -671,10 +671,48 @@ describe("identity from the connection only", () => {
 					(await directory.json()) as { sessions: { id: string }[] }
 				).sessions.map((s: { id: string }) => s.id),
 			).toEqual([extAgent.id]);
-			expect((await fetch(`${origin}/api/v1/agents`, { headers })).status).toBe(
+			const listed = (await (
+				await fetch(`${origin}/api/v1/agents`, { headers })
+			).json()) as { items: { id: string; name: string }[] };
+			expect(listed.items.map((r) => r.name)).toEqual([extAgent.name]);
+			const nativeId = encodeURIComponent(listed.items[0]!.id);
+			expect(
+				(await fetch(`${origin}/api/v1/agents/${nativeId}`, { headers })).ok,
+			).toBe(true);
+			expect(
+				(await fetch(`${origin}/api/v1/sessions/saved`, { headers })).status,
+			).toBe(403);
+			const token = await startSession(origin);
+			const snapshot = (await (
+				await fetch(`${origin}/api/v1/hello`, { headers })
+			).json()) as {
+				agents: number;
+				sharedAccess: boolean;
+				features: string[];
+			};
+			expect(snapshot).toMatchObject({ agents: 1, sharedAccess: true });
+			expect(snapshot.features).not.toContain("events");
+			expect((await fetch(`${origin}/api/v1/events`, { headers })).status).toBe(
 				403,
 			);
-			const token = await startSession(origin);
+			expect(
+				(
+					await fetch(`${origin}/api/v1/agents/private/transcript`, {
+						headers: { ...headers, Authorization: `Bearer ${token}` },
+					})
+				).status,
+			).toBe(404);
+			const nativeHeaders = { ...headers, Authorization: `Bearer ${token}` };
+			const nativeSend = () =>
+				fetch(`${origin}/api/v1/send`, {
+					method: "POST",
+					headers: nativeHeaders,
+					body: JSON.stringify({
+						ids: [listed.items[0]!.id],
+						body: "native app",
+					}),
+				});
+			expect((await nativeSend()).ok).toBe(true);
 			const send = (revision: number) =>
 				fetch(`${origin}/api/v1/shared/${extAgent.id}/send`, {
 					method: "POST",
@@ -697,6 +735,10 @@ describe("identity from the connection only", () => {
 				inputHash: prompt.inputHash,
 				revision: 1,
 			};
+			const att = (await (
+				await fetch(`${origin}/api/v1/attention`, { headers: nativeHeaders })
+			).json()) as { items: { approval: { requestId: string } }[] };
+			const scopedPrompt = att.items[0]!.approval.requestId;
 			const decide = (host: string, bearer: string) =>
 				fetch(
 					`${host}/api/v1/shared/${extAgent.id}/approvals/${prompt.requestId}`,
@@ -707,7 +749,17 @@ describe("identity from the connection only", () => {
 					},
 				);
 			const decisions = await Promise.all([
-				decide(origin, token),
+				fetch(
+					`${origin}/api/v1/approvals/${encodeURIComponent(scopedPrompt)}/decide`,
+					{
+						method: "POST",
+						headers: nativeHeaders,
+						body: JSON.stringify({
+							decision: "allow-once",
+							inputHash: prompt.inputHash,
+						}),
+					},
+				),
 				decide(base, sessionToken),
 			]);
 			expect(decisions.every((r) => r.ok)).toBe(true);
@@ -758,6 +810,7 @@ describe("identity from the connection only", () => {
 			expect((await set(false, 1)).status).toBe(200);
 			expect((await send(1)).status).toBe(403);
 			expect((await set(true, 2)).status).toBe(200);
+			expect((await nativeSend()).status).toBe(404);
 			expect((await send(1)).status).toBe(404);
 		} finally {
 			await set(false, 3);

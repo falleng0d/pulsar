@@ -36,6 +36,7 @@ import {
 	splitAddress,
 } from "../service/pool.ts";
 import { delivered, writeReceipt } from "../service/util.ts";
+import { sharedAddress } from "../shared-address.ts";
 import type { Agent, Message, Receipt, ReceiptState } from "../types.ts";
 import { RECEIPT_STATES as ALL_RECEIPT_STATES } from "../types.ts";
 import { validImageRefs, withUploadedImagePaths } from "../upload-images.ts";
@@ -473,10 +474,14 @@ export class Federation implements PoolView {
 			!target ||
 			!peer ||
 			peer.link !== "tailnet" ||
+			!this.teamPeer(peer.node) ||
 			!peer.fed.get(target.localId)?.shared
 		)
 			return null;
-		return `${this.rpFor(peer).origins[0]}/shared#${encodeURIComponent(target.localId)}`;
+		const revision = peer.fed.get(target.localId)?.sharedRevision;
+		if (!revision) return null;
+		const id = sharedAddress(target.localId, revision);
+		return `${this.rpFor(peer).origins[0]}/#/a/${encodeURIComponent(id)}`;
 	}
 
 	observedSubagent(address: string) {

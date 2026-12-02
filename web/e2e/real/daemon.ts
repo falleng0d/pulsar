@@ -110,6 +110,20 @@ const daemon = new Daemon({
 });
 if (!(await daemon.start())) throw new Error("daemon did not start");
 
+const teammate = new HttpTransport(daemon.service, {
+	owner: LOGIN,
+	hosts: ["127.0.0.1"],
+	port: 0,
+	identity: {
+		identify: async () => ({
+			login: "teammate@example.com",
+			node: "teammate-phone",
+			nodeId: "teammate-device",
+			sharedOperator: "team/test-user",
+		}),
+	},
+});
+await teammate.listen();
 async function agent(reg: Partial<Registration> & { name: string }) {
 	const client = new DaemonClient();
 	await client.connect(false);
@@ -547,6 +561,7 @@ const control = createServer(async (req, res) => {
 		res.writeHead(200, { "content-type": "application/json" });
 		res.end(
 			JSON.stringify({
+				teammatePort: teammate.port,
 				fixer: fixer.id,
 				reviewer: reviewer.id,
 				differ: differ.id,
@@ -626,6 +641,7 @@ const stop = () =>
 		control.close();
 		for (const c of [fixer, reviewer, ...others]) c.client.close();
 		asker?.close();
+		await teammate.close();
 		await tlsApp?.close();
 		await daemon.stop();
 		rmSync(root, { recursive: true, force: true });

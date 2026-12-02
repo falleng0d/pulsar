@@ -208,6 +208,7 @@ export function wakeTotals(rows: Iterable<{ wake: Wake }>) {
 }
 
 export class Views {
+	private readonly scopedRows?: () => AgentRow[];
 	private readonly registry: Registry;
 	private readonly store: Store;
 	private readonly machineId: () => string;
@@ -220,6 +221,7 @@ export class Views {
 	private readonly subagents: (agentId: string) => SubagentCounts | undefined;
 
 	constructor(deps: {
+		scopedRows?: () => AgentRow[];
 		registry: Registry;
 		store: Store;
 		machineId: () => string;
@@ -231,6 +233,7 @@ export class Views {
 		/** A local agent's subagent counts, once found. */
 		subagents?: (agentId: string) => SubagentCounts | undefined;
 	}) {
+		this.scopedRows = deps.scopedRows;
 		this.registry = deps.registry;
 		this.store = deps.store;
 		this.machineId = deps.machineId;
@@ -355,6 +358,7 @@ export class Views {
 
 	/** Rows for every live agent in the pool, each computed once (one inbox query for all). */
 	rows(priority: Priority = "normal", includeSubagents = false): AgentRow[] {
+		if (this.scopedRows) return this.scopedRows();
 		const full = this.store.fullInboxes(LIMITS.inboxCap);
 		const local = this.registry
 			.live(includeSubagents)
@@ -506,7 +510,7 @@ export class Views {
 			const byMachine = groupBy(rows, (r) => r.machineId);
 			// Pool machines with nothing to show (no agents, asleep before a
 			// snapshot, a version to upgrade) still appear, unfiltered.
-			if (filterSelector(filter) === "*")
+			if (!this.scopedRows && filterSelector(filter) === "*")
 				for (const m of this.registry.pool?.machines() ?? [])
 					if (!byMachine.has(m.machineId)) byMachine.set(m.machineId, []);
 			return sortNodes(
