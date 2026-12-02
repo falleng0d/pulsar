@@ -442,8 +442,8 @@ export function useApiImage(url: string | undefined): ApiImage {
 
 /**
  * `useApiImage` for any allowed type: fetches an API URL into a blob: URL
- * when the response's type matches `allow`. Non-image blobs are revoked a
- * minute after unmount, so a tab opened from one can still load it.
+ * when the response's type matches `allow`. Keep the URL briefly after
+ * cleanup so pending image loads and newly opened PDF tabs can finish.
  */
 export function useApiBlob(url: string | undefined, allow: RegExp): ApiImage {
 	const [state, setState] = useState<ApiImage>({});
@@ -513,8 +513,7 @@ export function useApiBlob(url: string | undefined, allow: RegExp): ApiImage {
 			abort.abort();
 			const done = blobUrl;
 			if (!done) return;
-			if (ok.test("image/png")) URL.revokeObjectURL(done);
-			else setTimeout(() => URL.revokeObjectURL(done), 60_000);
+			setTimeout(() => URL.revokeObjectURL(done), 60_000);
 		};
 	}, [url, source]);
 	return state;
