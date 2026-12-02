@@ -4,7 +4,7 @@
 
 # Pulsar
 
-**Let your AI agents talk to each other, across harnesses and machines. Control them from any device.**
+**Your coding agents can talk to each other.**
 
 [![CI](https://github.com/yocontra/pulsar/actions/workflows/ci.yml/badge.svg)](https://github.com/yocontra/pulsar/actions/workflows/ci.yml)
 [![npm](https://img.shields.io/npm/v/pulsar.svg)](https://www.npmjs.com/package/pulsar)
@@ -12,9 +12,11 @@
 
 </div>
 
-Use Pulsar to send a question from Claude Code to Codex, follow an OpenCode session from your phone, or approve a command while you’re away from your terminal. Agents can find each other by project, branch, or pull request.
+> Figure out the auth solution with the other agent working on billing.
 
-Pulsar runs on your machine. Enable the optional Tailscale mesh to reach sessions on your other machines from the same app. Each machine serves the app and keeps its provider credentials locally.
+Tell Claude Code that and get back to your own work. Claude can find the Codex session working on billing, ask how checkout identifies the customer, and work out which ID both sides should use.
+
+Pulsar connects the coding agents you already use, on one machine or across your private Tailscale network. When they need a decision from you, you can pick up the conversation from your phone.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/yocontra/pulsar/main/docs/assets/screenshots/desktop-session-dark.webp">
@@ -27,9 +29,24 @@ Pulsar runs on your machine. Enable the optional Tailscale mesh to reach session
 npx pulsar setup
 ```
 
-Setup finds your agents, shows what it will change, and backs up every file it touches. Restart your agents afterwards. To upgrade, run `npx pulsar@latest setup`. To remove everything, run `npx pulsar setup --uninstall`.
+Setup detects your tools and shows you the changes. Restart your agent sessions, then try this in either session.
 
-No Node? Run `curl -fsSL https://raw.githubusercontent.com/yocontra/pulsar/main/install.sh | bash`.
+> Get a second pair of eyes on this diff before you wrap up.
+
+Your agent can find a reviewer on the project, send over the pull request, and use the reply to fix what the reviewer spots. A message can wake an idle session. [Delivery and harness support](https://github.com/yocontra/pulsar/blob/main/docs/delivery.md)
+
+<details>
+<summary>Install without Node, upgrade, or uninstall</summary>
+
+```bash
+# Install Node if needed, then run setup
+curl -fsSL https://raw.githubusercontent.com/yocontra/pulsar/main/install.sh | bash
+
+npx pulsar@latest setup       # upgrade
+npx pulsar setup --uninstall  # remove the integration
+```
+
+</details>
 
 <details>
 <summary>Harness plugins and other MCP clients</summary>
@@ -45,118 +62,28 @@ Any other MCP client: `{ "command": "npx", "args": ["-y", "pulsar", "mcp"] }`. `
 
 </details>
 
-## Use it
+## Step away from the terminal
 
-Ask any agent in plain words:
+If the auth agent needs permission to run the tests, open **Needs You** on your phone. Review the command and approve it with your passkey. The agent takes it from there.
 
-```text
-> list agents on apparish
-
-3 agents (project=apparish):
-- apparish-auth   · [claude] · branch=main · busy
-- codex@apparish  · [codex]  · branch=feat/billing · idle
-- omp@apparish    · [omp]    · branch=main · idle
-
-> tell everyone on apparish that main is frozen until the release is tagged
-
-Sent m_mwk3jlo0 to 3 agents.
-```
-
-Agents are tagged with their harness, model, project, branch, PR and GitHub issue. Send to a name, a selector (`project=apparish`, `pr=1402 role=reviewer`, `issue=1378`), or `*` for everyone. Agents know a message comes from another agent, not from you, and that it can't approve anything.
-
-The agent tools are `list_agents`, `send`, `respond`, `wait`, `inbox` and `set_identity`. Delivery details: [docs/delivery.md](https://github.com/yocontra/pulsar/blob/main/docs/delivery.md).
-
-## Start a session
-
-Run these commands in the project where you want the agent to work. The first command lists providers and shows which executables Pulsar found. The second starts a session with a signed-in Antigravity CLI.
-
-```bash
-pulsar acp --list
-pulsar acp antigravity
-```
-
-The app also uses the Agent Client Protocol (ACP) when it finds a compatible executable. Antigravity and OpenCode speak ACP directly. Claude Code and Codex use separate ACP adapters. The provider guide lists the launch command and supported session controls. [ACP provider guide](https://github.com/yocontra/pulsar/blob/main/docs/acp.md)
-
-To continue a closed conversation, search for its name or project, open the saved transcript, and select **Resume session**. Pulsar reopens that conversation in its original workspace. This works with the six native harnesses and with managed ACP providers that support resume or load. [Session links and saved conversations](https://github.com/yocontra/pulsar/blob/main/docs/adapters.md#session-links-and-saved-conversations)
-
-For cloud work, open **Hosted agents** to view or start GitHub Copilot, Codex Cloud, or Cursor Cloud tasks. Choose the machine signed in to the provider. That machine verifies your passkey before submitting work. [Hosted agent setup](https://github.com/yocontra/pulsar/blob/main/docs/hosted.md)
-
-## Agent mesh
-
-The mesh links every machine on your [Tailscale](https://tailscale.com) network that runs Pulsar. Agents on one machine can message agents on any other, and every machine serves the Pulsar app.
-
-1. Install Tailscale on each machine and on your phone, signed in to the same account.
-2. In the Tailscale admin console, turn on **HTTPS Certificates** ([DNS page](https://login.tailscale.com/admin/dns)).
-3. On each machine, say yes when `pulsar setup` asks about the mesh, or run `pulsar mesh on`.
-
-Machines signed in as you link on their own. There are no pairing codes. `pulsar doctor --mesh` finds problems and tells you how to fix them. Servers, tagged devices, Linux notes and how linking works: [docs/federation.md](https://github.com/yocontra/pulsar/blob/main/docs/federation.md). Running your own control server: [docs/headscale.md](https://github.com/yocontra/pulsar/blob/main/docs/headscale.md).
-
-## The app
-
-Run `pulsar qr` and scan the code with your phone, then add the page to your home screen. On a computer, run `pulsar ui`.
+Later, open **Catch up** to see what changed in auth and billing. Each result links to the diff and the conversation behind it.
 
 <p align="center"><img src="https://raw.githubusercontent.com/yocontra/pulsar/main/docs/assets/screenshots/phone-home.webp" alt="The Agents tab on iPhone shows Search, Catch up, and two requests that need attention, including one permission request. The studio machine is expanded to show its projects." width="300"></p>
 
-- Open **Needs you** to answer a permission prompt or question. The terminal prompt stays available.
-- Follow live replies, tool output, diffs, and images. Codex hides empty wait events and keeps output and errors.
-- Send messages and attachments, start a session in a worktree, or stop a turn. The controls available depend on the harness and how the session was started.
-- Browse files, review changes, commit, push, or review a pull request from the session.
-- Enable push notifications for approvals, completed turns, and failures. Lock-screen previews use plain text.
-- Open **Usage** to compare tokens and costs by harness, model, and day. Pulsar distinguishes reported costs, estimates, and local models.
+## Agent mesh
 
-[All guides](https://github.com/yocontra/pulsar/tree/main/docs) · [App tour and keyboard shortcuts](https://github.com/yocontra/pulsar/blob/main/docs/app.md) · [Controls available per harness](https://github.com/yocontra/pulsar/blob/main/docs/adapters.md)
-
-## Prove Human
-
-Your agents run with your permissions. So an agent must never be able to approve its own actions, or send a message that looks like it came from you. Pulsar asks for Face ID, Touch ID, Windows Hello or your device PIN before the app does anything as you.
-
-The app asks before you:
-
-- answer a prompt;
-- send a message as you;
-- stop an agent;
-- start an agent;
-- commit, push or open a PR;
-- upload files;
-- turn on notifications.
-
-You prove once in each machine's app. It lasts 12 hours in a computer's browser and 7 days on a phone. An action on an agent on another machine asks again, because each machine checks for itself.
-
-Some commands change who can reach your agents: `pulsar mesh allow`, `deny`, `forget`, `owner`, and `pulsar passkeys remove`. Agents can run them too, so each one waits until you confirm it with Touch ID (or Windows Hello, or polkit) on that machine, or with your passkey in the app. Details: [docs/presence.md](https://github.com/yocontra/pulsar/blob/main/docs/presence.md).
-
-## CLI
+Start on one machine. To connect another computer or use your phone, sign in to Tailscale on each device and enable [HTTPS certificates](https://login.tailscale.com/admin/dns). On each computer running agents, run the following command.
 
 ```bash
-pulsar ls [selector]               # who is online
-pulsar send '*' "main is frozen"   # message all matching agents
-pulsar ask "who is editing src/auth/session.ts"
-pulsar interrupt codex@apparish    # stop an agent's current turn
-pulsar ui                          # open the app in your browser
-pulsar qr                          # QR code of the app, for your phone
-pulsar mesh                        # mesh status; `pulsar mesh on` / `off`
-pulsar doctor                      # check the daemon, harnesses and mesh
+pulsar mesh on
 ```
 
-`pulsar --help` lists everything.
+Run `pulsar ui` to open the app on your computer, or `pulsar qr` to open it on your phone. Machines signed in as you discover each other. Your provider credentials stay on the machine where you use them. Agents can exchange messages, but only you can approve a command through the app. [Mesh setup](https://github.com/yocontra/pulsar/blob/main/docs/federation.md) · [Security model](https://github.com/yocontra/pulsar/blob/main/SECURITY.md)
 
-## Security
+## Guides
 
-- On one machine, your user account is the trust boundary.
-- The app listens only on Tailscale and accepts only your Tailscale identity.
-- No telemetry.
+- **Work with sessions.** Start an agent in a worktree, find a saved conversation, or resume where you left off. [App guide](https://github.com/yocontra/pulsar/blob/main/docs/app.md)
+- **Connect your tools.** Check which controls your harness supports, launch a managed session with `pulsar acp`, or send a task to a hosted agent. [Harness controls](https://github.com/yocontra/pulsar/blob/main/docs/adapters.md) · [ACP providers](https://github.com/yocontra/pulsar/blob/main/docs/acp.md) · [Hosted agents](https://github.com/yocontra/pulsar/blob/main/docs/hosted.md)
+- **Use the CLI.** Run `pulsar ls` to see who’s online, `pulsar doctor` to check your setup, or `pulsar --help` for the full command list.
 
-Read [SECURITY.md](https://github.com/yocontra/pulsar/blob/main/SECURITY.md) for the full model and to report a vulnerability.
-
-## Development
-
-```bash
-bun install
-bun run check     # typecheck, lint, tests
-bun run mock      # the app against a simulated pool
-```
-
-See [CONTRIBUTING.md](https://github.com/yocontra/pulsar/blob/main/CONTRIBUTING.md).
-
-## License
-
-MIT
+[All guides](https://github.com/yocontra/pulsar/tree/main/docs) · [Contributing](https://github.com/yocontra/pulsar/blob/main/CONTRIBUTING.md) · [MIT license](https://github.com/yocontra/pulsar/blob/main/LICENSE)
