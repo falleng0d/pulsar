@@ -254,6 +254,7 @@ function RowViewImpl({ row, focused, onContext }: RowViewProps) {
 		case "node":
 			return (
 				<NodeRow
+					needsBadge={row.needsBadge}
 					id={row.id}
 					depth={row.depth}
 					focused={focused}
@@ -291,6 +292,7 @@ export function SkeletonRow({
 }
 
 function NodeRowImpl({
+	needsBadge,
 	id,
 	depth,
 	focused,
@@ -302,6 +304,7 @@ function NodeRowImpl({
 	focused: boolean;
 	current: boolean;
 	onContext?: (e: React.MouseEvent, n: TreeNode) => void;
+	needsBadge: number;
 }) {
 	useNow();
 	const n = nodes.get(id);
@@ -381,7 +384,7 @@ function NodeRowImpl({
 			tabIndex={-1}
 			aria-level={depth + 1}
 			aria-expanded={open}
-			aria-label={nodeLabel(n, open, reach)}
+			aria-label={nodeLabel(n, open, reach, needsBadge)}
 			data-node={id}
 			onContextMenu={ctx}
 		>
@@ -407,10 +410,10 @@ function NodeRowImpl({
 					{n.label}
 				</span>
 				<span className="d-trail">
-					{r.needsYou > 0 ? (
+					{needsBadge > 0 ? (
 						<NeedsBadge
-							count={r.needsYou}
-							label={`${r.needsYou} waiting on you`}
+							count={needsBadge}
+							label={`${needsBadge} waiting on you`}
 						/>
 					) : (
 						reach && <span className="d-reach">{reach}</span>
@@ -421,10 +424,14 @@ function NodeRowImpl({
 	);
 }
 
-function nodeLabel(n: TreeNode, open: boolean, reach: string | null) {
-	const r = rollupOf(n);
+function nodeLabel(
+	n: TreeNode,
+	open: boolean,
+	reach: string | null,
+	needsBadge: number,
+) {
 	const parts = [n.label, n.kind];
-	if (r.needsYou) parts.push(`${plural(r.needsYou, "agent")} waiting on you`);
+	if (needsBadge) parts.push(`${plural(needsBadge, "agent")} waiting on you`);
 	if (reach) parts.push(reach);
 	parts.push(open ? "expanded" : "collapsed");
 	return parts.join(", ");

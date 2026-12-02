@@ -238,7 +238,12 @@ test.describe("desktop UI", () => {
 		// loaded can re-render between two measurements.
 		const near = (gap: () => Promise<number>, max: number) =>
 			expect.poll(gap).toBeLessThanOrEqual(max);
-		await page.locator('[data-node="m:studio/p:apparish"] .chev').click();
+		const project = page.locator('[data-node="m:studio/p:apparish"]');
+		await expect(project.locator(".ds-needs-badge")).toBeVisible();
+		await expect(
+			page.locator('[data-node="m:studio"] .ds-needs-badge'),
+		).toHaveCount(0);
+		await project.locator(".chev").click();
 		// Tree agent row: the avatar spans both lines and centres on the row;
 		// the status shares the name's baseline.
 		const row = page.locator(".d-row.agent:has(.ds-status--plain)").first();
@@ -272,12 +277,14 @@ test.describe("desktop UI", () => {
 				),
 			1,
 		);
+		await expect(project.locator(".ds-needs-badge")).toHaveCount(0);
+		await project.locator(".chev").click();
 		// Needs badges: small, bold, centred on their label.
 		for (const [badge, label] of [
 			[".d-section .ds-needs-badge", ".d-section > span:first-child"],
 			[
-				'[data-node="m:studio"] .ds-needs-badge',
-				'[data-node="m:studio"] .d-name',
+				'[data-node="m:studio/p:apparish"] .ds-needs-badge',
+				'[data-node="m:studio/p:apparish"] .d-name',
 			],
 		] as const) {
 			const b = page.locator(badge).first();

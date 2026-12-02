@@ -178,7 +178,14 @@ test.describe("phone UI", () => {
 		await home(page);
 		// The needs badge: bold, about as tall as the label's type size (18 pt
 		// next to 17 pt), centred on the row's label.
-		const group = page.locator('[data-tree-node="m:studio"] .p-row');
+		const machine = page.locator('[data-tree-node="m:studio"]');
+		const project = page.locator('[data-tree-node="m:studio/p:apparish"]');
+		await expect(project).toBeVisible();
+		await expect(machine.locator(".ds-needs-badge")).toHaveCount(0);
+		await machine.locator("ion-item").tap();
+		await expect(machine.locator(".ds-needs-badge")).toBeVisible();
+		await machine.locator("ion-item").tap();
+		const group = project.locator(".p-row");
 		const badge = group.locator(".ds-needs-badge");
 		// The badge comes with the rollup, after the row itself paints.
 		await expect(badge).toBeVisible();

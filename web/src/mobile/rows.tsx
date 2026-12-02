@@ -217,10 +217,12 @@ export function AgentRowView({
 }
 
 export function GroupRowView({
+	needsBadge,
 	n,
 	depth = 0,
 }: {
 	n: TreeNode;
+	needsBadge: number;
 	depth?: number;
 }) {
 	const r = rollupOf(n);
@@ -243,7 +245,7 @@ export function GroupRowView({
 			trail={
 				<>
 					{word && <span className="p-quiet">{word}</span>}
-					<NeedsBadge n={r.needsYou} />
+					<NeedsBadge n={needsBadge} />
 					<span className="p-disclose" aria-hidden="true">
 						<ChevronRightIcon />
 					</span>

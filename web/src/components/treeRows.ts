@@ -47,7 +47,7 @@ export type Row =
 	| { t: "attn"; key: string; item: AttentionItem }
 	| { t: "recent"; key: string; agent: AgentRow }
 	| { t: "pin"; key: string; pin: Pin }
-	| { t: "node"; key: string; id: string; depth: number }
+	| { t: "node"; key: string; id: string; depth: number; needsBadge: number }
 	| { t: "offline"; key: string; count: number; open: boolean }
 	| {
 			t: "more";
@@ -100,11 +100,29 @@ function walk(rows: Row[], branchId: string, depth: number) {
 		for (const id of list) {
 			const n = nodes.get(id);
 			if (!n) continue;
-			rows.push({ t: "node", key: id, id, depth: d });
+			const open = n.kind !== "agent" && expanded.value.has(id);
+			const children = open ? branches.get(id) : undefined;
+			let needsBadge = rollupOf(n).needsYou;
+			// Keep requests in unloaded or filtered children on the parent.
+			if (needsBadge && children) {
+				for (const childId of children.ids) {
+					const child = nodes.get(childId);
+					if (child)
+						needsBadge -= child.agent
+							? Number(child.agent.state === "needs-you")
+							: rollupOf(child).needsYou;
+				}
+			}
+			rows.push({
+				t: "node",
+				key: id,
+				id,
+				depth: d,
+				needsBadge: Math.max(0, needsBadge),
+			});
 			if (n.kind === "agent" && !mobileWalk) subagentRows(rows, n, d);
-			if (n.kind !== "agent" && expanded.value.has(id)) {
-				const cb = branches.get(id);
-				if (!cb || (cb.loading && cb.ids.length === 0))
+			if (open) {
+				if (!children || (children.loading && children.ids.length === 0))
 					for (let i = 0; i < (mobileWalk ? 1 : 3); i++)
 						rows.push({
 							t: "loading",

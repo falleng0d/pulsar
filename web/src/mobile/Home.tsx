@@ -156,12 +156,14 @@ function Swipe({
 }
 
 function NodeCell({
+	needsBadge,
 	id,
 	depth,
 	last,
 	lz,
 }: {
 	id: string;
+	needsBadge: number;
 	depth: number;
 	last: boolean;
 	lz: LazyIonic | null;
@@ -247,23 +249,22 @@ function NodeCell({
 					role="treeitem"
 					aria-level={depth + 1}
 					aria-expanded={open}
-					aria-label={groupLabel(n, open)}
+					aria-label={groupLabel(n, open, needsBadge)}
 					data-node={n.id}
 					onClick={() => {
 						noteInteraction();
 						toggleExpanded(n.id);
 					}}
 				>
-					<GroupRowView n={n} depth={depth} />
+					<GroupRowView needsBadge={needsBadge} n={n} depth={depth} />
 				</IonItem>
 			</Swipe>
 		</div>
 	);
 }
 
-function groupLabel(n: TreeNode, open: boolean) {
+function groupLabel(n: TreeNode, open: boolean, needs: number) {
 	const parts = [n.label, n.kind === "machine" ? "machine" : "project"];
-	const needs = n.rollup?.needsYou ?? 0;
 	if (needs) parts.push(`${needs} ${needs === 1 ? "needs" : "need"} you`);
 	if (n.reason) parts.push(n.reason);
 	parts.push(open ? "expanded" : "collapsed");
@@ -350,7 +351,13 @@ function RowView({
 							: String(expanded.value.has(row.id))
 					}
 				>
-					<NodeCell id={row.id} depth={row.depth} last={last} lz={lz} />
+					<NodeCell
+						needsBadge={row.needsBadge}
+						id={row.id}
+						depth={row.depth}
+						last={last}
+						lz={lz}
+					/>
 				</div>
 			);
 		case "offline":
