@@ -59,6 +59,31 @@ export async function plusMenu(page: Page, composer: Locator) {
 export function composerSuite(platform: "desktop" | "phone") {
 	const phone = platform === "phone";
 
+	test(`the composer waits for IME composition to finish before keyboard submit (${platform})`, async ({
+		page,
+		request,
+	}) => {
+		const composer = await openAgent(page, request, "name=apparish-auth");
+		const field = composer.locator(".composer-input");
+		await field.fill("完了");
+		await expect(composer.locator('button[type="submit"]')).toBeEnabled();
+		await field.evaluate((element) => {
+			const form = (element as HTMLTextAreaElement).form!;
+			form.dataset.submits = "0";
+			form.addEventListener("submit", () => {
+				form.dataset.submits = String(Number(form.dataset.submits) + 1);
+			});
+		});
+		await field.dispatchEvent("compositionstart", { data: "完" });
+		await field.press("Control+Enter");
+		await expect(composer.locator("form")).toHaveAttribute("data-submits", "0");
+		await field.dispatchEvent("compositionend", { data: "完了" });
+		const delivered = page.waitForRequest("**/api/v1/send");
+		await field.press("Control+Enter");
+		expect((await delivered).postDataJSON().body).toBe("完了");
+		await expect(composer.locator("form")).toHaveAttribute("data-submits", "1");
+	});
+
 	test(`direct-child file actions stay separate from the parent (${platform})`, async ({
 		page,
 		request,

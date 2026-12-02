@@ -1013,6 +1013,7 @@ export function openEvents(
 	const connect = async () => {
 		ctrl = new AbortController();
 		stalled = false;
+		heard();
 		try {
 			const res = await fetch(`${API_BASE}/events`, {
 				headers: {

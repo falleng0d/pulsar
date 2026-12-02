@@ -9,7 +9,6 @@ import type {
 	AgentRow,
 	Approval,
 	AttentionList,
-	ReceiptsPage,
 	ServerEvent,
 	ServerEvents,
 	SubagentRow,
@@ -49,7 +48,6 @@ export const OUTCOME_MS = 60_000;
 
 type Listeners = {
 	transcript: { agentId: string; events: TranscriptEvent[] };
-	receipts: ReceiptsPage;
 	gap: ServerEvents["gap"];
 	security: ServerEvents["security"];
 	approval: Approval;
@@ -103,7 +101,6 @@ export class LiveSync {
 		[K in keyof Listeners]: Set<(v: Listeners[K]) => void>;
 	} = {
 		transcript: new Set(),
-		receipts: new Set(),
 		gap: new Set(),
 		security: new Set(),
 		approval: new Set(),
@@ -445,7 +442,6 @@ export class LiveSync {
 					exact: true,
 				});
 				c.setQueryData(keys.receipts(e.data.messageId), e.data);
-				this.emit("receipts", e.data);
 				break;
 			case "transcript":
 				this.queueTranscript(e.data.agent, e.data.events);

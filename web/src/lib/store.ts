@@ -18,7 +18,6 @@ import type {
 	AttentionItem,
 	Feature,
 	Hello,
-	ReceiptsPage,
 	Subscription,
 	TreeNode,
 } from "../api/types.ts";
@@ -391,22 +390,11 @@ function saveSnapshot() {
 
 // ------------------------------------------------------------ live stream
 
-type Listener<T> = (v: T) => void;
-const receiptListeners = new Set<Listener<ReceiptsPage>>();
 export const queryCount = signal<{
 	selector: string;
 	total: number;
 	machines: number;
 } | null>(null);
-export function onReceipts(fn: Listener<ReceiptsPage>) {
-	receiptListeners.add(fn);
-	return () => receiptListeners.delete(fn);
-}
-/** Bridge only: fan receipts out to the listeners above. */
-export function emitReceipts(v: ReceiptsPage) {
-	for (const fn of receiptListeners) fn(v);
-}
-
 /** Agent rows seen by open sessions (fed from the cache's agent queries). */
 export const agentRows = signal<Map<string, AgentRow>>(new Map());
 
@@ -422,21 +410,6 @@ export const streamId = signal<string | null>(null);
 /** The broadcast builder's selector and preview page (kept live by the bridge). */
 export const builderQuery = signal<string | null>(null);
 export const builderResults = signal<Subscription["results"]>(null);
-/** Bridge only: message ids whose receipts are on screen, with watcher counts. */
-export const receiptWatch = signal<Map<string, number>>(new Map());
-
-export function watchReceipts(messageId: string) {
-	const m = new Map(receiptWatch.value);
-	m.set(messageId, (m.get(messageId) ?? 0) + 1);
-	receiptWatch.value = m;
-	return () => {
-		const n = new Map(receiptWatch.value);
-		const c = (n.get(messageId) ?? 1) - 1;
-		if (c <= 0) n.delete(messageId);
-		else n.set(messageId, c);
-		receiptWatch.value = n;
-	};
-}
 
 // ------------------------------------------------------------ boot
 

@@ -1507,6 +1507,33 @@ describe("event transport (fetch stream)", () => {
 		expect(calls[1]).toBe("b.s1.2");
 	}, 30_000);
 
+	test("a connection that stalls before headers retries and can close", async () => {
+		const retry = Promise.withResolvers<void>();
+		let attempts = 0;
+		let aborted = 0;
+		globalThis.fetch = ((_url, init) => {
+			if (++attempts === 2) retry.resolve();
+			return new Promise<Response>((_, reject) => {
+				init?.signal?.addEventListener("abort", () => {
+					aborted++;
+					reject(new DOMException("aborted", "AbortError"));
+				});
+			});
+		}) as typeof fetch;
+		const states: string[] = [];
+		const conn = openEvents(
+			{ onEvent: () => {}, onState: (s) => states.push(s) },
+			50,
+		);
+		try {
+			await retry.promise;
+		} finally {
+			conn.close();
+		}
+		expect(aborted).toBe(2);
+		expect(states).toEqual(["retrying", "closed"]);
+	}, 30_000);
+
 	test("a silent (half-open) stream is reopened", async () => {
 		let calls = 0;
 		globalThis.fetch = (async (_url: string, init: RequestInit) => {

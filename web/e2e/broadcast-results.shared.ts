@@ -1,6 +1,108 @@
 import { agentId, expect, test } from "./fixtures.ts";
 
 export function broadcastResultsTest(phone = false) {
+	test("editing a broadcast retires its confirmation and late recipient check", async ({
+		page,
+	}) => {
+		await page.goto(
+			`/#/broadcast?s=${encodeURIComponent("project=apparish machine=studio")}`,
+		);
+		const body = page.getByLabel("Broadcast message");
+		const send = page.locator(".bc-send-btn");
+		await body.fill("First draft");
+		await send.click();
+		const confirm = page.getByRole("alertdialog", { name: "Confirm send" });
+		await expect(confirm).toBeVisible();
+		await page.getByRole("radio", { name: "Next turn" }).click();
+		await expect(confirm).toHaveCount(0);
+		await expect(send).toBeEnabled();
+
+		await send.click();
+		await expect(confirm).toBeVisible();
+		await page.getByRole("button", { name: "Edit selector" }).click();
+		await page
+			.getByLabel("Selector", { exact: true })
+			.fill("name=apparish-auth");
+		await expect(confirm).toHaveCount(0);
+		await expect(send).toHaveText(/Send to 1(?:\D|$)/);
+
+		const waiting = Promise.withResolvers<void>();
+		const release = Promise.withResolvers<void>();
+		let sends = 0;
+		await page.route("**/api/v1/send", async (route) => {
+			if (!route.request().postDataJSON().dryRun) {
+				sends++;
+				return route.continue();
+			}
+			waiting.resolve();
+			await release.promise;
+			return route.fulfill({
+				json: {
+					dryRun: true,
+					count: 1,
+					machines: 1,
+					resolveToken: "old",
+					breakdown: [{ machineId: "studio", machine: "studio", count: 1 }],
+					totals: {},
+					preview: [],
+				},
+			});
+		});
+		await send.click();
+		await waiting.promise;
+		await body.fill("New draft");
+		await expect(send).toBeEnabled();
+		const response = page.waitForResponse("**/api/v1/send");
+		release.resolve();
+		await (await response).finished();
+		// Let the browser finish the dry run and render its result before asserting.
+		await page.evaluate(
+			() =>
+				new Promise<void>((done) =>
+					requestAnimationFrame(() => requestAnimationFrame(() => done())),
+				),
+		);
+		expect(sends).toBe(0);
+		await expect(confirm).toHaveCount(0);
+		await expect(body).toHaveValue("New draft");
+	});
+
+	test("both broadcast receipt views show replies while the event stream is down", async ({
+		page,
+	}) => {
+		await page.route("**/api/v1/events", (route) =>
+			route.fulfill({
+				contentType: "text/event-stream",
+				body: ": closing\n\n",
+			}),
+		);
+		let replied = false;
+		await page.route("**/messages/*/receipts*", async (route) => {
+			const response = await route.fetch();
+			const data = await response.json();
+			const row = data.items[0];
+			if (row) {
+				row.state = replied ? "replied" : "queued";
+				row.reply = replied ? "Confirmed in polling" : null;
+				data.totals = { [row.state]: 1 };
+			}
+			await route.fulfill({ json: data });
+		});
+		await page.goto("/#/broadcast?s=name%3Dapparish-auth");
+		await page.getByLabel("Broadcast message").fill("Verify receipt");
+		await page.locator(".bc-send-btn").click();
+		const board = page.locator(".bc-results .bc-map");
+		await expect(board).toContainText("studio");
+		replied = true;
+		await expect(page.locator(".bc-results .bc-legend")).toContainText(
+			/1 replied/i,
+			{ timeout: 10_000 },
+		);
+		await expect(page.locator(".bc-replies")).toContainText(
+			"Confirmed in polling",
+		);
+	});
+
 	test("a saved broadcast pages recipients and follows up only with the selected subset after reload", async ({
 		page,
 		request,

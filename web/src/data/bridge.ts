@@ -4,7 +4,7 @@
  * hooks. The cache is the only source of truth; the store keeps no stream
  * and fetches nothing itself. The bridge mounts observers for what the
  * store's screens show (tree, expanded branches, the open session, the
- * builder, watched receipts), which also puts those topics in the stream's
+ * builder), which also puts those topics in the stream's
  * subscription.
  */
 
@@ -189,7 +189,6 @@ export function startBridge(firstHello?: Promise<Hello>) {
 		store.streamId.value = live.streamId;
 		streamChanged(live.state);
 	});
-	live.on("receipts", (v) => store.emitReceipts(v));
 	// A new build of the app (data/update.ts): /hello says which one the
 	// daemon serves (the query, never the store's snapshot from the last
 	// visit). A daemon restart (a new boot id) asks at once.
@@ -295,15 +294,6 @@ export function startBridge(firstHello?: Promise<Hello>) {
 			);
 		}
 		builderMounts(wanted);
-	});
-
-	// Receipts the composer watches.
-	const receiptMounts = keyedMounts();
-	effect(() => {
-		const wanted = new Map<string, () => () => void>();
-		for (const id of store.receiptWatch.value.keys())
-			wanted.set(id, () => mount(defs.receipts(id)));
-		receiptMounts(wanted);
 	});
 
 	startLive();

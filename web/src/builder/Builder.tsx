@@ -15,7 +15,7 @@
  */
 
 import { PlusIcon, SearchIcon, SendIcon, XIcon } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { receiptLabel } from "../../../src/receipt-label.ts";
 import { ApiError, api, ProveCancelled } from "../api/client.ts";
 import type {
@@ -25,7 +25,6 @@ import type {
 	FacetKey,
 	Priority,
 	ReceiptRow,
-	ReceiptsPage,
 	SendRequest,
 	SendResult,
 } from "../api/types.ts";
@@ -41,6 +40,8 @@ import {
 	tierFor,
 } from "../components/Composer.tsx";
 import { Layer } from "../components/desktop/Layer.tsx";
+import { useReceipts } from "../data/hooks.ts";
+import { newClientId, sendMessage } from "../data/mutations.ts";
 import { AgentAvatar, harnessName } from "../ds/index.ts";
 import {
 	num,
@@ -61,13 +62,7 @@ import {
 	toggle,
 } from "../lib/selector.ts";
 import { observer } from "../lib/signals.ts";
-import {
-	builderQuery,
-	builderResults,
-	onReceipts,
-	queryCount,
-	watchReceipts,
-} from "../lib/store.ts";
+import { builderQuery, builderResults, queryCount } from "../lib/store.ts";
 import { proveAsk } from "../prove/state.ts";
 import { describe, type Token } from "./describe.ts";
 import "./broadcast.css";
@@ -141,6 +136,12 @@ const STATE_CLS: Record<string, string> = {
 };
 
 type BroadcastResult = { id: string; total: number; req: SendRequest };
+type SendState =
+	| { phase: "idle"; error?: string; failed?: SendRequest }
+	| { phase: "checking" | "sending" }
+	| { phase: "confirm"; request: SendRequest; preview: SendResult };
+const IDLE: SendState = { phase: "idle" };
+
 interface BroadcastDraft {
 	selector: string;
 	body: string;
@@ -198,17 +199,9 @@ function BuilderImpl({
 	const [body, setBody] = useState(saved?.body ?? "");
 	const [priority, setPriority] = useState<Priority>(saved?.priority ?? "fyi");
 	const [expectReply, setExpectReply] = useState(saved?.expectReply ?? true);
-	const [dry, setDry] = useState<SendResult | null>(null);
-	const [drift, setDrift] = useState(false);
-	const [phase, setPhase] = useState<
-		"idle" | "checking" | "confirm" | "sending"
-	>("idle");
-	// A send in flight can't be closed; Prove Human, when the send asks for
-	// it, sits on top and has its own X.
+	const [sendState, setSendState] = useState<SendState>(IDLE);
+	const { phase } = sendState;
 	useInFlight(phase === "sending" && !proveAsk.value);
-	const [error, setError] = useState<string | null>(null);
-	/** The send that failed (same client id), for Retry: the daemon sends it once. */
-	const [failed, setFailed] = useState<SendRequest | null>(null);
 	const [sent, setSent] = useState<BroadcastResult | null>(saved?.sent ?? null);
 	const selector = serialize(query);
 	useEffect(() => {
@@ -246,7 +239,6 @@ function BuilderImpl({
 	// The audience's first page: counts, wake totals, avatar samples.
 	useEffect(() => {
 		const ctrl = new AbortController();
-		setDry(null);
 		api
 			.agents(
 				{ selector: debounced, limit: PAGE, sort: "attention" },
@@ -300,80 +292,85 @@ function BuilderImpl({
 
 	const everyone = isAll(query);
 	const total = preview?.total;
-	const request = (): SendRequest => ({
-		to: selector,
-		body: body.trim(),
-		priority,
-		expectReply,
-	});
-
-	const dryRun = async () => {
-		setPhase("checking");
-		setError(null);
-		try {
-			const r = await api.send({ ...request(), dryRun: true });
-			setDry(r);
-			setDrift(false);
-			setPhase("idle");
-			return r;
-		} catch (err) {
-			setError(
-				err instanceof ApiError ? err.message : "Couldn't check the recipients",
-			);
-			setPhase("idle");
-			return null;
-		}
-	};
-
-	/**
-	 * Pending, never optimistic: who gets it is the daemon's answer. A failure
-	 * says why, with Retry (same client id: never sent twice).
-	 */
-	const send = async (token?: string, again?: SendRequest) => {
-		setPhase("sending");
-		setError(null);
-		setFailed(null);
-		const data = await import("../data/index.ts");
-		const req: SendRequest = again ?? {
-			...request(),
-			resolveToken: token,
-			clientId: data.newClientId(),
+	const selectorInput = advanced ?? selector;
+	// Keep a revision for this draft. Edits and closing the builder retire its dry run.
+	const revision = useRef(0);
+	useLayoutEffect(() => {
+		setSendState((state) => (state.phase === "sending" ? state : IDLE));
+		return () => {
+			revision.current++;
 		};
+	}, [selectorInput, body, priority, expectReply]);
+
+	const send = async (input: SendRequest) => {
+		const request = { ...input, clientId: input.clientId ?? newClientId() };
+		const checkedRevision = revision.current;
+		setSendState({ phase: "sending" });
 		try {
-			const r = await data.sendMessage({ req });
-			if (r.drift) {
-				setDry(r);
-				setDrift(true);
-				setPhase("confirm");
+			const r = await sendMessage({ req: request });
+			if (r.drift || r.reconfirm) {
+				setSendState(
+					checkedRevision === revision.current
+						? { phase: "confirm", request, preview: r }
+						: IDLE,
+				);
 				return;
 			}
-			setSent({ id: r.messageId!, total: r.total, req });
-			setPhase("idle");
+			setSent({ id: r.messageId!, total: r.total, req: request });
+			setSendState(IDLE);
 		} catch (err) {
-			setPhase("idle");
-			if (err instanceof ProveCancelled) return;
-			setError(err instanceof ApiError ? err.message : "Send failed");
-			setFailed(req);
+			if (
+				err instanceof ProveCancelled ||
+				checkedRevision !== revision.current
+			) {
+				setSendState(IDLE);
+				return;
+			}
+			setSendState({
+				phase: "idle",
+				error: err instanceof ApiError ? err.message : "Send failed",
+				failed: request,
+			});
 		}
 	};
 
-	/** The dry run happens here, folded into Send: its token goes with the send. */
 	const startSend = async () => {
 		if (phase !== "idle" || selectorError) return;
 		if (!body.trim()) {
-			setError("Write a message first.");
+			setSendState({ phase: "idle", error: "Write a message first." });
 			document.getElementById("bc-body")?.focus();
 			return;
 		}
-		const r = await dryRun();
-		if (!r) return;
-		if (r.total === 0) {
-			setError("No agents match.");
-			return;
+		const checkedRevision = revision.current;
+		const request: SendRequest = {
+			to: selector,
+			body: body.trim(),
+			priority,
+			expectReply,
+		};
+		setSendState({ phase: "checking" });
+		try {
+			const preview = await api.send({ ...request, dryRun: true });
+			if (checkedRevision !== revision.current) return;
+			if (!preview.total) {
+				setSendState({ phase: "idle", error: "No agents match." });
+			} else if (
+				tierFor(preview.total, preview.machines, everyone) === "direct"
+			) {
+				await send({ ...request, resolveToken: preview.resolveToken });
+			} else {
+				setSendState({ phase: "confirm", request, preview });
+			}
+		} catch (err) {
+			if (checkedRevision === revision.current)
+				setSendState({
+					phase: "idle",
+					error:
+						err instanceof ApiError
+							? err.message
+							: "Couldn't check the recipients",
+				});
 		}
-		const tier = tierFor(r.total, r.machines, everyone);
-		if (tier === "direct") await send(r.resolveToken);
-		else setPhase("confirm");
 	};
 
 	const openPicker = (f: string) => {
@@ -504,6 +501,16 @@ function BuilderImpl({
 	}
 
 	// ------------------------------------------------------------ compose
+	const dry = sendState.phase === "confirm" ? sendState.preview : null;
+	const drift = !!(dry?.drift || dry?.reconfirm);
+	const confirm = () => {
+		if (sendState.phase === "confirm")
+			void send({
+				...sendState.request,
+				clientId: undefined,
+				resolveToken: sendState.preview.resolveToken,
+			});
+	};
 	const tier = dry ? confirmTier(dry, drift, everyone) : null;
 	const { subject, tokens } = describe(query, facetLabel);
 
@@ -654,7 +661,6 @@ function BuilderImpl({
 				}
 				onChange={(e) => {
 					setBody((e.target as HTMLTextAreaElement).value);
-					if (error) setError(null);
 				}}
 				onKeyDown={(e) => {
 					if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
@@ -665,13 +671,7 @@ function BuilderImpl({
 			/>
 			<div className="bc-bar">
 				<div className="bc-priority">
-					<PriorityPicker
-						value={priority}
-						onChange={(p) => {
-							setPriority(p);
-							setDry(null);
-						}}
-					/>
+					<PriorityPicker value={priority} onChange={setPriority} />
 					<span className="bc-hint">{PRIORITY_HINT[priority]}</span>
 				</div>
 				<label className="bc-check">
@@ -706,16 +706,16 @@ function BuilderImpl({
 					)}
 				</button>
 			</div>
-			{error && (
+			{sendState.phase === "idle" && sendState.error && (
 				<p className="error bc-error" role="alert">
-					{error}
-					{failed && (
+					{sendState.error}
+					{sendState.failed && (
 						<>
 							{" "}
 							<button
 								type="button"
 								className="link"
-								onClick={() => void send(undefined, failed)}
+								onClick={() => void send(sendState.failed!)}
 							>
 								Retry
 							</button>
@@ -737,14 +737,14 @@ function BuilderImpl({
 					<button
 						type="button"
 						className={mobile ? "m-btn gray small" : "d-btn sm"}
-						onClick={() => setPhase("idle")}
+						onClick={() => setSendState(IDLE)}
 					>
 						Cancel
 					</button>
 					<button
 						type="button"
 						className={mobile ? "m-btn small" : "d-btn sm primary"}
-						onClick={() => send(dry.resolveToken)}
+						onClick={confirm}
 					>
 						Confirm send to {num(dry.total)}
 					</button>
@@ -755,8 +755,8 @@ function BuilderImpl({
 					result={dry}
 					drift={drift}
 					everyone={everyone}
-					onCancel={() => setPhase("idle")}
-					onConfirm={() => send(dry.resolveToken)}
+					onCancel={() => setSendState(IDLE)}
+					onConfirm={confirm}
 				/>
 			)}
 		</footer>
@@ -1025,23 +1025,7 @@ function ResultsBoardImpl({
 	known: Map<string, AgentRow>;
 	mobile: boolean;
 }) {
-	const [r, setR] = useState<ReceiptsPage | null>(null);
-	useEffect(() => {
-		let live = true;
-		api
-			.receipts(messageId)
-			.then((x) => live && setR(x))
-			.catch(() => {});
-		const unwatch = watchReceipts(messageId);
-		const off = onReceipts((x) => {
-			if (x.message.id === messageId) setR(x);
-		});
-		return () => {
-			live = false;
-			unwatch();
-			off();
-		};
-	}, [messageId]);
+	const { data: r } = useReceipts(messageId);
 	const byMachine = new Map<string, ReceiptRow[]>();
 	for (const it of r?.items ?? []) {
 		const list = byMachine.get(it.machine) ?? [];

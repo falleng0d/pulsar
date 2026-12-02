@@ -346,6 +346,56 @@ async function change(request: APIRequestContext, body: object) {
 }
 
 test.describe("broadcast builder", () => {
+	test("a reconfirmed broadcast gets a new client ID and a network retry keeps it", async ({
+		page,
+		errors,
+	}) => {
+		const ids: string[] = [];
+		await page.route("**/api/v1/send", async (route) => {
+			const input = route.request().postDataJSON();
+			if (input.dryRun) return route.continue();
+			ids.push(input.clientId);
+			if (ids.length === 1)
+				return route.continue({
+					postData: JSON.stringify({ ...input, resolveToken: "expired" }),
+				});
+			if (ids.length === 2)
+				return route.fulfill({
+					status: 503,
+					json: {
+						error: { code: "unreachable", message: "Temporarily unreachable" },
+					},
+				});
+			return route.continue();
+		});
+		await page.goto("/#/broadcast?s=name%3Dapparish-auth");
+		await page
+			.getByLabel("Broadcast message")
+			.fill("Check the revised audience");
+		await page.locator(".bc-send-btn").click();
+		const confirm = page.getByRole("alertdialog", { name: "Confirm send" });
+		await expect(confirm).toContainText("confirmation expired");
+		await confirm.getByRole("button", { name: "Confirm send to 1" }).click();
+		await page
+			.locator(".bc-error")
+			.getByRole("button", { name: "Retry" })
+			.click();
+		await expect(
+			page.getByRole("link", { name: "View recipients and follow up" }),
+		).toBeVisible();
+		expect(ids).toHaveLength(3);
+		expect(ids[0]).toBeTruthy();
+		expect(ids[1]).toBeTruthy();
+		expect(ids[1]).not.toBe(ids[0]);
+		expect(ids[2]).toBe(ids[1]);
+		const expectedConflict = errors.findIndex((line) =>
+			/^Failed to load resource: the server responded with a status of 409/.test(
+				line,
+			),
+		);
+		if (expectedConflict >= 0) errors.splice(expectedConflict, 1);
+	});
+
 	test("Send says Checking…/Sending…; a failure shows Retry, and Retry sends it once", async ({
 		page,
 		request,

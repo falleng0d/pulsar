@@ -129,7 +129,7 @@ export function connectionState(
 	return online ? "reconnecting" : "offline";
 }
 
-/** Runs `fn` for each live event of a type (transcript batches, gaps, receipts…). */
+/** Runs `fn` for each live event of a type (transcript batches, gaps, approvals…). */
 export function useLiveEvent<K extends Parameters<typeof live.on>[0]>(
 	type: K,
 	fn: Parameters<typeof live.on<K>>[1],

@@ -496,7 +496,6 @@ function DraftImpl({
 		<span className="ld-send-wrap" title={draftWhy ?? undefined}>
 			<PromptInputSubmit
 				className={`send-btn${mobile ? " m-send" : ""}`}
-				status="ready"
 				aria-label="Start agent"
 				disabled={!!draftWhy || awaitingReceipt}
 			>
@@ -651,7 +650,7 @@ function DraftImpl({
 			</div>
 			<div className={`composer ld-composer${mobile ? " m-composer" : ""}`}>
 				<PromptInput
-					onSubmit={(msg) => void submit(msg.text)}
+					onSubmit={submit}
 					className={mobile ? "prompt m-prompt" : "prompt"}
 				>
 					<PromptInputBody>

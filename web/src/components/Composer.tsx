@@ -7,12 +7,11 @@ import type {
 	Priority,
 	ReceiptRow,
 	ReceiptState,
-	ReceiptsPage,
 	SendRequest,
 	SendResult,
 	Wake,
 } from "../api/types.ts";
-import type { ChatStatus } from "../lib/ai-types.ts";
+import { useReceipts } from "../data/hooks.ts";
 import {
 	ComposerDraft,
 	directDraftKey,
@@ -30,7 +29,7 @@ import { type ComposerSlotProps, Slot } from "../lib/registry.tsx";
 import { navigate } from "../lib/router.ts";
 import { observer } from "../lib/signals.ts";
 import { commandLine, composerCommandAgent } from "../lib/slash.ts";
-import { attention, onReceipts, watchReceipts } from "../lib/store.ts";
+import { attention } from "../lib/store.ts";
 import { proveAsk } from "../prove/state.ts";
 import {
 	PromptInput,
@@ -42,15 +41,6 @@ import {
 } from "./ai-elements/prompt-input.tsx";
 import { Layer } from "./desktop/Layer.tsx";
 import { Kbd, withKeys } from "./ui/kbd.tsx";
-
-/**
- * A paste is the browser's own here. (PromptInput would take a clipboard
- * file as a hidden attachment and drop the text that came with it, as
- * Excel, Numbers and Word copy both.) Images and very long text become
- * attachments in the attach feature (features/composer), which listens on
- * the text field itself.
- */
-const pasteText = () => {};
 
 export type Target =
 	| { kind: "agent"; agent: AgentRow }
@@ -558,12 +548,7 @@ function ComposerImpl({
 	};
 
 	const tier = dry ? confirmTier(dry, drift, everyone) : null;
-	const status: ChatStatus =
-		phase === "checking" || phase === "sending"
-			? "submitted"
-			: error
-				? "error"
-				: "ready";
+	const pendingSubmit = phase === "checking" || phase === "sending";
 
 	// What the toolbar slots (lib/registry.tsx) get.
 	const slot: ComposerSlotProps = {
@@ -600,7 +585,7 @@ function ComposerImpl({
 			<Slot name="composer.top" {...slot} />
 			<PromptInput
 				keepTextOnSubmit
-				onSubmit={(msg) => void start(msg.text)}
+				onSubmit={start}
 				className="prompt m-prompt"
 			>
 				<ComposerPlus
@@ -623,19 +608,18 @@ function ComposerImpl({
 						aria-label="Message"
 						aria-describedby={describedBy}
 						enterKeyHint="send"
-						onPaste={pasteText}
 					/>
 				</PromptInputBody>
 				<Slot name="composer.right" {...slot} />
 				{!stopMode && (
 					<PromptInputSubmit
 						className="send-btn m-send"
-						status={status}
+						pending={pendingSubmit}
 						aria-label={sendLabel}
 						title={blocked ?? sendLabel}
 						disabled={!canSend}
 					>
-						{status === "ready" || status === "error" ? (
+						{!pendingSubmit ? (
 							<ArrowUpIcon className="size-[18px]" strokeWidth={2.6} />
 						) : undefined}
 					</PromptInputSubmit>
@@ -666,11 +650,7 @@ function ComposerImpl({
 				</div>
 			)}
 			{!compact && (
-				<PromptInput
-					keepTextOnSubmit
-					onSubmit={(msg) => void start(msg.text)}
-					className="prompt"
-				>
+				<PromptInput keepTextOnSubmit onSubmit={start} className="prompt">
 					<Slot name="composer.top" {...slot} />
 					<PromptInputBody>
 						<PromptInputTextarea
@@ -679,7 +659,6 @@ function ComposerImpl({
 							placeholder={placeholder ?? "Message…"}
 							aria-label="Message"
 							aria-describedby={describedBy}
-							onPaste={pasteText}
 						/>
 					</PromptInputBody>
 					<PromptInputFooter className="composer-bar">
@@ -707,12 +686,12 @@ function ComposerImpl({
 						{!stopMode && (
 							<PromptInputSubmit
 								className="send-btn"
-								status={status}
+								pending={pendingSubmit}
 								aria-label={sendLabel}
 								title={blocked ?? withKeys(sendLabel, ["mod", "enter"])}
 								disabled={!canSend}
 							>
-								{status === "ready" || status === "error" ? (
+								{!pendingSubmit ? (
 									<ArrowUpIcon className="size-4" strokeWidth={2.6} />
 								) : undefined}
 							</PromptInputSubmit>
@@ -938,24 +917,7 @@ function ReceiptsImpl({
 	/** Show nothing unless the send failed (the bubble carries the rest). */
 	failuresOnly?: boolean;
 }) {
-	const [r, setR] = useState<ReceiptsPage | null>(null);
-	useEffect(() => {
-		let live = true;
-		api
-			.receipts(messageId)
-			.then((x) => live && setR(x))
-			.catch(() => {});
-		const unwatch = watchReceipts(messageId);
-		const off = onReceipts((x) => {
-			if (x.message.id === messageId) setR(x);
-		});
-		return () => {
-			live = false;
-			unwatch();
-			off();
-		};
-	}, [messageId]);
-
+	const { data: r } = useReceipts(messageId);
 	const counts = r?.totals ?? { queued: total };
 	const n = r?.total ?? total;
 	const items = r?.items ?? [];
