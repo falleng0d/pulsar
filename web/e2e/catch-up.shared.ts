@@ -25,6 +25,102 @@ export function catchUpTest(phone: boolean) {
 		).toHaveCount(0);
 	});
 
+	test("Catch up links verified child contributions and confirmed edits without diffs", async ({
+		page,
+		request,
+	}) => {
+		const id = await agentId(request, "name=apparish-auth");
+		const path = encodeURIComponent(id);
+		const item = {
+			id,
+			at: 40,
+			project: "Catch up project",
+			machine: "studio",
+			name: "Parent chat",
+			text: "Finished the checks.",
+			files: 1,
+			event: "review-result",
+			turnId: "review-prompt",
+		};
+		await page.route("**/api/v1/catch-up/turn?*", (route) =>
+			route.fulfill({
+				json: {
+					item,
+					events: [
+						{
+							id: item.turnId,
+							ts: 10,
+							role: "user",
+							kind: "text",
+							text: "Check the workspace.",
+						},
+						{
+							id: "child-contribution",
+							ts: 20,
+							role: "assistant",
+							kind: "text",
+							text: "The child checked the build.",
+							relatedChildKey: "a1explore",
+						},
+						{
+							id: "recorded-file",
+							ts: 30,
+							role: "tool",
+							kind: "tool_result",
+							text: "Recorded file edit",
+							tool: {
+								name: "Edit",
+								callId: "gone-call",
+								done: true,
+								detail: {
+									edits: [{ path: "recorded-only.txt", status: "modified" }],
+								},
+							},
+						},
+						{
+							id: item.event,
+							ts: 40,
+							role: "assistant",
+							kind: "text",
+							text: item.text,
+						},
+					],
+				},
+			}),
+		);
+		await page.route(`**/api/v1/agents/${path}/subagents*`, (route) =>
+			route.fulfill({
+				json: {
+					items: [
+						{
+							id: `${id}/sub:a1explore`,
+							parentId: id,
+							parentSubId: null,
+							name: "Build reviewer",
+							callId: null,
+							harness: "claude",
+							state: "done",
+						},
+					],
+				},
+			}),
+		);
+		await page.goto(`/#/catch-up/${path}?at=40`);
+		await expect(
+			page.getByRole("heading", { name: "Confirmed edits without a diff" }),
+		).toBeVisible({ timeout: 15_000 });
+		await expect(page.getByText(/recorded-only\.txt/)).toBeVisible();
+		await expect(
+			page.getByRole("link", { name: "Open edit source" }),
+		).toHaveAttribute("href", /event=recorded-file/);
+		await expect(
+			page.getByRole("link", { name: "Open contribution source" }),
+		).toHaveAttribute("href", /event=child-contribution/);
+		await expect(
+			page.getByRole("button", { name: "Open Build reviewer" }),
+		).toBeVisible();
+	});
+
 	test("marking a result read removes it on another device", async ({
 		browser,
 		page,

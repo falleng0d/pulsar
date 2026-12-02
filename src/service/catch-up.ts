@@ -548,7 +548,7 @@ export class CatchUp {
 				const end = result + 1;
 				return {
 					item,
-					events: events.slice(start, end).filter((e) => !e.sidechain),
+					events: events.slice(start, end),
 				};
 			}
 			if (!page.cursor || visited.has(page.cursor)) break;

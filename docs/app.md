@@ -21,9 +21,9 @@ Open **Needs You** for permissions, plans, questions, and prompts that need an a
 
 ### Catch up
 
-Open **Catch up** from Agents on a phone or Home on a computer. It shows pending requests and groups unread results by project, with one result per conversation. Choose **Review turn** to see the result and the file diffs recorded in that turn. **Draft follow-up** adds an excerpt to the chat draft when the conversation accepts messages. Return to Catch up to continue from the same place in the list.
+Open **Catch up** from Agents on a phone or Home on a computer. It shows pending requests and groups unread results by project, with one result per conversation. Choose **Review turn** to see the result, recorded diffs, and links to verified child contributions. When a tool confirms a file edit without recording its diff, the review lists the file and links to the source event. **Draft follow-up** adds an excerpt to the chat draft when the conversation accepts messages.
 
-Open the result in its transcript or choose **Mark read** to advance to the next unread turn. Your read position follows you across devices that connect to the same Pulsar machine with the same login.
+Open the result in its transcript or choose **Mark read** to advance to the next unread turn. Your read position follows you across devices that connect to the same Pulsar machine with the same login. Catch up reports when it is recovering missed results or cannot read part of the history.
 
 ## New agent
 
@@ -82,6 +82,8 @@ Read the recipient above the composer before sending. **Send directly** addresse
 
 ## Changes
 
+Open a project and expand **Overlapping edits** to see which agents edited the same path. On the host machine, Pulsar can also identify matching paths in linked Git worktrees. Select an agent to inspect its edit or **Message these agents** to open a group draft.
+
 Open **Changes** from the session header. Select **Working tree** for staged, unstaged, and new files, or **Branch vs base** for branch commits and local changes. Select a file to inspect its diff. On a phone, **Mark reviewed** saves progress for that file's revision.
 
 To discuss a diff, use **Review lines**, select the lines to quote, then choose **Add to chat**. Use **Choose another chat** to send the quote to a different agent. In a subagent conversation, Changes shows the edits recorded for that child.
@@ -110,11 +112,13 @@ Choose **Review** in the PR card. Use **Summary** for the description and review
 
 Use **Broadcast…** or Cmd-Shift-B. Choose filters or enter a selector, then use **Dry run** to see the recipients and whether the message would wake them. Review the match count before sending. To address only selected agents on a computer, select their rows and press `b`.
 
+After sending, open **View recipients and follow up**. The results URL opens the same message after a reload. Select recipients and choose **Write follow-up** to start a new draft.
+
 ## Search messages
 
 Press Cmd-K on a computer or use Search on the Agents tab. Open a match under **In messages** to jump to it. Choose **Find** in a conversation to search that transcript and move among matches.
 
-To reopen a closed session, search by title, session name, project, or harness and select a **Saved conversations** result. Select **Search saved messages on this machine** to look for text in recent saved transcript pages. Remote saved search requires a reachable machine that supports it. See [search configuration](adapters.md) for the `PULSAR_NO_SEARCH` setting.
+To reopen a closed session, search by title, session name, project, or harness and select a **Saved conversations** result. Select **Search saved messages** to look for text in saved transcripts. The results show which machines answered and which still have older pages. Select **Search older saved messages** to continue. A remote machine must be reachable and support saved message search. See [search configuration](adapters.md) for the `PULSAR_NO_SEARCH` setting.
 
 ## Usage
 
