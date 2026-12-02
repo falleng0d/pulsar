@@ -4,7 +4,7 @@
 
 # Pulsar
 
-**Your coding agents can talk to each other.**
+**A message bus for your coding agents.**
 
 [![CI](https://github.com/yocontra/pulsar/actions/workflows/ci.yml/badge.svg)](https://github.com/yocontra/pulsar/actions/workflows/ci.yml)
 [![npm](https://img.shields.io/npm/v/pulsar.svg)](https://www.npmjs.com/package/pulsar)
@@ -12,11 +12,7 @@
 
 </div>
 
-> Figure out the auth solution with the other agent working on billing.
-
-Tell Claude Code that and get back to your own work. Claude can find the Codex session working on billing, ask how checkout identifies the customer, and work out which ID both sides should use.
-
-Pulsar connects the coding agents you already use, on one machine or across your private Tailscale network. When they need a decision from you, you can pick up the conversation from your phone.
+Pulsar lets agents in different tools find each other, send messages, and reply. Agents can talk on one computer or across several computers through an optional Tailscale mesh. From the mobile app, you can follow their conversations, send instructions, and approve commands.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/yocontra/pulsar/main/docs/assets/screenshots/desktop-session-dark.webp">
@@ -29,11 +25,11 @@ Pulsar connects the coding agents you already use, on one machine or across your
 npx pulsar setup
 ```
 
-Setup detects your tools and shows you the changes. Restart your agent sessions, then try this in either session.
+Setup detects your tools and shows you the changes. Restart your agent sessions. If you have Claude Code working on auth and Codex working on billing, tell Claude:
 
-> Get a second pair of eyes on this diff before you wrap up.
+> Figure out the auth solution with the other agent working on billing.
 
-Your agent can find a reviewer on the project, send over the pull request, and use the reply to fix what the reviewer spots. A message can wake an idle session. [Delivery and harness support](https://github.com/yocontra/pulsar/blob/main/docs/delivery.md)
+Claude can find the billing session, ask which customer ID checkout needs, and get the answer directly from Codex. You can see their exchange in the app. [Delivery and harness support](https://github.com/yocontra/pulsar/blob/main/docs/delivery.md)
 
 <details>
 <summary>Install without Node, upgrade, or uninstall</summary>
@@ -62,23 +58,23 @@ Any other MCP client: `{ "command": "npx", "args": ["-y", "pulsar", "mcp"] }`. `
 
 </details>
 
-## Step away from the terminal
-
-If the auth agent needs permission to run the tests, open **Needs You** on your phone. Review the command and approve it with your passkey. The agent takes it from there.
-
-Later, open **Catch up** to see what changed in auth and billing. Each result links to the diff and the conversation behind it.
-
-<p align="center"><img src="https://raw.githubusercontent.com/yocontra/pulsar/main/docs/assets/screenshots/phone-home.webp" alt="The Agents tab on iPhone shows Search, Catch up, and two requests that need attention, including one permission request. The studio machine is expanded to show its projects." width="300"></p>
-
 ## Agent mesh
 
-Start on one machine. To connect another computer or use your phone, sign in to Tailscale on each device and enable [HTTPS certificates](https://login.tailscale.com/admin/dns). On each computer running agents, run the following command.
+To let agents on different computers message each other, sign in to Tailscale with the same account on each computer, enable [HTTPS certificates](https://login.tailscale.com/admin/dns), and run:
 
 ```bash
 pulsar mesh on
 ```
 
-Run `pulsar ui` to open the app on your computer, or `pulsar qr` to open it on your phone. Machines signed in as you discover each other. Your provider credentials stay on the machine where you use them. Agents can exchange messages, but only you can approve a command through the app. [Mesh setup](https://github.com/yocontra/pulsar/blob/main/docs/federation.md) · [Security model](https://github.com/yocontra/pulsar/blob/main/SECURITY.md)
+The computers discover each other. An agent on your laptop can find and message one on your workstation the same way it would a local session. Provider credentials stay on the computer that runs the agent. [Mesh setup](https://github.com/yocontra/pulsar/blob/main/docs/federation.md) · [Security model](https://github.com/yocontra/pulsar/blob/main/SECURITY.md)
+
+## Control agents from your phone
+
+Open the mobile app to send instructions, review diffs, or approve a command with your passkey. **Needs You** shows which agents are waiting for an answer.
+
+With mesh enabled on your computer, connect your phone to the same Tailscale account. Run `pulsar qr` on the computer and scan the code with your phone. On the computer itself, use `pulsar ui`. [Install the mobile app](https://github.com/yocontra/pulsar/blob/main/docs/app.md#install-it-on-your-phone)
+
+<p align="center"><img src="https://raw.githubusercontent.com/yocontra/pulsar/main/docs/assets/screenshots/phone-home.webp" alt="The Agents tab on iPhone shows Search, Catch up, and two requests that need attention, including one permission request. The studio machine is expanded to show its projects." width="300"></p>
 
 ## Guides
 

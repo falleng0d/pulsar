@@ -20,6 +20,7 @@
 	color: var(--ds-diff-del-text);
 }
 .g-head-stat {
+	align-items: center;
 	height: 28px;
 	padding: 0 6px;
 	border: 0;
