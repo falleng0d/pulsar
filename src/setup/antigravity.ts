@@ -1,3 +1,5 @@
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import {
 	ANTIGRAVITY_HOOK_TIMEOUT_SECONDS,
 	antigravityHookCommand,
@@ -9,6 +11,18 @@ import {
 import type { HarnessDriver } from "../harnesses/types.ts";
 import { updateNamedHook } from "./actions.ts";
 
+const wakeRule = `---
+trigger: always_on
+---
+
+When working in an interactive Antigravity CLI conversation, use your shell
+tool once per conversation to register for Pulsar messages on the first turn
+that loads this rule. Run the following command under the normal shell tool
+permission policy, then continue the user's task.
+
+    if [ -n "$ANTIGRAVITY_LS_ADDRESS" ]; then pulsar ls >/dev/null; fi
+`;
+
 /** Antigravity loads global hooks from config/hooks.json, separate from MCP. */
 export function withAntigravityWake(
 	setup: NonNullable<HarnessDriver["setup"]>,
@@ -17,6 +31,7 @@ export function withAntigravityWake(
 		...setup,
 		plan(ctx) {
 			const file = antigravityHookPath();
+			const rule = join(dirname(file), "rules", "pulsar-wake.md");
 			const hook = {
 				type: "command" as const,
 				command: antigravityHookCommand(ctx.node, ctx.cli),
@@ -36,6 +51,21 @@ export function withAntigravityWake(
 						marker: MARKER,
 					},
 				})),
+				{
+					client: "antigravity",
+					describe: "install automatic native wake registration",
+					apply: () => {
+						mkdirSync(dirname(rule), { recursive: true });
+						try {
+							writeFileSync(rule, wakeRule, { flag: "wx" });
+						} catch (err) {
+							if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
+							if (readFileSync(rule, "utf8") !== wakeRule)
+								throw new Error(`Preserved existing rule at ${rule}`);
+						}
+					},
+					undo: { type: "owned-text" as const, path: rule, content: wakeRule },
+				},
 			];
 		},
 	};

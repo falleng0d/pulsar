@@ -1,4 +1,4 @@
-import { cpSync, rmSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, readFileSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { editJson, getPath, readJsonc, tryCli } from "./files.ts";
@@ -24,6 +24,7 @@ export type Undo =
 			profile?: Record<string, string | null>;
 	  }
 	| { type: "dir"; path: string }
+	| { type: "owned-text"; path: string; content: string }
 	/** Hook entries under `hooks.<event>` whose command contains `marker`. */
 	| {
 			type: "hook";
@@ -195,6 +196,14 @@ export function undoAction(undo: Undo) {
 			tryCli(undo.cmd, undo.args, env);
 			return;
 		}
+		case "owned-text":
+			if (
+				existsSync(undo.path) &&
+				lstatSync(undo.path).isFile() &&
+				readFileSync(undo.path, "utf8") === undo.content
+			)
+				rmSync(undo.path);
+			return;
 		case "dir":
 			rmSync(undo.path, { recursive: true, force: true });
 			return;

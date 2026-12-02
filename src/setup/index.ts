@@ -93,6 +93,7 @@ function describeUndo(u: Undo): string {
 			return `${u.path.join(".")} in ${tilde(u.file)}`;
 		case "cli":
 			return `\`${u.cmd} ${u.args.join(" ")}\``;
+		case "owned-text":
 		case "dir":
 			return `remove ${tilde(u.path)}`;
 		case "hook":

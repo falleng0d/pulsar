@@ -484,6 +484,8 @@ describe("Antigravity wake hooks", () => {
 			PULSAR_INSTALL_ROOT: join(home, "install path with 'quote"),
 		};
 		expect(run(home, args, install).code).toBe(0);
+		const rule = join(config, "rules", "pulsar-wake.md");
+		expect(readFileSync(rule, "utf8")).toContain("trigger: always_on");
 		const configured = settings();
 		expect(configured.audit).toEqual(user.audit);
 		expect(configured[group].SessionStart).toEqual([
@@ -533,6 +535,7 @@ describe("Antigravity wake hooks", () => {
 			{ command: "user-prepare" },
 		]);
 		expect(run(home, ["setup", "--uninstall", "--yes"], install).code).toBe(0);
+		expect(existsSync(rule)).toBe(false);
 		expect(settings()).toEqual({
 			...user,
 			[group]: { ...user[group], PreInvocation: [{ command: "user-prepare" }] },
