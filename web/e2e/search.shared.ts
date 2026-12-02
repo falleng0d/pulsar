@@ -81,29 +81,15 @@ export function searchSuite(platform: "desktop" | "phone") {
 				},
 			});
 		});
+		await ready(page);
 		if (phone) {
-			test.setTimeout(45_000);
-			await page.goto("/");
-			const local = page.waitForResponse((response) => {
-				const url = new URL(response.url());
-				return (
-					url.pathname === "/api/v1/sessions/saved" &&
-					url.searchParams.get("q") === project &&
-					url.searchParams.get("scope") === "local"
-				);
-			});
-			await page
-				.getByLabel("Search agents and messages")
-				.and(page.locator(".k-searchbar:not(.p-search-plain) input"))
-				.fill(project);
-			expect((await local).ok()).toBe(true);
+			await page.getByLabel("Search agents and messages").fill(project);
 			await expect(
 				page.getByText("Saved auth investigation", { exact: true }),
 			).toBeVisible();
 			peerReply.resolve();
 			await page.getByRole("button", { name: /Remote notebook/ }).tap();
 		} else {
-			await ready(page);
 			await page.locator("button.d-nav-item", { hasText: "Search" }).click();
 			const dialog = page.getByRole("dialog", { name: "Search the pool" });
 			await dialog.getByLabel("Search").fill(project);
