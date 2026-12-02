@@ -16,6 +16,7 @@ import {
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { readFrames, writeFrame } from "../src/rpc.ts";
 import { builtCli } from "./helpers.ts";
 
 /**
@@ -78,10 +79,13 @@ function cliRun(env: Record<string, string>, args: string[]) {
 	return { code: r.status, out: `${r.stdout}${r.stderr}` };
 }
 
-async function until<T>(fn: () => T | null, ms = 10_000): Promise<T> {
+async function until<T>(
+	fn: () => T | null | Promise<T | null>,
+	ms = 10_000,
+): Promise<T> {
 	const end = Date.now() + ms;
 	for (;;) {
-		const v = fn();
+		const v = await fn();
 		if (v) return v;
 		if (Date.now() > end) throw new Error("timed out");
 		await new Promise((r) => setTimeout(r, 100));
@@ -95,6 +99,28 @@ function daemonPid(env: Record<string, string>): number | null {
 	} catch {
 		return null;
 	}
+}
+
+/** Probe the serving pid without starting a CLI or blocking the eager clients. */
+function socketPid(path: string): Promise<number | null> {
+	return new Promise((resolve) => {
+		const socket = connect(path);
+		const done = (pid: number | null) => {
+			socket.destroy();
+			resolve(pid);
+		};
+		socket.setTimeout(500, () => done(null));
+		socket.once("error", () => done(null));
+		socket.once("close", () => resolve(null));
+		socket.once("connect", () =>
+			writeFrame(socket, { id: 1, method: "status" }),
+		);
+		readFrames(socket, (frame) => {
+			if (!("result" in frame) || frame.id !== 1) return;
+			const pid = (frame.result as { pid?: number })?.pid;
+			done(typeof pid === "number" ? pid : null);
+		});
+	});
 }
 
 function writeRecord(s: ReturnType<typeof sandbox>) {
@@ -210,18 +236,40 @@ describe("service hand-off", () => {
 		writeRecord(s);
 		const first = spawn(node, [cli, "daemon"], { env: s.env, stdio: "ignore" });
 		children.push(first);
-		expect(await until(() => daemonPid(s.env))).toBe(first.pid!);
+		const socket = join(s.state, "bus.sock");
+		expect(await until(() => socketPid(socket))).toBe(first.pid!);
 		const clients = eagerClients(s);
 		try {
 			const service = spawn(node, [cli, "daemon", "--service"], {
 				env: s.env,
-				stdio: "ignore",
+				stdio: ["ignore", "ignore", "pipe"],
 			});
 			children.push(service);
-			await until(
-				() => (daemonPid(s.env) === service.pid ? true : null),
-				30_000,
-			);
+			let stderr = "";
+			service.stderr.on("data", (chunk) => {
+				stderr = (stderr + chunk).slice(-4000);
+			});
+			try {
+				await until(async () => {
+					if (service.exitCode !== null || service.signalCode !== null)
+						throw Error(
+							`service exited: ${service.exitCode ?? service.signalCode}`,
+						);
+					return (await socketPid(socket)) === service.pid ? true : null;
+				}, 30_000);
+			} catch (cause) {
+				const log = join(s.state, "daemon.log");
+				throw new Error(
+					[
+						"Service did not take over the socket.",
+						stderr,
+						existsSync(log) ? readFileSync(log, "utf8") : "No daemon log",
+					]
+						.filter(Boolean)
+						.join("\n"),
+					{ cause },
+				);
+			}
 			// Past the old 10 s give-up: the service is still the one serving.
 			await new Promise((r) => setTimeout(r, 12_000));
 			expect(service.exitCode).toBeNull();
