@@ -138,7 +138,7 @@ export interface ApprovalsOptions {
 	 * its own credentials, through any pool node's app).
 	 */
 	answerable?: () => boolean;
-	/** The app is served on this node (the mesh is on); without it, nobody sees the card. */
+	/** Whether the app currently accepts connections on this node. */
 	appServed?: () => boolean;
 	/** The local-answer probe for an agent; the harness driver's by default. */
 	probe?: (agent: Agent, prompt: PromptRef) => LocalAnswerCheck | null;

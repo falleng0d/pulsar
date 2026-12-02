@@ -120,8 +120,7 @@ export class Daemon {
 				).unref(),
 			...(opts.machine ? { machine: opts.machine } : {}),
 			approvals: {
-				// No app on this node: nobody could answer, so the hook lets the terminal decide.
-				appServed: () => this.remote.mode !== "off",
+				appServed: () => this.http !== null && !this.stopping,
 				...opts.approvals,
 			},
 			// The display copy of the pool settings, for doctor and setup.

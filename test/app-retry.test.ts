@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import type { Tailnet, TailnetStatus } from "../src/federation/tailnet.ts";
 import type { RemoteApp, RemoteOptions } from "../src/http/start.ts";
 import { TailscaleNotReady, watchAddresses } from "../src/http/start.ts";
@@ -142,16 +142,23 @@ describe("serving the app when Tailscale is not up yet", () => {
 
 	test("an address change while Tailscale is down again retries until it is back", async () => {
 		const { daemon, ts } = await daemonWith(false);
+		spyOn(daemon.service.passkeys, "any").mockReturnValue(true);
+		expect(daemon.service.approvals.canAnswer()).toBe(false);
 		ts.up = true;
 		await until(() => daemon.appStatus().state === "serving");
+		expect(daemon.service.approvals.canAnswer()).toBe(true);
 		ts.up = false;
 		ts.onAddressesChanged?.(["100.64.0.9"]);
 		await until(() => daemon.appStatus().state === "retrying");
 		expect(ts.open).toBe(0);
+		expect(daemon.service.approvals.canAnswer()).toBe(false);
 		ts.ips = ["100.64.0.9"];
 		ts.up = true;
 		await until(() => daemon.appStatus().state === "serving");
 		expect(ts.open).toBe(1);
+		expect(daemon.service.approvals.canAnswer()).toBe(true);
+		await daemon.stop();
+		expect(daemon.service.approvals.canAnswer()).toBe(false);
 	});
 
 	test("all shutdown callers wait for the in-flight app startup and close", async () => {

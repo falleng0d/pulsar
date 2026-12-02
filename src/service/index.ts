@@ -224,7 +224,7 @@ export interface ServiceOptions {
 		adapter?: (agent: Agent) => InteractionAdapter | null;
 		/** Overrides "can anyone answer from the app" (tests). */
 		answerable?: () => boolean;
-		/** The app is served on this node (the daemon's remote setting). */
+		/** Whether the app currently accepts connections on this node. */
 		appServed?: () => boolean;
 		/** The clock for prompt deadlines (tests). */
 		now?: () => number;
