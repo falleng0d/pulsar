@@ -1368,6 +1368,7 @@ export class Registry {
 	}
 
 	markGone(agent: Agent) {
+		this.terminalSeen.delete(agent.id);
 		if (!this.closed) {
 			this.store.releaseName(agent.id);
 			this.claudeTurnStops.forget(agent.id);
