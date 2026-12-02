@@ -275,7 +275,7 @@ export class Queue {
 	local(p: Principal, agent: Agent): QueueItem[] {
 		const items: QueueItem[] = [];
 		const pushable = this.canPromote(agent);
-		for (const { message, receipt, dueAt } of this.store.queueFor(
+		for (const { message, receipt, dueAt, queuedAction } of this.store.queueFor(
 			agent.id,
 			undefined,
 			conversationScope(agent),
@@ -303,7 +303,7 @@ export class Queue {
 			else if (receipt.via === NEXT_TURN || receipt.via === NATIVE_AWAIT_PROMPT)
 				state = "idle";
 			else if (receipt.via === NATIVE_STEER) state = "steering";
-			else if (isRetry(receipt, dueAt)) state = "retrying";
+			else if (queuedAction === "retry" && dueAt !== null) state = "retrying";
 			else state = "next-turn";
 			const editable = mine && this.editable(message);
 			items.push(
@@ -619,13 +619,6 @@ export function isMine(p: Principal, m: Pick<Message, "fromId">): boolean {
 	if (p.kind !== "human") return false;
 	const id = `user:${p.login}`;
 	return m.fromId === id || m.fromId.endsWith(`/${id}`);
-}
-
-/** A queued receipt that waits for a retry rather than for the agent's next turn. */
-function isRetry(r: Receipt, dueAt: number | null): boolean {
-	if ((r.attempt ?? 1) > 1 && dueAt !== null) return true;
-	const d = r.detail ?? "";
-	return d.startsWith("push failed") || d.startsWith("declined for now");
 }
 
 function sortItems(items: QueueItem[]): QueueItem[] {

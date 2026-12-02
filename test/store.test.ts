@@ -71,6 +71,20 @@ function tables(store: Store): string[] {
 	).map((r) => r.name);
 }
 
+const message = (over: Partial<Message> = {}): Message => ({
+	id: "m1",
+	threadId: "t1",
+	fromId: "pi:a",
+	fromName: "pi@x",
+	to: "*",
+	body: "first",
+	priority: "normal",
+	replyTo: null,
+	expectReply: false,
+	createdAt: 1000,
+	...over,
+});
+
 describe("migrations", () => {
 	test("a push subscription from before command alerts defaults to off", () => {
 		const path = tempDb();
@@ -79,7 +93,7 @@ describe("migrations", () => {
 			ALTER TABLE push_subscriptions DROP COLUMN command_approvals;
 			INSERT INTO push_subscriptions (endpoint, p256dh, auth, login, created_at, previews)
 			VALUES ('https://web.push.apple.com/old', 'key', 'secret', 'owner', 0, 0);
-			PRAGMA user_version = ${SCHEMA_VERSION - 1};
+			PRAGMA user_version = 24;
 		`);
 		before.close();
 		const after = new Store(path);
@@ -94,6 +108,34 @@ describe("migrations", () => {
 		after.close();
 	});
 
+	test("migrates queued retries without treating inbox and expiry deadlines as retries", () => {
+		const path = tempDb();
+		const before = new Store(path);
+		before.addMessage(message());
+		before.db.exec(`
+			ALTER TABLE receipts DROP COLUMN queued_action;
+			INSERT INTO receipts (message_id, agent_id, agent_name, state, attempt, detail, updated_at, due_at) VALUES
+			('m1','first','a','queued',1,'push failed, waits in the inbox: offline',1,1000),
+			('m1','failed','b','queued',2,'push failed, waits in the inbox: offline',1,50),
+			('m1','declined','c','queued',2,'declined for now (busy); retry 2 of 5',1,50),
+			('m1','inbox','d','queued',2,'no push path: waits in the inbox',1,1000);
+			PRAGMA user_version = 25;
+		`);
+		before.close();
+		const after = new Store(path);
+		try {
+			for (const [id, action] of [
+				["first", "wait"],
+				["failed", "retry"],
+				["declined", "retry"],
+				["inbox", "wait"],
+			] as const)
+				expect(after.queueFor(id)[0]?.queuedAction).toBe(action);
+		} finally {
+			after.close();
+		}
+	});
+
 	test("a 1.x database migrates to the current version with its data intact", () => {
 		const path = tempDb();
 		const old = new DatabaseSync(path);
@@ -105,7 +147,7 @@ describe("migrations", () => {
 		old.close();
 
 		const store = new Store(path);
-		expect(SCHEMA_VERSION).toBe(25);
+		expect(SCHEMA_VERSION).toBe(26);
 		expect(
 			store.db.prepare("SELECT poll FROM search_state LIMIT 1").get(),
 		).toBeUndefined();
@@ -264,20 +306,6 @@ describe("migrations", () => {
 });
 
 describe("idempotent messages", () => {
-	const message = (over: Partial<Message> = {}): Message => ({
-		id: "m1",
-		threadId: "t1",
-		fromId: "pi:a",
-		fromName: "pi@x",
-		to: "*",
-		body: "first",
-		priority: "normal",
-		replyTo: null,
-		expectReply: false,
-		createdAt: 1000,
-		...over,
-	});
-
 	test("adding the same id again is a no-op", () => {
 		const store = new Store(":memory:");
 		expect(store.addMessage(message())).toBe(true);
@@ -324,6 +352,75 @@ describe("idempotent messages", () => {
 			if (expected === "unknown") expect(after.unread(agentId)).toBeEmpty();
 		}
 		after.close();
+	});
+
+	test("old attempts cannot undo retries and only a current confirmation can settle unknown", () => {
+		const store = new Store(":memory:");
+		try {
+			const receipt = {
+				messageId: "m1",
+				agentId: "peer/pi:a",
+				agentName: "a",
+				state: "queued" as const,
+				via: "pool",
+				detail: null,
+				updatedAt: 10,
+			};
+			expect(store.setReceipt({ ...receipt, attempt: 2 })).toBe(true);
+			expect(
+				store.setReceipt({
+					...receipt,
+					state: "nacked",
+					attempt: 1,
+					updatedAt: 20,
+				}),
+			).toBe(false);
+			expect(store.setReceipt(receipt)).toBe(true);
+			expect(store.setReceipt(receipt)).toBe(true);
+			expect(store.receipt("m1", receipt.agentId)).toMatchObject({
+				state: "queued",
+				attempt: 2,
+			});
+			expect(
+				store.setReceipt({
+					...receipt,
+					state: "unknown",
+					attempt: 2,
+					updatedAt: 25,
+				}),
+			).toBe(true);
+			expect(
+				store.setReceipt({
+					...receipt,
+					state: "delivered",
+					attempt: 1,
+					updatedAt: 30,
+				}),
+			).toBe(false);
+			expect(
+				store.setReceipt({
+					...receipt,
+					state: "delivered",
+					attempt: 2,
+					updatedAt: 24,
+				}),
+			).toBe(false);
+			expect(
+				store.setReceipt({
+					...receipt,
+					state: "delivered",
+					attempt: 2,
+					updatedAt: 30,
+				}),
+			).toBe(true);
+			expect(store.receipt("m1", receipt.agentId)).toMatchObject({
+				state: "delivered",
+				attempt: 2,
+				updatedAt: 30,
+			});
+		} finally {
+			store.close();
+		}
 	});
 
 	test("a provider reservation survives restart and accepts only exact late confirmation", () => {

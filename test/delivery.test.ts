@@ -1,11 +1,4 @@
-/**
- * Durable, at-least-once delivery (docs/delivery.md). Tests of new behavior
- * are `test.todo` until the implementation lands (`bun test --todo` runs
- * them); guards that already hold (compatibility, no redelivery where none is
- * due) run now.
- * Agents talk to the daemon only through `client.call`, so the tests do not
- * depend on the store's (sync or async) API.
- */
+/** Durable, at-least-once delivery (docs/delivery.md). */
 import {
 	afterEach,
 	beforeEach,
@@ -32,18 +25,10 @@ import { registration, roundTrip, startDaemon, until } from "./helpers.ts";
 setDefaultTimeout(15_000);
 
 type SendResult = { message: Message; receipts: Receipt[] };
-/** What a redelivery adds to a message (Phase 2: on `DeliveredMessage`). */
-type Attempted = DeliveredMessage & { attempt?: number; maxAttempts?: number };
-/** A receipt with Phase 2's fields; states are plain strings until types.ts grows. */
-type Tracked = Omit<Receipt, "state"> & {
-	state: string;
-	attempt?: number;
-	result?: string | null;
-};
 type WaitResult = {
 	event: string;
 	message?: DeliveredMessage;
-	receipt?: Tracked;
+	receipt?: Receipt;
 };
 
 /** Short timers so redelivery happens within a test. */
@@ -87,9 +72,9 @@ async function session(
 	await client.connect(false);
 	clients.push(client);
 	// Listen before hello: a redelivery is pushed as soon as the session registers.
-	const pushes: Array<{ message: Attempted; text: string }> = [];
+	const pushes: Array<{ message: DeliveredMessage; text: string }> = [];
 	client.on("push", (d) =>
-		pushes.push(d as { message: Attempted; text: string }),
+		pushes.push(d as { message: DeliveredMessage; text: string }),
 	);
 	const hello = await client.call<{ agent: PublicAgent }>("hello", {
 		protocol: PROTOCOL_VERSION,
@@ -119,7 +104,7 @@ async function receiptOf(
 	messageId: string,
 ) {
 	const h = await asker.call<{
-		receipts: Tracked[];
+		receipts: Receipt[];
 	}>("history", { messageId });
 	return h.receipts[0]!;
 }
@@ -218,7 +203,7 @@ describe("redelivery after a session restart", () => {
 		await c.kill();
 		await session("s-c", { over: { project: "grp" } });
 		await new Promise((r) => setTimeout(r, FAST.ackTimeoutMs * 2));
-		const h = await a.call<{ receipts: Tracked[] }>("history", {
+		const h = await a.call<{ receipts: Receipt[] }>("history", {
 			messageId: sent.message.id,
 		});
 		expect(h.receipts.map((r) => r.state).sort()).not.toContain("dead");

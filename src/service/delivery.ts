@@ -145,14 +145,22 @@ export class Deliveries {
 		)
 			return;
 		if (!HANDED.has(receipt.state)) {
-			// Not in a session yet (inbox, held, push failed): it still expires.
+			const p = this.store.pendingDelivery(message.id, agent.id);
+			if (!p || p.receipt.state !== receipt.state) return;
 			if (
-				message.tracked === 2 &&
-				(receipt.state === "queued" || receipt.state === "held")
+				receipt.state !== "queued" &&
+				receipt.state !== "held" &&
+				(p.receipt.attempt ?? 1) === 1
 			)
-				this.store.setDelivery(message.id, agent.id, {
-					dueAt: message.createdAt + this.config.ttlMs,
-				});
+				return;
+			const retry = receipt.state === "queued" && p.queuedAction === "retry";
+			this.store.setDelivery(message.id, agent.id, {
+				dueAt: retry
+					? Date.now() + this.backoff(p.receipt.attempt ?? 1)
+					: p.tracked === 2
+						? p.createdAt + this.config.ttlMs
+						: null,
+			});
 			return;
 		}
 		const now = Date.now();
@@ -246,15 +254,13 @@ export class Deliveries {
 				continue;
 			// The same process (a reconnect, a daemon restart): it still has the message.
 			if (gen === null || p.deliveredGen === gen) this.restore(p, agent);
-			else await this.redeliver(p, agent, `${agent.name} restarted`, true);
+			else await this.redeliver(p, agent, `${agent.name} restarted`);
 		}
 	}
 
 	/** The receipt as stored now, or null once it is final or gone. */
 	private fresh(p: PendingDelivery): PendingDelivery | null {
-		const r = this.store.receipt(p.receipt.messageId, p.receipt.agentId);
-		if (!r || FINAL_STATES.has(r.state)) return null;
-		return { ...p, receipt: r };
+		return this.store.pendingDelivery(p.receipt.messageId, p.receipt.agentId);
 	}
 
 	/** A session that kept the message came back: its timers run again. */
@@ -277,13 +283,8 @@ export class Deliveries {
 		this.store.setDelivery(messageId, agent.id, { dueAt });
 	}
 
-	/** Starts the next attempt now (`immediate`) or after a backoff; past the last one, gives up. */
-	private async redeliver(
-		p: PendingDelivery,
-		agent: Agent,
-		why: string,
-		immediate: boolean,
-	) {
+	/** Starts the next attempt, or gives up after the last one. */
+	private async redeliver(p: PendingDelivery, agent: Agent, why: string) {
 		const { messageId } = p.receipt;
 		// Act only on the receipt as it is now: a reply may have landed while
 		// an earlier push in the same pass was awaited.
@@ -317,9 +318,9 @@ export class Deliveries {
 		});
 		this.store.setDelivery(messageId, agent.id, {
 			ackedAt: null,
-			dueAt: immediate ? null : Date.now() + this.backoff(attempt),
+			dueAt: null,
 		});
-		if (immediate) await this.pushAttempt(messageId, agent, attempt, why);
+		await this.pushAttempt(messageId, agent, attempt, why);
 	}
 
 	/** Pushes one attempt of a tracked message. */
@@ -346,16 +347,7 @@ export class Deliveries {
 				sender,
 				agent,
 			);
-			if (HANDED.has(r.state)) this.handedOff(message, agent, r);
-			else
-				this.store.setDelivery(messageId, agent.id, {
-					// A push path that failed is tried again; otherwise it waits in the inbox.
-					dueAt: r.detail?.startsWith("push failed")
-						? Date.now() + this.backoff(attempt)
-						: message.tracked === 2
-							? message.createdAt + this.config.ttlMs
-							: null,
-				});
+			this.handedOff(message, agent, r);
 		} finally {
 			this.inFlight.delete(key);
 		}
@@ -476,7 +468,13 @@ export class Deliveries {
 		for (const listed of this.store.dueDeliveries(now)) {
 			if (this.registry.closed) return;
 			const p = this.fresh(listed);
-			if (!p || ownsSteering(p.receipt.via)) continue;
+			if (
+				!p ||
+				p.dueAt === null ||
+				p.dueAt > now ||
+				ownsSteering(p.receipt.via)
+			)
+				continue;
 			const { messageId, agentId } = p.receipt;
 			const agent = this.registry.get(agentId);
 			const live =
@@ -496,12 +494,15 @@ export class Deliveries {
 			}
 			const ttlDue = p.tracked === 2 ? p.createdAt + this.config.ttlMs : null;
 			if (!agent || !live) {
-				this.store.setDelivery(messageId, agentId, { dueAt: ttlDue });
+				this.store.setDelivery(messageId, agentId, {
+					dueAt: ttlDue,
+					queuedAction: "wait",
+				});
 				continue;
 			}
 			const state = p.receipt.state;
 			if (state === "queued") {
-				if ((p.receipt.attempt ?? 1) > 1)
+				if (p.queuedAction === "retry")
 					await this.pushAttempt(
 						messageId,
 						agent,
@@ -516,7 +517,6 @@ export class Deliveries {
 						p,
 						agent,
 						`no done or reply within ${Math.round(this.config.leaseMs / 1000)}s of the ack`,
-						true,
 					);
 				else this.store.setDelivery(messageId, agentId, { dueAt: leaseEnd });
 			} else if (HANDED.has(state) && p.tracked === 2 && canAck(agent)) {
@@ -524,7 +524,7 @@ export class Deliveries {
 					this.store.setDelivery(messageId, agentId, {
 						dueAt: now + this.config.ackTimeoutMs,
 					});
-				else await this.redeliver(p, agent, "no ack", true);
+				else await this.redeliver(p, agent, "no ack");
 			} else this.store.setDelivery(messageId, agentId, { dueAt: ttlDue });
 		}
 		this.store.clearFinalDue();
@@ -674,23 +674,27 @@ export class Deliveries {
 		if (retry) {
 			const attempt = (r.attempt ?? 1) + 1;
 			if (attempt > this.config.maxAttempts) {
-				if (message?.tracked === 2)
-					this.finish(
-						messageId,
-						me,
-						"dead",
-						`gave up after ${this.config.maxAttempts} attempts: ${reason}`,
-					);
+				if (message?.tracked !== 2) return { ok: true, state: r.state };
+				this.finish(
+					messageId,
+					me,
+					"dead",
+					`gave up after ${this.config.maxAttempts} attempts: ${reason}`,
+				);
 				return { ok: true, state: "dead" as const };
 			}
-			this.store.setReceipt({
-				...r,
-				state: "queued",
-				attempt,
-				via: "agent",
-				detail: `declined for now (${reason}); retry ${attempt} of ${this.config.maxAttempts}`,
-				updatedAt: Date.now(),
-			});
+			this.store.setReceipt(
+				{
+					...r,
+					state: "queued",
+					attempt,
+					via: "agent",
+					detail: `declined for now (${reason}); retry ${attempt} of ${this.config.maxAttempts}`,
+					updatedAt: Date.now(),
+				},
+				undefined,
+				"retry",
+			);
 			this.store.setDelivery(messageId, me.id, {
 				ackedAt: null,
 				dueAt: Date.now() + this.backoff(attempt),

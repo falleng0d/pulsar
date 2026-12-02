@@ -3,7 +3,7 @@ import { pushFor } from "../harnesses/index.ts";
 import { neutralizeHumanTag } from "../human-tag.ts";
 import { daemonLog } from "../log.ts";
 import { RpcError } from "../rpc.ts";
-import type { Store } from "../store.ts";
+import type { QueuedDeliveryAction, Store } from "../store.ts";
 import type { Agent, Message, Receipt } from "../types.ts";
 import { type UploadedImage, usesInlineImagePrompt } from "../upload-images.ts";
 import type { Caller } from "./caller.ts";
@@ -201,18 +201,17 @@ export class Router {
 		state: Receipt["state"],
 		via: string | null,
 		detail: string | null,
+		queuedAction: QueuedDeliveryAction = "wait",
 	) {
-		const written = writeReceipt(
+		return writeReceipt(
 			this.store,
 			messageId,
 			agent,
 			state,
 			via,
 			detail,
+			queuedAction,
 		);
-		return state === "unknown"
-			? (this.store.receipt(messageId, agent.id) ?? written)
-			: written;
 	}
 
 	async deliver(
@@ -779,21 +778,24 @@ export class Router {
 			this.onUncertain(receipt);
 			return receipt;
 		}
-		return result.ok
-			? this.receipt(
-					message.id,
-					target,
-					result.confirmed ? "delivered" : "sent",
-					result.via,
-					result.detail ?? detail,
-				)
-			: this.receipt(
-					message.id,
-					target,
-					"queued",
-					result.via,
-					`push failed, waits in the inbox: ${result.detail ?? "unknown"}`,
-				);
+		if (result.ok)
+			return this.receipt(
+				message.id,
+				target,
+				result.confirmed ? "delivered" : "sent",
+				result.via,
+				result.detail ?? detail,
+			);
+		const retry = (message.attempt ?? 1) > 1;
+		const next = retry ? "will retry" : "waits in the inbox";
+		return this.receipt(
+			message.id,
+			target,
+			"queued",
+			result.via,
+			`push failed, ${next}: ${result.detail ?? "unknown"}`,
+			retry ? "retry" : "wait",
+		);
 	}
 
 	/** True when a message can be pushed into the agent's session now (extension or harness driver). */

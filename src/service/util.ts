@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { HARNESSES } from "../harnesses/catalog.ts";
 import { neutralizeHumanTag } from "../human-tag.ts";
-import type { Store } from "../store.ts";
+import type { QueuedDeliveryAction, Store } from "../store.ts";
 import type {
 	Agent,
 	DeliveredMessage,
@@ -80,6 +80,7 @@ export function writeReceipt(
 	state: Receipt["state"],
 	via: string | null,
 	detail: string | null,
+	queuedAction: QueuedDeliveryAction = "wait",
 ): Receipt {
 	const r: Receipt = {
 		messageId,
@@ -90,6 +91,10 @@ export function writeReceipt(
 		detail,
 		updatedAt: Date.now(),
 	};
-	store.setReceipt(r, conversationScope(agent));
+	if (
+		!store.setReceipt(r, conversationScope(agent), queuedAction) ||
+		state === "unknown"
+	)
+		return store.receipt(messageId, agent.id) ?? r;
 	return r;
 }

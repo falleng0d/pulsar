@@ -7,6 +7,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DRIVERS, type HarnessDriver } from "../src/harnesses/index.ts";
 import type { Caller, Principal } from "../src/service/caller.ts";
 import { PulsarService } from "../src/service/index.ts";
 import { Store } from "../src/store.ts";
@@ -101,6 +102,110 @@ describe("what the queue lists", () => {
 			await t.userSend(ext.agent.id, "straight in");
 			expect(ext.pushes).toHaveLength(1);
 			expect(await t.list(ext.agent.id)).toEqual([]);
+		} finally {
+			t.done();
+		}
+	});
+
+	test("the queue and scheduler agree after a first push failure and a failed retry", async () => {
+		const t = setup();
+		let pushes = 0;
+		const driver: HarnessDriver = {
+			id: "queue-retry-fixture",
+			label: "Retry fixture",
+			matchProcess: () => false,
+			push: {
+				canPush: () => true,
+				deliver: async () => {
+					pushes++;
+					return { ok: false, via: "fixture", detail: "Session unavailable" };
+				},
+			},
+		};
+		DRIVERS.push(driver);
+		try {
+			const { agent } = t.connect("mcp", { harness: driver.id });
+			const target = t.service.registry.get(agent.id)!;
+			const { message } = await t.service.mailbox.send(
+				t.service.registry.operator(),
+				{
+					to: agent.id,
+					body: "when you return",
+					priority: "normal",
+					replyTo: null,
+					expectReply: true,
+				},
+				[target],
+			);
+			const pending = () => t.store.pendingDelivery(message.id, agent.id)!;
+			const expiry = message.createdAt + t.service.deliveries.config.ttlMs;
+			expect(pushes).toBe(1);
+			expect(pending().dueAt).toBe(expiry);
+			expect(await t.list(agent.id)).toMatchObject([
+				{ state: "next-turn", dueAt: null },
+			]);
+			await t.service.deliveries.tick(expiry - 1);
+			expect(pushes).toBe(1);
+			await t.service.deliveries.nack(target, message.id, "try later", true);
+			await t.service.deliveries.tick(pending().dueAt!);
+			expect(pushes).toBe(2);
+			const retryAt = pending().dueAt!;
+			expect(retryAt).toBeLessThan(expiry);
+			t.store.db
+				.prepare(
+					"UPDATE receipts SET detail=? WHERE message_id=? AND agent_id=?",
+				)
+				.run("New display text", message.id, agent.id);
+			expect(await t.list(agent.id)).toMatchObject([
+				{ state: "retrying", dueAt: retryAt, detail: "New display text" },
+			]);
+			await t.service.deliveries.tick(retryAt);
+			expect(pushes).toBe(3);
+		} finally {
+			DRIVERS.splice(DRIVERS.indexOf(driver), 1);
+			t.done();
+		}
+	});
+
+	test("a group recipient reports its stored state when retries are exhausted", async () => {
+		const t = setup();
+		try {
+			const one = t.connect("extension", { sessionId: "one" });
+			const two = t.connect("extension", { sessionId: "two" });
+			const target = t.service.registry.get(one.agent.id)!;
+			const { message } = await t.service.mailbox.send(
+				t.service.registry.operator(),
+				{
+					to: "*",
+					body: "report when done",
+					priority: "normal",
+					replyTo: null,
+					expectReply: true,
+				},
+				[target, t.service.registry.get(two.agent.id)!],
+			);
+			const { deliveries } = t.service;
+			for (
+				let attempt = 1;
+				attempt < deliveries.config.maxAttempts;
+				attempt++
+			) {
+				await deliveries.nack(target, message.id, "busy", true);
+				await deliveries.tick(
+					t.store.pendingDelivery(message.id, target.id)!.dueAt!,
+				);
+			}
+			const last = t.store.receipt(message.id, target.id)!;
+			expect(last).toMatchObject({
+				state: "sent",
+				attempt: deliveries.config.maxAttempts,
+			});
+			expect(await deliveries.nack(target, message.id, "busy", true)).toEqual({
+				ok: true,
+				state: last.state,
+			});
+			expect(t.store.receipt(message.id, target.id)).toEqual(last);
+			expect(two.pushes).toHaveLength(1);
 		} finally {
 			t.done();
 		}

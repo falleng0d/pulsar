@@ -529,6 +529,16 @@ CREATE INDEX IF NOT EXISTS usage_native_owner ON usage_native_responses(response
 				);
 		},
 	},
+	{
+		ensure: (db) => {
+			if (hasColumn(db, "receipts", "queued_action")) return;
+			db.exec(`ALTER TABLE receipts ADD COLUMN queued_action TEXT NOT NULL DEFAULT 'wait';
+				UPDATE receipts SET queued_action='retry'
+				WHERE state='queued' AND attempt>1 AND (
+					detail LIKE 'push failed%' OR detail LIKE 'declined for now%' OR detail LIKE 'redelivering after%'
+				);`);
+		},
+	},
 ];
 
 /** The schema version this pulsar writes. */
@@ -569,9 +579,13 @@ function toReceipt(r: Row): Receipt {
 	};
 }
 
+/** What to do with a queued receipt when its deadline comes due. */
+export type QueuedDeliveryAction = "wait" | "retry";
+
 /** A tracked receipt with what the redelivery scheduler needs. */
 export interface PendingDelivery {
 	receipt: Receipt;
+	queuedAction: QueuedDeliveryAction;
 	tracked: 1 | 2;
 	createdAt: number;
 	dueAt: number | null;
@@ -583,6 +597,7 @@ export interface PendingDelivery {
 function toPending(r: Row): PendingDelivery {
 	return {
 		receipt: toReceipt(r),
+		queuedAction: r.queued_action as QueuedDeliveryAction,
 		tracked: Number(r.tracked) as 1 | 2,
 		createdAt: Number(r.created_at),
 		dueAt: r.due_at === null ? null : Number(r.due_at),
@@ -907,16 +922,20 @@ export class Store {
 	 * An agent acknowledgement never falls back to sent, delivered, or read.
 	 * Omitting `attempt` keeps the stored one. Returns false if the guard rejected the write.
 	 */
-	setReceipt(r: Receipt, resumeKey?: string | null): boolean {
+	setReceipt(
+		r: Receipt,
+		resumeKey?: string | null,
+		queuedAction: QueuedDeliveryAction = "wait",
+	): boolean {
 		this.writes++;
 		const attempt = r.attempt ?? null;
 		const result = this.db
 			.prepare(
-				`INSERT INTO receipts (message_id, agent_id, agent_name, state, via, detail, updated_at, attempt, result, resume_key)
-				 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, COALESCE(?8, 1), ?9, ?10)
+				`INSERT INTO receipts (message_id, agent_id, agent_name, state, via, detail, updated_at, attempt, result, resume_key, queued_action)
+				 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, COALESCE(?8, 1), ?9, ?10, ?11)
 				 ON CONFLICT(message_id, agent_id) DO UPDATE SET
 				   state = excluded.state, via = COALESCE(excluded.via, receipts.via),
-				   detail = excluded.detail, updated_at = excluded.updated_at,
+				   detail = excluded.detail, updated_at = excluded.updated_at, queued_action = excluded.queued_action,
 				   attempt = COALESCE(?8, receipts.attempt),
 				   result = COALESCE(excluded.result, receipts.result),
 				   resume_key = COALESCE(receipts.resume_key, excluded.resume_key),
@@ -927,7 +946,7 @@ export class Store {
 				   OR (receipts.state = 'unknown' AND COALESCE(?8, receipts.attempt) = receipts.attempt
 				     AND excluded.state IN ('delivered', 'read', 'acked', 'replied', 'done')
 				     AND excluded.updated_at >= receipts.updated_at)
-				   OR (receipts.state NOT IN ${FINAL_SQL}
+				   OR (COALESCE(?8, receipts.attempt) = receipts.attempt AND receipts.state NOT IN ${FINAL_SQL}
 				     AND (excluded.state <> 'unknown' OR receipts.state IN ('queued', 'sent', 'held', 'failed'))
 				     AND NOT (receipts.state = 'acked' AND excluded.state IN ('sent', 'delivered', 'read')))`,
 			)
@@ -942,6 +961,7 @@ export class Store {
 				attempt,
 				r.result ?? null,
 				resumeKey ?? null,
+				queuedAction,
 			);
 		return Number(result.changes) > 0;
 	}
@@ -1137,6 +1157,13 @@ export class Store {
 			.all(key) as Pick<Receipt, "messageId" | "agentId">[];
 	}
 
+	pendingDelivery(messageId: string, agentId: string): PendingDelivery | null {
+		const row = this.db
+			.prepare(`${PENDING_SELECT} AND r.message_id = ? AND r.agent_id = ?`)
+			.get(messageId, agentId) as Row | undefined;
+		return row ? toPending(row) : null;
+	}
+
 	/** Tracked receipts not yet final for one agent. */
 	pendingFor(agentId: string): PendingDelivery[] {
 		return (
@@ -1188,6 +1215,7 @@ export class Store {
 		agentId: string,
 		f: {
 			dueAt?: number | null;
+			queuedAction?: QueuedDeliveryAction;
 			deliveredGen?: string | null;
 			ackedAt?: number | null;
 			resumeKey?: string | null;
@@ -1201,6 +1229,7 @@ export class Store {
 			args.push(v);
 		};
 		put("due_at", f.dueAt);
+		put("queued_action", f.queuedAction);
 		put("delivered_gen", f.deliveredGen);
 		put("acked_at", f.ackedAt);
 		put("resume_key", f.resumeKey);
@@ -1479,13 +1508,18 @@ export class Store {
 		agentId: string,
 		limit = 200,
 		scope?: string | null,
-	): { message: Message; receipt: Receipt; dueAt: number | null }[] {
+	): {
+		message: Message;
+		receipt: Receipt;
+		dueAt: number | null;
+		queuedAction: QueuedDeliveryAction;
+	}[] {
 		const rows = this.db
 			.prepare(
 				`SELECT m.*, r.message_id AS r_message_id, r.agent_id AS r_agent_id,
 				   r.agent_name AS r_agent_name, r.state AS r_state, r.via AS r_via,
 				   r.detail AS r_detail, r.updated_at AS r_updated_at,
-				   r.attempt AS r_attempt, r.due_at AS r_due_at
+				   r.attempt AS r_attempt, r.due_at AS r_due_at, r.queued_action
 				 FROM messages m JOIN receipts r ON r.message_id = m.id
 				 WHERE r.agent_id = ? AND r.state IN ('queued', 'held', 'sent')
 				 AND ${IN_CONVERSATION}
@@ -1505,6 +1539,7 @@ export class Store {
 				attempt: Number(r.r_attempt ?? 1),
 			},
 			dueAt: r.r_due_at == null ? null : Number(r.r_due_at),
+			queuedAction: r.queued_action as QueuedDeliveryAction,
 		}));
 	}
 
