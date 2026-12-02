@@ -2,11 +2,8 @@
  * What a push notification says: title, body, tag and the screen a tap
  * opens. Pure functions, unit tested (test/push-copy.test.ts).
  *
- * Bodies show on the lock screen, so every piece of agent or harness text
- * goes through `clean` (secrets redacted first, then markdown, control and
- * bidi characters stripped) and is cut short at a word boundary. Titles say
- * who and what happened ("api-fix finished"); bodies say the specific thing
- * ("Run bun test auth?"). No ids, no exclamation marks.
+ * Bodies show on the lock screen. Approval notices use fixed copy for the
+ * action. Other previews go through `clean` and are cut at a word boundary.
  *
  * With previews off (a subscription's "Show previews on the lock screen"),
  * `generic` gives the same notice without names or text.
@@ -23,7 +20,6 @@ import type {
 export type { TurnSummary };
 
 import { redactSecrets } from "../search/redact.ts";
-import { describeCall, toolLabel } from "../transcripts/describe.ts";
 import type { Agent } from "../types.ts";
 
 export const TITLE_MAX = 40;
@@ -94,14 +90,6 @@ export function clean(text: string): string {
 	return Lexer.lex(redacted)
 		.map(visibleText)
 		.join(" ")
-		.replace(/\s+/g, " ")
-		.trim();
-}
-
-/** A command or path: secrets redacted and invisible characters removed, markdown kept as typed. */
-export function cleanCode(text: string): string {
-	return redactSecrets(text)
-		.replace(INVISIBLE, " ")
 		.replace(/\s+/g, " ")
 		.trim();
 }
@@ -213,112 +201,36 @@ export const agentTag = (ref: string) => `agent:${ref}`;
 
 // ------------------------------------------------------------- approvals
 
-/** Present participles `describeCall` uses → the imperative for a question. */
-const IMPERATIVE: Record<string, string> = {
-	Running: "Run",
-	Editing: "Edit",
-	Writing: "Write",
-	Creating: "Create",
-	Reading: "Read",
-	Fetching: "Fetch",
-	Searching: "Search",
-	Listing: "List",
-	Calling: "Use",
-	Patching: "Edit",
-	Deleting: "Delete",
-	Viewing: "View",
-	Opening: "Open",
-	Starting: "Start",
+const APPROVAL_TITLES = {
+	permission: "Approval needed",
+	question: "Question to answer",
+	plan: "Plan to review",
+	confirm: "Confirmation needed",
+	select: "Choice needed",
+	input: "Input needed",
 };
 
-/** "Run bun test auth?", "Edit src/auth/session.ts?", "Use Notebook edit?" */
-export function actionLine(
-	tool: string,
-	input: unknown,
-	cwd: string | null,
-	max = BODY_MAX,
-): string {
-	let line: ReturnType<typeof describeCall> | null = null;
-	try {
-		line = describeCall(tool, input, { cwd, done: false });
-	} catch {}
-	const verb = line ? IMPERATIVE[line.verb] : undefined;
-	const target = line?.target ? cleanCode(line.target.text) : "";
-	if (!verb || !target) return `Use ${clip(clean(toolLabel(tool)), max - 5)}?`;
-	return `${verb} ${clip(target, max - verb.length - 2)}?`;
-}
-
-/** A plan's first sentence: a short title heading ("# Plan") is skipped. */
-function planLine(plan: string): string {
-	const lines = plan.split("\n").filter((l) => l.trim());
-	const label = (l: string) =>
-		/^\s{0,3}#/.test(l) && l.replace(/#/g, "").trim().split(/\s+/).length <= 3;
-	return firstSentence(clean(lines.find((l) => !label(l)) ?? lines[0] ?? ""));
-}
-
-/** A prompt waiting for the operator: a permission, a question, a plan. */
-export function approvalNotice(a: Approval, who: Who, ref: string): Notice {
-	const p = a.prompt;
-	const kind = a.kind ?? "permission";
-	const proj = where(who);
-	const base = { tag: agentTag(ref), url: approvalUrl(a.agentId) };
-	// A presence check (src/service/presence.ts): the action to confirm.
-	if (a.requestId.startsWith("presence.")) {
-		const action = clean(String(a.input.text ?? ""));
-		const by = clean(String(a.input.requester ?? ""));
-		return {
-			...base,
-			title: "Confirm it's you",
-			body: body(
-				action ? `${action}?` : clean(p?.kind === "confirm" ? p.title : ""),
-				by ? `Asked by ${by}` : null,
-			),
-		};
-	}
-	if (kind === "permission" || !p) {
-		const room = proj ? BODY_MAX - proj.length - 3 : BODY_MAX;
-		return {
-			...base,
-			title: title(who, "needs approval"),
-			body: body(actionLine(a.tool, a.input, a.cwd, room), proj),
-		};
-	}
-	switch (p.kind) {
-		case "question": {
-			const qs = p.questions.map((q) => clean(q.question)).filter(Boolean);
-			const more = qs.length > 1 ? `+${qs.length - 1} more` : null;
-			return {
-				...base,
-				title: title(who, qs.length > 1 ? "has questions" : "has a question"),
-				body: body(qs[0] ?? clean(p.title ?? ""), more, proj),
-			};
-		}
-		case "plan":
-			return {
-				...base,
-				title: title(who, "has a plan to review"),
-				body: body(planLine(p.plan), proj),
-			};
-		case "confirm":
-			return {
-				...base,
-				title: title(who, "asks you to confirm"),
-				body: body(clean(p.message || p.title), proj),
-			};
-		case "select":
-			return {
-				...base,
-				title: title(who, "asks you to choose"),
-				body: body(clean(p.title), proj),
-			};
-		case "input":
-			return {
-				...base,
-				title: title(who, "needs your input"),
-				body: body(clean(p.title), proj),
-			};
-	}
-	return { ...base, title: title(who, "needs you"), body: body("", proj) };
+/** Keep all free-form approval text and session titles inside the app. */
+export function approvalNotice(
+	a: Approval,
+	ref: string,
+	harness?: string,
+): Notice {
+	const title = a.requestId.startsWith("presence.")
+		? "Confirm it's you"
+		: APPROVAL_TITLES[a.kind ?? "permission"];
+	const count = a.prompt?.kind === "question" ? a.prompt.questions.length : 0;
+	return {
+		tag: agentTag(ref),
+		url: approvalUrl(a.agentId),
+		title,
+		body: body(
+			count > 1
+				? `Open Pulsar to answer ${count} questions.`
+				: "Open Pulsar to review.",
+			harness,
+		),
+	};
 }
 
 // ----------------------------------------------------------------- turns

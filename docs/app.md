@@ -132,7 +132,7 @@ The **Limits** section shows usage windows, reset times, and reached limits that
 
 ## Settings
 
-Use **Settings** for notifications, agent activity alerts, usage-limit warnings, subagent visibility, passkeys, and confirmed browsers. Turn off **Show previews on the lock screen** to hide names and message text from push notifications.
+Use **Settings** for notifications, agent activity alerts, usage-limit warnings, subagent visibility, passkeys, and confirmed browsers. Turn off **Show previews on the lock screen** to hide names and message text from push notifications. To see approval details, open the notification in Pulsar.
 
 ## Diagnostics
 

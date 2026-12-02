@@ -120,10 +120,11 @@ export class Push {
 		const offApproval = this.o.events.on("approval", ({ approval }) => {
 			if (approval.state !== "pending") return;
 			const ask = (approval.kind ?? "permission") !== "permission";
+			const harness = this.o.registry.find(approval.agentId)?.harness;
 			const text = approvalNotice(
 				approval,
-				whoOf(this.o.registry, approval.agentId),
 				this.refFor(approval.agentId),
+				harness ? driverFor(harness)?.label : undefined,
 			);
 			const payload: PushPayload = {
 				kind: "approval",

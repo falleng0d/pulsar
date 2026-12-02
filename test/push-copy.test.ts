@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { Approval, LimitWarning } from "../src/http/wire.ts";
 import {
-	actionLine,
 	approvalNotice,
 	BODY_MAX,
 	clean,
@@ -100,135 +99,73 @@ test("duration in plain units", () => {
 });
 
 describe("approvals", () => {
-	test("a command: who and what in the title, the command and project in the body", () => {
-		const n = approvalNotice(approval(), who, REF);
+	test("approval copy keeps the action and link", () => {
+		const n = approvalNotice(approval(), REF);
 		expect(n).toEqual({
-			title: "auth-fix needs approval",
-			body: "Run bun test auth? · webshop",
+			title: "Approval needed",
+			body: "Open Pulsar to review.",
 			tag: `agent:${REF}`,
 			url: "/#/approval/claude%3As1",
 		});
 		fits(n);
 	});
 
-	test("a file edit shows the path relative to the project", () => {
-		const n = approvalNotice(
-			approval({
-				tool: "Edit",
-				input: {
-					file_path: "/home/dev/webshop/src/auth/session.ts",
-					old_string: "a",
-					new_string: "b",
+	const command = "deploy --target private-host --arg private-value";
+	const request = approval({
+		tool: command,
+		input: { command, argv: ["--arg", "private-value"], file_path: command },
+		sessionRules: [command],
+	});
+	const prompts: NonNullable<Approval["prompt"]>[] = [
+		{
+			kind: "question",
+			title: command,
+			questions: [
+				{
+					id: "q",
+					question: command,
+					multiSelect: false,
+					options: [],
+					allowOther: false,
 				},
-			}),
-			who,
-			REF,
-		);
-		expect(n.body).toBe("Edit src/auth/session.ts? · webshop");
-	});
+			],
+		},
+		{ kind: "plan", plan: command, choices: [] },
+		{ kind: "confirm", title: command, message: command },
+		{ kind: "select", title: command, options: [] },
+		{ kind: "input", title: command },
+	];
+	for (const prompt of [undefined, ...prompts]) {
+		test(`a ${prompt?.kind ?? "permission"} never previews request content`, () => {
+			const n = approvalNotice({ ...request, kind: prompt?.kind, prompt }, REF);
+			expect(n.body).toBe("Open Pulsar to review.");
+			expect(n.title).not.toContain("private");
+			fits(n);
+		});
+	}
 
-	test("a secret in the command is redacted, and a long command is cut before the question mark", () => {
-		const n = approvalNotice(
-			approval({
-				input: {
-					command: `GITHUB_TOKEN=${TOKEN} gh api repos/acme/webshop/pulls --paginate --jq '.[].title' | sort | uniq -c | sort -rn | head -50`,
-				},
-			}),
-			who,
-			REF,
-		);
-		expect(n.body).not.toContain("ghp_");
-		expect(n.body).toContain("[redacted]");
-		expect(n.body).toMatch(/^Run .+…\? · webshop$/);
-		fits(n);
-	});
-
-	test("a command keeps its globs and underscores as typed", () => {
-		expect(
-			actionLine("Bash", { command: "rm *.tmp *.log __pycache__" }, null),
-		).toBe("Run rm *.tmp *.log __pycache__?");
-	});
-
-	test("an unknown tool names the tool", () => {
-		expect(actionLine("FrobnicateWidget", {}, null)).toBe(
-			"Use Frobnicate widget?",
-		);
-	});
-
-	test("a question shows the question text, cut cleanly", () => {
-		const long =
-			"Which login method should the new account page offer by default, given that most existing users signed up with email links last year?";
+	test("a multi-question prompt shows only its count", () => {
+		const question = {
+			id: "q",
+			question: command,
+			multiSelect: false,
+			options: [],
+			allowOther: false,
+		};
 		const n = approvalNotice(
 			approval({
 				kind: "question",
 				prompt: {
 					kind: "question",
-					questions: [
-						{
-							id: "q",
-							question: long,
-							multiSelect: false,
-							options: [],
-							allowOther: true,
-						},
-						{
-							id: "r",
-							question: "Second?",
-							multiSelect: false,
-							options: [],
-							allowOther: true,
-						},
-					],
+					questions: [question, { ...question, id: "r" }],
 				},
 			}),
-			who,
 			REF,
 		);
-		expect(n.title).toBe("auth-fix has questions");
-		expect(n.body.endsWith("· +1 more · webshop")).toBe(true);
-		expect(n.body).toContain("…");
-		fits(n);
+		expect(n.body).toBe("Open Pulsar to answer 2 questions.");
 	});
 
-	test("a plan shows its first sentence without markdown", () => {
-		const n = approvalNotice(
-			approval({
-				kind: "plan",
-				prompt: {
-					kind: "plan",
-					plan: "## Move sessions to Redis. Then drop the table.\n\n1. step",
-					choices: [],
-				},
-			}),
-			who,
-			REF,
-		);
-		expect(n.title).toBe("auth-fix has a plan to review");
-		expect(n.body).toBe("Move sessions to Redis. · webshop");
-	});
-
-	test("a long name is cut so the verb shows; the machine shows in a pool", () => {
-		const n = approvalNotice(
-			approval(),
-			{
-				name: "refactor-the-entire-billing-pipeline-now",
-				project: null,
-				machine: "studio",
-			},
-			REF,
-		);
-		expect(n.title.endsWith(" needs approval")).toBe(true);
-		fits(n);
-		const short = approvalNotice(
-			approval(),
-			{ name: "api", project: null, machine: "studio" },
-			REF,
-		);
-		expect(short.title).toBe("api on studio needs approval");
-		expect(short.body).toBe("Run bun test auth?");
-	});
-
-	test("a presence check names the action and who asked", () => {
+	test("a presence check keeps the action and requester in the app", () => {
 		const n = approvalNotice(
 			approval({
 				requestId: "presence.123",
@@ -242,25 +179,15 @@ describe("approvals", () => {
 						"Asked by auth-fix on studio. Confirm only if you started this.",
 				},
 			}),
-			who,
 			REF,
 		);
 		expect(n.title).toBe("Confirm it's you");
-		expect(n.body).toBe("Remove passkey 'Laptop'? · Asked by auth-fix");
+		expect(n.body).toBe("Open Pulsar to review.");
 	});
 
 	test("a remote agent's prompt links to its pool address", () => {
-		const n = approvalNotice(approval({ agentId: "m2/claude:s1" }), who, REF);
+		const n = approvalNotice(approval({ agentId: "m2/claude:s1" }), REF);
 		expect(n.url).toBe("/#/approval/m2%2Fclaude%3As1");
-	});
-
-	test("the project is left out when the name already says it", () => {
-		const n = approvalNotice(
-			approval(),
-			{ name: "webshop-auth", project: "webshop", machine: null },
-			REF,
-		);
-		expect(n.body).toBe("Run bun test auth?");
 	});
 });
 
@@ -288,7 +215,7 @@ describe("turns", () => {
 		fits(n);
 	});
 
-	test("a filler opener is skipped; a plan's heading is skipped for its prose", () => {
+	test("a filler opener is skipped", () => {
 		const n = turnNotice(
 			"finished",
 			"a",
@@ -298,19 +225,6 @@ describe("turns", () => {
 			at,
 		);
 		expect(n.body).toBe("Fixed the redirect loop in login.ts. · webshop");
-		const plan = approvalNotice(
-			approval({
-				kind: "plan",
-				prompt: {
-					kind: "plan",
-					plan: "# Plan\n\nMove sessions to Redis. Then more.",
-					choices: [],
-				},
-			}),
-			who,
-			REF,
-		);
-		expect(plan.body).toBe("Move sessions to Redis. · webshop");
 	});
 
 	test("finished without a message says how long it took", () => {
@@ -405,7 +319,7 @@ describe("limits, security, previews off", () => {
 	});
 
 	test("generic copy keeps the tag and link but drops names and text", () => {
-		const n = generic("approval", approvalNotice(approval(), who, REF));
+		const n = generic("approval", approvalNotice(approval(), REF));
 		expect(n.title).toBe("Approval needed");
 		expect(n.body).not.toContain("auth-fix");
 		expect(n.body).not.toContain("bun test");
@@ -546,75 +460,7 @@ describe("summarizeTurn", () => {
 
 describe("redaction runs on every body", () => {
 	const secret = `API_KEY=${TOKEN}`;
-	const q = (question: string) => ({
-		id: "q",
-		question,
-		multiSelect: false,
-		options: [],
-		allowOther: true,
-	});
 	const notices = {
-		command: approvalNotice(
-			approval({ input: { command: `deploy ${secret}` } }),
-			who,
-			REF,
-		),
-		edit: approvalNotice(
-			approval({
-				tool: "Write",
-				input: { file_path: `/w/${TOKEN}.txt`, content: "x" },
-			}),
-			who,
-			REF,
-		),
-		question: approvalNotice(
-			approval({
-				kind: "question",
-				prompt: { kind: "question", questions: [q(`Use ${secret}?`)] },
-			}),
-			who,
-			REF,
-		),
-		plan: approvalNotice(
-			approval({
-				kind: "plan",
-				prompt: { kind: "plan", plan: `Set ${secret} first.`, choices: [] },
-			}),
-			who,
-			REF,
-		),
-		confirm: approvalNotice(
-			approval({
-				kind: "confirm",
-				prompt: { kind: "confirm", title: "t", message: `Send ${secret}?` },
-			}),
-			who,
-			REF,
-		),
-		select: approvalNotice(
-			approval({
-				kind: "select",
-				prompt: { kind: "select", title: `Pick ${secret}`, options: [] },
-			}),
-			who,
-			REF,
-		),
-		input: approvalNotice(
-			approval({
-				kind: "input",
-				prompt: { kind: "input", title: `Paste ${secret}` },
-			}),
-			who,
-			REF,
-		),
-		presence: approvalNotice(
-			approval({
-				requestId: "presence.1",
-				input: { text: `Use ${secret}`, requester: "x" },
-			}),
-			who,
-			REF,
-		),
 		finished: turnNotice("finished", "a", who, REF, {
 			text: `Set ${secret} in prod.`,
 		}),

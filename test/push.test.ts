@@ -201,7 +201,7 @@ describe("push service", () => {
 		return { service, sent, dir };
 	}
 
-	test("a new approval pushes its text encrypted, with an opaque topic; the key file is 0600", async () => {
+	test("an approval push omits the command and generated title, with an opaque topic and 0600 key", async () => {
 		const { service, sent, dir } = setup();
 		const ua = browser();
 		const key = await service.push.publicKey(user);
@@ -219,9 +219,10 @@ describe("push service", () => {
 			project: "secret",
 			branch: "main",
 			tags: [],
-			meta: {},
+			meta: { harnessName: "grep privateworkspace", harnessNameSource: "auto" },
 			registered: true,
 		});
+		expect(agent.name).toContain("privateworkspace");
 		const ac = new AbortController();
 		const caller: Caller = {
 			principal: { kind: "agent", agentId: agent.id },
@@ -251,10 +252,12 @@ describe("push service", () => {
 			kind: "approval",
 			id,
 			badge: 1,
-			title: `${agent.name} needs approval`,
-			body: "Run cat ~/.ssh/id_rsa?",
+			title: "Approval needed",
+			body: "Open Pulsar to review. · Claude Code",
 			url: `/#/approval/${encodeURIComponent(agent.id)}`,
 		});
+		expect(JSON.stringify(payload)).not.toContain("id_rsa");
+		expect(JSON.stringify(payload)).not.toContain("privateworkspace");
 		// The tag and topic carry the agent's opaque token, never a name.
 		expect(payload.tag).toMatch(/^agent:[A-Za-z0-9_-]{22}$/);
 		expect(sent[0]!.headers.Topic).toBe(payload.tag!.slice("agent:".length));
