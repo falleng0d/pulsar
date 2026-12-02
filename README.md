@@ -25,11 +25,7 @@ Pulsar lets agents in different tools find each other, send messages, and reply.
 npx pulsar setup
 ```
 
-Setup detects your tools and shows you the changes. Restart your agent sessions. If you have Claude Code working on auth and Codex working on billing, tell Claude:
-
-> Figure out the auth solution with the other agent working on billing.
-
-Claude can find the billing session, ask which customer ID checkout needs, and get the answer directly from Codex. You can see their exchange in the app. [Delivery and harness support](https://github.com/yocontra/pulsar/blob/main/docs/delivery.md)
+Setup detects your tools and shows you the changes. Restart your agent sessions. [Delivery and harness support](https://github.com/yocontra/pulsar/blob/main/docs/delivery.md)
 
 <details>
 <summary>Install without Node, upgrade, or uninstall</summary>
