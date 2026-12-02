@@ -20,6 +20,7 @@ export function createPrefetcher(
 	flush: () => Promise<void>,
 	watch?: Parameters<typeof transcriptDef>[3],
 	stream?: Parameters<typeof transcriptDef>[4],
+	followed?: Parameters<typeof transcriptDef>[5],
 ) {
 	let inFlight = 0;
 	const recent = new Map<string, number>();
@@ -30,7 +31,14 @@ export function createPrefetcher(
 		opening = false,
 	): boolean {
 		if (opening) {
-			const transcript = transcriptDef(client, id, flush, watch, stream);
+			const transcript = transcriptDef(
+				client,
+				id,
+				flush,
+				watch,
+				stream,
+				followed,
+			);
 			// The route needs a stream-attached request, even if hover warmed the cache.
 			if (speculative.delete(id))
 				void client.cancelQueries({

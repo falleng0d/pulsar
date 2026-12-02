@@ -47,7 +47,12 @@ import {
 	type LiveDef,
 	transcriptDef,
 } from "./queries.ts";
-import { live, queryClient, watchTranscript } from "./runtime.ts";
+import {
+	followedTranscript,
+	live,
+	queryClient,
+	watchTranscript,
+} from "./runtime.ts";
 
 export { keys, live, queryClient };
 
@@ -340,6 +345,7 @@ export function useTranscript(
 		() => live.flush(),
 		watchTranscript,
 		() => live.streamId,
+		followedTranscript,
 	);
 	// Not found yet (a session file not written, a lookup that missed): the
 	// stream sends events only once the daemon finds it, so ask again.

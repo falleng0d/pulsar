@@ -54,12 +54,17 @@ export const watchTranscript = (
 		if (v.agentId === agentId) fn(v.events);
 	});
 
+export const followedTranscript = (streamId: string, agentId: string) => {
+	void live.followedTranscript(streamId, agentId);
+};
+
 /** Loads an agent's row and transcript ahead of opening it (prefetch.ts). */
 export const prefetchAgent = createPrefetcher(
 	queryClient,
 	() => live.flush(),
 	watchTranscript,
 	() => live.streamId,
+	followedTranscript,
 );
 
 /** How long a hidden tab keeps its stream open. */

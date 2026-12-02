@@ -129,12 +129,34 @@ test.describe("optimistic sends", () => {
 		// Reopening the composer while the first POST is pending must not make
 		// the submitted checkpoint editable with a second client id.
 		const other = await agentId(request, "name=apparish-auth");
+		// Let the old session's transcript attach after we return. Both
+		// transcripts share a stream, and a late GET can move the server's
+		// subscription away from the open session.
+		let releaseOther!: () => void;
+		const otherGate = new Promise<void>((resolve) => {
+			releaseOther = resolve;
+		});
+		let otherStarted = false;
+		await page.route(
+			(url) =>
+				url.pathname ===
+					`/api/v1/agents/${encodeURIComponent(other)}/transcript` &&
+				url.searchParams.has("stream"),
+			async (route) => {
+				otherStarted = true;
+				await otherGate;
+				await route.continue();
+			},
+		);
 		for (const target of [other, id]) {
 			await page.evaluate((target) => {
 				location.hash = `#/a/${encodeURIComponent(target)}`;
 			}, target);
 			await expect(page.locator(".composer-input")).toHaveValue("");
-			if (target === other) await expect(bubbles(page, text)).toHaveCount(0);
+			if (target === other) {
+				await expect(bubbles(page, text)).toHaveCount(0);
+				await expect.poll(() => otherStarted).toBe(true);
+			}
 		}
 		await expect(bubbles(page, text)).toHaveCount(1);
 		const nextDraft = "A separate unsent draft";
@@ -146,6 +168,13 @@ test.describe("optimistic sends", () => {
 		await expect(echoed(page, text)).toHaveCount(0);
 		await expect(bubbles(page, text)).toHaveCount(1);
 		// The echo carries the message id: it takes the bubble's place.
+		const otherPage = page.waitForResponse((response) =>
+			response
+				.url()
+				.includes(`/${encodeURIComponent(other)}/transcript?stream=`),
+		);
+		releaseOther();
+		await otherPage;
 		await release(request, "echo");
 		await expect(echoed(page, text)).toHaveCount(1);
 		await expect(

@@ -249,11 +249,13 @@ export function transcriptDef(
 	) => () => void,
 	/** The open event stream's id, if any (the page then subscribes it). */
 	stream?: () => string | null,
+	followed?: (streamId: string, agentId: string) => void,
 ): LiveDef<TranscriptData> {
 	const queryKey = keys.transcript(agentId);
 	return {
 		queryKey,
 		queryFn: async () => {
+			const id = stream?.() ?? null;
 			const touched = new Map<string, TranscriptEvent>();
 			const off = watch?.(agentId, (events) => {
 				for (const event of events) touched.set(event.id, event);
@@ -263,7 +265,6 @@ export function transcriptDef(
 				// the page (`?stream=`), so the page need not wait for the
 				// subscription's round trip: both go out at once. No stream yet:
 				// the page alone (the stream's ready re-subscribes).
-				const id = stream?.() ?? null;
 				const subscribed = flush();
 				const page = api.transcript(agentId, null, id);
 				if (id) void subscribed.catch(() => {});
@@ -280,6 +281,7 @@ export function transcriptDef(
 					: merged;
 			} finally {
 				off?.();
+				if (id) followed?.(id, agentId);
 			}
 		},
 		// An end-to-end test may ask sooner (`__pulsarE2E.transcriptPollMs`).

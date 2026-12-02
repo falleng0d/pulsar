@@ -89,6 +89,7 @@ export class LiveSync {
 	/** What the last acknowledged PUT covered (query hashes). */
 	private acked = new Set<string>();
 	private ackedKey = "";
+	private ackedSession: Subscription["session"] = null;
 	private subscriptionEpoch = 0;
 	private subTimer: unknown;
 	private inflight: {
@@ -221,11 +222,35 @@ export class LiveSync {
 
 	private clearAck() {
 		this.ackedKey = "";
+		this.ackedSession = null;
 		this.subscriptionEpoch++;
 		if (this.acked.size) {
 			this.acked = new Set();
 			this.changed();
 		}
+	}
+
+	/** A transcript page can change the server's session independently of PUT. */
+	async followedTranscript(streamId: string, agentId: string): Promise<void> {
+		if (this.streamId !== streamId) return;
+		const { sub } = this.current();
+		if (
+			sub.session === agentId &&
+			(!this.ackedKey || this.ackedSession === agentId)
+		)
+			return;
+		this.clearAck();
+		await this.flush();
+		// Events may have landed while the server followed the old session.
+		if (
+			sub.session &&
+			sub.session !== agentId &&
+			this.streamId === streamId &&
+			this.current().sub.session === sub.session
+		)
+			void this.client.invalidateQueries({
+				queryKey: keys.transcript(sub.session),
+			});
 	}
 
 	// -------------------------------------------------------- subscription
@@ -293,6 +318,7 @@ export class LiveSync {
 				if (!ok || this.streamId !== id || this.subscriptionEpoch !== epoch)
 					return;
 				this.ackedKey = key;
+				this.ackedSession = sub.session;
 				const desired = this.current();
 				this.setAcked(
 					subscriptionKey(desired.sub) === key ? desired.covered : covered,
