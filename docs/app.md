@@ -62,7 +62,7 @@ Choose **Hand off** in an active or saved conversation, or **Hand off this turn*
 
 Choose an existing session or **Choose a new agent**. Check the destination machine, harness, and workspace before sending. The original worktree comes first when available. Uncommitted files stay in that worktree. A handoff sends the draft text, and **Resume** still opens the original provider conversation where supported.
 
-Use the receipt to check the send. If a new launch loses its response, choose **Check launch status**. After a confirmed send, the conversations link to each other in the same browser tab.
+Use the receipt to check the send. If a new launch loses its response, choose **Check launch status**. After a confirmed send, the conversations link to each other, including when you open the link in another tab in the same browser.
 
 ## Approvals
 
@@ -100,7 +100,7 @@ Use **Find** or **Go to line** in a text file. Choose **Open in Changes** to see
 
 Open the Git controls in the session header. Choose a combined action or select **Commit…**, **Push**, or **Create PR** individually. In the commit form, review the selected files and commit message. Use **Commit on new branch** to create a branch first.
 
-PR actions need a GitHub remote and a signed-in `gh` on the agent's machine. If an action is unavailable, check the button's message. Open the PR card to see checks and reviews. **Ask {agent} to fix** prepares a message you can review before sending.
+PR actions need a GitHub remote and a signed-in `gh` on the agent's machine. If an action is unavailable, check the button's message. Open the PR card to see checks and reviews. **Ask {agent} to fix** prepares a message you can review before sending. The review keeps your drafts and records which files you reviewed at the current revision. You can go straight to the next outstanding file or thread. If the revision changes, check the new diff and select the line again before posting a saved inline comment.
 
 ## Issues
 
