@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.2.0 - 2026-12-02
+
+- Reopen saved conversations across machines. Opt in to search transcript text, and use Catch up to review completed work and follow up.
+- Review Codex plans and pull request changes in the app. Quote source or diff lines when handing work to another agent.
+- Steer active turns, message supported child sessions directly, and select the model or reasoning effort when the harness supports it.
+- Reopen broadcast results and follow up with selected recipients. Drafts and attachments stay with their conversation.
+- Delivery receipts preserve attempt order and recover after disconnection. Shell approval notifications are opt-in per device.
+
 ## 2.1.1 - 2026-11-25
 
 - Running Antigravity sessions show their harness and transcripts. OMP sessions use the active log for activity and usage. Local model inference shows a zero cost.
