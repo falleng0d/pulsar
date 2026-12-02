@@ -786,6 +786,8 @@ export interface AttentionItem {
  */
 export interface TerminalPrompt {
 	why: "expired" | "not-sent";
+	/** Exact command targets from the native permission dialog. Read-only. */
+	commands?: string[];
 	approval?: Approval;
 }
 

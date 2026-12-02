@@ -655,8 +655,12 @@ export class Views {
 					: null;
 			const reason = approval ? "approval" : needs.reason;
 			const local = !isRemote(a);
-			const expired =
+			const commands =
 				reason === "terminal" && local
+					? this.registry.terminalCommands(a.id)
+					: undefined;
+			const expired =
+				reason === "terminal" && local && !commands
 					? this.expiredBefore(a, needs.since)
 					: null;
 			return [
@@ -675,7 +679,7 @@ export class Views {
 						? {
 								terminal: expired
 									? { why: "expired" as const, approval: expired }
-									: { why: "not-sent" as const },
+									: { why: "not-sent" as const, ...(commands && { commands }) },
 							}
 						: {}),
 				},

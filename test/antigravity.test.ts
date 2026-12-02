@@ -732,9 +732,10 @@ test("native attention follows the selected session's pending terminal dialog", 
 				),
 			),
 		);
-		expect(antigravityTerminalWait(first, dir)).toBe(
-			"Run this command? printf fixture",
-		);
+		expect(antigravityTerminalWait(first, dir)).toEqual({
+			step: 1,
+			commands: ["printf fixture"],
+		});
 		db.exec("UPDATE steps SET status=3");
 		expect(antigravityTerminalWait(first, dir)).toBeNull();
 		insert.run(

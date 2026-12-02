@@ -68,6 +68,8 @@ Use the receipt to check the send. If a new launch loses its response, choose **
 
 Open a pending request from **Needs You** or the conversation. For a permission request, read the tool arguments and working folder, then choose **Allow once**, **Allow for session** when offered, or **Deny**. Review plans and answer questions from their own cards. You can also answer a request in its original terminal when it appears there. The first answer Pulsar or the harness accepts takes effect.
 
+Approval notifications show the request type. Open the request to read the command. If only the terminal can answer, **Hand off work** opens a draft for another agent. The original prompt still needs a decision in its own session.
+
 Answer Claude Code sandbox network requests in Claude's terminal. Codex prompts require its daemon.
 
 ## Prove Human

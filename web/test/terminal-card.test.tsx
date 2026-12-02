@@ -87,6 +87,24 @@ describe("terminal card", () => {
 		}
 	});
 
+	test("shows each exact terminal command and a reviewed handoff on the phone", () => {
+		const h = html(
+			item({
+				agent: { ...agent, hasTranscript: true, cwd: "/repo" },
+				terminal: {
+					why: "not-sent",
+					commands: ["printf first", "echo second\u200b"],
+				},
+			}),
+			true,
+		);
+		expect(h).toContain("first");
+		expect(h).toContain("second");
+		expect(h).toContain("&lt;U+200B&gt;");
+		expect(h).toContain("/repo");
+		expect(h).toContain("Hand off work");
+		noAnswer(h);
+	});
 	test("an agent on another machine: no reason claimed", () => {
 		const h = html(item({}));
 		expect(h).toContain("Answer in the terminal on studio");

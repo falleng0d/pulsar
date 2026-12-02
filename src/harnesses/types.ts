@@ -15,6 +15,11 @@ import type {
 } from "../transcripts/types.ts";
 import type { Agent, AgentStatus, Priority, Registration } from "../types.ts";
 
+export interface TerminalCommandWait {
+	step: number;
+	commands: string[];
+}
+
 /** A live session found on disk or through a harness API. */
 export interface Scanned {
 	/** Process proving discovery when the session outlives its terminal (OpenCode). */
@@ -32,7 +37,7 @@ export interface Scanned {
 	 * registry shows it as needs-you (reason `terminal`) unless a relayed
 	 * prompt already does.
 	 */
-	waitingFor?: string | null;
+	waitingFor?: string | TerminalCommandWait | null;
 }
 
 /**

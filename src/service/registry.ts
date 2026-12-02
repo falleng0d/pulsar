@@ -12,7 +12,11 @@ import {
 	type NameSource,
 	pulsarNameFor,
 } from "../harnesses/names.ts";
-import type { HarnessDriver, Scanned } from "../harnesses/types.ts";
+import type {
+	HarnessDriver,
+	Scanned,
+	TerminalCommandWait,
+} from "../harnesses/types.ts";
 import type { NeedsYou } from "../http/wire.ts";
 import { neutralizeHumanTag, operatorName } from "../human-tag.ts";
 import { daemonLog } from "../log.ts";
@@ -108,7 +112,14 @@ export class Registry {
 	/** Agents waiting on the user; empty until approvals exist. */
 	private needs = new Map<string, NeedsYou>();
 	/** The terminal wait each agent's last scan saw (applyTerminalWait). */
-	private terminalSeen = new Map<string, string>();
+	private terminalSeen = new Map<string, string | TerminalCommandWait>();
+
+	terminalCommands(id: string): string[] | undefined {
+		const wait = this.terminalSeen.get(id);
+		return typeof wait === "object" && this.needs.get(id)?.reason === "terminal"
+			? wait.commands
+			: undefined;
+	}
 	private readonly store: Store;
 	private readonly sessions: Sessions;
 	private readonly events: EventBus;
@@ -1246,7 +1257,7 @@ export class Registry {
 	 * as it is; once it clears, the next scan shows the terminal wait if
 	 * the dialog is still open (an approval that timed out in the app).
 	 */
-	private applyTerminalWait(agent: Agent, waitingFor: string | null) {
+	private applyTerminalWait(agent: Agent, waitingFor: Scanned["waitingFor"]) {
 		const current = this.needs.get(agent.id);
 		// A wait shows once two scans in a row saw it: a relayed prompt's hook
 		// connects a moment after the dialog opens, and must not flash a
@@ -1254,7 +1265,16 @@ export class Registry {
 		const seen = this.terminalSeen.get(agent.id);
 		if (waitingFor) this.terminalSeen.set(agent.id, waitingFor);
 		else this.terminalSeen.delete(agent.id);
-		if (waitingFor && seen !== waitingFor) return;
+		const same =
+			typeof waitingFor === "object" && waitingFor && typeof seen === "object"
+				? seen.step === waitingFor.step &&
+					seen.commands.length === waitingFor.commands.length &&
+					seen.commands.every((cmd, i) => cmd === waitingFor.commands[i])
+				: seen === waitingFor;
+		if (waitingFor && !same) {
+			if (current?.reason === "terminal") this.clearNeedsYou(agent.id);
+			return;
+		}
 		// The dialog is a prompt relayed under another id of the same process
 		// (a hook's session id): that card already says so.
 		const relayed =
@@ -1269,7 +1289,10 @@ export class Registry {
 			if (current?.reason === "terminal") this.clearNeedsYou(agent.id);
 			return;
 		}
-		const detail = `Waiting in the terminal: ${waitingFor}`.slice(0, 200);
+		const detail =
+			typeof waitingFor === "string"
+				? `Waiting in the terminal: ${waitingFor}`.slice(0, 200)
+				: "Command approval";
 		if (current && (current.reason !== "terminal" || current.detail === detail))
 			return;
 		this.setNeedsYou(agent.id, { reason: "terminal", detail });

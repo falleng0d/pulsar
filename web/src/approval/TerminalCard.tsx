@@ -8,8 +8,10 @@
  */
 import { CopyIcon, SquareTerminalIcon } from "lucide-react";
 import type { AttentionItem } from "../api/types.ts";
+import { hrefFor } from "../lib/router.ts";
 import { showToast } from "../lib/store.ts";
-import { ApprovalDetails } from "./ApprovalDetails.tsx";
+import { ApprovalDetails, Marked } from "./ApprovalDetails.tsx";
+import { ToolInput } from "./ToolInput.tsx";
 import {
 	terminalAttachCommand,
 	terminalTitle,
@@ -63,14 +65,40 @@ export default function TerminalCard({
 						showRules={false}
 						readOnly
 					/>
+				) : item.terminal?.commands?.length ? (
+					<div className="ds-approval">
+						{a.cwd && (
+							<p className="terminal-what">
+								Session folder{" "}
+								<code>
+									<Marked text={a.cwd} />
+								</code>
+							</p>
+						)}
+						{item.terminal.commands.map((command, index) => (
+							<ToolInput key={index} tool="Bash" input={{ command }} />
+						))}
+					</div>
 				) : (
 					<p className="terminal-what">
 						{a.name} is waiting in its terminal
 						{waiting ? `: ${waiting}` : ""}.
 					</p>
 				)}
-				{(attach || command) && (
+				{(attach || command || a.hasTranscript) && (
 					<div className="terminal-actions">
+						{a.hasTranscript && (
+							<a
+								className="btn"
+								href={hrefFor({
+									view: "page",
+									name: "handoff",
+									params: { source: a.id },
+								})}
+							>
+								Hand off work
+							</a>
+						)}
 						{attach && (
 							<button
 								type="button"

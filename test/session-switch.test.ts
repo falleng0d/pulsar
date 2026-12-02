@@ -261,6 +261,40 @@ describe("a Claude process that switched sessions", () => {
 		expect(registry().get("claude:sess-c1")?.status).toBe("idle");
 		expect((await pending).event).toBe("idle");
 	});
+	test("an exact native command stays in its card and clears when interrupted or replaced", async () => {
+		const id = "antigravity:terminal-command";
+		const command = `printf '${"x".repeat(400)}'\necho done`;
+		const report = (step: number | null) =>
+			registry().runScan("antigravity", {
+				intervalMs: 1000,
+				sessions: () => [
+					{
+						harness: "antigravity",
+						sessionId: "terminal-command",
+						pid: process.pid,
+						cwd: null,
+						status: "busy",
+						meta: {},
+						waitingFor: step === null ? null : { step, commands: [command] },
+					},
+				],
+			});
+		const card = () =>
+			env.daemon.service.app.views
+				.attention()
+				.items.find((item) => item.agent.id === id);
+		await report(1);
+		expect(card()).toBeUndefined();
+		await report(1);
+		expect(card()?.terminal?.commands).toEqual([command]);
+		expect(card()?.agent.needsYou?.detail).toBe("Command approval");
+		await report(2);
+		expect(card()).toBeUndefined();
+		await report(2);
+		expect(card()?.kind).toBe("terminal");
+		await report(null);
+		expect(card()).toBeUndefined();
+	});
 	test("waiting in the terminal shows needs-you until the dialog closes; a relayed prompt wins", async () => {
 		const waiting = (waitingFor: string) =>
 			writeFileSync(

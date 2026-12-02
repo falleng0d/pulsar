@@ -5,6 +5,7 @@ import {
 	antigravityConversations,
 } from "./antigravity-ident.ts";
 import { message, repeated, utf8 } from "./antigravity-proto.ts";
+import type { TerminalCommandWait } from "./types.ts";
 
 function label(value: number | Uint8Array | undefined) {
 	return utf8(value)
@@ -14,12 +15,19 @@ function label(value: number | Uint8Array | undefined) {
 }
 
 /** Native step 132 stores the actual dialog separately from the model's proposed tool call. */
-function dialog(payload: Uint8Array) {
+function dialog(payload: Uint8Array, idx: number) {
 	const step = message(payload);
 	if (step.get(1) !== 132 || step.get(4) !== 9) return null;
 	const pending = message(step.get(56));
 	const command = message(pending.get(21));
-	for (const raw of repeated(pending.get(21), 1, 12)) {
+	const arguments_ = repeated(pending.get(21), 1);
+	const commands = arguments_.map((raw) => {
+		const argument = message(raw);
+		return utf8(argument.get(1)) === "command" ? utf8(argument.get(2)) : "";
+	});
+	if (commands.length && commands.every(Boolean))
+		return { step: idx, commands };
+	for (const raw of arguments_) {
 		const argument = message(raw);
 		const action = label(argument.get(1));
 		const target = label(argument.get(2));
@@ -44,7 +52,7 @@ function dialog(payload: Uint8Array) {
 export function antigravityTerminalWait(
 	session: string,
 	directory = antigravityConversations(),
-): string | null {
+): string | TerminalCommandWait | null {
 	if (!ANTIGRAVITY_SESSION_ID.test(session)) return null;
 	const { DatabaseSync } = createRequire(import.meta.url)(
 		"node:sqlite",
@@ -60,7 +68,7 @@ export function antigravityTerminalWait(
 		// Read the bounded tail of the current model invocation. A previous turn
 		// may retain an abandoned tool step when a user rewinds or cancels.
 		const rows = db
-			.prepare(`SELECT step_type, status,
+			.prepare(`SELECT idx, step_type, status,
 			CASE WHEN step_type=132 AND status=9 AND step_format=0 AND length(step_payload)<=65536
 			     THEN step_payload END AS payload
 			FROM steps ORDER BY idx DESC LIMIT 32`)
@@ -68,7 +76,7 @@ export function antigravityTerminalWait(
 		for (const row of rows) {
 			if (row.step_type === 14 || row.step_type === 15) break;
 			if (!(row.payload instanceof Uint8Array)) continue;
-			const prompt = dialog(row.payload);
+			const prompt = dialog(row.payload, Number(row.idx));
 			if (prompt) return prompt;
 		}
 	} catch {
