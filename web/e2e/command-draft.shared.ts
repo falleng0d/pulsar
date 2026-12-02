@@ -1,100 +1,98 @@
 import { agentId, expect, test } from "./fixtures.ts";
 
 export function commandDraftTest() {
-	test("an interrupted command drafts a retry without sending or replacing text", async ({
-		page,
-		request,
-	}) => {
-		const id = await agentId(request, "name=apparish-auth");
-		// Only the four scripted commands belong to this transcript.
-		await page.route("**/api/v1/events**", (route) =>
-			route.fulfill({ contentType: "text/event-stream", body: "" }),
-		);
-		const at = Date.now();
-		const tool = (
-			id: string,
-			kind: "tool_call" | "tool_result",
-			input?: object,
-			interrupted?: boolean,
-		) => ({
-			id: `${id}-${kind}`,
-			ts: at,
-			role: kind === "tool_call" ? "assistant" : "tool",
-			kind,
-			text: "",
-			tool: {
-				name: "Bash",
-				callId: id,
-				input,
-				...(interrupted ? { detail: { interrupted: true } } : {}),
-			},
-		});
-		await page.route(
-			`**/agents/${encodeURIComponent(id)}/transcript*`,
-			(route) =>
-				route.fulfill({
-					json: {
-						available: true,
-						cursor: null,
-						events: [
+	for (const scenario of [
+		{
+			name: "interrupted shell command",
+			input: { command: "printf 'Keep exact spaces  \\n'", cwd: "/repo" },
+			interrupted: true,
+			draft:
+				"Retry the interrupted command in /repo:\n\n    printf 'Keep exact spaces  \\n'",
+		},
+		{
+			name: "interrupted argument list",
+			input: { command: ["printf", "%s", "one argument", ""], cwd: "/repo" },
+			interrupted: true,
+			draft:
+				'Retry the interrupted command in /repo with these arguments:\n\n    ["printf","%s","one argument",""]',
+		},
+		{ name: "completed command", input: { command: "printf complete" } },
+		{ name: "interrupted result without a command", interrupted: true },
+	]) {
+		test(`retry draft: ${scenario.name}`, async ({ page, request }) => {
+			const id = await agentId(request, "name=apparish-auth");
+			await page.route("**/api/v1/events**", (route) =>
+				route.fulfill({ contentType: "text/event-stream", body: "" }),
+			);
+			const ts = Date.now();
+			const tool = { name: "Bash", callId: "fixture" };
+			const events = [
+				{
+					id: "prompt",
+					ts: ts - 1,
+					role: "user",
+					kind: "text",
+					text: "Review changes",
+				},
+				...(scenario.input
+					? [
 							{
-								id: "prompt",
-								ts: at - 1,
-								role: "user",
-								kind: "text",
-								text: "Review changes",
+								id: "call",
+								ts,
+								role: "assistant",
+								kind: "tool_call",
+								text: "",
+								tool: { ...tool, input: scenario.input },
 							},
-							tool("stopped", "tool_call", {
-								command: "printf 'Keep exact spaces  \\n'",
-								cwd: "/repo",
-							}),
-							tool("stopped", "tool_result", undefined, true),
-							tool("argv", "tool_call", {
-								command: ["printf", "%s", "one argument", ""],
-							}),
-							tool("argv", "tool_result", undefined, true),
-							tool("finished", "tool_call", { command: "printf complete" }),
-							tool("finished", "tool_result"),
-							tool("orphan", "tool_result", undefined, true),
-						],
-					},
-				}),
-		);
-		let writes = 0;
-		page.on("request", (req) => {
-			if (
-				req.method() === "POST" &&
-				/\/(send|command)$/.test(new URL(req.url()).pathname)
-			)
-				writes++;
-		});
-		await page.goto(`/#/a/${encodeURIComponent(id)}`);
-		const prompt = page
-			.getByRole("textbox", { name: "Message", exact: true })
-			.last();
-		await prompt.fill("Existing text");
-		const tools = page.locator('[data-tool="Bash"]');
-		await expect(tools).toHaveCount(4);
-		for (const card of await tools.all()) {
+						]
+					: []),
+				{
+					id: "result",
+					ts,
+					role: "tool",
+					kind: "tool_result",
+					text: "",
+					tool: { ...tool, detail: { interrupted: !!scenario.interrupted } },
+				},
+			];
+			await page.route(
+				`**/agents/${encodeURIComponent(id)}/transcript*`,
+				(route) =>
+					route.fulfill({ json: { available: true, cursor: null, events } }),
+			);
+			let writes = 0;
+			page.on("request", (req) => {
+				if (
+					req.method() === "POST" &&
+					/\/(send|command)$/.test(new URL(req.url()).pathname)
+				)
+					writes++;
+			});
+			await page.goto(`/#/a/${encodeURIComponent(id)}`);
+			const prompt = page
+				.getByRole("textbox", { name: "Message", exact: true })
+				.last();
+			await prompt.fill("Existing text");
+			await prompt.blur();
+			const card = page.locator('[data-tool="Bash"]');
 			const header = card.locator(".ds-tool-head");
 			if ((await header.getAttribute("aria-expanded")) !== "true")
 				await header.click();
-		}
-		const retry = tools.getByRole("button", {
-			name: "Draft retry",
-			exact: true,
+			await expect(header).toHaveAttribute("aria-expanded", "true");
+			const retry = card.getByRole("button", {
+				name: "Draft retry",
+				exact: true,
+			});
+			if (scenario.draft) {
+				await retry.click();
+				await expect(prompt).toHaveValue(`Existing text\n\n${scenario.draft}`);
+			} else {
+				await expect(retry).toHaveCount(0);
+				await expect(prompt).toHaveValue("Existing text");
+			}
+			expect(writes).toBe(0);
 		});
-		await expect(retry).toHaveCount(2);
-		await retry.first().click();
-		await expect(prompt).toHaveValue(
-			"Existing text\n\nRetry the interrupted command in /repo:\n\n    printf 'Keep exact spaces  \\n'",
-		);
-		await retry.last().click();
-		await expect(prompt).toHaveValue(
-			/with these arguments:\n\n {4}\["printf","%s","one argument",""\]$/,
-		);
-		expect(writes).toBe(0);
-	});
+	}
 
 	test("a terminal prompt relabels the composer action while leaving its draft editable", async ({
 		page,
