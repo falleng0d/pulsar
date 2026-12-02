@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.3.0 - 2026-12-02
+
+- Share an agent session with teammates on your Tailscale network. Each person uses their own identity and passkey to follow the transcript, send instructions, and answer prompts. The first valid answer settles a prompt.
+- Reply to ordinary messages and broadcasts. Each recipient can answer a message once and continue the thread by replying to the new answer. Other broadcast recipients do not see the exchange in their agent inboxes.
+- On phones, Catch up and Needs You share one card. On desktop and phone, expanded groups show a Needs You count only for requests hidden below them.
+- Fixed a transcript image loading error when jumping to a saved search result.
+
 ## 2.2.0 - 2026-12-02
 
 - Reopen saved conversations across machines. Opt in to search transcript text, and use Catch up to review completed work and follow up.
