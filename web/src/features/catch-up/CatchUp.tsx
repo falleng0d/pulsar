@@ -56,6 +56,7 @@ export const Feed = observer(function Feed() {
 				items: CatchUpItem[];
 				requests: AttentionItem[];
 				loading?: boolean;
+				coverage?: { recovering: number; unavailable: string[] };
 			}>("/catch-up"),
 		poll: 5000,
 	});
@@ -227,10 +228,30 @@ export const Feed = observer(function Feed() {
 							))}
 						</>
 					)}
-					{data.loading && <p role="status">Checking conversations…</p>}
-					{!data.loading && !data.items.length && !data.requests.length && (
-						<p>No unread results or pending requests.</p>
+					{data.coverage?.recovering ? (
+						<p role="status">
+							Recovering missed results from {data.coverage.recovering}{" "}
+							{data.coverage.recovering === 1
+								? "conversation"
+								: "conversations"}
+							…
+						</p>
+					) : data.loading ? (
+						<p role="status">Checking conversations…</p>
+					) : null}
+					{!!data.coverage?.unavailable.length && (
+						<p role="status">
+							Some conversation history is unavailable on{" "}
+							{data.coverage.unavailable.join(", ")}.
+						</p>
 					)}
+					{!data.loading &&
+						!data.coverage?.recovering &&
+						!data.coverage?.unavailable.length &&
+						!data.items.length &&
+						!data.requests.length && (
+							<p>No unread results or pending requests.</p>
+						)}
 				</>
 			)}
 		</section>

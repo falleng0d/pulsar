@@ -1,6 +1,30 @@
 import { agentId, expect, test } from "./fixtures.ts";
 
 export function catchUpTest(phone: boolean) {
+	test("Catch up shows recovery and missing history coverage", async ({
+		page,
+	}) => {
+		await page.route("**/api/v1/catch-up", (route) =>
+			route.fulfill({
+				json: {
+					items: [],
+					requests: [],
+					coverage: { recovering: 2, unavailable: ["studio"] },
+				},
+			}),
+		);
+		await page.goto("/#/catch-up");
+		await expect(
+			page.getByText("Recovering missed results from 2 conversations…"),
+		).toBeVisible();
+		await expect(
+			page.getByText("Some conversation history is unavailable on studio."),
+		).toBeVisible();
+		await expect(
+			page.getByText("No unread results or pending requests."),
+		).toHaveCount(0);
+	});
+
 	test("marking a result read removes it on another device", async ({
 		browser,
 		page,

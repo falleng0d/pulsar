@@ -373,6 +373,85 @@ describe("turn rules", () => {
 		expect(await feed.review(agent.id, 999, source, user)).toBeNull();
 	});
 
+	test("Catch up recovers several offline pages in order after another restart", async () => {
+		const { service, pi } = setup();
+		const agent = pi("offline-history");
+		let now = 120_000;
+		const turns = Array.from({ length: 8 }, (_, i) =>
+			transcriptPair(`turn-${i}`, i * 10 + 10, `Result ${i}`),
+		);
+		const feed = new CatchUp(service.store, () => now);
+		await feed.seed(
+			[agent],
+			{
+				page: async () => ({
+					available: true,
+					events: turns[0]!,
+					cursor: null,
+				}),
+			},
+			user,
+		);
+		const first = feed.list("owner")[0]!;
+		const id = first.id;
+		feed.read("owner", id, first.at);
+		expect(feed.list("owner")).toEqual([]);
+
+		const pages: Record<
+			string,
+			{ events: TranscriptEvent[]; cursor: string | null }
+		> = {
+			head: { events: [...turns[6]!, ...turns[7]!], cursor: "page-1" },
+			"page-1": { events: [...turns[4]!, ...turns[5]!], cursor: "page-2" },
+			"page-2": { events: turns[3]!.slice(1), cursor: "page-3" },
+			"page-3": { events: [...turns[2]!, turns[3]![0]!], cursor: "page-4" },
+			"page-4": { events: [...turns[0]!, ...turns[1]!], cursor: null },
+		};
+		const requested: Array<[string, string]> = [];
+		const offline = {
+			page: async (target: string, cursor?: string | null) => {
+				requested.push([target, cursor ?? "head"]);
+				return { ...pages[cursor ?? "head"]!, available: true };
+			},
+		};
+		now += 61_000;
+		await feed.seed([agent], offline, user);
+		expect(requested.map(([, page]) => page)).toEqual([
+			"head",
+			"page-1",
+			"page-2",
+		]);
+		expect(feed.coverage).toEqual({ recovering: 1, unavailable: [] });
+		expect(feed.list("owner")).toEqual([]);
+
+		// The same stable conversation is reachable after the process closed.
+		// The next pass resumes the stored cursor and joins the split turn.
+		const restarted = new CatchUp(service.store, () => now);
+		expect(restarted.coverage.recovering).toBe(1);
+		await restarted.seed([], offline, user);
+		expect(requested.slice(3)).toEqual([
+			[id, "page-3"],
+			[id, "page-4"],
+		]);
+		expect(restarted.coverage).toEqual({ recovering: 0, unavailable: [] });
+		for (let i = 1; i < turns.length; i++) {
+			const results = restarted.list("owner");
+			expect(results).toMatchObject([
+				{
+					id,
+					event: `turn-${i}-answer`,
+					turnId: `turn-${i}-prompt`,
+					text: `Result ${i}`,
+				},
+			]);
+			restarted.read("owner", id, results[0]!.at);
+		}
+		expect(restarted.list("owner")).toEqual([]);
+		now += 61_000;
+		await restarted.seed([], offline, user);
+		expect(restarted.list("owner")).toEqual([]);
+	});
+
 	test("poll transcripts record completed turns and typed provider failures", async () => {
 		let events = transcriptPair("first", 10, "Completed from a poll");
 		const { service, turns, pi } = setup({

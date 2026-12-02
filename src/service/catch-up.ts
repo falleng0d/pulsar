@@ -7,11 +7,62 @@ import type { Principal } from "./caller.ts";
 import { isLocalSubagentId, splitAddress } from "./pool.ts";
 import { archiveAddress } from "./session-history.ts";
 import type { Transcripts } from "./transcripts.ts";
-import { startsTurn, transcriptTurns } from "./turn-summary.ts";
+import { startsTurn, summarizeTurn } from "./turn-summary.ts";
 
 const REFRESH_MS = 60_000;
 const UNKNOWN_SETTLE_MS = 5_000;
 const SEED_BATCH = 64;
+const SCAN_PAGES = 3;
+
+type Anchor = {
+	at: number;
+	resultAt?: number;
+	turnId?: string;
+	event?: string;
+};
+type Candidate = Pick<
+	Agent,
+	"id" | "machine" | "name" | "project" | "status"
+> & { current?: Agent };
+type Scan = {
+	cursor: string | null;
+	floor: Anchor;
+	head?: Anchor;
+	carry?: TurnSummary;
+	skip: boolean;
+	seen: string[];
+};
+type Checkpoint = {
+	covered?: Anchor;
+	scan?: Scan;
+	incomplete?: true;
+};
+
+function sameTurn(anchor: Anchor, turn: TurnSummary) {
+	return Boolean(
+		(anchor.turnId && anchor.turnId === turn.turnId) ||
+			(anchor.event && anchor.event === turn.event) ||
+			(!anchor.turnId &&
+				!anchor.event &&
+				(anchor.resultAt ?? anchor.at) === turn.resultAt),
+	);
+}
+
+/** Keep only the summaries of a turn split between pages in the checkpoint. */
+function joinTurn(older: TurnSummary, newer?: TurnSummary): TurnSummary {
+	if (!newer) return older;
+	const result =
+		newer.error || (!older.error && newer.resultAt !== undefined)
+			? newer
+			: older;
+	const files = Math.max(older.files ?? 0, newer.files ?? 0);
+	return {
+		...result,
+		turnId: older.turnId ?? newer.turnId,
+		startedAt: older.startedAt ?? newer.startedAt,
+		...(files ? { files } : {}),
+	};
+}
 
 /** Keep native archives and their live processes on the same conversation address. */
 export function catchUpConversation(agent: Agent): string {
@@ -30,6 +81,7 @@ type StoredTurn = CatchUpItem & { resultAt?: number };
 export class CatchUp {
 	private seeding: Promise<void> | null = null;
 	private readonly refreshed = new Map<string, number>();
+	private readonly unavailable = new Map<string, string>();
 	private readonly store: Store;
 	private readonly now: () => number;
 
@@ -45,6 +97,10 @@ export class CatchUp {
 				ON catch_up_turn(agent, json_extract(value, '$.turnId'));
 			CREATE INDEX IF NOT EXISTS catch_up_event
 				ON catch_up_turn(agent, json_extract(value, '$.event'));
+			CREATE TABLE IF NOT EXISTS catch_up_checkpoint (
+				agent TEXT PRIMARY KEY, machine TEXT NOT NULL, state TEXT NOT NULL,
+				barrier INTEGER
+			);
 			CREATE TABLE IF NOT EXISTS catch_up_read (
 				login TEXT NOT NULL, agent TEXT NOT NULL, at INTEGER NOT NULL,
 				PRIMARY KEY (login, agent)
@@ -78,7 +134,7 @@ export class CatchUp {
 	}
 
 	private save(
-		agent: Agent,
+		agent: Candidate,
 		id: string,
 		at: number,
 		summary: TurnSummary,
@@ -131,12 +187,35 @@ export class CatchUp {
 						resultAt: prior?.resultAt ?? base,
 					};
 		if (seeded && prior && JSON.stringify(prior) === JSON.stringify(item))
-			return;
+			return position;
 		db.prepare("INSERT OR REPLACE INTO catch_up_turn VALUES (?, ?, ?)").run(
 			id,
 			position,
 			JSON.stringify(item),
 		);
+		return position;
+	}
+
+	private checkpoint(id: string): Checkpoint {
+		const row = this.store.db
+			.prepare("SELECT state FROM catch_up_checkpoint WHERE agent=?")
+			.get(id);
+		return row ? (JSON.parse(String(row.state)) as Checkpoint) : {};
+	}
+
+	private writeCheckpoint(id: string, agent: Candidate, state: Checkpoint) {
+		this.store.db
+			.prepare(`
+			INSERT INTO catch_up_checkpoint VALUES (?,?,?,?)
+			ON CONFLICT(agent) DO UPDATE SET machine=excluded.machine,
+				state=excluded.state, barrier=excluded.barrier
+		`)
+			.run(
+				id,
+				agent.machine ?? "",
+				JSON.stringify(state),
+				state.scan?.floor.at ?? null,
+			);
 	}
 
 	/** Backfill results already in the transcript and sessions with only polling. */
@@ -147,45 +226,46 @@ export class CatchUp {
 	) {
 		if (this.seeding) return this.seeding;
 		const now = this.now();
-		const candidates = new Map<string, Agent>();
+		const candidates = new Map<string, Candidate>();
 		for (const agent of agents) {
 			if (isFolderGuess(agent)) continue;
 			const id = catchUpConversation(agent);
-			if (now - (this.refreshed.get(id) ?? -Infinity) < REFRESH_MS) continue;
 			const prior = candidates.get(id);
 			if (!prior || (prior.status === "gone" && agent.status !== "gone"))
-				candidates.set(id, agent);
+				candidates.set(id, { ...agent, current: agent });
 		}
-		if (!candidates.size) return;
-		const pending = [...candidates].slice(0, SEED_BATCH);
-		const earliest = this.store.db.prepare(
-			"SELECT MIN(COALESCE(json_extract(value, '$.resultAt'), at)) AS at FROM catch_up_turn WHERE agent=?",
+		// Resume a known conversation even if it closed while this daemon
+		// was offline. The transcript route verifies the saved address.
+		const known = this.store.db
+			.prepare(`
+			SELECT c.agent, c.machine,
+				(SELECT value FROM catch_up_turn t WHERE t.agent=c.agent ORDER BY t.at DESC LIMIT 1) AS item
+			FROM catch_up_checkpoint c WHERE json_extract(c.state, '$.covered') IS NOT NULL
+			ORDER BY (c.barrier IS NULL), c.rowid DESC
+		`)
+			.iterate();
+		for (const row of known) {
+			const id = String(row.agent);
+			if (candidates.has(id) || !row.item) continue;
+			const item = JSON.parse(String(row.item)) as StoredTurn;
+			candidates.set(id, {
+				id,
+				name: item.name,
+				machine: String(row.machine),
+				project: item.project,
+				status: "gone",
+			});
+		}
+		const due = [...candidates].filter(
+			([id]) => now - (this.refreshed.get(id) ?? -Infinity) >= REFRESH_MS,
 		);
+		if (!due.length) return;
+		const pending = due.slice(0, SEED_BATCH);
 		const worker = async () => {
 			for (let entry = pending.pop(); entry; entry = pending.pop()) {
 				const [id, agent] = entry;
-				try {
-					const target = splitAddress(agent.id) ? id : agent.id;
-					const page = await transcripts.page(target, null, as);
-					if (!page.available || id !== catchUpConversation(agent)) continue;
-					const turns = transcriptTurns(
-						page.events,
-						agent.status !== "busy",
-					).filter(
-						(turn) =>
-							agent.status !== "unknown" ||
-							now - turn.resultAt! >= UNKNOWN_SETTLE_MS,
-					);
-					const known = earliest.get(id)?.at;
-					const unseen = known == null ? turns.slice(-1) : turns;
-					for (const turn of unseen) {
-						const at = turn.resultAt!;
-						if (known == null || at >= Number(known))
-							this.save(agent, id, at, turn, Boolean(turn.error), true);
-					}
-				} catch {
-					// A disconnected peer or a rotated transcript can be read on a later visit.
-				} finally {
+				const status = await this.scan(agent, id, transcripts, as, now);
+				if (status !== "more") {
 					this.refreshed.delete(id);
 					this.refreshed.set(id, this.now());
 					if (this.refreshed.size > 10_000)
@@ -201,6 +281,197 @@ export class CatchUp {
 		return this.seeding;
 	}
 
+	private async scan(
+		agent: Candidate,
+		id: string,
+		transcripts: Pick<Transcripts, "page">,
+		as: Principal,
+		now: number,
+	): Promise<"done" | "more"> {
+		const state = this.checkpoint(id);
+		const firstKnown = state.covered
+			? undefined
+			: this.store.db
+					.prepare(
+						"SELECT value FROM catch_up_turn WHERE agent=? ORDER BY at LIMIT 1",
+					)
+					.get(id);
+		const first = firstKnown
+			? (JSON.parse(String(firstKnown.value)) as StoredTurn)
+			: null;
+		const floor =
+			state.covered ??
+			(first && {
+				at: first.at,
+				resultAt: first.resultAt,
+				turnId: first.turnId,
+				event: first.event,
+			});
+		const scan = state.scan ?? {
+			cursor: null,
+			floor: floor ?? { at: Number.MAX_SAFE_INTEGER },
+			skip: agent.status === "busy",
+			seen: [],
+		};
+		// The barrier excludes newly discovered results until the scan reaches
+		// the previous head. A read cursor cannot skip an older missing result.
+		if (floor && !state.scan)
+			this.writeCheckpoint(id, agent, { ...state, scan });
+		const target = splitAddress(agent.id) ? id : agent.id;
+		try {
+			for (let i = 0; i < SCAN_PAGES; i++) {
+				const page = await transcripts.page(target, scan.cursor, as);
+				if (agent.current && catchUpConversation(agent.current) !== id)
+					return "done";
+				if (!page.available) {
+					if (floor) this.unavailable.set(id, agent.machine ?? "");
+					return "done";
+				}
+				this.unavailable.delete(id);
+				const events = page.events;
+				let end = events.length;
+				let matched = false;
+				for (let start = end - 1; start >= 0; start--) {
+					if (!startsTurn(events[start]!)) continue;
+					const turn = joinTurn(
+						summarizeTurn(events.slice(start, end)),
+						scan.carry,
+					);
+					const excluded = scan.skip;
+					scan.skip = false;
+					scan.carry = undefined;
+					end = start;
+					if (floor && sameTurn(floor, turn)) matched = true;
+					const at = turn.resultAt;
+					if (
+						!excluded &&
+						at !== undefined &&
+						(turn.text || turn.error || turn.files) &&
+						(floor
+							? at >= (floor.resultAt ?? floor.at) || matched
+							: !scan.head) &&
+						(agent.status !== "unknown" || now - at >= UNKNOWN_SETTLE_MS)
+					) {
+						const position = this.save(
+							agent,
+							id,
+							at,
+							turn,
+							Boolean(turn.error),
+							true,
+						);
+						if (position !== undefined)
+							scan.head ??= {
+								at: position,
+								resultAt: at,
+								event: turn.event,
+								turnId: turn.turnId,
+							};
+					}
+					if (matched || (!floor && scan.head)) break;
+				}
+				if (!matched && end && !scan.skip)
+					scan.carry = joinTurn(
+						summarizeTurn(events.slice(0, end)),
+						scan.carry,
+					);
+				if (matched || !page.cursor || (!floor && scan.head)) {
+					// Some providers start the retained transcript in the middle of a turn.
+					const last = scan.carry;
+					if (
+						!floor &&
+						!scan.head &&
+						last?.resultAt !== undefined &&
+						(last.text || last.error || last.files) &&
+						(agent.status !== "unknown" ||
+							now - last.resultAt >= UNKNOWN_SETTLE_MS)
+					) {
+						this.save(
+							agent,
+							id,
+							last.resultAt,
+							last,
+							Boolean(last.error),
+							true,
+						);
+						scan.head = {
+							at: last.resultAt,
+							turnId: last.turnId,
+							event: last.event,
+						};
+					}
+					const covered = scan.head ?? state.covered;
+					// A live result can arrive above the scanned window. Verify
+					// that interval before it can advance an operator's cursor.
+					const newer =
+						covered &&
+						this.store.db
+							.prepare(
+								"SELECT 1 FROM catch_up_turn WHERE agent=? AND at>? LIMIT 1",
+							)
+							.get(id, covered.at);
+					const next =
+						newer &&
+						covered &&
+						covered.at > (floor?.at ?? -1) &&
+						!(scan.skip || agent.status === "busy")
+							? { cursor: null, floor: covered, skip: false, seen: [] }
+							: undefined;
+					this.writeCheckpoint(id, agent, {
+						covered,
+						scan: next,
+						...((state.incomplete || (floor && !matched)) && {
+							incomplete: true,
+						}),
+					});
+					return next ? "more" : "done";
+				}
+				if (scan.seen.includes(page.cursor) || scan.cursor === page.cursor)
+					throw new RpcError("bad_cursor", "Transcript cursor repeated");
+				scan.seen = [...scan.seen.slice(-15), page.cursor];
+				scan.cursor = page.cursor;
+				this.writeCheckpoint(id, agent, { ...state, scan });
+			}
+			return "more";
+		} catch (error) {
+			this.unavailable.set(id, agent.machine ?? "");
+			if (error instanceof RpcError && error.code === "bad_cursor")
+				this.writeCheckpoint(id, agent, {
+					...state,
+					scan: {
+						cursor: null,
+						floor: scan.floor,
+						skip: agent.status === "busy",
+						seen: [],
+					},
+				});
+			return "done";
+		}
+	}
+
+	get coverage() {
+		const rows = this.store.db
+			.prepare(`
+			SELECT agent, machine, barrier, json_extract(state, '$.incomplete') AS incomplete
+			FROM catch_up_checkpoint WHERE barrier IS NOT NULL OR json_extract(state, '$.incomplete')
+		`)
+			.all();
+		return {
+			recovering: rows.filter(
+				(row) =>
+					row.barrier !== null && !this.unavailable.has(String(row.agent)),
+			).length,
+			unavailable: [
+				...new Set([
+					...this.unavailable.values(),
+					...rows
+						.filter((row) => row.incomplete)
+						.map((row) => String(row.machine)),
+				]),
+			].filter(Boolean),
+		};
+	}
+
 	list(login: string): CatchUpItem[] {
 		const db = this.store.db;
 		// A shown row is fixed until a read advances that operator's cursor.
@@ -210,7 +481,9 @@ export class CatchUp {
 		db.prepare(`INSERT OR IGNORE INTO catch_up_shown
 			SELECT ?,t.agent,CASE WHEN r.at IS NULL THEN MAX(t.at) ELSE MIN(t.at) END
 			FROM catch_up_turn t LEFT JOIN catch_up_read r ON r.agent=t.agent AND r.login=?
-			WHERE r.at IS NULL OR t.at>r.at GROUP BY t.agent
+			LEFT JOIN catch_up_checkpoint c ON c.agent=t.agent
+			WHERE (r.at IS NULL OR t.at>r.at)
+			AND (c.barrier IS NULL OR t.at<=c.barrier) GROUP BY t.agent
 		`).run(login, login);
 		return db
 			.prepare(`
