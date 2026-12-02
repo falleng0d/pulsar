@@ -1,4 +1,3 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
 	ANTIGRAVITY_HOOK_TIMEOUT_SECONDS,
@@ -9,7 +8,7 @@ import {
 	ANTIGRAVITY_HOOK_MARKER as MARKER,
 } from "../harnesses/antigravity-hook-config.ts";
 import type { HarnessDriver } from "../harnesses/types.ts";
-import { updateNamedHook } from "./actions.ts";
+import { ownedTextAction, updateNamedHook } from "./actions.ts";
 
 const wakeRule = `---
 trigger: always_on
@@ -51,21 +50,12 @@ export function withAntigravityWake(
 						marker: MARKER,
 					},
 				})),
-				{
-					client: "antigravity",
-					describe: "install automatic native wake registration",
-					apply: () => {
-						mkdirSync(dirname(rule), { recursive: true });
-						try {
-							writeFileSync(rule, wakeRule, { flag: "wx" });
-						} catch (err) {
-							if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
-							if (readFileSync(rule, "utf8") !== wakeRule)
-								throw new Error(`Preserved existing rule at ${rule}`);
-						}
-					},
-					undo: { type: "owned-text" as const, path: rule, content: wakeRule },
-				},
+				ownedTextAction(
+					"antigravity",
+					"install automatic native wake registration",
+					rule,
+					wakeRule,
+				),
 			];
 		},
 	};

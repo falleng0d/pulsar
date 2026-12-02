@@ -90,6 +90,10 @@ function expectWellFormed(action: Action, id: string) {
 			expect(u.cmd.length).toBeGreaterThan(0);
 			for (const a of u.args) expect(typeof a).toBe("string");
 			break;
+		case "owned-text":
+			expect(u.content.length).toBeGreaterThan(0);
+			expect(u.path.length).toBeGreaterThan(0);
+			break;
 		case "dir":
 			expect(u.path.length).toBeGreaterThan(0);
 			break;

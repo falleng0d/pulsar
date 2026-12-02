@@ -1,6 +1,14 @@
-import { cpSync, existsSync, lstatSync, readFileSync, rmSync } from "node:fs";
+import {
+	cpSync,
+	existsSync,
+	lstatSync,
+	mkdirSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { editJson, getPath, readJsonc, tryCli } from "./files.ts";
 import { removeShim } from "./shim.ts";
 
@@ -82,6 +90,30 @@ export function jsonAction(
 		describe: `set ${path.join(".")} in ${file.replace(home, "~")}`,
 		apply: () => editJson(file, path, value),
 		undo: { type: "json", file, path },
+	};
+}
+
+/** Installs a text file while preserving any different file at the same path. */
+export function ownedTextAction(
+	client: string,
+	describe: string,
+	path: string,
+	content: string,
+): Action {
+	return {
+		client,
+		describe,
+		apply: () => {
+			mkdirSync(dirname(path), { recursive: true });
+			try {
+				writeFileSync(path, content, { flag: "wx" });
+			} catch (err) {
+				if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
+				if (readFileSync(path, "utf8") !== content)
+					throw new Error(`Preserved existing file at ${path}`);
+			}
+		},
+		undo: { type: "owned-text", path, content },
 	};
 }
 
