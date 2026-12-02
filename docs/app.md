@@ -134,7 +134,7 @@ The **Limits** section shows usage windows, reset times, and reached limits that
 
 ## Settings
 
-Use **Settings** for notifications, agent activity alerts, usage-limit warnings, subagent visibility, passkeys, and confirmed browsers. Turn off **Show previews on the lock screen** to hide names and message text from push notifications. To see approval details, open the notification in Pulsar.
+Use **Settings** for notifications, agent activity alerts, usage-limit warnings, subagent visibility, passkeys, and confirmed browsers. Turn off **Show previews on the lock screen** to hide names and message text from push notifications. To see approval details, open the notification in Pulsar. **Command approval notifications** are off by default. Turn them on for a device to receive a push when a shell command needs your approval. You can still review these requests in Pulsar with the switch off.
 
 ## Diagnostics
 

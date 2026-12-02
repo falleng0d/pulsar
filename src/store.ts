@@ -521,6 +521,14 @@ CREATE INDEX IF NOT EXISTS usage_native_owner ON usage_native_responses(response
 	  OR detail LIKE 'Dirac did not confirm the whisper. Delivery is unknown.%'
 	  OR detail = 'Pi could no longer confirm the message; delivery is unknown'
 	);`,
+	{
+		ensure: (db) => {
+			if (!hasColumn(db, "push_subscriptions", "command_approvals"))
+				db.exec(
+					"ALTER TABLE push_subscriptions ADD COLUMN command_approvals INTEGER NOT NULL DEFAULT 0",
+				);
+		},
+	},
 ];
 
 /** The schema version this pulsar writes. */

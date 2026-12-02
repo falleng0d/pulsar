@@ -692,6 +692,7 @@ describe("turn pushes", () => {
 				turns: mode,
 				inApp: true,
 				previews: true,
+				commandApprovals: false,
 			});
 		}
 		// A fresh subscription receives failures and skips routine completions.
@@ -768,6 +769,7 @@ describe("turn pushes", () => {
 			turns: "both",
 			inApp: true,
 			previews: true,
+			commandApprovals: false,
 		});
 		service.push.subscribe(user, {
 			endpoint: "https://web.push.apple.com/x",
@@ -784,6 +786,7 @@ describe("turn pushes", () => {
 			turns: "errors",
 			inApp: false,
 			previews: true,
+			commandApprovals: false,
 		});
 		expect(
 			service.push.settings(user, {

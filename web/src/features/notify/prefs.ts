@@ -59,6 +59,7 @@ export const inApp = signal<boolean>(first.inApp);
  * notifications. Kept by the daemon with the subscription only.
  */
 export const previews = signal<boolean>(true);
+export const commandApprovals = signal(false);
 /** This browser holds a push subscription on the node that served the app. */
 export const subscribed = signal(false);
 
@@ -106,6 +107,7 @@ export async function refresh(): Promise<void> {
 	subscribed.value = r.subscribed;
 	if (!r.subscribed) return;
 	previews.value = r.previews !== false;
+	commandApprovals.value = r.commandApprovals === true;
 	const turns =
 		savedMode && (!r.chosen || mode.value !== r.turns) ? mode.value : undefined;
 	const inside =
@@ -130,6 +132,7 @@ export async function update(change: {
 	mode?: Mode;
 	inApp?: boolean;
 	previews?: boolean;
+	commandApprovals?: boolean;
 }) {
 	if (change.mode !== undefined) {
 		mode.value = change.mode;
@@ -147,7 +150,13 @@ export async function update(change: {
 		...(change.mode !== undefined ? { turns: change.mode } : {}),
 		...(change.inApp !== undefined ? { inApp: change.inApp } : {}),
 		...(change.previews !== undefined ? { previews: change.previews } : {}),
+		...(change.commandApprovals !== undefined && {
+			commandApprovals: change.commandApprovals,
+		}),
 	});
 	subscribed.value = r.subscribed;
-	if (r.subscribed) previews.value = r.previews !== false;
+	if (r.subscribed) {
+		previews.value = r.previews !== false;
+		commandApprovals.value = r.commandApprovals === true;
+	}
 }

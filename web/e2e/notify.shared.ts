@@ -221,6 +221,23 @@ export function notifySuite(platform: "desktop" | "phone") {
 			endpoint,
 			previews: false,
 		});
+		const commandSwitch = () =>
+			section.getByRole(phone ? "checkbox" : "switch", {
+				name: "Command approval notifications",
+			});
+		const saveCommandApprovals = (value: boolean) =>
+			page.waitForResponse(
+				(res) =>
+					res.url().endsWith("/api/v1/push/settings") &&
+					res.request().postDataJSON()?.commandApprovals === value,
+			);
+		await expect(commandSwitch()).not.toBeChecked();
+		const enabled = saveCommandApprovals(true);
+		await tap(commandSwitch());
+		expect(await (await enabled).json()).toMatchObject({
+			commandApprovals: true,
+		});
+		await expect(commandSwitch()).toBeChecked();
 		// The daemon's copy wins after this device forgets its own.
 		await page.evaluate(() => localStorage.clear());
 		await ready(page);
@@ -245,6 +262,13 @@ export function notifySuite(platform: "desktop" | "phone") {
 					name: "Show previews on the lock screen",
 				}),
 			).not.toBeChecked();
+		await expect(commandSwitch()).toBeChecked();
+		const disabled = saveCommandApprovals(false);
+		await tap(commandSwitch());
+		expect(await (await disabled).json()).toMatchObject({
+			commandApprovals: false,
+		});
+		await expect(commandSwitch()).not.toBeChecked();
 		// With in-app off, a finish shows no toast.
 		const id = await agentId(request, "name=apparish-auth");
 		await mock(request, { action: "turn", id, kind: "finished" });

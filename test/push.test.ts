@@ -9,7 +9,7 @@ import {
 import { mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { PushPayload } from "../src/http/wire.ts";
+import type { Approval, PushPayload } from "../src/http/wire.ts";
 import {
 	allowedEndpoint,
 	encryptPayload,
@@ -211,6 +211,10 @@ describe("push service", () => {
 			endpoint: "https://web.push.apple.com/sub1",
 			keys: ua.keys,
 		});
+		service.push.settings(user, {
+			endpoint: "https://web.push.apple.com/sub1",
+			commandApprovals: true,
+		});
 		const agent = service.registry.upsert({
 			harness: "claude",
 			sessionId: "s1",
@@ -312,6 +316,7 @@ describe("push service", () => {
 		const endpoint = "https://web.push.apple.com/both";
 		service.push.subscribe(user, { endpoint, keys: ua.keys });
 		service.push.settings(user, { endpoint, turns: "notify" });
+		service.push.settings(user, { endpoint, commandApprovals: true });
 		const agent = service.registry.upsert({
 			harness: "claude",
 			sessionId: "s2",
@@ -473,7 +478,11 @@ describe("push service", () => {
 		const endpoint = "https://web.push.apple.com/quiet";
 		service.push.subscribe(user, { endpoint, keys: ua.keys });
 		expect(
-			service.push.settings(user, { endpoint, previews: false }).previews,
+			service.push.settings(user, {
+				endpoint,
+				previews: false,
+				commandApprovals: true,
+			}).previews,
 		).toBe(false);
 		await until(() => sent.length >= 1);
 		const first = JSON.parse(
@@ -511,6 +520,118 @@ describe("push service", () => {
 			url: "/#/approval/claude%3Aquiet",
 		});
 		expect(body).not.toContain("deploy");
+	});
+
+	test("shell approval pushes respect each device's choice", async () => {
+		const { service, sent } = setup();
+		const silent = "https://web.push.apple.com/silent";
+		const loud = "https://web.push.apple.com/loud";
+		const ua = browser();
+		for (const endpoint of [silent, loud])
+			service.push.subscribe(user, { endpoint, keys: ua.keys });
+		await until(() => sent.length >= 1);
+		sent.length = 0;
+
+		expect(
+			service.push.settings(user, { endpoint: silent }).commandApprovals,
+		).toBe(false);
+		expect(
+			service.push.settings(user, { endpoint: loud, commandApprovals: true })
+				.commandApprovals,
+		).toBe(true);
+		expect(
+			service.push.settings(user, { endpoint: loud, previews: false })
+				.commandApprovals,
+		).toBe(true);
+		service.push.subscribe(user, { endpoint: loud, keys: ua.keys });
+		expect(
+			service.push.settings(user, { endpoint: loud }).commandApprovals,
+		).toBe(true);
+
+		function emit(
+			requestId: string,
+			tool: string,
+			input: Approval["input"],
+			kind?: Approval["kind"],
+		) {
+			service.events.emit("approval", {
+				approval: {
+					requestId,
+					tool,
+					input,
+					kind,
+					agentId: "claude:s1",
+					machine: "studio",
+					inputHash: "0",
+					cwd: null,
+					branch: null,
+					createdAt: 0,
+					expiresAt: 0,
+					state: "pending",
+					sessionRules: null,
+				},
+			});
+		}
+		emit("shell", "Bash", {});
+		emit("acp-execute", "Run a task", {
+			protocolKind: "execute",
+			arguments: { vendorField: "details" },
+			option: "Allow",
+		});
+		emit("acp-legacy", "Run a task", {
+			arguments: { cmd: ["echo", "hi"] },
+			option: "Allow",
+		});
+		emit("acp-edit", "Edit a task", {
+			protocolKind: "edit",
+			arguments: { cmd: "a saved string" },
+			option: "Allow",
+		});
+		emit("file", "Edit", {});
+		emit("question", "Bash", {}, "question");
+		await until(() => sent.length >= 9);
+		const delivered = sent.map((item) => [
+			item.url,
+			JSON.parse(decrypt(Buffer.from(item.body), ua.priv, ua.auth).toString())
+				.id,
+		]);
+		expect(
+			delivered
+				.filter(([url]) => url === loud)
+				.map(([, id]) => id)
+				.sort(),
+		).toEqual([
+			"acp-edit",
+			"acp-execute",
+			"acp-legacy",
+			"file",
+			"question",
+			"shell",
+		]);
+		expect(
+			delivered
+				.filter(([url]) => url === silent)
+				.map(([, id]) => id)
+				.sort(),
+		).toEqual(["acp-edit", "file", "question"]);
+
+		expect(
+			service.push.settings(user, { endpoint: loud, commandApprovals: false })
+				.commandApprovals,
+		).toBe(false);
+		emit("suppressed", "Bash", {});
+		emit("confirm", "Pulsar", {}, "confirm");
+		await until(() => sent.length >= 11);
+		expect(
+			sent
+				.slice(9)
+				.map(
+					(item) =>
+						JSON.parse(
+							decrypt(Buffer.from(item.body), ua.priv, ua.auth).toString(),
+						).id,
+				),
+		).toEqual(["confirm", "confirm"]);
 	});
 
 	test("a usage limit warning names the plan and window, on its own topic", async () => {

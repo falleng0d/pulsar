@@ -2137,6 +2137,7 @@ class Bridge {
 					turn.permissionScope,
 				);
 		const args = permissionArguments(request.toolCall) ?? pending?.input;
+		const protocolKind = request.toolCall.kind ?? pending?.kind;
 		if (!allow || args == null) return deny ? select(deny.optionId) : cancelled;
 		const result = await this.interaction(turn, signal, {
 			kind: "permission",
@@ -2145,7 +2146,11 @@ class Bridge {
 				pending?.title ??
 				request.toolCall.kind ??
 				"ACP tool",
-			input: { arguments: args, option: allow.name },
+			input: {
+				arguments: args,
+				option: allow.name,
+				...(protocolKind && { protocolKind }),
+			},
 		});
 		if (signal.aborted || turn.cancelled) return cancelled;
 		if (result?.decision === "allow-once") return select(allow.optionId);

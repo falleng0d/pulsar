@@ -327,6 +327,7 @@ test("ACP null input and output patches preserve the recorded operation and resu
 			sessionUpdate: "tool_call",
 			toolCallId: "read",
 			title: "Read fixture",
+			kind: "read",
 			rawInput: input,
 			rawOutput: "fixture text",
 		},
@@ -341,7 +342,10 @@ test("ACP null input and output patches preserve the recorded operation and resu
 		scope,
 	);
 	expect(tools.permissionInput("read", other)).toBeUndefined();
-	expect(tools.permissionInput("read", scope)?.input).toEqual(input);
+	expect(tools.permissionInput("read", scope)).toMatchObject({
+		input,
+		kind: "read",
+	});
 	expect(
 		tools.apply(
 			{

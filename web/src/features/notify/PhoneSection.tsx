@@ -3,17 +3,35 @@
  * draws (Konsta, mobile/ui/rows.tsx). The mode opens an action sheet; the
  * in-app note is a switch. State is shared with the desktop (Section.tsx).
  */
-import { BellRingIcon, EyeIcon, MessageSquareIcon } from "lucide-react";
+import {
+	BellRingIcon,
+	EyeIcon,
+	MessageSquareIcon,
+	TerminalIcon,
+} from "lucide-react";
 import { observer } from "../../lib/signals.ts";
 import { showActions } from "../../mobile/ui/actions.ts";
 import { LinkRow, NoteRow, RowIcon, ToggleRow } from "../../mobile/ui/rows.tsx";
-import { inApp, MODES, previews, shownMode, subscribed } from "./prefs.ts";
-import { HELP, useAgentActivity } from "./Section.tsx";
+import {
+	commandApprovals,
+	inApp,
+	MODES,
+	previews,
+	shownMode,
+	subscribed,
+} from "./prefs.ts";
+import { COMMAND_APPROVALS_LABEL, HELP, useAgentActivity } from "./Section.tsx";
 import "./notify.css";
 
 function PhoneImpl() {
-	const { error, busy, choose, toggleInApp, togglePreviews } =
-		useAgentActivity();
+	const {
+		error,
+		busy,
+		choose,
+		toggleInApp,
+		togglePreviews,
+		toggleCommandApprovals,
+	} = useAgentActivity();
 	const current = shownMode();
 	const pick = async () => {
 		await showActions({
@@ -54,6 +72,19 @@ function PhoneImpl() {
 				onChange={(on) => void toggleInApp(on)}
 				setting="in-app-notifications"
 			/>
+			{subscribed.value && (
+				<ToggleRow
+					icon={
+						<RowIcon tone="gray">
+							<TerminalIcon />
+						</RowIcon>
+					}
+					title={COMMAND_APPROVALS_LABEL}
+					checked={commandApprovals.value}
+					onChange={(on) => void toggleCommandApprovals(on)}
+					setting="command-approval-notifications"
+				/>
+			)}
 			{subscribed.value && (
 				<ToggleRow
 					icon={

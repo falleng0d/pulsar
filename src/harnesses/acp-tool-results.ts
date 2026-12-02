@@ -98,9 +98,12 @@ export class AcpToolResults {
 	permissionInput(id: string, scope: symbol | undefined) {
 		if (!scope || id.length > 500) return undefined;
 		const state = this.pending.get(scopedCallId(id));
-		if (state?.permissionScope !== scope || state.rawInput == null)
-			return undefined;
-		return { input: state.rawInput, title: state.title || state.name };
+		if (state?.permissionScope !== scope) return undefined;
+		return {
+			input: state.rawInput,
+			title: state.title || state.name,
+			kind: state.kind,
+		};
 	}
 
 	apply(

@@ -72,6 +72,28 @@ function tables(store: Store): string[] {
 }
 
 describe("migrations", () => {
+	test("a push subscription from before command alerts defaults to off", () => {
+		const path = tempDb();
+		const before = new Store(path);
+		before.db.exec(`
+			ALTER TABLE push_subscriptions DROP COLUMN command_approvals;
+			INSERT INTO push_subscriptions (endpoint, p256dh, auth, login, created_at, previews)
+			VALUES ('https://web.push.apple.com/old', 'key', 'secret', 'owner', 0, 0);
+			PRAGMA user_version = ${SCHEMA_VERSION - 1};
+		`);
+		before.close();
+		const after = new Store(path);
+		expect(
+			after.db
+				.prepare("SELECT previews, command_approvals FROM push_subscriptions")
+				.get(),
+		).toMatchObject({
+			previews: 0,
+			command_approvals: 0,
+		});
+		after.close();
+	});
+
 	test("a 1.x database migrates to the current version with its data intact", () => {
 		const path = tempDb();
 		const old = new DatabaseSync(path);
@@ -83,7 +105,7 @@ describe("migrations", () => {
 		old.close();
 
 		const store = new Store(path);
-		expect(SCHEMA_VERSION).toBe(24);
+		expect(SCHEMA_VERSION).toBe(25);
 		expect(
 			store.db.prepare("SELECT poll FROM search_state LIMIT 1").get(),
 		).toBeUndefined();

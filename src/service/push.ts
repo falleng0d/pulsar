@@ -18,6 +18,7 @@ import {
 } from "../push/webpush.ts";
 import { RpcError } from "../rpc.ts";
 import type { Store } from "../store.ts";
+import { shellCommand, toolKind } from "../transcripts/describe.ts";
 import { authorize } from "./authorize.ts";
 import type { Principal } from "./caller.ts";
 import type { EventBus } from "./events.ts";
@@ -101,7 +102,28 @@ type PerSubscription = (sub: {
 	turns: TurnNotifyMode | null;
 	/** "Show previews on the lock screen". */
 	previews: boolean;
+	commandApprovals: boolean;
 }) => PushPayload | null;
+
+/** ACP permissions wrap the exact provider input with the offered option. */
+function commandPermission(
+	tool: string,
+	input: Record<string, unknown>,
+	harness?: string,
+): boolean {
+	const kind = toolKind(tool);
+	const acp = "arguments" in input && typeof input.option === "string";
+	if (
+		acp &&
+		typeof input.protocolKind === "string" &&
+		input.protocolKind !== "other"
+	)
+		return input.protocolKind === "execute";
+	if (kind === "shell" || (harness === "codex" && tool === "exec")) return true;
+	return (
+		acp && kind === "other" && Boolean(shellCommand(input.arguments).trim())
+	);
+}
 
 export class Push {
 	private keys: VapidKeys | null = null;
@@ -121,6 +143,8 @@ export class Push {
 			if (approval.state !== "pending") return;
 			const ask = (approval.kind ?? "permission") !== "permission";
 			const harness = this.o.registry.find(approval.agentId)?.harness;
+			const shell =
+				!ask && commandPermission(approval.tool, approval.input, harness);
 			const text = approvalNotice(
 				approval,
 				this.refFor(approval.agentId),
@@ -140,9 +164,11 @@ export class Push {
 				...text,
 			};
 			this.send(payload, (row) =>
-				row.previews
-					? payload
-					: { ...payload, ...generic(ask ? "question" : "approval", text) },
+				shell && !row.commandApprovals
+					? null
+					: row.previews
+						? payload
+						: { ...payload, ...generic(ask ? "question" : "approval", text) },
 			);
 		});
 		// Passkey and enrollment changes reach the phone too (at most one push a minute).
@@ -390,9 +416,13 @@ export class Push {
 			db.prepare(
 				"UPDATE push_subscriptions SET previews = ? WHERE endpoint = ?",
 			).run(req.previews ? 1 : 0, req.endpoint);
+		if (typeof req.commandApprovals === "boolean")
+			db.prepare(
+				"UPDATE push_subscriptions SET command_approvals = ? WHERE endpoint = ?",
+			).run(req.commandApprovals ? 1 : 0, req.endpoint);
 		const r = db
 			.prepare(
-				"SELECT turns, in_app, previews FROM push_subscriptions WHERE endpoint = ?",
+				"SELECT turns, in_app, previews, command_approvals FROM push_subscriptions WHERE endpoint = ?",
 			)
 			.get(req.endpoint) as Row | undefined;
 		if (!r)
@@ -402,6 +432,7 @@ export class Push {
 				turns: turns ?? "errors",
 				inApp: req.inApp ?? true,
 				previews: req.previews ?? true,
+				commandApprovals: req.commandApprovals ?? false,
 			};
 		const mode = r.turns as TurnNotifyMode | null;
 		return {
@@ -410,6 +441,7 @@ export class Push {
 			turns: mode !== null && MODES.has(mode) ? mode : "errors",
 			inApp: Number(r.in_app) !== 0,
 			previews: Number(r.previews) !== 0,
+			commandApprovals: Number(r.command_approvals) === 1,
 		};
 	}
 
@@ -435,6 +467,7 @@ export class Push {
 				? per({
 						turns: (r.turns as TurnNotifyMode | null) ?? null,
 						previews: r.previews == null || Number(r.previews) !== 0,
+						commandApprovals: Number(r.command_approvals) === 1,
 					})
 				: payload;
 			if (p)

@@ -471,6 +471,7 @@ const PushSettingsBody = z
 		turns: z.enum(["off", "notify", "sound", "both"]).optional(),
 		inApp: z.boolean().optional(),
 		previews: z.boolean().optional(),
+		commandApprovals: z.boolean().optional(),
 	})
 	.strict();
 

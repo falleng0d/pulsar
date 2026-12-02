@@ -697,6 +697,7 @@ export interface PushSettingsRequest {
 	inApp?: boolean;
 	/** Notifications show names and text on the lock screen. */
 	previews?: boolean;
+	commandApprovals?: boolean;
 }
 
 export interface PushSettings {
@@ -711,6 +712,8 @@ export interface PushSettings {
 	inApp: boolean;
 	/** Show previews on the lock screen (default on). */
 	previews: boolean;
+	/** Push notifications for shell permissions (default off). */
+	commandApprovals: boolean;
 }
 
 /**

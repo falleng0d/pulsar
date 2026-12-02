@@ -2272,6 +2272,7 @@ const pushPrefs = new Map<
 		turns?: "off" | "errors" | "notify" | "sound" | "both";
 		inApp?: boolean;
 		previews?: boolean;
+		commandApprovals?: boolean;
 	}
 >();
 
@@ -3510,6 +3511,7 @@ async function route(
 				turns?: "off" | "errors" | "notify" | "sound" | "both";
 				inApp?: boolean;
 				previews?: boolean;
+				commandApprovals?: boolean;
 			};
 			if (typeof b.endpoint !== "string") throw badRequest("endpoint");
 			const held = pushPrefs.get(b.endpoint);
@@ -3517,6 +3519,8 @@ async function route(
 				if (b.turns) held.turns = b.turns;
 				if (typeof b.inApp === "boolean") held.inApp = b.inApp;
 				if (typeof b.previews === "boolean") held.previews = b.previews;
+				if (typeof b.commandApprovals === "boolean")
+					held.commandApprovals = b.commandApprovals;
 			}
 			return json({
 				subscribed: !!held,
@@ -3524,6 +3528,7 @@ async function route(
 				turns: held?.turns ?? b.turns ?? "errors",
 				inApp: held?.inApp ?? b.inApp ?? true,
 				previews: held?.previews ?? b.previews ?? true,
+				commandApprovals: held?.commandApprovals ?? b.commandApprovals ?? false,
 			});
 		}
 	}
