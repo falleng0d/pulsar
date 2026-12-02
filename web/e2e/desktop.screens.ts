@@ -5,6 +5,7 @@
  */
 import { type Page, test } from "@playwright/test";
 import { addAuthenticator, agentId, resetPasskeys } from "./fixtures.ts";
+import { openContainingWorkGroups } from "./work-groups.ts";
 
 const DIR =
 	process.env.SHOTS_DIR ??
@@ -23,7 +24,7 @@ async function home(page: Page) {
 
 async function session(page: Page, id: string) {
 	await page.goto(`/#/a/${encodeURIComponent(id)}`);
-	await page.locator(".transcript .ev").first().waitFor();
+	await page.locator(".transcript .ev:visible").first().waitFor();
 	await page.waitForTimeout(2000);
 }
 
@@ -46,6 +47,7 @@ test.describe("desktop screens", () => {
 		await session(page, id);
 		await shot(page, "03-session");
 		const edit = page.locator(".ev.tool[data-tool='Edit']").last();
+		await openContainingWorkGroups(edit);
 		await edit.scrollIntoViewIfNeeded();
 		await edit.locator("button").first().click();
 		await edit.locator(".diff").first().waitFor();
@@ -54,6 +56,7 @@ test.describe("desktop screens", () => {
 		await shot(page, "03b-session-diff");
 		const bash = page.locator(".ev.tool[data-tool='Bash']").last();
 		if (await bash.count()) {
+			await openContainingWorkGroups(bash);
 			await bash.evaluate((el) => el.scrollIntoView({ block: "center" }));
 			await page.waitForTimeout(600);
 			await shot(page, "03c-session-bash");

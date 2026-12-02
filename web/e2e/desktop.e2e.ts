@@ -11,6 +11,7 @@ import {
 	test,
 	withPasskey,
 } from "./fixtures.ts";
+import { openContainingWorkGroups, openWorkGroups } from "./work-groups.ts";
 
 test.describe("desktop", () => {
 	test("tree expands and collapses, and stays virtualized", async ({
@@ -75,7 +76,7 @@ test.describe("desktop", () => {
 		await expect(page.locator(".session-header")).toContainText("PR #1402");
 
 		const events = page.locator(".transcript .ev");
-		await expect(events.first()).toBeVisible();
+		await expect(events.filter({ visible: true }).first()).toBeVisible();
 		expect(await events.count()).toBeLessThanOrEqual(300);
 		await expect(page.locator(".load-earlier")).toBeVisible();
 
@@ -100,6 +101,7 @@ test.describe("desktop", () => {
 		const edit = page
 			.locator('.ev.tool[data-tool="Edit"]', { hasText: /\.ts/ })
 			.first();
+		await openContainingWorkGroups(edit);
 		await edit.scrollIntoViewIfNeeded();
 		await expect(edit.locator(".tool-summary")).toHaveText(/\+\d+ [-−]\d+/);
 		await edit.locator("button").first().click();
@@ -598,11 +600,13 @@ test.describe("desktop", () => {
 	}) => {
 		const id = await agentId(request, "fixture=xss");
 		await page.goto(`/#/a/${encodeURIComponent(id)}`);
-		await expect(page.locator(".transcript .ev").first()).toBeVisible();
+		await expect(page.locator(".transcript .ev:visible").first()).toBeVisible();
+		await openWorkGroups(page.locator(".transcript").first());
 		for (const head of await page
-			.locator(".transcript .ev.tool button[data-state]")
+			.locator(".transcript .ev.tool > .ds-tool-head:visible")
 			.all())
-			await head.click();
+			if ((await head.getAttribute("aria-expanded")) !== "true")
+				await head.click();
 		const t = page.locator(".transcript");
 		await expect(t).toContainText("please render me as text");
 		await expect(t).toContainText("peer says hi");
@@ -1074,7 +1078,7 @@ test.describe("desktop", () => {
 			.locator(".tree [data-agent]", { hasText: "codex@apparish" })
 			.first()
 			.click();
-		await expect(page.locator(".transcript .ev").first()).toBeVisible();
+		await expect(page.locator(".transcript .ev:visible").first()).toBeVisible();
 		await page.waitForTimeout(1500);
 		await page.screenshot({ path: `${SHOTS}desktop-main.png` });
 	});
@@ -1160,7 +1164,7 @@ test.describe("desktop extras", () => {
 		const id = await agentId(request, "name=omp@apparish");
 		await page.goto(`/#/a/${encodeURIComponent(id)}`);
 		const events = page.locator(".transcript .ev");
-		await expect(events.first()).toBeVisible();
+		await expect(events.filter({ visible: true }).first()).toBeVisible();
 		const earlier = page.locator(".load-earlier");
 		for (let i = 0; i < 4 && (await earlier.isVisible()); i++) {
 			await earlier.click();

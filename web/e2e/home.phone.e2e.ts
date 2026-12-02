@@ -177,7 +177,7 @@ test.describe("agents tab", () => {
 			},
 			`#/a/${encodeURIComponent(id)}`,
 		);
-		await page.locator(".transcript .ev").first().waitFor();
+		await page.locator(".transcript .ev:visible").first().waitFor();
 		await expect
 			.poll(() =>
 				page.evaluate(

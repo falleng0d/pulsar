@@ -7,8 +7,15 @@
  * iPhone 15/16 Pro's values. NOTCH_SHOTS_DIR saves a screenshot per screen.
  */
 import type { Page } from "@playwright/test";
-import { agentId, expect, ready, test } from "./fixtures.ts";
+import {
+	agentId,
+	expect,
+	ready,
+	scrollConversationUp,
+	test,
+} from "./fixtures.ts";
 import { animationsDone } from "./ui-audit.ts";
+import { expandWorkGroupsForLayout } from "./work-groups.ts";
 
 type Insets = { top: number; bottom: number; left: number; right: number };
 
@@ -151,7 +158,7 @@ const SCREENS: Screen[] = [
 		"agent",
 		async (page, { codex }) => {
 			await page.goto(`/#/a/${encodeURIComponent(codex)}`);
-			await page.locator(".transcript .ev").first().waitFor();
+			await page.locator(".transcript .ev:visible").first().waitFor();
 			await page.locator(".m-composer").waitFor();
 		},
 	],
@@ -165,16 +172,15 @@ const SCREENS: Screen[] = [
 			// to its end (and the prompt on screen): scroll to the top until the
 			// banner shows.
 			const banner = page.locator(".p-approval-banner");
+			await expandWorkGroupsForLayout(
+				page.locator(".p-agent-body .transcript:visible"),
+			);
+			const scroller = page.locator(
+				".p-agent-body .ds-scroller > div:first-child",
+			);
 			await expect
 				.poll(async () => {
-					await page.locator(".p-agent-body").evaluate((body) => {
-						for (const el of body.querySelectorAll("*"))
-							if (
-								el.scrollHeight > el.clientHeight + 5 &&
-								/auto|scroll/.test(getComputedStyle(el).overflowY)
-							)
-								el.scrollTo(0, 0);
-					});
+					await scrollConversationUp(scroller, "top");
 					return banner.isVisible();
 				})
 				.toBe(true);

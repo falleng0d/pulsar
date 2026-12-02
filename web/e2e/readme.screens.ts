@@ -8,6 +8,7 @@
  */
 import { type Page, test } from "@playwright/test";
 import { agentId } from "./fixtures.ts";
+import { openContainingWorkGroups } from "./work-groups.ts";
 
 const DIR =
 	process.env.SHOTS_DIR ??
@@ -127,10 +128,11 @@ test.describe("readme screens", () => {
 			await page.emulateMedia({ colorScheme: scheme });
 			await home(page);
 			await page.goto(`/#/a/${encodeURIComponent(id)}`);
-			await page.locator(".transcript .ev").first().waitFor();
+			await page.locator(".transcript .ev:visible").first().waitFor();
 			await page.waitForTimeout(2000);
 			// Open the last file write, then stay at the bottom of the session.
 			const write = page.locator(".ev.tool[data-tool='Write']").last();
+			await openContainingWorkGroups(write);
 			if (!(await write.locator(".diff, pre").count()))
 				await write.locator("button").first().click();
 			await page.waitForTimeout(500);

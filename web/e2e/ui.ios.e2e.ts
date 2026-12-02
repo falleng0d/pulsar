@@ -58,7 +58,7 @@ const SCREENS: Screen[] = [
 		"agent",
 		async (page, id) => {
 			await page.goto(`/#/a/${encodeURIComponent(id)}`);
-			await page.locator(".transcript .ev").first().waitFor();
+			await page.locator(".transcript .ev:visible").first().waitFor();
 		},
 	],
 	[
@@ -116,7 +116,7 @@ test.describe("phone UI", () => {
 			await expect(page.locator("ion-segment")).toHaveCount(0);
 
 			await page.goto(`/#/a/${encodeURIComponent(id)}`);
-			await page.locator(".transcript .ev").first().waitFor();
+			await page.locator(".transcript .ev:visible").first().waitFor();
 			const dock = page.locator(".m-composer");
 			await expectBarInside(dock, "agent composer", ins);
 			// The field and its send button stay inside the dock's padding.

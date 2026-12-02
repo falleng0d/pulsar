@@ -176,7 +176,7 @@ test.describe("realtime", () => {
 			);
 		});
 		await page.locator(`.tree [data-agent="${id}"]`).click();
-		await expect(page.locator(".transcript .ev").first()).toBeVisible();
+		await expect(page.locator(".transcript .ev:visible").first()).toBeVisible();
 		await subscribed;
 		const text = `realtime line ${Date.now().toString(36)}`;
 		await change(request, { action: "transcript", id, text });

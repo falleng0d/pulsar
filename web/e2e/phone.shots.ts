@@ -613,7 +613,7 @@ test.describe("phone screens", () => {
 		const id = await agentId(request, "name=codex@apparish");
 		await home(page);
 		await page.goto(`/#/a/${encodeURIComponent(id)}`);
-		await page.locator(".transcript .ev").first().waitFor();
+		await page.locator(".transcript .ev:visible").first().waitFor();
 		await page
 			.getByRole("textbox")
 			.last()

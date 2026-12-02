@@ -11,7 +11,7 @@ type Screen = [name: string, open: (page: Page, id: string) => Promise<void>];
 
 const session = async (page: Page, id: string) => {
 	await page.goto(`/#/a/${encodeURIComponent(id)}`);
-	await page.locator(".transcript .ev").first().waitFor();
+	await page.locator(".transcript .ev:visible").first().waitFor();
 };
 
 const SCREENS: Screen[] = [

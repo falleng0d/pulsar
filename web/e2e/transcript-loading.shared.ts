@@ -134,7 +134,7 @@ export function transcriptLoadingSuite(phone: boolean) {
 		// Found: the next page shows it, with no reload (the stream covers
 		// the key, so only the not-found poll can bring it).
 		await change(request, { action: "transcript-missing", id, missing: null });
-		await expect(events(page).first()).toBeVisible();
+		await expect(events(page).filter({ visible: true }).first()).toBeVisible();
 		await expect(skeleton(page)).toHaveCount(0);
 		await expect(notice(page)).toHaveCount(0);
 		expect(await sawNone(page)).toBeNull();
@@ -173,7 +173,7 @@ export function transcriptLoadingSuite(phone: boolean) {
 			quiet: true,
 		});
 		await found;
-		await expect(events(page).first()).toBeVisible();
+		await expect(events(page).filter({ visible: true }).first()).toBeVisible();
 		await expect(notice(page)).toHaveCount(0);
 		// Nothing came live: the poll brought it.
 		expect(await frames(request, id)).toEqual({ frames: 0, watching: 1 });
@@ -205,7 +205,9 @@ export function transcriptLoadingSuite(phone: boolean) {
 			await expect(skeleton(page)).toBeVisible();
 			await expect(notice(page)).toHaveCount(0);
 			await mock(request, "release", { hold: id });
-			await expect(events(page).first()).toBeVisible();
+			await expect(
+				events(page).filter({ visible: true }).first(),
+			).toBeVisible();
 			expect(await sawNone(page)).toBeNull();
 			await expect(notice(page)).toHaveCount(0);
 		} finally {
@@ -241,7 +243,7 @@ export function transcriptLoadingSuite(phone: boolean) {
 		// Found: it shows without a reload (the live stream brings it, as the
 		// daemon's watcher does once it finds the file).
 		await change(request, { action: "transcript-missing", id, missing: null });
-		await expect(events(page).first()).toBeVisible();
+		await expect(events(page).filter({ visible: true }).first()).toBeVisible();
 		await expect(notice(page)).toHaveCount(0);
 		expect(await sawNone(page)).toBeNull();
 	});

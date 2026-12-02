@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test";
 import { agentId, expect, test } from "./fixtures.ts";
 import { realtime } from "./live.shared.ts";
+import { expandWorkGroupsForLayout } from "./work-groups.ts";
 
 /**
  * The phone conversation never scrolls sideways (iPhone mini and narrower):
@@ -113,12 +114,14 @@ async function openAll(page: Page) {
 	const closed = conv.locator(
 		'.ds-tool[data-state="closed"] > .ds-tool-head, .ds-reason[data-state="closed"] > .ds-reason-head',
 	);
-	await closed.first().tap();
 	for (let pass = 0; pass < 3; pass++) {
-		await closed.evaluateAll((heads) => {
+		await expandWorkGroupsForLayout(conv);
+		await closed.filter({ visible: true }).evaluateAll((heads) => {
 			for (const head of heads) (head as HTMLElement).click();
 		});
-		await expect(conv.getByText("Loading…")).toHaveCount(0);
+		await expect(conv.getByText("Loading…")).toHaveCount(0, {
+			timeout: 30_000,
+		});
 		if ((await closed.count()) === 0) break;
 	}
 	await expect(closed).toHaveCount(0);
@@ -132,6 +135,7 @@ for (const width of WIDTHS) {
 			page,
 			request,
 		}) => {
+			test.setTimeout(120_000);
 			const id = await agentId(request, "fixture=blocks");
 			await page.goto(`/#/a/${encodeURIComponent(id)}`);
 			const conv = page.locator(".ds-conv").first();

@@ -1,5 +1,6 @@
 import { expectCleanCopy } from "./copy.ts";
 import { agentId, expect, test } from "./fixtures.ts";
+import { openContainingWorkGroups } from "./work-groups.ts";
 
 /**
  * The shared conversation (src/session/Transcript.tsx) on one platform:
@@ -23,7 +24,7 @@ export function conversationSuite(platform: "desktop" | "phone") {
 			const id = await agentId(request, "name=apparish-auth");
 			await page.goto(`/#/a/${encodeURIComponent(id)}`);
 			const conv = page.locator(".ds-conv").first();
-			await expect(conv.locator(".ev").first()).toBeVisible();
+			await expect(conv.locator(".ev:visible").first()).toBeVisible();
 			await expect(conv).toHaveClass(
 				platform === "phone" ? /ds-conv--phone/ : /ds-conv--desktop/,
 			);
@@ -40,6 +41,7 @@ export function conversationSuite(platform: "desktop" | "phone") {
 			const card = conv
 				.locator('.ev.tool[data-tool="Bash"]:has(.ds-tool-cmd)')
 				.first();
+			await openContainingWorkGroups(card);
 			await expect(card.locator(".ds-tool-verb")).toBeVisible();
 			await card.scrollIntoViewIfNeeded();
 			const fonts = await card.evaluate((el) => ({

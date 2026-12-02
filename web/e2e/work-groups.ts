@@ -16,3 +16,12 @@ export async function openContainingWorkGroups(tool: Locator) {
 	await tool.waitFor({ state: "attached" });
 	while (await closed.count()) await closed.first().click();
 }
+
+/** Set up an expanded transcript for a layout check without scrolling it. */
+export async function expandWorkGroupsForLayout(conversation: Locator) {
+	await conversation
+		.locator("details.ds-work-group:not([open])")
+		.evaluateAll((groups) => {
+			for (const group of groups) (group as HTMLDetailsElement).open = true;
+		});
+}
