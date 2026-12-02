@@ -142,6 +142,32 @@ for (const width of WIDTHS) {
 			await expect(
 				conv.locator('[data-tool="FrobnicateWidget"]'),
 			).toBeAttached();
+			await expandWorkGroupsForLayout(conv);
+			const group = conv
+				.locator(".ds-work-group")
+				.filter({ has: page.locator(".ds-tool + .ds-tool") })
+				.first();
+			const cards = group.locator(":scope > .ds-tool");
+			await expect(cards.nth(1)).toBeVisible();
+			const boxes = await cards.evaluateAll((els) =>
+				els.map((el) => {
+					const { top, bottom } = el.getBoundingClientRect();
+					return { top, bottom };
+				}),
+			);
+			for (let i = 1; i < boxes.length; i++)
+				expect(boxes[i]!.top - boxes[i - 1]!.bottom).toBeGreaterThanOrEqual(6);
+			const head = cards.first().locator(".ds-tool-head");
+			const rowGap = await head.evaluate((el) => {
+				const label = el
+					.querySelector(".ds-tool-verb")!
+					.getBoundingClientRect();
+				const target = el
+					.querySelector(".ds-tool-main")!
+					.getBoundingClientRect();
+				return target.top - label.bottom;
+			});
+			expect(rowGap).toBeGreaterThanOrEqual(1);
 			await openAll(page);
 			expect(await sidewaysOverflow(page)).toEqual([]);
 		});
