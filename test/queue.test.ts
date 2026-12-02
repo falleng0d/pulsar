@@ -206,6 +206,23 @@ describe("what the queue lists", () => {
 		}
 	});
 
+	test("confirmed Codex inputs do not appear as waiting for the turn they entered", async () => {
+		const t = setup();
+		try {
+			const { agent } = t.connect("extension");
+			const registered = t.service.registry.get(agent.id)!;
+			t.service.registry.setStatus(registered, "busy");
+			for (const via of ["codex-queue-start", "codex-queue-consumed"]) {
+				const message = await t.userSend(agent.id, "already submitted");
+				const receipt = t.store.receipt(message.id, agent.id)!;
+				t.store.setReceipt({ ...receipt, via });
+				expect(await t.list(agent.id)).toEqual([]);
+			}
+		} finally {
+			t.done();
+		}
+	});
+
 	test("transcript delivery clears only the matching handed-off attempt and keeps the final reply", async () => {
 		const t = setup();
 		try {

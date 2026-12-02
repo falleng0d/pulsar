@@ -6,12 +6,13 @@ import { type Action, cliUndo, skillFor } from "../setup/actions.ts";
 import { exists, runCli, setTomlKey, tryCli, which } from "../setup/files.ts";
 import { codexTurnFailed } from "../transcripts/turn-outcome.ts";
 import { MAX_BLOCK_SECONDS } from "../types.ts";
-import { headAsync, lastModel, run, statAsync, tailAsync } from "../util.ts";
+import { headAsync, lastModel, statAsync, tailAsync } from "../util.ts";
 import { codexRolloutIdentity } from "./codex-child-ident.ts";
 import { CODEX_THREAD_ID, codexIdent } from "./codex-ident.ts";
 import { codexPending, codexPendingPlan } from "./codex-interactions.ts";
 import { codexNames, searchCodexNames } from "./codex-names.ts";
 import { CodexPlanReview } from "./codex-plan-review.ts";
+import { wakeCodexQueue } from "./codex-queue.ts";
 import {
 	CodexRpcError,
 	codexControlAvailable,
@@ -111,8 +112,30 @@ async function codexTurnRuns(threadId: string): Promise<boolean | null> {
 }
 
 /** Null means Codex has not accepted a steer, so normal queue delivery is safe. */
-async function steerCodexTurn(threadId: string, text: string) {
+async function steerCodexTurn(threadId: string, text: string, child = false) {
 	if (!(await codexControlReady())) return null;
+	if (child) {
+		const [read] = (await codexRpc(
+			[["thread/read", { threadId, includeTurns: false }]],
+			{
+				experimental: true,
+			},
+		).catch(() => [])) as [
+			{
+				thread?: {
+					id?: string;
+					parentThreadId?: string | null;
+					canAcceptDirectInput?: boolean;
+				};
+			}?,
+		];
+		if (
+			read?.thread?.id !== threadId ||
+			!read.thread.parentThreadId ||
+			read.thread.canAcceptDirectInput !== true
+		)
+			return null;
+	}
 	const turn = await latestTurn(threadId).catch(() => null);
 	if (turn?.status !== "inProgress" || !turn.id) return null;
 	const via = "codex-steer";
@@ -172,86 +195,6 @@ const codexWatch = () => {
 	watch ??= new CodexWatch();
 	return watch;
 };
-
-/** Only a loaded child that grants direct input can receive this addressed queue submission. */
-async function deliverCodexSubagent(
-	threadId: string | null,
-	text: string,
-	urgent: boolean,
-) {
-	const via = "codex-queue";
-	if (
-		!threadId ||
-		!CODEX_THREAD_ID.test(threadId) ||
-		!(await codexControlReady())
-	)
-		return {
-			ok: false,
-			via,
-			detail: "Codex subagent is not on the local app server.",
-		};
-	let submitting = false;
-	try {
-		const [result] = (await codexRpc(
-			[["thread/read", { threadId, includeTurns: false }]],
-			{ experimental: true },
-		)) as [
-			{
-				thread?: {
-					id?: string;
-					parentThreadId?: string | null;
-					canAcceptDirectInput?: boolean;
-					status?: { type?: string };
-				};
-			},
-		];
-		const thread = result?.thread;
-		if (
-			thread?.id !== threadId ||
-			!thread.parentThreadId ||
-			thread.canAcceptDirectInput !== true ||
-			!["active", "idle"].includes(thread.status?.type ?? "")
-		)
-			return {
-				ok: false,
-				via,
-				detail: "This Codex subagent no longer accepts direct input.",
-			};
-		if (urgent) {
-			const steered = await steerCodexTurn(threadId, text);
-			if (steered) return steered;
-		}
-		submitting = true;
-		const [receipt] = (await codexRpc(
-			[
-				[
-					"thread/queue/add",
-					{
-						threadId,
-						input: [{ type: "text", text, text_elements: [] }],
-						clientUserMessageId: lazyCrypto().randomUUID(),
-					},
-				],
-			],
-			{ experimental: true },
-		)) as [{ queuedSubmission?: { id?: string } }];
-		return receipt?.queuedSubmission?.id
-			? { ok: true, via }
-			: {
-					ok: false,
-					via,
-					uncertain: true,
-					detail: "Codex did not return a queue receipt.",
-				};
-	} catch (e) {
-		return {
-			ok: false,
-			via,
-			...(submitting && !(e instanceof CodexRpcError) && { uncertain: true }),
-			detail: (e as Error).message,
-		};
-	}
-}
 
 /** Older threads can fall outside the recent rollout search. Use the native thread index. */
 function indexedRollout(id: string): string | null {
@@ -347,29 +290,15 @@ export const codex: HarnessDriver = {
 			return this.canPush(agent) && codexControlAvailable();
 		},
 		async deliver(agent, text, priority) {
-			if (agent.meta.subagentOf)
-				return deliverCodexSubagent(
+			if (priority === "urgent" && agent.sessionId) {
+				const steered = await steerCodexTurn(
 					agent.sessionId,
 					text,
-					priority === "urgent",
+					!!agent.meta.subagentOf,
 				);
-			if (priority === "urgent" && agent.sessionId) {
-				const steered = await steerCodexTurn(agent.sessionId, text);
 				if (steered) return steered;
 			}
-			try {
-				await run("codex", [
-					"queue",
-					"--thread",
-					agent.sessionId!,
-					"--message",
-					text,
-					"--resume",
-				]);
-				return { ok: true, via: "codex-queue" };
-			} catch (e) {
-				return { ok: false, via: "codex-queue", detail: (e as Error).message };
-			}
+			return wakeCodexQueue(agent.sessionId, text, !!agent.meta.subagentOf);
 		},
 	},
 

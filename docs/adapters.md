@@ -27,6 +27,21 @@ Every minute Pulsar tags each agent with the PR it works on, with no network and
 
 Pulsar replaces only the `pr:` tag it added. A `pr:` tag the agent set itself stays.
 
+## Waking an idle session
+
+A wake starts a new turn in the conversation you selected. In Pulsar, check the session’s delivery capability before sending. **Inbox only** means Pulsar can hold your message until that session reads it or gains a wake connection.
+
+| Where the conversation runs | How it receives a wake |
+| --- | --- |
+| A connected managed ACP session | Pulsar sends a prompt on the existing session ID. This works for a provider that can open an authenticated session and accept prompts. |
+| Claude Code, Codex, or OpenCode with a native connection | Pulsar sends through the session’s own inbox, thread queue, or local OpenCode service. |
+| Native pi or OMP | The Pulsar extension submits the prompt. New native launches from Pulsar can load the bundled extension. |
+| An interactive Antigravity terminal | Pulsar needs a connected wake relay or an idle terminal that owns its tmux pane. An ordinary terminal with only the hooks picks up queued messages when the next turn starts. |
+| A Cursor, Copilot, or VS Code chat with only MCP connected | The chat can read its Pulsar inbox. For a new Cursor CLI or Copilot CLI conversation that must wake from your phone, launch its managed ACP integration from Pulsar. |
+| A child conversation | Direct wake requires the parent or provider to expose input for that specific child. The composer identifies when it can only send via the parent. |
+
+When Pulsar discovers a wake connection for the same conversation, it retries messages waiting for delivery. **Don’t wake** messages stay in the inbox. A closed session uses the separate **Resume** action.
+
 ## Per harness
 
 | Session | Send now during a turn | Next turn |
@@ -49,6 +64,8 @@ Pulsar replaces only the `pr:` tag it added. A `pr:` tag the agent set itself st
 **Don't wake** keeps the message in the inbox across all harnesses. A session can read it through Pulsar.
 
 Pulsar setup installs the Antigravity session hooks. If the native conversation summary is missing, a verified model call marks the session as working. A terminal hook confirms when it is idle, including after a cancellation or provider error. An open CLI session picks them up on its next model call. Antigravity CLI 1.5.18 gives its native API connection to shell commands it runs. The setup hooks and MCP server receive no such connection. Until a relay connects, an idle terminal outside tmux receives queued messages on its next turn. In tests, both `agy --conversation` and ACP resume opened a second client for the same ID. The original terminal’s next turn omitted messages submitted through that client. Google’s interactive Remote Control must be enabled in the terminal or at launch. [Antigravity Remote Control](https://antigravity.google/docs/remote-control/) Pulsar reads the native transcript from the conversation database. Managed Antigravity sessions stream their transcript over [ACP](acp.md).
+
+To enable idle wake in an already-open Antigravity CLI session, ask that agent to run `pulsar ls harness=antigravity` once through its own shell tool. Its command environment supplies the connection to the exact live session. Once the relay connects, a normal Pulsar message can start the next turn even after the agent goes idle. A command in a separate terminal does not have that connection. This workflow was tested with Antigravity CLI 1.5.21.
 
 For idle wake through tmux, start Antigravity as the pane process with `tmux new-window 'exec agy'`. A CLI started at an existing shell prompt receives queued messages through its hooks or a connected relay. Pulsar sends terminal input only when pane synchronization is off.
 

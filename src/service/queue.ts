@@ -500,7 +500,12 @@ export class Queue {
 	 * can still be pending even when the sender requested urgent delivery.
 	 */
 	private waitsForIdle(agent: Agent, message: Message, r: Receipt): boolean {
-		if (agent.status !== "busy") return false;
+		if (
+			agent.status !== "busy" ||
+			r.via === "codex-queue-start" ||
+			r.via === "codex-queue-consumed"
+		)
+			return false;
 		const queuedTurn =
 			r.via === "codex-queue" ||
 			(r.via === "extension" && agent.meta.acp === "1");

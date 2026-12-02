@@ -474,8 +474,21 @@ export class PulsarService {
 			this.deliveries.gone(agent);
 		};
 		this.registry.onBack = (agent) => {
-			void this.deliveries.back(agent);
-			void this.router.releaseNextTurn(agent);
+			void this.deliveries
+				.back(agent)
+				.then(async () => {
+					if (this.registry.closed) return;
+					if (this.router.canPush(agent))
+						await this.router.flushQueued(
+							agent,
+							this.deliveries.config.maxAttempts,
+						);
+					else await this.router.releaseNextTurn(agent);
+				})
+				.catch((error) => {
+					if (!this.registry.closed)
+						daemonLog(`delivery after discovery failed: ${error}`);
+				});
 		};
 		this.passkeys = new Passkeys(new SqlitePasskeyStore(this.store));
 		this.approvals = new Approvals({
@@ -658,8 +671,15 @@ export class PulsarService {
 			this.launches.start(user, params),
 		);
 		this.registry.onRelease = (agent) => {
-			void this.router.releaseHeld(agent);
-			void this.router.releaseNextTurn(agent);
+			void this.router
+				.flushQueued(agent, this.deliveries.config.maxAttempts)
+				.then(() => {
+					if (!this.registry.closed) return this.router.releaseHeld(agent);
+				})
+				.catch((error) => {
+					if (!this.registry.closed)
+						daemonLog(`delivery after accepting messages failed: ${error}`);
+				});
 		};
 		const resolveTranscript = opts.transcripts?.resolve ?? driverTranscript;
 		this.issues = new IssueOps({
@@ -1757,6 +1777,9 @@ export class PulsarService {
 				"subagent identity must be proved by its extension",
 			);
 		const protectedMeta = this.checkTakeover(caller, reg);
+		const previousReach = this.registry.get(
+			this.registry.agentId(reg.harness, reg.sessionId, reg.pid),
+		)?.reach;
 		// Sticky per agent: an MCP server with the ack tools makes its agent acks-capable.
 		if (reg.capabilities?.includes("acks")) protectedMeta.acks = "1";
 		const nativeOmp =
@@ -1869,7 +1892,11 @@ export class PulsarService {
 				if (role === "extension" && conversationScope(agent))
 					await this.flushConversation(agent);
 				else if (
-					(role === "extension" || role === "wake") &&
+					(role === "extension" ||
+						role === "wake" ||
+						(role === "mcp" &&
+							previousReach !== "push" &&
+							this.router.canPush(agent))) &&
 					!this.registry.closed
 				)
 					await this.router.flushQueued(

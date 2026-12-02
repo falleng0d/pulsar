@@ -390,7 +390,11 @@ export class Router {
 				target,
 				"queued",
 				NEXT_TURN,
-				"Waiting for the current turn to finish",
+				target.harness === "antigravity" &&
+					target.status === "idle" &&
+					!this.canPush(target)
+					? "Waiting for the next prompt in Antigravity"
+					: "Waiting for the current turn to finish",
 			);
 		}
 		const handoff = Promise.resolve().then(() =>
@@ -764,7 +768,13 @@ export class Router {
 			return receipt;
 		}
 		return result.ok
-			? this.receipt(message.id, target, "sent", result.via, detail)
+			? this.receipt(
+					message.id,
+					target,
+					"sent",
+					result.via,
+					result.detail ?? detail,
+				)
 			: this.receipt(
 					message.id,
 					target,
@@ -779,15 +789,34 @@ export class Router {
 		return this.registry.reachOf(target) === "push";
 	}
 
+	/** Recovery can yield while the operator switches chats or changes inbound policy. */
+	private acceptingRecipient(
+		agentId: string,
+		scope: ReturnType<typeof conversationScope>,
+	) {
+		const current = isLocalSubagentId(agentId)
+			? this.registry.discoveredSubagent(agentId)
+			: this.registry.get(agentId);
+		return current &&
+			current.status !== "gone" &&
+			current.inbound === "accept" &&
+			conversationScope(current) === scope
+			? current
+			: undefined;
+	}
+
 	/** Pushes what arrived while the session had no pulsar connection. */
 	async flushQueued(agent: Agent, maxAttempts?: number) {
+		const scope = conversationScope(agent);
 		for (const queued of this.store.unread(
 			agent.id,
+			LIMITS.inboxCap,
 			undefined,
-			undefined,
-			conversationScope(agent),
+			scope,
 		)) {
 			if (this.registry.closed) break;
+			const current = this.acceptingRecipient(agent.id, scope);
+			if (!current || !this.canPush(current)) break;
 			const msg = this.store.getMessage(queued.id);
 			if (!msg) continue;
 			const receipt = this.store.receipt(msg.id, agent.id);
@@ -804,20 +833,25 @@ export class Router {
 			const attempt = receipt.attempt ?? 1;
 			const push: PushMessage =
 				attempt > 1 && maxAttempts ? { ...msg, attempt, maxAttempts } : msg;
-			this.handedOff(msg, agent, await this.push(push, sender, agent));
+			this.handedOff(msg, current, await this.push(push, sender, current));
 		}
 		if (!this.registry.closed) await this.releaseNextTurn(agent);
 	}
 
 	/** Releases held messages once the agent accepts again. */
 	async releaseHeld(agent: Agent) {
-		for (const msg of this.store.held(agent.id, conversationScope(agent))) {
+		const scope = conversationScope(agent);
+		for (const msg of this.store.held(agent.id, scope)) {
+			if (this.registry.closed) break;
+			const current = this.acceptingRecipient(agent.id, scope);
+			if (!current) break;
+			if (this.store.receipt(msg.id, current.id)?.state !== "held") continue;
 			const sender = this.registry.senderOf(msg);
-			const queued = this.receipt(msg.id, agent, "queued", null, null);
+			const queued = this.receipt(msg.id, current, "queued", null, null);
 			this.handedOff(
 				msg,
-				agent,
-				msg.priority !== "fyi" ? await this.push(msg, sender, agent) : queued,
+				current,
+				msg.priority !== "fyi" ? await this.push(msg, sender, current) : queued,
 			);
 		}
 	}

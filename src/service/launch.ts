@@ -1,9 +1,18 @@
 import { createHash } from "node:crypto";
-import { mkdtemp, realpath, rm, stat } from "node:fs/promises";
+import { mkdtemp, readFile, realpath, rm, stat } from "node:fs/promises";
 import { homedir as osHome, tmpdir, userInfo } from "node:os";
-import { basename, dirname, isAbsolute, join, relative } from "node:path";
+import {
+	basename,
+	dirname,
+	isAbsolute,
+	join,
+	relative,
+	resolve,
+} from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 import { canonicalJson, sha256hex } from "../canonical.ts";
+import { bundledCliEntry } from "../client.ts";
 import { exec } from "../exec.ts";
 import { runGit, worktreeRoot } from "../git-write.ts";
 import { ACP_PROVIDERS } from "../harnesses/acp-catalog.ts";
@@ -11,6 +20,7 @@ import { validAcpModeId } from "../harnesses/acp-controls.ts";
 import { ACP_LAUNCH_AUTH_ENV } from "../harnesses/acp-identity.ts";
 import { launchable } from "../harnesses/catalog.ts";
 import { driverFor } from "../harnesses/index.ts";
+import { piAgentDir } from "../harnesses/pi-paths.ts";
 import type {
 	CommandCatalog,
 	LaunchHarness,
@@ -23,6 +33,7 @@ import type {
 } from "../http/wire.ts";
 import { processSnapshot } from "../processes.ts";
 import { RpcError } from "../rpc.ts";
+import { getPath } from "../setup/files.ts";
 import type { Store } from "../store.ts";
 import { capture, newSession, panePid, type TmuxOptions } from "../tmux.ts";
 import type { Agent, ReceiptState } from "../types.ts";
@@ -70,27 +81,112 @@ function preferredAcpBinary(id: LaunchHarness) {
 	return id === "omp" ? undefined : ACP_BINARIES.get(id);
 }
 
+const shellQuote = (arg: string) => `'${arg.replaceAll("'", "'\\''")}'`;
+
 /** The program run by the login shell in a new tmux pane. */
 export function harnessCommand(
 	h: LaunchHarness,
 	resumeArgs?: string[],
 	forceNative = false,
+	extension?: string,
 ): string {
-	// A provider session ID is opaque. Quote each argument for the login shell.
-	if (resumeArgs)
-		return `exec ${resumeArgs.map((arg) => `'${arg.replaceAll("'", "'\\''")}'`).join(" ")}`;
 	const entry = LAUNCH_HARNESSES[h];
+	const nativeExt = extension && (h === "pi" || h === "omp");
+	const nativeCommand = (argv: string[]) =>
+		`exec ${(nativeExt && argv[0] === entry.bin ? [...argv, "--extension", extension] : argv).map(shellQuote).join(" ")}`;
+	// A provider session ID is opaque. Quote each argument for the login shell.
+	if (resumeArgs) return nativeCommand(resumeArgs);
 	const acp = `exec pulsar acp ${entry.id}`;
 	if ("managed" in entry) return acp;
-	const native = `exec ${entry.bin}`;
+	const native = nativeExt ? nativeCommand([entry.bin]) : `exec ${entry.bin}`;
 	if (forceNative) return native;
 	const binary = preferredAcpBinary(h);
 	// Use this pane's PATH so launch remains correct after a cached options
 	// probe or when the login shell chooses a different PATH in this folder.
 	// Keep the selection script portable across login shells.
 	return binary
-		? `exec /bin/sh -c 'case "$(command -v pulsar 2>/dev/null):$(command -v ${binary} 2>/dev/null)" in /*:/*) ${acp} ;; *) ${native} ;; esac'`
+		? `exec /bin/sh -c ${shellQuote(`case "$(command -v pulsar 2>/dev/null):$(command -v ${binary} 2>/dev/null)" in /*:/*) ${acp} ;; *) ${native} ;; esac`)}`
 		: native;
+}
+
+/** Native pi/OMP need a local extension to accept input and acknowledge delivery. */
+async function launchExtension(
+	harness: LaunchHarness,
+	cwd: string,
+): Promise<string | undefined> {
+	if (harness !== "pi" && harness !== "omp") return;
+	const cli = await bundledCliEntry();
+	const extension = cli.endsWith(".js")
+		? join(dirname(cli), "extension.js")
+		: fileURLToPath(new URL("../../dist/extension.js", import.meta.url));
+	if (!(await stat(extension).catch(() => null))?.isFile()) return;
+	const dir = piAgentDir(harness);
+	try {
+		if (harness === "pi") {
+			if (await piExtensionConfigured([join(cwd, ".pi"), dir], extension))
+				return;
+		} else {
+			const lock = await launchConfig(
+				join(dirname(dir), "plugins", "omp-plugins.lock.json"),
+			);
+			if (getPath(lock, ["plugins", "pulsar"]) !== undefined) return;
+		}
+		return extension;
+	} catch {
+		// An invalid or unreadable config does not prove the extension is absent.
+	}
+}
+
+async function launchConfig(file: string): Promise<unknown> {
+	try {
+		return JSON.parse(await readFile(file, "utf8"));
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+		return null;
+	}
+}
+
+function piLocalPath(dir: string, source: string): string {
+	return resolve(
+		dir,
+		source.startsWith("~/") ? join(homedir(), source.slice(2)) : source,
+	);
+}
+
+/** Respect exact package installs and explicit resource filters in both pi scopes. */
+export async function piExtensionConfigured(dirs: string[], extension: string) {
+	const bundle = await realpath(extension);
+	for (const dir of dirs) {
+		const config = await launchConfig(join(dir, "settings.json"));
+		const packages = getPath(config, ["packages"]);
+		for (const item of Array.isArray(packages) ? packages : []) {
+			const source =
+				typeof item === "string" ? item : getPath(item, ["source"]);
+			if (typeof source !== "string" || !source) continue;
+			if (
+				/^npm:pulsar(?:@[^\s]+)?$/.test(source) ||
+				/^(?:git:)?(?:https:\/\/)?github\.com\/yocontra\/pulsar(?:\.git)?(?:[@#][^\s]+)?$/.test(
+					source,
+				)
+			)
+				return true;
+			const manifest = await launchConfig(
+				join(piLocalPath(dir, source), "package.json"),
+			).catch(() => null);
+			if (getPath(manifest, ["name"]) === "pulsar") return true;
+		}
+		const paths = getPath(config, ["extensions"]);
+		for (const entry of Array.isArray(paths) ? paths : []) {
+			if (typeof entry !== "string" || !entry) continue;
+			// Both an explicit inclusion and an explicit exclusion take precedence.
+			const source = entry.startsWith("!") ? entry.slice(1) : entry;
+			if (
+				(await realpath(piLocalPath(dir, source)).catch(() => null)) === bundle
+			)
+				return true;
+		}
+	}
+	return false;
 }
 
 /**
@@ -420,10 +516,20 @@ export class Launches {
 		return sh && isAbsolute(sh) ? sh : "/bin/sh";
 	}
 
-	private command(h: LaunchHarness, args?: string[], native?: boolean): string {
+	private async command(
+		h: LaunchHarness,
+		cwd: string,
+		args?: string[],
+		native?: boolean,
+	) {
 		if (this.d.command) return this.d.command(h, args);
 
-		return harnessCommand(h, args, native);
+		return harnessCommand(
+			h,
+			args,
+			native,
+			!args || args[0] === h ? await launchExtension(h, cwd) : undefined,
+		);
 	}
 
 	/**
@@ -833,7 +939,7 @@ export class Launches {
 					: []),
 				this.shell(),
 				"-lic",
-				this.command(s.harness, args, run.params.native),
+				await this.command(s.harness, s.cwd, args, run.params.native),
 			],
 			this.d.tmux,
 		);

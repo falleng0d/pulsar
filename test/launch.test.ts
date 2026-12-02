@@ -40,6 +40,7 @@ import {
 	Launches,
 	parseLaunchParams,
 	parseProbe,
+	piExtensionConfigured,
 	terminalDialog,
 } from "../src/service/launch.ts";
 import { SessionHistory } from "../src/service/session-history.ts";
@@ -377,6 +378,79 @@ describe("launch params and commands", () => {
 		expect(harnessCommand("omp")).toBe("exec omp");
 		expect(harnessCommand("antigravity")).toBe("exec pulsar acp antigravity");
 		expect(harnessCommand("copilot")).toBe("exec pulsar acp copilot");
+	});
+
+	test("a bundled extension accompanies only native pi and OMP launch args", () => {
+		const extension = "/a path/reader's extension.js";
+		const bin = mkdtempSync(join(root, "launch-extensions-"));
+		for (const command of ["pi", "omp", "pulsar"])
+			writeFileSync(join(bin, command), "#!/bin/sh\nprintf '%s\\n' \"$@\"\n", {
+				mode: 0o755,
+			});
+		const run = (command: string) =>
+			execFileSync("/bin/sh", ["-c", command], {
+				env: { PATH: bin },
+				encoding: "utf8",
+			})
+				.trimEnd()
+				.split("\n");
+		expect(run(harnessCommand("pi", undefined, false, extension))).toEqual([
+			"--extension",
+			extension,
+		]);
+		expect(
+			run(
+				harnessCommand(
+					"omp",
+					["omp", "--session", "existing"],
+					false,
+					extension,
+				),
+			),
+		).toEqual(["--session", "existing", "--extension", extension]);
+		writeFileSync(join(bin, "pi-acp"), "#!/bin/sh\n", { mode: 0o755 });
+		expect(run(harnessCommand("pi", undefined, false, extension))).toEqual([
+			"acp",
+			"pi",
+		]);
+		expect(run(harnessCommand("pi", undefined, true, extension))).toEqual([
+			"--extension",
+			extension,
+		]);
+	});
+
+	test("pi's project and user settings identify only the actual Pulsar package or extension", async () => {
+		const dir = mkdtempSync(join(root, "pi-launch-packages-"));
+		const projectDir = join(dir, ".pi");
+		const agentDir = join(dir, "agent");
+		const other = join(dir, "pulsar-unrelated");
+		const pulsar = join(dir, "version");
+		for (const folder of [projectDir, agentDir, other, pulsar])
+			mkdirSync(folder);
+		const extension = join(pulsar, "extension.js");
+		writeFileSync(extension, "");
+		writeFileSync(join(other, "package.json"), '{"name":"unrelated"}');
+		writeFileSync(join(pulsar, "package.json"), '{"name":"pulsar"}');
+		const write = (folder: string, value: object) =>
+			writeFileSync(join(folder, "settings.json"), JSON.stringify(value));
+		const configured = () =>
+			piExtensionConfigured([projectDir, agentDir], extension);
+		write(projectDir, {
+			packages: [{ source: "../pulsar-unrelated", extensions: [] }],
+			extensions: [`!${extension}.unrelated`],
+		});
+		write(agentDir, { packages: ["npm:pulsar-unrelated@1.0.0"] });
+		expect(await configured()).toBe(false);
+		write(projectDir, { extensions: [`!${extension}`] });
+		expect(await configured()).toBe(true);
+		write(projectDir, {});
+		write(agentDir, { packages: ["../version"] });
+		expect(await configured()).toBe(true);
+		write(agentDir, {});
+		write(projectDir, { packages: [{ source: "../version", extensions: [] }] });
+		expect(await configured()).toBe(true);
+		write(projectDir, { extensions: ["../version/extension.js"] });
+		expect(await configured()).toBe(true);
 	});
 
 	test("params are checked as they arrive", () => {

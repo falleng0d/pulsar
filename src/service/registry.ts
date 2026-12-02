@@ -127,7 +127,7 @@ export class Registry {
 	/** Set by the service: an agent's session ended (tracked messages wait for it). */
 	onGone?: (agent: Agent) => void;
 	onSessionClosed?: (agent: Agent) => void;
-	/** Set by the service: an agent is new to this daemon or back from gone. */
+	/** Set by the service: a scan discovered an agent, its return, or a new wake route. */
 	onBack?: (agent: Agent) => void;
 	onNativeHookChange?: (agent: Agent) => void;
 	/** The rest of the pool (federation); null on a node with no pool links. */
@@ -1040,7 +1040,12 @@ export class Registry {
 		if (previousStatus !== "idle" && agent.status === "idle")
 			this.waiters.resolveIdle(agent);
 		// A registration notifies the service itself, once its connection is bound.
-		if ((!existing || existing.status === "gone") && !input.registered)
+		if (
+			!input.registered &&
+			(!existing ||
+				existing.status === "gone" ||
+				(existing.reach === "pull" && agent.reach === "push"))
+		)
 			this.onBack?.(agent);
 		else if (existing && existing.name !== name)
 			this.events.emit("agent", { action: "update", agent: toPublic(agent) });
@@ -2102,7 +2107,7 @@ export class Registry {
 		) {
 			const before = me.inbound;
 			me.inbound = p.inbound as InboundPolicy;
-			if (before === "hold" && me.inbound === "accept") this.onRelease(me);
+			if (before !== "accept" && me.inbound === "accept") this.onRelease(me);
 		}
 		this.store.saveIdentity(
 			me.id,

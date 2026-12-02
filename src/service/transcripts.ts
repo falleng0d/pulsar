@@ -153,16 +153,21 @@ export class Transcripts {
 	}
 
 	private events(agentId: string, events: TranscriptEvent[]) {
-		for (const event of events)
-			if (
-				(event.role === "user" || event.role === "peer") &&
-				event.pulsar?.messageId
-			)
-				this.onInput?.(
-					agentId,
-					event.pulsar.messageId,
-					event.pulsar.attempt ?? 1,
-				);
+		const agent = this.lookup(agentId);
+		// The managed bridge journals outgoing prompts before the provider accepts them.
+		// Its own acknowledgments are authoritative for parent and child delivery.
+		if (agent && agent.meta.acp !== "1" && agent.meta.acpChild !== "1") {
+			for (const event of events)
+				if (
+					(event.role === "user" || event.role === "peer") &&
+					event.pulsar?.messageId
+				)
+					this.onInput?.(
+						agentId,
+						event.pulsar.messageId,
+						event.pulsar.attempt ?? 1,
+					);
+		}
 		return this.previews?.events(agentId, events) ?? events;
 	}
 

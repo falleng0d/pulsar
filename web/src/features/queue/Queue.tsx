@@ -168,7 +168,9 @@ function Row({ item }: { item: QueueItem }) {
 					},
 				);
 			else if (r.receipt?.via === "codex-queue")
-				toast("Queued for the next turn");
+				toast("Accepted by the Codex queue", {
+					description: r.receipt.detail ?? undefined,
+				});
 			else toast("Sent with urgent priority");
 		} catch (e) {
 			if (!(e instanceof ProveCancelled))

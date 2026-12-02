@@ -129,8 +129,9 @@ test("only live Codex children explicitly accepting app-server input advertise d
 	);
 });
 
-test("the Codex adapter checks the loaded child and queues one message for that exact thread", async () => {
+test("the Codex adapter starts one message in the exact idle child thread", async () => {
 	let accepting = true;
+	let item: { id: string; clientUserMessageId: unknown } | undefined;
 	server.handlers.set("thread/read", (params) => {
 		expect(params).toEqual({ threadId: childId, includeTurns: false });
 		return {
@@ -148,7 +149,16 @@ test("the Codex adapter checks the loaded child and queues one message for that 
 			input: [{ type: "text", text: "Child-only message", text_elements: [] }],
 			clientUserMessageId: expect.stringMatching(/^[0-9a-f-]{36}$/),
 		});
-		return { queuedSubmission: { id: "receipt" } };
+		item = { id: "receipt", clientUserMessageId: params.clientUserMessageId };
+		return { queuedSubmission: item };
+	});
+	server.handlers.set("thread/queue/list", () => ({ data: [item] }));
+	server.handlers.set("thread/queue/start", (params) => {
+		expect(params).toEqual({
+			threadId: childId,
+			queuedSubmissionId: "receipt",
+		});
+		return { turn: { id: "new-turn", status: "inProgress" } };
 	});
 	expect(
 		await codex.push!.deliver(
@@ -157,7 +167,7 @@ test("the Codex adapter checks the loaded child and queues one message for that 
 			"normal",
 			"Operator",
 		),
-	).toEqual({ ok: true, via: "codex-queue" });
+	).toEqual({ ok: true, via: "codex-queue-start" });
 	accepting = false;
 	expect(
 		await codex.push!.deliver(
@@ -171,7 +181,13 @@ test("the Codex adapter checks the loaded child and queues one message for that 
 		server.calls
 			.filter((call) => !["initialize", "initialized"].includes(call.method))
 			.map((call) => call.method),
-	).toEqual(["thread/read", "thread/queue/add", "thread/read"]);
+	).toEqual([
+		"thread/read",
+		"thread/queue/add",
+		"thread/queue/list",
+		"thread/queue/start",
+		"thread/read",
+	]);
 });
 
 test("a Codex queue rejection does not retry or reroute the child's message", async () => {
@@ -204,13 +220,78 @@ test("a Codex queue rejection does not retry or reroute the child's message", as
 	]);
 });
 
-function activeChild(accepts = true) {
+test("concurrent root sends start one turn and leave the other in Codex’s own queue", async () => {
+	let status = "idle";
+	let item: { id: string; clientUserMessageId: unknown } | undefined;
+	server.handlers.set("thread/read", () => ({
+		thread: { id: parentId, status: { type: status } },
+	}));
+	server.handlers.set("thread/queue/add", (params) => {
+		item = {
+			id: "submission",
+			clientUserMessageId: params.clientUserMessageId,
+		};
+		return { queuedSubmission: item };
+	});
+	server.handlers.set("thread/queue/list", () => ({ data: [item] }));
+	server.handlers.set("thread/queue/start", (params) => {
+		expect(params).toEqual({
+			threadId: parentId,
+			queuedSubmissionId: "submission",
+		});
+		status = "active";
+		return { turn: { id: "turn", status: "inProgress" } };
+	});
+	const send = (text: string) =>
+		codex.push!.deliver(parent, text, "normal", "Operator");
+	expect(await Promise.all([send("First"), send("Second")])).toMatchObject([
+		{ ok: true, via: "codex-queue-start" },
+		{ ok: true, via: "codex-queue" },
+	]);
+	expect(
+		server.calls.filter((call) => call.method === "thread/queue/start"),
+	).toHaveLength(1);
+	expect(
+		server.calls.filter((call) => call.method === "thread/queue/add"),
+	).toHaveLength(2);
+});
+
+test("a lost Codex receipt behind a prior item remains with the provider without a second enqueue", async () => {
+	activeChild(true, "idle");
+	let item: { id: string; clientUserMessageId: unknown } | undefined;
+	server.handlers.set("thread/queue/add", (params) => {
+		item = {
+			id: "new-submission",
+			clientUserMessageId: params.clientUserMessageId,
+		};
+		server.dropClients();
+		return {};
+	});
+	server.handlers.set("thread/queue/list", () => ({
+		data: [{ id: "existing", clientUserMessageId: "existing-client-id" }, item],
+	}));
+	expect(
+		await codex.push!.deliver(child, "New item", "normal", "Operator"),
+	).toMatchObject({
+		ok: true,
+		via: "codex-queue",
+		detail: expect.stringContaining("not yet confirmed"),
+	});
+	expect(
+		server.calls.filter((call) => call.method === "thread/queue/add"),
+	).toHaveLength(1);
+	expect(
+		server.calls.some((call) => call.method === "thread/queue/start"),
+	).toBe(false);
+});
+
+function activeChild(accepts = true, status = "active") {
 	server.handlers.set("thread/read", () => ({
 		thread: {
 			id: childId,
 			parentThreadId: parentId,
 			canAcceptDirectInput: accepts,
-			status: { type: "active" },
+			status: { type: status },
 		},
 	}));
 }
@@ -243,14 +324,18 @@ test("a turn that ends before steering receives the input through the child queu
 		data: [{ id: "just-ended", status: "inProgress" }],
 	}));
 	server.handlers.set("turn/steer", () => {
+		activeChild(true, "idle");
 		throw new Error("no active turn to steer");
 	});
-	server.handlers.set("thread/queue/add", () => ({
-		queuedSubmission: { id: "queued-once" },
+	server.handlers.set("thread/queue/add", (params) => ({
+		queuedSubmission: {
+			id: "queued-once",
+			clientUserMessageId: params.clientUserMessageId,
+		},
 	}));
 	expect(
 		await codex.push!.deliver(child, "Keep this input", "urgent", "Operator"),
-	).toEqual({ ok: true, via: "codex-queue" });
+	).toMatchObject({ ok: true, via: "codex-queue" });
 	expect(
 		server.calls.filter((call) => call.method === "thread/queue/add"),
 	).toHaveLength(1);
@@ -325,7 +410,7 @@ test("nested Codex children keep their own workspace and exact archived rollout 
 });
 
 test("a missing or lost Codex child queue receipt is terminal to avoid duplicate delivery", async () => {
-	activeChild();
+	activeChild(true, "idle");
 	for (const lost of [false, true]) {
 		server.handlers.set("thread/queue/add", () => {
 			if (lost) server.dropClients();

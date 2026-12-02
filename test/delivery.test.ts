@@ -347,6 +347,69 @@ describe("a scanned session pushed through its harness driver", () => {
 		}
 	});
 
+	test.each(["accept", "hold", "refuse"] as const)(
+		"native discovery wakes pending input exactly once under the %s policy",
+		async (policy) => {
+			const pushed: string[] = [];
+			let ready = false;
+			const driver: HarnessDriver = {
+				id: "wake-discovery",
+				label: "Native wake discovery",
+				matchProcess: () => false,
+				push: {
+					canPush: (agent) => agent.meta.ready === "yes",
+					deliver: async (_agent, text) => {
+						pushed.push(text);
+						return { ok: true, via: "fixture" };
+					},
+				},
+			};
+			const scan = {
+				intervalMs: 60_000,
+				sessions: (): Scanned[] => [
+					{
+						harness: driver.id,
+						sessionId: "exact",
+						pid: process.pid,
+						cwd: null,
+						status: "idle",
+						meta: { ready: ready ? "yes" : "no" },
+					},
+				],
+			};
+			DRIVERS.push(driver);
+			try {
+				const { registry } = daemon.service;
+				await registry.runScan(driver.id, scan);
+				const target = registry.get(driver.id + ":exact")!;
+				const sender = await session("wake-source");
+				for (const priority of ["fyi", "normal", "urgent"]) {
+					const sent = await sender.call<SendResult>("send", {
+						to: target.name,
+						body: "Wake test " + priority,
+						priority,
+					});
+					expect(sent.receipts[0]?.state).toBe("queued");
+				}
+				expect(pushed).toEqual([]);
+				registry.setIdentity(target, { inbound: policy });
+				ready = true;
+				await registry.runScan(driver.id, scan);
+				if (policy !== "accept") {
+					expect(pushed).toEqual([]);
+					registry.setIdentity(registry.get(target.id)!, { inbound: "accept" });
+				}
+				await until(() => pushed.length === 2);
+				await registry.runScan(driver.id, scan);
+				expect(pushed).toHaveLength(2);
+				expect(pushed[0]).toContain("Wake test normal");
+				expect(pushed[1]).toContain("Wake test urgent");
+			} finally {
+				DRIVERS.splice(DRIVERS.indexOf(driver), 1);
+			}
+		},
+	);
+
 	test("an uncertain native handoff ends delivery without replay", async () => {
 		let attempts = 0;
 		const scan = {
