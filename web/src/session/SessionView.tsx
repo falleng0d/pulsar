@@ -20,6 +20,7 @@ import {
 	terminalItem,
 } from "../lib/store.ts";
 import { CodexPlan, useCodexPlan } from "./CodexPlan.tsx";
+import { CommandDraft } from "./CommandDraft.ts";
 import { ConversationView, TranscriptSkeleton } from "./ConversationView.tsx";
 import { Transcript, type TranscriptProps } from "./Transcript.tsx";
 import {
@@ -181,20 +182,26 @@ function SessionViewImpl({
 						onRetry={() => void t.refetch()}
 					/>
 				)}
-				<Transcript
-					events={windowed}
-					variant={mobile ? "phone" : "desktop"}
-					agent={agent}
-					streamingIds={streaming}
-					working={working}
-					messageActions={messageActions}
-					promptAt={promptAt}
-					proposalAt={
-						proposalEvent
-							? { eventId: proposalEvent.id, node: planAction }
-							: null
+				<CommandDraft.Provider
+					value={
+						agent && !agent.archived && can("send") ? { id: agent.id } : null
 					}
-				/>
+				>
+					<Transcript
+						events={windowed}
+						variant={mobile ? "phone" : "desktop"}
+						agent={agent}
+						streamingIds={streaming}
+						working={working}
+						messageActions={messageActions}
+						promptAt={promptAt}
+						proposalAt={
+							proposalEvent
+								? { eventId: proposalEvent.id, node: planAction }
+								: null
+						}
+					/>
+				</CommandDraft.Provider>
 				{!proposalEvent && last === newest && planAction}
 				{!promptAt && prompt}
 				{term && (

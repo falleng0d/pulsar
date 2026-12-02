@@ -30,7 +30,7 @@ import { type ComposerSlotProps, Slot } from "../lib/registry.tsx";
 import { navigate } from "../lib/router.ts";
 import { observer } from "../lib/signals.ts";
 import { commandLine, composerCommandAgent } from "../lib/slash.ts";
-import { onReceipts, watchReceipts } from "../lib/store.ts";
+import { attention, onReceipts, watchReceipts } from "../lib/store.ts";
 import { proveAsk } from "../prove/state.ts";
 import {
 	PromptInput,
@@ -464,6 +464,31 @@ function ComposerImpl({
 		}
 	};
 
+	const queueTarget =
+		target.kind === "agent"
+			? target.agent.id
+			: target.kind === "ids" && target.ids.length === 1 && !viaParent
+				? target.ids[0]
+				: undefined;
+	const prompt =
+		queueTarget &&
+		attention.value.find(
+			(item) =>
+				item.agent.id === queueTarget ||
+				item.agent.address === queueTarget ||
+				item.approval?.agentId === queueTarget,
+		);
+	const reason =
+		target.kind === "agent" ? target.agent.needsYou?.reason : undefined;
+	const queueMessage = prompt
+		? prompt.kind === "terminal" ||
+			(prompt.kind === "approval" &&
+				(!prompt.approval ||
+					(prompt.approval.state === "pending" &&
+						(prompt.approval.kind ?? "permission") === "permission")))
+		: reason === "approval" || reason === "terminal";
+	const sendLabel = queueMessage ? "Queue message" : "Send";
+
 	const start = async (text: string) => {
 		if (!text.trim() && !draft.ready().length) return;
 		if (draft.blocked() || phase !== "idle" || !ta.current) return;
@@ -606,8 +631,8 @@ function ComposerImpl({
 					<PromptInputSubmit
 						className="send-btn m-send"
 						status={status}
-						aria-label="Send"
-						title={blocked ?? "Send"}
+						aria-label={sendLabel}
+						title={blocked ?? sendLabel}
 						disabled={!canSend}
 					>
 						{status === "ready" || status === "error" ? (
@@ -676,15 +701,15 @@ function ComposerImpl({
 							</label>
 						</PromptInputTools>
 						<span className="composer-hint hide-mobile">
-							<Kbd keys={["mod", "enter"]} /> Send
+							<Kbd keys={["mod", "enter"]} /> {sendLabel}
 						</span>
 						<Slot name="composer.right" {...slot} />
 						{!stopMode && (
 							<PromptInputSubmit
 								className="send-btn"
 								status={status}
-								aria-label="Send"
-								title={blocked ?? withKeys("Send", ["mod", "enter"])}
+								aria-label={sendLabel}
+								title={blocked ?? withKeys(sendLabel, ["mod", "enter"])}
 								disabled={!canSend}
 							>
 								{status === "ready" || status === "error" ? (

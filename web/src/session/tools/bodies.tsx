@@ -57,6 +57,8 @@ export interface BodyProps {
 	isError: boolean;
 	layout: "split" | "unified";
 	done: boolean;
+	/** A recorded interruption tied to an original command call. */
+	retryable?: boolean;
 	/** The agent's project folder (its cwd), when known. */
 	agentCwd?: string | null;
 	/** The folder the log recorded for this call, when it says. */

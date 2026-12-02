@@ -112,7 +112,9 @@ export function composerSuite(platform: "desktop" | "phone") {
 			"done",
 		);
 		const send = page.waitForRequest((r) => r.url().endsWith("/api/v1/send"));
-		await composer.getByRole("button", { name: "Send", exact: true }).click();
+		await composer
+			.getByRole("button", { name: /^(?:Send|Queue message)$/ })
+			.click();
 		expect((await send).postDataJSON()).toMatchObject({
 			ids: [child],
 			body: expect.stringContaining("child-note.txt"),
@@ -195,7 +197,9 @@ export function composerSuite(platform: "desktop" | "phone") {
 			),
 		).toBeVisible();
 		// Files alone are a message.
-		const send = composer.getByRole("button", { name: "Send", exact: true });
+		const send = composer.getByRole("button", {
+			name: /^(?:Send|Queue message)$/,
+		});
 		await expect(send).toBeEnabled();
 		await composer.locator(".composer-input").fill("Look at these");
 		await send.click();
@@ -246,7 +250,9 @@ export function composerSuite(platform: "desktop" | "phone") {
 			},
 		]);
 		await expect(tiles.first()).toHaveAttribute("data-state", "failed");
-		const send = composer.getByRole("button", { name: "Send", exact: true });
+		const send = composer.getByRole("button", {
+			name: /^(?:Send|Queue message)$/,
+		});
 		await composer.locator(".composer-input").fill("with a file");
 		await expect(send).toBeDisabled();
 		await expect(send).toHaveAttribute(
@@ -395,7 +401,9 @@ export function composerSuite(platform: "desktop" | "phone") {
 				r.request().method() === "POST" &&
 				new URL(r.url()).pathname === "/api/v1/send",
 		);
-		await shown.getByRole("button", { name: "Send", exact: true }).click();
+		await shown
+			.getByRole("button", { name: /^(?:Send|Queue message)$/ })
+			.click();
 		const r = await sent;
 		expect(r.ok()).toBe(true);
 		expect(r.request().postDataJSON()).toMatchObject({
@@ -470,7 +478,7 @@ export function composerSuite(platform: "desktop" | "phone") {
 				"uploading",
 			);
 			await expect(
-				shown.getByRole("button", { name: "Send", exact: true }),
+				shown.getByRole("button", { name: /^(?:Send|Queue message)$/ }),
 			).toBeDisabled();
 		} finally {
 			await page.evaluate(() =>
@@ -505,7 +513,9 @@ export function composerSuite(platform: "desktop" | "phone") {
 					new URL(r.url()).pathname === "/api/v1/send",
 			);
 		const sending = nextSend();
-		await composer.getByRole("button", { name: "Send", exact: true }).click();
+		await composer
+			.getByRole("button", { name: /^(?:Send|Queue message)$/ })
+			.click();
 		const original = await sending;
 		const { messageId } = await original.json();
 		const note = page.locator(".ds-delivery").last();
@@ -539,12 +549,12 @@ export function composerSuite(platform: "desktop" | "phone") {
 		const stop = composer.getByRole("button", { name: "Stop turn" });
 		await expect(stop).toBeVisible();
 		await expect(
-			composer.getByRole("button", { name: "Send", exact: true }),
+			composer.getByRole("button", { name: /^(?:Send|Queue message)$/ }),
 		).toHaveCount(0);
 		await composer.locator(".composer-input").fill("wait");
 		await expect(stop).toHaveCount(0);
 		await expect(
-			composer.getByRole("button", { name: "Send", exact: true }),
+			composer.getByRole("button", { name: /^(?:Send|Queue message)$/ }),
 		).toBeVisible();
 		await composer.locator(".composer-input").fill("");
 		await stop.click();

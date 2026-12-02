@@ -35,7 +35,7 @@ export async function openUnproven(
 
 /** Sends the draft with the Send button (Enter adds a newline on desktop). */
 const send = (composer: ReturnType<Page["locator"]>) =>
-	composer.getByRole("button", { name: "Send", exact: true }).click();
+	composer.getByRole("button", { name: /^(?:Send|Queue message)$/ }).click();
 
 export function slashSuite(platform: "desktop" | "phone") {
 	test(`the exact child owns its slash catalog and execution (${platform})`, async ({

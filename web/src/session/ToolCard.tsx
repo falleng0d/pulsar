@@ -404,6 +404,12 @@ export function ToolCard({
 		isError,
 		layout,
 		done,
+		retryable:
+			!!call &&
+			!call.tool?.truncated &&
+			input === rawInput &&
+			!!res?.tool?.detail?.interrupted &&
+			!res.tool.detail.denied,
 		agentCwd,
 		...(call?.tool?.cwd ? { callCwd: call.tool.cwd } : {}),
 	};

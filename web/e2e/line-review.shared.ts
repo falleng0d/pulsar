@@ -38,7 +38,7 @@ export async function reviewDiffLines(page: Page, phone: boolean) {
 	);
 	if (phone) await expect(page).toHaveURL(/#\/a\//);
 	await expect(
-		page.getByRole("button", { name: "Send", exact: true }).last(),
+		page.getByRole("button", { name: /^(?:Send|Queue message)$/ }).last(),
 	).toBeEnabled();
 }
 

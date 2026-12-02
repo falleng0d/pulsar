@@ -17,7 +17,8 @@ import {
 import { age } from "../lib/format.ts";
 import { Slot } from "../lib/registry.tsx";
 import { navigate, route } from "../lib/router.ts";
-import { findAgent } from "../lib/store.ts";
+import { can, findAgent } from "../lib/store.ts";
+import { CommandDraft } from "./CommandDraft.ts";
 import { ConversationView, TranscriptSkeleton } from "./ConversationView.tsx";
 import { SubagentStop } from "./SubagentStop.tsx";
 import { Transcript, type TranscriptProps } from "./Transcript.tsx";
@@ -154,33 +155,43 @@ export function SubagentView({
 						onRetry={() => void t.refetch()}
 					/>
 				)}
-				<Transcript
-					messageActions={messageActions}
-					events={windowed}
-					streamingIds={streaming}
-					variant={variant}
-					agent={
-						sub
-							? {
-									name: sub.name,
-									id: workspace?.id,
-									cwd: workspace?.cwd,
-									harness: sub.harness,
-									// A running subagent's last turn has no change summary yet.
-									state: sub.state === "running" ? "busy" : undefined,
-								}
+				<CommandDraft.Provider
+					value={
+						sub && messaging && !unavailable && can("send")
+							? { id: sub.id, viaParent }
 							: null
 					}
-					working={sub?.state === "running" && windowed.at(-1)?.role === "user"}
-					// Its siblings' names here take their colors from the parent's list.
-					subagent={
-						sub && {
-							...sub,
-							rootSessionId: parent?.sessionId,
-							rootName: parent?.name,
+				>
+					<Transcript
+						messageActions={messageActions}
+						events={windowed}
+						streamingIds={streaming}
+						variant={variant}
+						agent={
+							sub
+								? {
+										name: sub.name,
+										id: workspace?.id,
+										cwd: workspace?.cwd,
+										harness: sub.harness,
+										// A running subagent's last turn has no change summary yet.
+										state: sub.state === "running" ? "busy" : undefined,
+									}
+								: null
 						}
-					}
-				/>
+						working={
+							sub?.state === "running" && windowed.at(-1)?.role === "user"
+						}
+						// Its siblings' names here take their colors from the parent's list.
+						subagent={
+							sub && {
+								...sub,
+								rootSessionId: parent?.sessionId,
+								rootName: parent?.name,
+							}
+						}
+					/>
+				</CommandDraft.Provider>
 				{item?.approval && <PromptInline item={item} mobile={mobile} />}
 			</ConversationView>
 			{sub && messaging && (
