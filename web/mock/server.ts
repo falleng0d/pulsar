@@ -2489,6 +2489,7 @@ async function approvalRoute(
 			agent.needs = undefined;
 			agent.approval = undefined;
 			agent.statusSince = Date.now();
+			pushApproval(done);
 		}
 		broadcastAttention();
 		return json({ won: true, approval: done });

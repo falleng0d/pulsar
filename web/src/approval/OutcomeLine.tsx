@@ -2,11 +2,17 @@ import {
 	CircleCheckIcon,
 	CircleMinusIcon,
 	CircleSlashIcon,
+	ClockIcon,
 } from "lucide-react";
 import { useState } from "react";
 import { hrefFor, route } from "../lib/router.ts";
 import { nextAttention } from "./attention.ts";
 import { openAttention } from "./focus.ts";
+
+export const awaitingProvider = (outcome: string) =>
+	outcome.startsWith("Answer submitted. Waiting for provider confirmation.");
+export const unconfirmedProvider = (outcome: string) =>
+	outcome.startsWith("Provider did not confirm your answer.");
 
 /** An answered prompt in the conversation: one line where its card was. */
 export function OutcomeLine({
@@ -30,7 +36,10 @@ export function OutcomeLine({
 				role="status"
 				id="approval"
 			>
-				{/^(Connection closed|Closed:)/.test(outcome) ? (
+				{awaitingProvider(outcome) ? (
+					<ClockIcon aria-hidden="true" />
+				) : unconfirmedProvider(outcome) ||
+					/^(Connection closed|Closed:)/.test(outcome) ? (
 					<CircleMinusIcon aria-hidden="true" />
 				) : no ? (
 					<CircleSlashIcon aria-hidden="true" />

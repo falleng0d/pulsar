@@ -62,6 +62,63 @@ test.describe("interactions", () => {
 		await change(request, { action: "restore" });
 	});
 
+	test("a server approval shows waiting before the provider confirms", async ({
+		page,
+		request,
+		context,
+	}) => {
+		const { id } = await change(request, {
+			action: "add-agent",
+			name: "Provider approval fixture",
+			harness: "opencode",
+		});
+		await page.goto(localhostBase());
+		await withPasskey(page, request, context);
+		await change(request, { action: "needs-you", id });
+		const response = await request.get("/api/v1/attention", {
+			headers: { "X-Pulsar": "1" },
+		});
+		const approval = ((await response.json()) as AttentionList).items.find(
+			(item) => item.approval?.agentId === id,
+		)!.approval!;
+		const path = `/api/v1/approvals/${encodeURIComponent(approval.requestId)}/decide`;
+		let decision:
+			| { data: unknown; headers: Record<string, string> }
+			| undefined;
+		await page.route(`**${path}`, async (route) => {
+			decision = {
+				data: route.request().postDataJSON(),
+				headers: route.request().headers(),
+			};
+			await route.fulfill({
+				json: {
+					won: true,
+					approval: {
+						...approval,
+						state: "awaiting-provider",
+						outcome: "Answer submitted. Waiting for provider confirmation.",
+					},
+				},
+			});
+		});
+		await page.goto(`${localhostBase()}/#/approval/${encodeURIComponent(id)}`);
+		const card = page.locator(".prompt-inline .approval-card");
+		await expect(card).toBeVisible({ timeout: 15_000 });
+		await card.getByRole("button", { name: /allow once/i }).click();
+		await proveInSheet(page);
+		const outcome = page.locator(".prompt-outcome");
+		await expect(outcome).toContainText("Waiting for provider confirmation.");
+		await expect(outcome.locator(".lucide-clock")).toBeVisible();
+		expect(decision).toBeDefined();
+		const confirmed = await request.post(
+			`${localhostBase()}${path}`,
+			decision!,
+		);
+		expect(confirmed.ok()).toBe(true);
+		await expect(outcome).toContainText(/Allowed once by/);
+		await expect(outcome.locator(".lucide-circle-check")).toBeVisible();
+	});
+
 	test("Needs You groups typed requests and checks the next request after answering", async ({
 		browserName,
 		page,

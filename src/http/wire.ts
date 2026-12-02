@@ -393,12 +393,15 @@ export type ApprovalDecision =
 	| "answer";
 
 /**
- * Where a prompt stands. `answered-locally`: someone answered on the agent's
- * own screen first. `expired`: the daemon stopped waiting; the agent's own
- * prompt decides.
+ * Where a prompt stands. `awaiting-provider` holds an app decision until the
+ * provider answers. `provider-unconfirmed` means Pulsar has no confirmation
+ * that it took effect. `answered-locally` indicates the agent's own prompt
+ * closed first. `expired` means the daemon stopped waiting.
  */
 export type ApprovalState =
 	| "pending"
+	| "awaiting-provider"
+	| "provider-unconfirmed"
 	| "allowed"
 	| "denied"
 	| "answered-locally"

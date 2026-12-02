@@ -1,3 +1,4 @@
+import { canonicalJson } from "../canonical.ts";
 import type { HarnessDriver, ServerPrompt } from "../harnesses/types.ts";
 import type { Agent } from "../types.ts";
 import {
@@ -26,7 +27,10 @@ export const SERVER_PROMPT_TIMEOUT_MS = 86_400_000;
  */
 export class ServerInteractions {
 	/** Per open prompt: aborted when it leaves the harness's list (answered there). */
-	private open = new Map<string, AbortController>();
+	private open = new Map<
+		string,
+		{ gone: AbortController; signature: string }
+	>();
 	private readonly o: {
 		registry: Registry;
 		approvals: Approvals;
@@ -57,8 +61,9 @@ export class ServerInteractions {
 				children.set(child.sessionId, null);
 		}
 		let pending: ServerPrompt[];
+		let agents: Agent[];
 		try {
-			const agents = this.o.registry
+			agents = this.o.registry
 				.all()
 				.filter((a) => a.harness === harness && a.meta.acp !== "1");
 			for (const owner of children.values())
@@ -82,12 +87,15 @@ export class ServerInteractions {
 				this.o.registry.agentId(harness, p.sessionId, null);
 			const key = `${harness}:${JSON.stringify([address, p.sessionId, p.key])}`;
 			seen.add(key);
-			if (this.open.has(key)) continue;
+			const signature = canonicalJson(p);
+			const prior = this.open.get(key);
+			if (prior?.signature === signature) continue;
+			prior?.gone.abort();
 			const gone = new AbortController();
-			this.open.set(key, gone);
+			this.open.set(key, { gone, signature });
 			// Forgets the prompt, so a later poll relays it again if it still waits.
 			const drop = () => {
-				if (this.open.get(key) === gone) this.open.delete(key);
+				if (this.open.get(key)?.gone === gone) this.open.delete(key);
 			};
 			let asked: Promise<InteractionResult | null>;
 			let agent: Agent;
@@ -113,6 +121,41 @@ export class ServerInteractions {
 						...(p.readOnly ? { readOnly: true } : {}),
 					},
 					binding?.child,
+					p.readOnly
+						? undefined
+						: async (result) => {
+								const current = await source
+									.pending(agents)
+									.then((items) =>
+										items.filter(
+											(candidate) =>
+												candidate.sessionId === p.sessionId &&
+												candidate.key === p.key,
+										),
+									)
+									.catch(() => []);
+								if (
+									!gone.signal.aborted &&
+									current.length === 1 &&
+									canonicalJson(current[0]) === signature &&
+									(await source.reply(current[0]!, result).catch(() => false))
+								)
+									return true;
+								if (this.o.approvals.stopping) return false;
+								this.o.approvals.notice(
+									"reply-failed",
+									`Your answer to ${agent.name} (${p.tool}) was not confirmed by ${harness} on ${this.o.registry.machine}. Check the current prompt there or in the app.`,
+								);
+								this.o.approvals.audit(
+									{ kind: "agent", agentId: agent.id },
+									"interaction.reply-failed",
+									binding ? `${agent.id}:${p.key}` : `${harness}:${p.key}`,
+									{ decision: result.decision },
+									false,
+								);
+								drop();
+								return false;
+							},
 				);
 			} catch {
 				// Refused (asked twice) or the agent is gone: try again next poll.
@@ -120,31 +163,14 @@ export class ServerInteractions {
 				continue;
 			}
 			void asked
-				.then(async (r) => {
-					// The card's time ran out while the harness still waits: the
-					// next poll opens a new one, so it stays answerable.
-					if (!r) return drop();
-					const ok = await source.reply(p, r).catch(() => false);
-					if (ok) return;
-					// The app showed it answered, but the harness still waits:
-					// say so in every tab, record it, and show the prompt again
-					// on the next poll.
-					this.o.approvals.notice(
-						"reply-failed",
-						`Your answer to ${agent.name} (${p.tool}) did not reach ${harness} on ${this.o.registry.machine}. Answer it there or in the new card.`,
-					);
-					this.o.approvals.audit(
-						{ kind: "agent", agentId: agent.id },
-						"interaction.reply-failed",
-						binding ? `${agent.id}:${p.key}` : `${harness}:${p.key}`,
-						{ decision: r.decision },
-						false,
-					);
-					drop();
+				.then((result) => {
+					// The card timed out or the provider closed the prompt. A
+					// later poll can open a fresh card if it is still pending.
+					if (!result) drop();
 				})
 				.catch(drop);
 		}
-		for (const [key, gone] of this.open)
+		for (const [key, { gone }] of this.open)
 			if (key.startsWith(`${harness}:`) && !seen.has(key)) {
 				this.open.delete(key);
 				// Answered in the harness (or by the app, already settled): ends
@@ -174,7 +200,7 @@ export class ServerInteractions {
 	}
 
 	stop() {
-		for (const gone of this.open.values()) gone.abort();
+		for (const { gone } of this.open.values()) gone.abort();
 		this.open.clear();
 	}
 }

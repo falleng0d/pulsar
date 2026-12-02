@@ -187,7 +187,10 @@ type Row = Record<string, string | number | null>;
 /** A terminal wait shows within a scan or two of the relayed prompt expiring. */
 const TERMINAL_GAP_MS = 60_000;
 
+type ProviderReply = (result: InteractionResult) => Promise<boolean>;
+
 interface Waiting {
+	providerReply?: ProviderReply;
 	resolve: (d: InteractionResult | null) => void;
 	timer: NodeJS.Timeout;
 	check: LocalAnswerCheck | null;
@@ -266,6 +269,7 @@ export class Approvals {
 	 */
 	remote: RemoteApprovals | null = null;
 	private waiting = new Map<string, Waiting>();
+	private readonly providerReplies = new Set<string>();
 	private poll: NodeJS.Timeout | null = null;
 	private readonly o: Pick<
 		ApprovalsOptions,
@@ -374,6 +378,13 @@ export class Approvals {
 			"UPDATE approvals SET state = 'expired', answered_by = 'restart', decided_at = ? WHERE id = ? AND state = 'pending'",
 		);
 		for (const id of stale) expire.run(this.now(), id);
+		for (const row of this.o.store.db
+			.prepare("SELECT id FROM approvals WHERE state = 'awaiting-provider'")
+			.all()) {
+			const id = String(row.id);
+			if (!this.providerReplies.has(id))
+				this.providerFinished(id, "provider-unconfirmed");
+		}
 	}
 
 	get passkeys(): Passkeys {
@@ -382,6 +393,8 @@ export class Approvals {
 
 	stop() {
 		this.stopping = true;
+		for (const id of this.providerReplies)
+			this.providerFinished(id, "provider-unconfirmed");
 		for (const id of [...this.waiting.keys()])
 			this.finish(id, "expired", { answeredBy: "stopped" }, null);
 		if (this.poll) clearInterval(this.poll);
@@ -480,6 +493,7 @@ export class Approvals {
 		caller: Caller,
 		req: InteractionRequest,
 		child?: Agent,
+		providerReply?: ProviderReply,
 	): Promise<InteractionResult | null> {
 		const parent = this.caller(caller, "interaction.ask");
 		const agent = child ?? parent;
@@ -509,6 +523,7 @@ export class Approvals {
 			timeoutMs: Math.min(req.timeoutMs ?? MAX_ASK_MS, MAX_ASK_MS),
 			transcriptPath: null,
 			inputHash,
+			providerReply,
 		});
 	}
 
@@ -658,6 +673,7 @@ export class Approvals {
 			timeoutMs: number;
 			transcriptPath: string | null;
 			inputHash?: string;
+			providerReply?: ProviderReply;
 		},
 	): Promise<InteractionResult | null> {
 		const now = this.now();
@@ -774,6 +790,7 @@ export class Approvals {
 					}
 				}
 			this.waiting.set(id, {
+				providerReply: rec.providerReply,
 				resolve,
 				timer,
 				check,
@@ -969,7 +986,12 @@ export class Approvals {
 			sessionRules: storedRules(grant),
 		};
 		const at = Number(r.decided_at ?? 0);
-		if (state === "allowed" || state === "denied") {
+		if (state === "awaiting-provider") {
+			a.outcome = "Answer submitted. Waiting for provider confirmation.";
+		} else if (state === "provider-unconfirmed") {
+			a.outcome =
+				"Provider did not confirm your answer. Check the current prompt.";
+		} else if (state === "allowed" || state === "denied") {
 			const d = r.decision as ApprovalDecision;
 			const who = (r.decided_by as string | null) || "you";
 			const { method, device } = decidedHow(r);
@@ -1347,6 +1369,21 @@ export class Approvals {
 		return this.settle(p, login, id, body.decision, note, answer, signer);
 	}
 
+	/** Update the same card only when the provider's reply settles. */
+	private providerFinished(
+		id: string,
+		state: "allowed" | "denied" | "provider-unconfirmed",
+	) {
+		if (!this.providerReplies.delete(id) && this.stopping) return;
+		const updated = this.o.store.db
+			.prepare(`
+			UPDATE approvals SET state = ?, decided_at = ?
+			WHERE id = ? AND state = 'awaiting-provider'
+		`)
+			.run(state, this.now(), id);
+		if (Number(updated.changes)) this.emit(id);
+	}
+
 	/** Ends a pending prompt with a verified app decision (first answer wins). */
 	private settle(
 		p: Principal,
@@ -1370,9 +1407,12 @@ export class Approvals {
 			signer.method === "passkey session"
 				? signer.method
 				: proverMethod(human?.os);
+		const providerReply = this.waiting.get(id)?.providerReply;
+		const decided = allowed ? "allowed" : "denied";
+		const result = { decision, answer, note };
 		const won = this.finish(
 			id,
-			allowed ? "allowed" : "denied",
+			providerReply ? "awaiting-provider" : decided,
 			{
 				answeredBy: "app",
 				decision,
@@ -1384,8 +1424,18 @@ export class Approvals {
 				signer: { ...signer, method },
 				on,
 			},
-			{ decision, answer, note },
+			result,
 		);
+		if (won && providerReply) {
+			this.providerReplies.add(id);
+			void Promise.resolve()
+				.then(() => !this.stopping && providerReply(result))
+				.then(
+					(ok) =>
+						this.providerFinished(id, ok ? decided : "provider-unconfirmed"),
+					() => this.providerFinished(id, "provider-unconfirmed"),
+				);
+		}
 		this.audit(p, "approval.decide", id, {
 			decision,
 			won,

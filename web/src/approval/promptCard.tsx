@@ -3,7 +3,13 @@
  * signing flow with its states, and the pieces of the phone sheet that look
  * the same for both.
  */
-import { CircleCheckIcon, CircleXIcon, TimerIcon } from "lucide-react";
+import {
+	CircleCheckIcon,
+	CircleMinusIcon,
+	CircleXIcon,
+	ClockIcon,
+	TimerIcon,
+} from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { ApiError, ProveCancelled } from "../api/client.ts";
 import type {
@@ -18,7 +24,11 @@ import { approvals } from "../lib/store.ts";
 import { proveHuman } from "../prove/state.ts";
 import { answered } from "./attention.ts";
 import { machineUrl } from "./machine.ts";
-import { NextRequest } from "./OutcomeLine.tsx";
+import {
+	awaitingProvider,
+	NextRequest,
+	unconfirmedProvider,
+} from "./OutcomeLine.tsx";
 import {
 	NeedsProof,
 	RemoteNeedsProof,
@@ -108,9 +118,12 @@ export function usePromptCard(ap: Approval, autofocus: boolean | undefined) {
 			);
 			setResult({
 				state: res.approval.state,
-				text: res.won
-					? (res.approval.outcome ?? done)
-					: `Already answered: ${res.approval.outcome ?? `${done.toLowerCase()} elsewhere`}`,
+				text:
+					res.won ||
+					res.approval.state === "awaiting-provider" ||
+					res.approval.state === "provider-unconfirmed"
+						? (res.approval.outcome ?? done)
+						: `Already answered: ${res.approval.outcome ?? `${done.toLowerCase()} elsewhere`}`,
 			});
 		} catch (err) {
 			if (err instanceof RemoteNeedsProof) {
@@ -138,7 +151,11 @@ export function usePromptCard(ap: Approval, autofocus: boolean | undefined) {
 				)?.approval;
 				if (resolved?.outcome)
 					setResult({
-						text: `Already answered: ${resolved.outcome}`,
+						text:
+							resolved.state === "awaiting-provider" ||
+							resolved.state === "provider-unconfirmed"
+								? resolved.outcome
+								: `Already answered: ${resolved.outcome}`,
 						state: resolved.state,
 					});
 				else setError(err.message);
@@ -222,7 +239,11 @@ export function MobileOutcome({
 }) {
 	return (
 		<div className={`m-outcome${denied ? " denied" : ""}`} role="status">
-			{denied ? (
+			{awaitingProvider(outcome) ? (
+				<ClockIcon className="size-9" aria-hidden="true" />
+			) : unconfirmedProvider(outcome) ? (
+				<CircleMinusIcon className="size-9" aria-hidden="true" />
+			) : denied ? (
 				<CircleXIcon className="size-9" />
 			) : (
 				<CircleCheckIcon className="size-9" />

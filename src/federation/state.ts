@@ -317,6 +317,8 @@ const TURN_FRESH_MS = 10 * 60_000;
 
 const APPROVAL_STATES = new Set<ApprovalState>([
 	"pending",
+	"awaiting-provider",
+	"provider-unconfirmed",
 	"allowed",
 	"denied",
 	"answered-locally",

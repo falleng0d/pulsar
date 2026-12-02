@@ -208,6 +208,80 @@ describe("server interactions", () => {
 		]);
 	});
 
+	test("the same card remains unconfirmed until the provider responds", async () => {
+		const { service, relay } = setup();
+		const auth = await enroll(service);
+		let acknowledge!: (accepted: boolean) => void;
+		const s = fakeServer(
+			[PERM],
+			() =>
+				new Promise((resolve) => {
+					acknowledge = resolve;
+				}),
+		);
+		await relay.poll("opencode", s.source);
+		const aid = service.registry.agentId("opencode", "ses_1", null);
+		const id = service.approvals.pendingFor(aid)[0]!.requestId;
+		const states: string[] = [];
+		cleanups.push(
+			service.events.on("approval", ({ approval }) => {
+				if (approval.requestId === id) states.push(approval.state);
+			}),
+		);
+		const result = await approve(service, auth, id);
+		expect(result).toMatchObject({
+			won: true,
+			approval: { state: "awaiting-provider" },
+		});
+		expect(service.approvals.current(aid)).toBeNull();
+		expect(s.replies).toHaveLength(1);
+		await relay.poll("opencode", s.source);
+		expect(service.approvals.pendingFor(aid)).toEqual([]);
+		acknowledge(true);
+		await Promise.resolve();
+		await Promise.resolve();
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(states).toEqual(["awaiting-provider", "allowed"]);
+		expect(service.approvals.get(id)?.outcome).toMatch(/^Allowed once/);
+	});
+
+	test("a stale answer cannot reach a replacement with the same provider ID", async () => {
+		const { service, relay } = setup();
+		const auth = await enroll(service);
+		const s = fakeServer([PERM]);
+		await relay.poll("opencode", s.source);
+		const aid = service.registry.agentId("opencode", "ses_1", null);
+		const stale = service.approvals.pendingFor(aid)[0]!;
+		const options = await service.approvals.options(
+			user,
+			rp,
+			stale.requestId,
+			"allow-once",
+		);
+		const replacement = {
+			...PERM,
+			input: { action: "shell", resources: ["pwd"] },
+		};
+		s.set([replacement]);
+		await service.approvals.decide(user, rp, stale.requestId, {
+			decision: "allow-once",
+			assertion: auth.assert(
+				(options as { options: { challenge: string } }).options,
+			),
+		});
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(s.replies).toEqual([]);
+		expect(service.approvals.get(stale.requestId)?.state).toBe(
+			"provider-unconfirmed",
+		);
+		await relay.poll("opencode", s.source);
+		const fresh = service.approvals.pendingFor(aid)[0]!;
+		expect(fresh.requestId).not.toBe(stale.requestId);
+		expect(fresh.input).toEqual(replacement.input);
+		await approve(service, auth, fresh.requestId);
+		expect(s.replies).toHaveLength(1);
+	});
+
 	test("a prompt that leaves the server's list was answered there", async () => {
 		const { service, relay } = setup();
 		await enroll(service);
@@ -250,11 +324,12 @@ async function approve(
 	id: string,
 ) {
 	const o = await service.approvals.options(user, rp, id, "allow-once");
-	await service.approvals.decide(user, rp, id, {
+	const result = await service.approvals.decide(user, rp, id, {
 		decision: "allow-once",
 		assertion: auth.assert((o as { options: { challenge: string } }).options),
 	});
 	await new Promise((r) => setTimeout(r, 0));
+	return result;
 }
 
 describe("server interactions: prompts shown again", () => {
@@ -361,7 +436,10 @@ describe("server interactions: prompts shown again", () => {
 			// Every tab is told the answer did not get through.
 			expect(notices).toHaveLength(1);
 			expect(notices[0]!.kind).toBe("reply-failed");
-			expect(notices[0]!.message).toContain("did not reach opencode on studio");
+			expect(notices[0]!.message).toContain(
+				"was not confirmed by opencode on studio",
+			);
+			expect(service.approvals.get(first)?.state).toBe("provider-unconfirmed");
 			const audit = service.store.db
 				.prepare("SELECT op, target, ok FROM audit WHERE op = ?")
 				.all("interaction.reply-failed");

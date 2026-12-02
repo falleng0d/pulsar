@@ -346,8 +346,17 @@ export async function decideConfirmed(
 	try {
 		const { requestId, decision, ...opts } = vars;
 		const r = await signAndDecide(requestId, decision, opts);
-		client.setQueryData(keys.approval(requestId), r.approval);
-		return r;
+		const approval = client.setQueryData<Approval>(
+			keys.approval(requestId),
+			(previous) =>
+				r.approval.state === "awaiting-provider" &&
+				previous &&
+				previous.state !== "pending" &&
+				previous.state !== "awaiting-provider"
+					? previous
+					: r.approval,
+		);
+		return { ...r, approval: approval ?? r.approval };
 	} finally {
 		void client.invalidateQueries({ queryKey: keys.attention() });
 	}
