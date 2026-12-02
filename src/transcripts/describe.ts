@@ -35,13 +35,20 @@ export type ToolKind =
 	| "other";
 
 /** How the target reads: a path, a command, a search query, a URL, a name, words. */
-export type TargetAs = "path" | "cmd" | "query" | "url" | "name" | "text";
+export type TargetAs =
+	| "path"
+	| "cmd"
+	| "code"
+	| "query"
+	| "url"
+	| "name"
+	| "text";
 
 export interface ToolLine {
 	kind: ToolKind;
 	/** "Ran", "Searched the web for", "Called"... (past tense once done). */
 	verb: string;
-	target?: { text: string; as: TargetAs };
+	target?: { text: string; as: TargetAs; lang?: string };
 	/** Short facts from the call alone: "3 of 7 done", "lines 10–40", "Python". */
 	facts: string[];
 }
@@ -426,6 +433,26 @@ const LANG: Record<string, string> = {
 	ruby: "Ruby",
 };
 
+/** Bare script calls run JavaScript; structured calls name their language. */
+export function scriptLanguage(input: unknown): string | null {
+	return typeof input === "string"
+		? "javascript"
+		: str(rec(input).language) || null;
+}
+
+function scriptPreview(code: string, input: unknown): ToolLine["target"] {
+	const text = code.trim();
+	if (!text) return undefined;
+	const end = text.indexOf("\n");
+	const length = Math.min(end < 0 ? text.length : end, 80);
+	const lang = scriptLanguage(input);
+	return {
+		as: "code",
+		text: text.slice(0, length) + (length < text.length ? " …" : ""),
+		...(lang && { lang }),
+	};
+}
+
 /** Describes a call from its name and arguments (`done`: past tense). */
 export function describeCall(
 	name: string,
@@ -507,7 +534,7 @@ export function describeCall(
 				return {
 					kind,
 					verb: v("Ran script", "Running script"),
-					target: t(oneLine(input, 60), "text"),
+					target: scriptPreview(input, input),
 					facts,
 				};
 			}
@@ -518,7 +545,9 @@ export function describeCall(
 					lang ? `Ran ${lang}` : "Ran code",
 					lang ? `Running ${lang}` : "Running code",
 				),
-				target: t(str(a.title) || str(a.i) || oneLine(str(a.code), 60), "text"),
+				target:
+					t(str(a.title) || str(a.i), "text") ??
+					scriptPreview(str(a.code), input),
 				facts,
 			};
 		}

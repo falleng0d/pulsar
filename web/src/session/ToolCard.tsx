@@ -115,11 +115,12 @@ function Target({ line }: { line: ToolLine }) {
 	if (!t) return null;
 	const first = t.text.split("\n")[0]!;
 	switch (t.as) {
+		case "code":
 		case "cmd":
 			return (
 				<InlineCode
 					code={first + (t.text.includes("\n") ? " …" : "")}
-					lang="bash"
+					lang={t.as === "cmd" ? "bash" : (t.lang ?? "text")}
 					className="ds-tool-cmd"
 				/>
 			);

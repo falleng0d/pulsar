@@ -154,7 +154,23 @@ describe("commandRun: one shape for every harness", () => {
 		expect(line.verb).toBe("Ran");
 		expect(line.target).toEqual({ text: "bun test auth", as: "cmd" });
 		expect(line.facts).toEqual(["+1 more"]);
-		expect(describeCall("exec", "text(1)").verb).toBe("Ran script");
+		expect(describeCall("exec", "text(1)")).toMatchObject({
+			verb: "Ran script",
+			target: { as: "code", lang: "javascript", text: "text(1)" },
+		});
+		expect(
+			describeCall("eval", {
+				language: "python",
+				code: 'print("a  b")\nprint(2)',
+			}).target,
+		).toEqual({ as: "code", lang: "python", text: 'print("a  b") …' });
+		expect(
+			describeCall("eval", {
+				language: "python",
+				code: "print(1)",
+				title: "Print one",
+			}).target,
+		).toEqual({ as: "text", text: "Print one" });
 	});
 });
 

@@ -19,6 +19,7 @@ import {
 	patchText,
 	type Question,
 	questions,
+	scriptLanguage,
 	shellCommand,
 	type ToolKind,
 	todos,
@@ -195,7 +196,7 @@ export function CodeBody(p: BodyProps) {
 	const bare = typeof p.input === "string";
 	const a = rec(p.input);
 	const script = typeof p.input === "string" ? p.input : str(a.code);
-	const lang = bare ? "javascript" : str(a.language) || null;
+	const lang = scriptLanguage(p.input);
 	return (
 		<>
 			{script && (

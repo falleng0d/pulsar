@@ -17,6 +17,52 @@ import { openContainingWorkGroups, openWorkGroups } from "./work-groups.ts";
 export function blocksSuite(platform: "desktop" | "phone") {
 	const shots = process.env.PULSAR_BLOCK_SHOTS;
 
+	test("collapsed scripts show highlighted code before opening the tool", async ({
+		page,
+		request,
+	}) => {
+		const id = await agentId(request, "name=omp@apparish");
+		const code = 'const output = await Promise.resolve("hello");';
+		await page.route("**/transcript", (route) =>
+			route.fulfill({
+				json: {
+					available: true,
+					cursor: null,
+					events: [
+						{
+							id: "script-preview",
+							ts: 1,
+							role: "assistant",
+							kind: "tool_call",
+							text: "",
+							tool: {
+								name: "exec",
+								callId: "script-preview",
+								input: code,
+								done: true,
+							},
+						},
+					],
+				},
+			}),
+		);
+		await page.goto(`/#/a/${encodeURIComponent(id)}`);
+		const card = page.locator('.ds-tool[data-tool="exec"]');
+		const preview = card.locator('.ds-tool-head code[data-lang="javascript"]');
+		await expect(preview).toHaveText(code);
+		await expect
+			.poll(() =>
+				preview
+					.locator(".ds-code-line span")
+					.evaluateAll(
+						(spans) =>
+							new Set(spans.map((s) => getComputedStyle(s).color)).size,
+					),
+			)
+			.toBeGreaterThan(1);
+		await expect(card).toHaveAttribute("data-state", "closed");
+	});
+
 	test("a provider plan renders its checklist and clears removed steps", async ({
 		page,
 		request,
