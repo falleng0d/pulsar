@@ -63,6 +63,8 @@ import {
 	type FedSender,
 	type FrameResult,
 	fedReceipt,
+	MAX_BATCH_BYTES,
+	MAX_BATCH_FRAMES,
 	negotiate,
 	PROJECT_OVERLAPS,
 	parseHello,
@@ -72,6 +74,7 @@ import {
 	UNKNOWN_RECEIPTS,
 	type UpFrame,
 } from "./protocol.ts";
+import { type ReceiptUpdate, sendReceiptBatches } from "./receipt-batches.ts";
 import { readSse, sseStream } from "./sse.ts";
 import { type Peer, PoolState, upgradeReason } from "./state.ts";
 import { cleanSubagentList } from "./subagents.ts";
@@ -159,7 +162,6 @@ export interface FederationOptions {
 	log?: (line: string) => void;
 }
 
-const MAX_BATCH_BYTES = 8 * 1024 * 1024;
 const MAX_STREAMS_PER_PEER = 4;
 const MAX_TRANSCRIPTS_PER_PEER = 16;
 /** Forwarded actions one peer may run here a minute. */
@@ -2054,10 +2056,7 @@ export class Federation implements PoolView {
 		const now = Date.now();
 		const tracked = this.service.store.tracked(now);
 		if (tracked.length === 0) return;
-		const byPeer = new Map<
-			string,
-			{ frame: UpFrame; id: string; sig: string }[]
-		>();
+		const byPeer = new Map<string, ReceiptUpdate[]>();
 		for (const t of tracked) {
 			const id = t.messageId;
 			const targets = new Set(t.targets);
@@ -2069,7 +2068,6 @@ export class Federation implements PoolView {
 			const receipts2 = this.peerHas(t.machineId, RECEIPTS2);
 			const list = byPeer.get(t.machineId) ?? [];
 			list.push({
-				id,
 				sig,
 				frame: {
 					type: "receipts",
@@ -2090,12 +2088,11 @@ export class Federation implements PoolView {
 				const peer = this.state.peers.get(machineId);
 				if (peer?.link !== "tailnet") return;
 				try {
-					const results = await this.post(
-						peer,
-						items.map((i) => i.frame),
+					await sendReceiptBatches(
+						items,
+						(frames) => this.post(peer, frames),
+						(id, sig) => this.service.store.trackSig(id, sig),
 					);
-					for (const [i, item] of items.entries())
-						if (results[i]?.ok) this.service.store.trackSig(item.id, item.sig);
 				} catch {
 					// Sent again on the next tick.
 				}
@@ -2177,7 +2174,7 @@ export class Federation implements PoolView {
 				} catch {
 					return refuse(400, "bad_request", "the body must be JSON");
 				}
-				if (!Array.isArray(frames) || frames.length > 500)
+				if (!Array.isArray(frames) || frames.length > MAX_BATCH_FRAMES)
 					return refuse(
 						400,
 						"bad_request",

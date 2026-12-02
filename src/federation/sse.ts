@@ -60,6 +60,7 @@ export function sseStream(
 				};
 				try {
 					stop = start(send, end);
+					if (closed) stop();
 				} catch (e) {
 					cleanup();
 					throw e;

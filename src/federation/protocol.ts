@@ -43,6 +43,10 @@ export function clean(v: string, max: number): string {
 /** Federation protocol versions this build speaks. */
 export const FED_PROTOCOL: [number, number] = [1, 1];
 
+/** Limits on the encoded body of POST /fed/v1/frames. */
+export const MAX_BATCH_BYTES = 8 * 1024 * 1024;
+export const MAX_BATCH_FRAMES = 500;
+
 /** Header with the protocol version a request speaks. */
 export const FED_HEADER = "x-pulsar-fed";
 

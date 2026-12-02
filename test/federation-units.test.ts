@@ -6,10 +6,12 @@ import { readPoolConfig } from "../src/federation/config.ts";
 import { LocalFeed } from "../src/federation/local.ts";
 import { PoolMembers } from "../src/federation/members.ts";
 import {
+	MAX_BATCH_BYTES,
 	negotiate,
 	parseHello,
 	protocolRange,
 } from "../src/federation/protocol.ts";
+import { sendReceiptBatches } from "../src/federation/receipt-batches.ts";
 import { readSse, sseStream } from "../src/federation/sse.ts";
 import { cleanFedAgent, PoolState } from "../src/federation/state.ts";
 import {
@@ -1103,4 +1105,79 @@ describe("remote turns: only a newer, fresh turn of a known agent is announced",
 		])
 			expect(turn(bad)).toBeUndefined();
 	});
+});
+
+test("ending a stream during startup releases the subscription once", async () => {
+	let closed = 0;
+	const stream = sseStream((_send, end) => {
+		end();
+		return () => {
+			closed++;
+		};
+	});
+	await stream.cancel();
+	expect(closed).toBe(1);
+});
+
+test("receipt backlog acknowledges successful batches before a disconnect", async () => {
+	const updates = Array.from({ length: 501 }, (_, i) => ({
+		frame: { type: "receipts" as const, messageId: String(i), receipts: [] },
+		sig: "new",
+	}));
+	const marked = new Set<string>();
+	const sizes: number[] = [];
+	await expect(
+		sendReceiptBatches(
+			updates,
+			async (frames) => {
+				sizes.push(frames.length);
+				if (sizes.length === 2) throw new Error("disconnected");
+				return frames.map(() => ({ ok: true }));
+			},
+			(id) => marked.add(id),
+		),
+	).rejects.toThrow("disconnected");
+	expect(sizes).toEqual([500, 1]);
+	expect(marked.size).toBe(500);
+	expect(marked.has("500")).toBe(false);
+});
+
+test("a large broadcast receipt is acknowledged after its last part", async () => {
+	const receipt = {
+		agentId: "a",
+		agentName: "a",
+		state: "done" as const,
+		via: null,
+		detail: "😀".repeat(500),
+		updatedAt: 1,
+	};
+	const update = {
+		frame: {
+			type: "receipts" as const,
+			messageId: "broadcast",
+			receipts: Array(4200).fill(receipt),
+		},
+		sig: "new",
+	};
+	let count = 0;
+	let marked = false;
+	await sendReceiptBatches(
+		[update],
+		async (frames) => {
+			expect(Buffer.byteLength(JSON.stringify({ frames }))).toBeLessThanOrEqual(
+				MAX_BATCH_BYTES,
+			);
+			expect(marked).toBe(false);
+			count += frames.reduce(
+				(total, frame) => total + frame.receipts.length,
+				0,
+			);
+			return frames.map(() => ({ ok: true }));
+		},
+		() => {
+			marked = true;
+		},
+	);
+	expect(count).toBe(4200);
+	expect(marked).toBe(true);
 });
