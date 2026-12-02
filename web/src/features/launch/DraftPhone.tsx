@@ -12,7 +12,7 @@ export default function DraftPhone({ params }: PageProps) {
 			scrollY={false}
 			className="ld-phone-content"
 		>
-			<Draft params={params} mobile />
+			<Draft key={JSON.stringify(params)} params={params} mobile />
 		</PageShell>
 	);
 }

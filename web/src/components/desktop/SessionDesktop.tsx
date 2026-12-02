@@ -20,9 +20,10 @@ import {
 	useSubagents,
 } from "../../data/index.ts";
 import { CopyButton, type MessageAction } from "../../ds/conversation.ts";
+import { openHandoff } from "../../features/handoff/model.ts";
 import { turnLink } from "../../lib/hash.ts";
 import { observer } from "../../lib/signals.ts";
-import { findAgent } from "../../lib/store.ts";
+import { can, findAgent } from "../../lib/store.ts";
 import { orderSubagents, subagentsLabel } from "../../lib/subagents.ts";
 import SessionView from "../../session/SessionView.tsx";
 import { SubagentView } from "../../session/SubagentView.tsx";
@@ -138,6 +139,17 @@ function DesktopConversation({
 						label="Copy message link"
 						icon={<LinkIcon aria-hidden="true" />}
 					/>
+					{can("send") &&
+						!id.includes("/sub:") &&
+						!m.eventId.startsWith("local:") && (
+							<button
+								type="button"
+								className="d-btn ghost sm"
+								onClick={() => openHandoff(id, m.eventId)}
+							>
+								Hand off this turn
+							</button>
+						)}
 				</>
 			) : null;
 		},

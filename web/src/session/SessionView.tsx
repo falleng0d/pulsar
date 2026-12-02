@@ -3,11 +3,18 @@ import type { AgentRow } from "../api/types.ts";
 import { PromptInline, promptCallId } from "../approval/PromptInline.tsx";
 import { Composer } from "../components/Composer.tsx";
 import { useAgent, useLiveEvent, useTranscript } from "../data/index.ts";
+import {
+	conversation,
+	handoffLinks,
+	openHandoff,
+} from "../features/handoff/model.ts";
+import "../features/handoff/handoff.css";
 import { Slot } from "../lib/registry.tsx";
 import { hrefFor, navigate, route } from "../lib/router.ts";
 import { observer } from "../lib/signals.ts";
 import {
 	approvalItem,
+	can,
 	findAgent,
 	rememberAgent,
 	terminalItem,
@@ -101,6 +108,8 @@ function SessionViewImpl({
 			showProposal={!proposalEvent}
 		/>
 	) : null;
+	const links = agent && can("send") ? handoffLinks() : [];
+	const sourceLink = links.find((link) => link.destination === id);
 
 	return (
 		<section
@@ -111,6 +120,38 @@ function SessionViewImpl({
 			{agent?.conversationTitle && agent.conversationTitle !== agent.name && (
 				<p className="session-conversation-title">{agent.conversationTitle}</p>
 			)}
+			{can("send") &&
+				agent?.hasTranscript &&
+				agent.sessionFrom !== "folder" && (
+					<div className="handoff-links">
+						<button
+							type="button"
+							className="d-btn ghost sm"
+							onClick={() => openHandoff(id)}
+						>
+							Hand off
+						</button>
+						{sourceLink && (
+							<a
+								href={hrefFor(
+									conversation(sourceLink.source, sourceLink.event),
+								)}
+							>
+								Open handoff source
+							</a>
+						)}
+						{links
+							.filter((link) => link.source === id)
+							.map((link) => (
+								<a
+									key={link.destination}
+									href={hrefFor(conversation(link.destination))}
+								>
+									Open handoff destination
+								</a>
+							))}
+					</div>
+				)}
 			{anchorNotice}
 			<ConversationView
 				variant={mobile ? "phone" : "desktop"}

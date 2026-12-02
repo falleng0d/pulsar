@@ -27,9 +27,15 @@ import {
 import { HarnessGlyph } from "../../components/ui/agent-avatar.tsx";
 import { Kbd } from "../../components/ui/kbd.tsx";
 import { AgentStatus } from "../../components/ui/status.tsx";
-import { navigate } from "../../lib/router.ts";
+import { hrefFor, navigate } from "../../lib/router.ts";
 import { observer } from "../../lib/signals.ts";
 import { hello } from "../../lib/store.ts";
+import {
+	conversation,
+	loadHandoff,
+	recordHandoff,
+	saveHandoff,
+} from "../handoff/model.ts";
 import { Picker, type PickerOption } from "./Picker.tsx";
 import {
 	HARNESS_LABEL,
@@ -77,6 +83,7 @@ export interface DraftParams {
 	machine?: string;
 	project?: string;
 	cwd?: string;
+	handoff?: string;
 }
 
 function DraftImpl({
@@ -87,8 +94,15 @@ function DraftImpl({
 	mobile: boolean;
 }) {
 	const h = hello.value;
+	const [handoff] = useState(() => loadHandoff(params.handoff));
 	const run = useLaunchAttempt(
-		JSON.stringify(["new", params.machine, params.project, params.cwd]),
+		JSON.stringify([
+			"new",
+			params.machine,
+			params.project,
+			params.cwd,
+			...(params.handoff ? [params.handoff] : []),
+		]),
 	);
 	const [initial] = useState(run.attempt);
 	const [machine, setMachine] = useState(
@@ -116,9 +130,11 @@ function DraftImpl({
 	const [refsLoading, setRefsLoading] = useState(false);
 	const [refsError, setRefsError] = useState<string | null>(null);
 	const [base, setBase] = useState<string | null>(initial?.params.base ?? null);
-	const [hasText, setHasText] = useState(!!initial?.params.prompt);
+	const [hasText, setHasText] = useState(
+		!!(initial?.params.prompt ?? handoff?.body),
+	);
 	const ta = useRef<HTMLTextAreaElement>(null);
-	const pending = useRef(initial?.params.prompt ?? "");
+	const pending = useRef(initial?.params.prompt ?? handoff?.body ?? "");
 	const { launch, error, setError } = run;
 	const elapsed = useElapsed(launch ? launch.startedAt : null);
 
@@ -200,6 +216,12 @@ function DraftImpl({
 	useEffect(() => {
 		if (!launch) return;
 		if (launch.step === "done" && launch.agentId) {
+			if (handoff && launch.sent)
+				recordHandoff({
+					source: handoff.source,
+					event: handoff.event,
+					destination: launch.agentId,
+				});
 			run.clear();
 			navigate({ view: "agent", id: launch.agentId }, { replace: true });
 		} else if (launch.step === "failed") {
@@ -291,9 +313,28 @@ function DraftImpl({
 	)?.settings;
 	const busy = run.busy || (!!launch && launch.step !== "failed");
 	const awaitingReceipt = !!run.attempt && (!launch || !!launch.uncertain);
+	const draftWhy =
+		params.handoff && !handoff
+			? "This handoff draft is no longer available in this tab."
+			: handoff && !hasText
+				? "Review the handoff before starting."
+				: why;
+	const changedWorkspace =
+		handoff &&
+		(opts?.machineId !== handoff.sourceMachine ||
+			cwd !== handoff.sourceCwd ||
+			workspace === "worktree");
 
 	async function submit(text: string) {
-		if (why || busy || awaitingReceipt || !cwd || !harness) return;
+		if (
+			draftWhy ||
+			busy ||
+			awaitingReceipt ||
+			!cwd ||
+			!harness ||
+			(handoff && !text.trim())
+		)
+			return;
 		pending.current = text;
 		const p: LaunchParams = {
 			nonce: newNonce(),
@@ -452,12 +493,12 @@ function DraftImpl({
 			{launch && <span className="ld-timer">{elapsed}s</span>}
 		</span>
 	) : (
-		<span className="ld-send-wrap" title={why ?? undefined}>
+		<span className="ld-send-wrap" title={draftWhy ?? undefined}>
 			<PromptInputSubmit
 				className={`send-btn${mobile ? " m-send" : ""}`}
 				status="ready"
 				aria-label="Start agent"
-				disabled={!!why || awaitingReceipt}
+				disabled={!!draftWhy || awaitingReceipt}
 			>
 				{mobile ? (
 					<ArrowUpIcon className="size-[18px]" strokeWidth={2.6} />
@@ -618,12 +659,34 @@ function DraftImpl({
 							ref={ta}
 							className="composer-input"
 							placeholder="Ask anything"
-							defaultValue={initial?.params.prompt}
+							defaultValue={initial?.params.prompt ?? handoff?.body}
 							aria-label="First message"
 							disabled={busy}
-							onChange={(e) => setHasText(!!e.currentTarget.value.trim())}
+							onChange={(e) => {
+								const body = e.currentTarget.value;
+								setHasText(!!body.trim());
+								if (handoff && params.handoff) {
+									try {
+										saveHandoff(params.handoff, { ...handoff, body });
+									} catch {
+										// The current draft remains editable.
+									}
+								}
+							}}
 						/>
 					</PromptInputBody>
+					{handoff && (
+						<div className="handoff-links">
+							<a href={hrefFor(conversation(handoff.source, handoff.event))}>
+								Open source conversation
+							</a>
+							{changedWorkspace && handoff.files !== 0 && (
+								<span>
+									The new workspace does not receive uncommitted source files.
+								</span>
+							)}
+						</div>
+					)}
 					{mobile ? (
 						sendButton
 					) : (
@@ -641,9 +704,9 @@ function DraftImpl({
 						</PromptInputFooter>
 					)}
 				</PromptInput>
-				{why && !busy && !error && (
+				{draftWhy && !busy && !error && (
 					<p className="ld-why" data-testid="launch-why">
-						{why}
+						{draftWhy}
 					</p>
 				)}
 			</div>

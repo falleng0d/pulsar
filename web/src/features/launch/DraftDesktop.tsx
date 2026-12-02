@@ -13,7 +13,12 @@ export default function DraftDesktop({ params }: PageProps) {
 				</div>
 			</header>
 			<Draft
-				key={`${params.machine ?? ""} ${params.project ?? ""} ${params.cwd ?? ""}`}
+				key={JSON.stringify([
+					params.machine,
+					params.project,
+					params.cwd,
+					params.handoff,
+				])}
 				params={params}
 				mobile={false}
 			/>

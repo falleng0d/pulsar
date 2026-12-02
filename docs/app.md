@@ -54,6 +54,14 @@ Open **Queued** above the composer to see why a message is waiting. When the lis
 - Choose **Stop** to interrupt a supported session. See [harness support](adapters.md#stop).
 - If a new session has no transcript yet, wait for its harness to write the log. Use **Retry** if the app offers it. You can still send a message.
 
+### Hand off work
+
+Choose **Hand off** in an active or saved conversation, or **Hand off this turn** on a message to start from that turn. Review and edit the draft. When available, it includes the request, result, confirmed edits, outstanding prompt, and source links.
+
+Choose an existing session or **Choose a new agent**. Check the destination machine, harness, and workspace before sending. The original worktree comes first when available. Uncommitted files stay in that worktree. A handoff sends the draft text, and **Resume** still opens the original provider conversation where supported.
+
+Use the receipt to check the send. If a new launch loses its response, choose **Check launch status**. After a confirmed send, the conversations link to each other in the same browser tab.
+
 ## Approvals
 
 Open a pending request from **Needs You** or the conversation. For a permission request, read the tool arguments and working folder, then choose **Allow once**, **Allow for session** when offered, or **Deny**. Review plans and answer questions from their own cards. You can also answer a request in its original terminal when it appears there. The first answer Pulsar or the harness accepts takes effect.

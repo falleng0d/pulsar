@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef } from "react";
+import { openHandoff } from "../features/handoff/model.ts";
 import { turnLink } from "../lib/hash.ts";
-import { showToast } from "../lib/store.ts";
+import { can, showToast } from "../lib/store.ts";
 import type { MessageAction } from "../session/Transcript.tsx";
 import { showActions } from "./ui/actions.ts";
 
@@ -42,6 +43,14 @@ export function useMessageMenu(id: string) {
 								text: "Copy Message Link",
 								handler: () => copy(turnLink(id, message.eventId)),
 							},
+							...(can("send") && !id.includes("/sub:")
+								? [
+										{
+											text: "Hand off this turn",
+											handler: () => openHandoff(id, message.eventId),
+										},
+									]
+								: []),
 						]
 					: []),
 				{ text: "Cancel", role: "cancel" },
