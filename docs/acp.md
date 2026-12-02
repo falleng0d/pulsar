@@ -46,6 +46,8 @@ An open, idle managed session can start a prompt on its existing ID. **Next turn
 
 Use the mode picker or type `/` in the composer for commands and skills. The provider supplies the available controls. Managed Codex separates its permission settings from collaboration mode. Use `/collaboration` for Default or Plan when Codex advertises it. [Codex permission profiles](https://github.com/agentclientprotocol/codex-acp/blob/main/docs/permission-profiles.md) · [Codex collaboration settings](https://github.com/agentclientprotocol/codex-acp/blob/v2.12.1/src/CollaborationModeConfig.ts)
 
+Managed Antigravity also lists skills installed on the session machine. When a skill has no matching slash command, Pulsar asks Antigravity to read and apply it. [Antigravity skill locations](https://antigravity.google/docs/skills)
+
 **Needs You** shows provider permissions and supported question forms. An answer goes to the requesting session. **Stop** cancels the current prompt and closes its unanswered questions. Managed Antigravity can emit a late reply, tool result, or question. Mistral Vibe can emit scheduled prompts after the session goes idle. These events stay in the same conversation. [ACP form reference](https://github.com/pingdotgg/t3code/blob/37d3d199/packages/provider-acp/src/server/elicitationForm.ts) · [Antigravity protocol reference](https://github.com/pingdotgg/t3code/blob/37d3d199/apps/server/src/provider/acp/AntigravityProtocol.ts)
 
 The session header shows context and cost when the provider reports them. **Usage** groups supported model records by their response times. ACP token totals without a model or sufficient pricing data remain unattributed or unpriced. A provider's session cost is an estimate from that provider.
@@ -125,6 +127,10 @@ The Cursor CLI installer provides the `cursor-agent` alias. Kiro uses the ACP en
 From the checkout, use `bun scripts/live/acp-smoke.ts <provider> --session-only` to check startup. Omit `--session-only` to send a normal message to the idle session and check its reply. The script uses a disposable workspace and Pulsar daemon with the provider credentials or model configuration available to your terminal.
 
 If a provider cannot open, check the executable, its sign-in or model configuration, and the workspace. If Codex ACP cannot synchronize managed preferences, use the native Codex app-server integration on that machine. Copilot CLI supports a local OpenAI-compatible endpoint through its ACP server. [Copilot ACP](https://docs.github.com/en/copilot/reference/copilot-cli-reference/acp-server)
+
+Provider setup depends on the installed CLI. See [Copilot sign-in](https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/authenticate-copilot-cli), [Kiro installation](https://kiro.dev/docs/getting-started/installation/), and [Cline ACP](https://github.com/cline/cline/blob/main/docs/usage/acp.mdx).
+
+For a custom model endpoint, use the provider's configuration guide. [Crow](https://github.com/crow-cli/crow-cli#configuration) · [Dirac](https://github.com/dirac-run/dirac/blob/master/cli/README.md) · [Factory](https://docs.factory.com/model-independence/byok) · [fx](https://fx.sh/docs/configure-fx/custom-model-connections) · [Gajae Code](https://github.com/Yeachan-Heo/gajae-code/blob/main/docs/models.md) · [Grok](https://docs.x.ai/build/settings) · [Kilo](https://kilo.ai/docs/ai-providers/openai-compatible) · [Kimi](https://moonshotai.github.io/kimi-code/en/configuration/providers.html) · [Vibe](https://docs.mistral.ai/vibe/code/cli/offline-models)
 
 DeepAgents ACP keeps the checked conversations in process memory, so you can read the saved Pulsar transcript after exit but cannot reopen those sessions. Deep Agents Code is a separate provider with its own session store. Its CLI reads Pulsar's temporary MCP configuration along with its usual settings. [Deep Agents Code ACP](https://github.com/langchain-ai/deepagents/blob/main/libs/acp/README.md)
 
