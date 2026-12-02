@@ -18,7 +18,7 @@ Pulsar runs on your machine. Enable the optional Tailscale mesh to reach session
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/yocontra/pulsar/main/docs/assets/screenshots/desktop-session-dark.webp">
-  <img src="https://raw.githubusercontent.com/yocontra/pulsar/main/docs/assets/screenshots/desktop-session-light.webp" alt="The Pulsar app on a desktop: agents grouped by machine and project on the left, and a live Claude Code session on the right with a file write, a message from another agent and a pending Bash approval">
+  <img src="https://raw.githubusercontent.com/yocontra/pulsar/main/docs/assets/screenshots/desktop-session-light.webp" alt="A Claude Code session on desktop shows an edited file, a message about rebasing main, and a request to approve a build and test command. The sidebar groups projects by machine.">
 </picture>
 
 ## Install
@@ -95,7 +95,7 @@ Machines signed in as you link on their own. There are no pairing codes. `pulsar
 
 Run `pulsar qr` and scan the code with your phone, then add the page to your home screen. On a computer, run `pulsar ui`.
 
-<p align="center"><img src="https://raw.githubusercontent.com/yocontra/pulsar/main/docs/assets/screenshots/phone-home.webp" alt="Phone: the Agents tab with a search field, a 2 need you row, the machines with their projects, and the floating tab bar (Agents, Needs You, Usage, Settings)" width="300"></p>
+<p align="center"><img src="https://raw.githubusercontent.com/yocontra/pulsar/main/docs/assets/screenshots/phone-home.webp" alt="The Agents tab on iPhone shows Search, Catch up, and two requests that need attention, including one permission request. The studio machine is expanded to show its projects." width="300"></p>
 
 - Open **Needs you** to answer a permission prompt or question. The terminal prompt stays available.
 - Follow live replies, tool output, diffs, and images. Codex hides empty wait events and keeps output and errors.
