@@ -1,22 +1,22 @@
 # Hosted agents
 
-Open **Hosted agents** from the Agents header. Pulsar reads up to 20 recent tasks per provider from each connected machine. It combines rows with the same provider and task ID. When a machine disconnects or a provider read fails, Pulsar can show its last observation with the corresponding status.
+Open **Hosted agents** from the Agents header to view and start work with GitHub Copilot, Codex Cloud, or Cursor Cloud. Each connected Pulsar machine uses its own provider credentials.
 
-Search tasks by title, ID, or repository, or filter the list by provider. Use **Load older tasks** when Codex Cloud or Cursor returns another page. Each page comes from the same machine as the first page. Open a task to read details from a selected machine. **Refresh** requests a new list from reachable machines. Each source shows when it was last checked.
+## Connect a provider
 
-Set up provider access on the Pulsar machine that will make the requests:
+Set up access on the machine that will send requests.
 
-| Provider | Access | Hosted actions |
+| Provider | Set up access | What you can do |
 | --- | --- | --- |
-| GitHub Copilot | Sign in with `gh auth login` and use a `gh` version with `agent-task`. The account and repository need Copilot coding agent access. | List, view, start on a GitHub repository. Starting may create a draft pull request. |
-| Codex Cloud | Sign in with `codex login` using an account with Codex Cloud access. | List, view, start in a configured cloud environment on an explicit branch. |
-| Cursor Cloud | Set `CURSOR_API_KEY` in the Pulsar daemon environment for the machine that will call Cursor. Use an API key with Cloud Agents access. | List, view, start on a GitHub repository and branch, send a follow-up to an idle agent. |
+| GitHub Copilot | Run `gh auth login` and use a `gh` version with `agent-task`. The account and repository need Copilot coding agent access. | List and view tasks. Start a repository task, which may create a draft PR. |
+| Codex Cloud | Run `codex login` with an account that has Codex Cloud access. Configure a cloud environment. | List and view tasks. Start a task in a cloud environment on a branch you select. |
+| Cursor Cloud | Set `CURSOR_API_KEY` in the Pulsar daemon environment. Use a key with Cloud Agents access. | List and view tasks, start a task on a repository branch, and follow up when the agent is idle. |
 
-For a Cursor follow-up, load details from the machine you want to use. The follow-up form appears when that source verifies the current run has finished. If another run starts first, the prompt stays in the form.
+## Find a task
 
-Each machine uses its own provider credentials. The pool exchanges task summaries, requested task details, and request receipts. The selected machine verifies your passkey before it submits a task or follow-up. The prompt goes to the selected provider.
+Filter by provider or search by task title, ID, or repository. Open a task and select a machine to see the details that machine can read. Use **Refresh** to check reachable machines. If a machine disconnects or a provider read fails, its last result may still appear with that status. When Codex Cloud or Cursor offers another page, select **Load older tasks** for that machine.
 
-For local reads, run:
+You can also read tasks from the local CLI.
 
 ```sh
 pulsar hosted copilot list
@@ -24,10 +24,14 @@ pulsar hosted codex view TASK_ID
 pulsar hosted cursor list
 ```
 
-If a submission returns an uncertain result, inspect the provider before submitting another request. Use **Check receipt** to read the stored result for the same request on the selected machine. After reloading the tab, use **Recent requests** to check again. Pulsar keeps uncertain requests in its local database and blocks another identical submission there. Check the original machine and provider before moving the request to a different machine. An explicit Cursor rejection such as an already active run allows a new request.
+## Start or follow up
 
-Provider references: [GitHub CLI agent tasks](https://cli.github.com/manual/gh_agent-task), [Codex Cloud CLI](https://github.com/openai/codex/tree/main/codex-rs/cloud-tasks), [Cursor Cloud Agents API](https://cursor.com/docs/cloud-agent/api/endpoints).
+Choose **New hosted task**, select the machine and provider, and enter the requested repository or cloud environment. Write the prompt and select **Start task**. Confirm with a passkey on the selected machine. That machine submits the prompt to the provider.
 
-## Verification
+To follow up on a Cursor task, open its details from the machine you want to use. The follow-up form appears after that machine confirms the run has finished. If another run starts before you send, Pulsar keeps your prompt in the form.
 
-On November 24, 2026, live reads passed for Copilot list and view and for Codex list. Integration tests exercised provider writes, passkey authorization, mesh routing and receipt recovery with simulated providers. Live hosted writes and live Cursor Cloud access still need qualification.
+## Recover a submission
+
+If Pulsar reports an uncertain result, choose **Check receipt** to look up the same submission. After a reload, open **Recent requests** to recover its receipt. Check the provider and the original machine before resubmitting or switching machines, since the provider may already have accepted the request.
+
+See [GitHub CLI agent tasks](https://cli.github.com/manual/gh_agent-task), [Codex Cloud CLI](https://github.com/openai/codex/tree/main/codex-rs/cloud-tasks), and [Cursor Cloud Agents API](https://cursor.com/docs/cloud-agent/api/endpoints) for provider setup and access details.

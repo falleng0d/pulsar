@@ -75,7 +75,7 @@ pulsar acp --list
 pulsar acp antigravity
 ```
 
-The app also uses the Agent Client Protocol (ACP) when it finds a compatible executable. Antigravity and OpenCode speak ACP directly. Claude Code and Codex use separate ACP adapters. The provider guide lists the executable, available features, and live test results for each provider. [ACP provider guide](https://github.com/yocontra/pulsar/blob/main/docs/acp.md)
+The app also uses the Agent Client Protocol (ACP) when it finds a compatible executable. Antigravity and OpenCode speak ACP directly. Claude Code and Codex use separate ACP adapters. The provider guide lists the launch command and supported session controls. [ACP provider guide](https://github.com/yocontra/pulsar/blob/main/docs/acp.md)
 
 To continue a closed conversation, search for its name or project, open the saved transcript, and select **Resume session**. Pulsar reopens that conversation in its original workspace. This works with the six native harnesses and with managed ACP providers that support resume or load. [Session links and saved conversations](https://github.com/yocontra/pulsar/blob/main/docs/adapters.md#session-links-and-saved-conversations)
 
@@ -104,7 +104,7 @@ Run `pulsar qr` and scan the code with your phone, then add the page to your hom
 - Enable push notifications for approvals, completed turns, and failures. Lock-screen previews use plain text.
 - Open **Usage** to compare tokens and costs by harness, model, and day. Pulsar distinguishes reported costs, estimates, and local models.
 
-[App tour and keyboard shortcuts](https://github.com/yocontra/pulsar/blob/main/docs/app.md) · [Controls available per harness](https://github.com/yocontra/pulsar/blob/main/docs/adapters.md)
+[All guides](https://github.com/yocontra/pulsar/tree/main/docs) · [App tour and keyboard shortcuts](https://github.com/yocontra/pulsar/blob/main/docs/app.md) · [Controls available per harness](https://github.com/yocontra/pulsar/blob/main/docs/adapters.md)
 
 ## Prove Human
 
@@ -128,7 +128,7 @@ Some commands change who can reach your agents: `pulsar mesh allow`, `deny`, `fo
 
 ```bash
 pulsar ls [selector]               # who is online
-pulsar send '*' "main is frozen"   # send as the operator
+pulsar send '*' "main is frozen"   # message all matching agents
 pulsar ask "who is editing src/auth/session.ts"
 pulsar interrupt codex@apparish    # stop an agent's current turn
 pulsar ui                          # open the app in your browser
