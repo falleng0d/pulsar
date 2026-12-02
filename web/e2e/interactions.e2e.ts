@@ -72,6 +72,7 @@ test.describe("interactions", () => {
 			name: "Provider approval fixture",
 			harness: "opencode",
 		});
+		if (!id) throw new Error("Mock server did not create the approval fixture");
 		await page.goto(localhostBase());
 		await withPasskey(page, request, context);
 		await change(request, { action: "needs-you", id });
