@@ -36,7 +36,7 @@ test("native Kilo events require a verified host, exact ancestry and public part
 				if (!parent.has(v.sessionId)) parent.set(v.sessionId, p);
 				if (v.title || v.state)
 					states.push([v.sessionId, v.title, v.state?.state].join(" "));
-			} else tools.push(p + " " + v.sessionUpdate);
+			} else tools.push(`${p} ${v.sessionUpdate}`);
 		},
 		recordNativeText: (id: string, key: string, role: string, text: string) =>
 			parts.push([id, key, role, text].join(" ")),
@@ -63,7 +63,7 @@ test("native Kilo events require a verified host, exact ancestry and public part
 				writeFrame(socket, {
 					event: "prove",
 					data: createHmac("sha256", "fixture")
-						.update("kilo-events:" + f.data)
+						.update(`kilo-events:${f.data}`)
 						.digest("hex"),
 				});
 			if (f.event !== "owned") return;
@@ -98,10 +98,10 @@ test("native Kilo events require a verified host, exact ancestry and public part
 			publish([root, child], { status: "completed" });
 		});
 		await complete;
-		expect(parts).toEqual([child + " prt_12345678 assistant Answer"]);
-		expect(tools).toEqual([child + " tool_call", child + " tool_call_update"]);
-		expect(states).toContain(child + " Actual child running");
-		expect(states).toContain(child + "  idle");
+		expect(parts).toEqual([`${child} prt_12345678 assistant Answer`]);
+		expect(tools).toEqual([`${child} tool_call`, `${child} tool_call_update`]);
+		expect(states).toContain(`${child} Actual child running`);
+		expect(states).toContain(`${child}  idle`);
 		socket.destroy();
 	} finally {
 		service.close();
@@ -153,7 +153,7 @@ test("restored Kilo host pages exact descendants and suppresses saved native par
 		);
 		await writeFile(
 			logFile("kilo", root, hash(a)),
-			JSON.stringify({ id: "acp:native:" + hash("prt_aaaaaaaa") }) + "\n",
+			`${JSON.stringify({ id: `acp:native:${hash("prt_aaaaaaaa")}` })}\n`,
 		);
 		await receiver.listen();
 		const env: NodeJS.ProcessEnv = {};
@@ -229,9 +229,9 @@ test("restored Kilo host pages exact descendants and suppresses saved native par
 		expect(resumed).toEqual(ids);
 		expect(seen.has(foreign)).toBe(false);
 		expect(emitted).toEqual([
-			a + " prt_bbbbbbbb " + a + "new 200",
-			b + " prt_aaaaaaaa " + b + "old 100",
-			b + " prt_bbbbbbbb " + b + "new 200",
+			`${a} prt_bbbbbbbb ${a}new 200`,
+			`${b} prt_aaaaaaaa ${b}old 100`,
+			`${b} prt_bbbbbbbb ${b}new 200`,
 		]);
 	} finally {
 		receiver.close();

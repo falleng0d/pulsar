@@ -39,7 +39,7 @@ test("An open OMP journal overrides a stale extension key for archives, delivery
 				JSON.stringify({ type: "session", id, cwd: work }) +
 				"\n",
 		);
-	const key = (id: string) => "omp:" + id;
+	const key = (id: string) => `omp:${id}`;
 	const store = daemon.service.store;
 	store.db.prepare("INSERT INTO session_history(id,binding) VALUES (?,?)").run(
 		key(oldId),

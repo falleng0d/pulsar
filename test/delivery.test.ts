@@ -366,12 +366,12 @@ describe("a scanned session pushed through its harness driver", () => {
 			try {
 				const { registry } = daemon.service;
 				await registry.runScan(driver.id, scan);
-				const target = registry.get(driver.id + ":exact")!;
+				const target = registry.get(`${driver.id}:exact`)!;
 				const sender = await session("wake-source");
 				for (const priority of ["fyi", "normal", "urgent"]) {
 					const sent = await sender.call<SendResult>("send", {
 						to: target.name,
-						body: "Wake test " + priority,
+						body: `Wake test ${priority}`,
 						priority,
 					});
 					expect(sent.receipts[0]?.state).toBe("queued");

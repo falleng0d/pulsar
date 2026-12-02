@@ -98,7 +98,7 @@ test("only a successful native spawn receipt identifies its child", () => {
 		["read_file", 3, receipt],
 		["invoke_subagent", 7, receipt],
 		["invoke_subagent", 6, receipt],
-		["invoke_subagent", 3, "Quoted result\n" + receipt],
+		["invoke_subagent", 3, `Quoted result\n${receipt}`],
 		["invoke_subagent", 3, receipt.replace(id, "unknown")],
 	] as const)
 		expect(detail(name, status, text)?.spawnedChildKey).toBeUndefined();

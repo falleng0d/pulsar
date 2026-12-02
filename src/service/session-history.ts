@@ -125,7 +125,7 @@ export class SessionHistory {
 		)
 			return;
 		const base = this.store.assignedName(current.id)?.base ?? current.name;
-		const suffix = saved.name.startsWith(base + "-")
+		const suffix = saved.name.startsWith(`${base}-`)
 			? saved.name.slice(base.length + 1)
 			: "";
 		if (

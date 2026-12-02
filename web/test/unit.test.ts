@@ -360,7 +360,7 @@ describe("hardening", () => {
 	});
 	test("existing child notification links open the child conversation and composer", () => {
 		const id = "peer/codex:root/sub:child";
-		expect(parseHash("#/a/" + encodeURIComponent(id))).toEqual({
+		expect(parseHash(`#/a/${encodeURIComponent(id)}`)).toEqual({
 			view: "subagent",
 			id,
 		});

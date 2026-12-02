@@ -181,7 +181,7 @@ function BuilderImpl({
 	selector: string;
 	mobile: boolean;
 }) {
-	const key = "pulsar.broadcast:" + initial;
+	const key = `pulsar.broadcast:${initial}`;
 	const [saved] = useState(() => restoreBroadcast(key));
 	const initialSelector = saved?.selector ?? initial;
 	const [query, setQuery] = useState<Query>(() => parse(initialSelector).query);

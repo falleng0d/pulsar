@@ -284,7 +284,7 @@ test("managed Antigravity lists native children and offers a direct inbox after 
 	);
 	const dir = dirname(antigravityConversations());
 	await mkdir(dir, { recursive: true });
-	const db = new DatabaseSync(dir + "/conversation_summaries.db");
+	const db = new DatabaseSync(`${dir}/conversation_summaries.db`);
 	const clients: DaemonClient[] = [];
 	try {
 		const root = crypto.randomUUID(),
@@ -343,7 +343,7 @@ test("managed Antigravity lists native children and offers a direct inbox after 
 			);
 			return result.agent.id;
 		};
-		const id = host.agent.id + "/sub:" + child;
+		const id = `${host.agent.id}/sub:${child}`;
 		const pending = bind(child);
 		const timer = setTimeout(
 			() => insert.run(child, root, new Date().toISOString()),

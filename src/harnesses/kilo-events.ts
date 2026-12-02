@@ -56,7 +56,7 @@ export class KiloEvents {
 						frame.event !== "prove" ||
 						frame.data !==
 							createHmac("sha256", this.key)
-								.update("kilo-events:" + nonce)
+								.update(`kilo-events:${nonce}`)
 								.digest("hex")
 					) {
 						socket.destroy();
@@ -93,7 +93,7 @@ export class KiloEvents {
 		this.children = children;
 		if (restore) {
 			const { AcpChildReplay } = await import("./acp-child-replay.ts");
-			const index = new AcpChildReplay(this.path + ".history");
+			const index = new AcpChildReplay(`${this.path}.history`);
 			try {
 				await index.index("kilo", root, this.ended.signal);
 			} catch (error) {
@@ -179,10 +179,10 @@ export class KiloEvents {
 			typeof item.text === "string" &&
 			item.text.length <= 128 * 1024
 		) {
-			if (this.replay?.has(id, "acp:native:" + hash(item.id))) return;
+			if (this.replay?.has(id, `acp:native:${hash(item.id)}`)) return;
 			const delivery =
 				item.role === "user" ? parsePush(item.text)?.messageId : undefined;
-			if (delivery && this.replay?.has(id, "acp:delivery:" + delivery)) return;
+			if (delivery && this.replay?.has(id, `acp:delivery:${delivery}`)) return;
 			if (item.role === "user" && this.deliveryEcho?.(id, item.text)) return;
 			this.children.recordNativeText(id, item.id, item.role, item.text, at);
 		} else if (
