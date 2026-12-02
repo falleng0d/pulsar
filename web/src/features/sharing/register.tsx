@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { hasSessionToken, request } from "../../api/client.ts";
 import type { AgentRow } from "../../api/types.ts";
 import { registerSlot } from "../../lib/registry.tsx";
@@ -17,6 +17,7 @@ export function Share({ agent }: { agent: AgentRow }) {
 	const path = `/agents/${encodeURIComponent(agent.id)}/sharing`;
 	const [state, setState] = useState<State>();
 	const [confirming, setConfirming] = useState(false);
+	const dialog = useRef<HTMLDialogElement>(null);
 	const [busy, setBusy] = useState(false);
 	useEffect(() => {
 		const controller = new AbortController();
@@ -28,14 +29,18 @@ export function Share({ agent }: { agent: AgentRow }) {
 			.catch(() => {});
 		return () => controller.abort();
 	}, [path]);
+	useEffect(() => {
+		if (confirming) dialog.current?.showModal();
+	}, [confirming]);
 	if (!state || state.available === false) return null;
-	if (state.url) return <a href={state.url}>Open shared session</a>;
+	if (state.url)
+		return (
+			<a className="share-link" href={state.url}>
+				Open shared session
+			</a>
+		);
 	async function change() {
 		if (!state || busy) return;
-		if (!state.shared && !confirming) {
-			setConfirming(true);
-			return;
-		}
 		setConfirming(false);
 		setBusy(true);
 		try {
@@ -56,29 +61,56 @@ export function Share({ agent }: { agent: AgentRow }) {
 	return (
 		<>
 			{confirming && (
-				<p>
-					Everyone admitted by this server can read the full history, send
-					instructions, and approve actions with this agent’s file, shell, and
-					credential access.{" "}
-					<button type="button" onClick={() => setConfirming(false)}>
-						Cancel
-					</button>
-				</p>
+				<dialog
+					ref={dialog}
+					className="share-confirm"
+					aria-label={state.shared ? "Stop sharing" : "Share session"}
+					onClose={() => setConfirming(false)}
+				>
+					<h2>
+						{state.shared
+							? `Make ${agent.name} personal?`
+							: `Share ${agent.name}?`}
+					</h2>
+					<p>
+						{state.shared
+							? "Teammates and their agents will lose access. Messages they have already read and actions already in progress cannot be recalled."
+							: "People and agents admitted by this server can read the full conversation and send instructions. Teammates can approve actions that use this agent’s files, shell, and credentials."}
+					</p>
+					<footer>
+						<button type="button" onClick={() => dialog.current?.close()}>
+							Cancel
+						</button>
+						<button
+							type="button"
+							className="share-confirm-action"
+							onClick={() => {
+								dialog.current?.close();
+								void change();
+							}}
+						>
+							{state.shared ? "Make personal" : "Confirm sharing"}
+						</button>
+					</footer>
+				</dialog>
 			)}
 			<button
+				className="share-trigger"
 				type="button"
 				aria-pressed={state.shared}
 				disabled={busy}
-				onClick={() => void change()}
+				aria-haspopup="dialog"
+				onClick={() => setConfirming(true)}
 			>
-				{state.shared
-					? "Shared"
-					: confirming
-						? "Confirm sharing"
-						: "Share session"}
+				{state.shared ? "Shared" : "Share session"}
 			</button>
 			{state.shared && (
-				<a href={`/shared#${encodeURIComponent(agent.id)}`}>Shared sessions</a>
+				<a
+					className="share-link"
+					href={`/shared#${encodeURIComponent(agent.id)}`}
+				>
+					Shared sessions
+				</a>
 			)}
 		</>
 	);

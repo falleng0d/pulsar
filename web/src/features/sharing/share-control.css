@@ -1,0 +1,55 @@
+.share-trigger,
+.share-confirm button {
+	border-radius: 7px;
+	border: 1px solid var(--ds-control-border);
+	background: var(--ds-control);
+	padding: 5px 10px;
+	font-weight: 600;
+	white-space: nowrap;
+}
+.share-trigger[aria-pressed="true"] {
+	color: var(--ds-primary);
+	background: var(--ds-primary-soft);
+}
+.share-link {
+	color: var(--ds-link);
+	text-decoration: underline;
+	text-underline-offset: 3px;
+}
+.share-confirm {
+	margin: auto;
+	max-width: min(26rem, calc(100% - 32px));
+	max-height: 85dvh;
+	overflow: auto;
+	color: var(--ds-text);
+	background: var(--ds-surface);
+	border: 1px solid var(--ds-border);
+	border-radius: 16px;
+	padding: 24px;
+}
+.share-confirm::backdrop {
+	background: var(--ds-overlay);
+}
+.share-confirm h2 {
+	font-size: 21px;
+	font-weight: 650;
+	overflow-wrap: anywhere;
+}
+.share-confirm p {
+	line-height: 1.55;
+	margin-block: 12px 20px;
+}
+.share-confirm footer {
+	display: flex;
+	justify-content: flex-end;
+	gap: 8px;
+	flex-wrap: wrap;
+}
+.share-confirm button {
+	min-height: 44px;
+	padding-inline: 14px;
+}
+.share-confirm button.share-confirm-action {
+	background: var(--ds-primary);
+	color: var(--ds-on-primary);
+}

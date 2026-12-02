@@ -56,6 +56,12 @@ test.describe("real daemon @real", () => {
 			await page
 				.getByRole("button", { name: "Share session", exact: true })
 				.click();
+			const confirmation = page.getByRole("dialog", { name: "Share session" });
+			await confirmation.getByRole("button", { name: "Cancel" }).click();
+			await expect(confirmation).toBeHidden();
+			await page
+				.getByRole("button", { name: "Share session", exact: true })
+				.click();
 			await page.getByRole("button", { name: "Confirm sharing" }).click();
 			await proveInSheet(page);
 			await expect(
@@ -71,6 +77,22 @@ test.describe("real daemon @real", () => {
 				page.getByLabel("Message", { exact: true }).or(prove),
 			).toBeVisible();
 			if (await prove.isVisible()) await prove.click();
+			const answered = request.post(`${CONTROL}/reviewer-approval`);
+			if (mobile)
+				await page.getByRole("button", { name: "Controls 1 pending" }).click();
+			const allow = page.getByRole("button", {
+				name: "Allow once",
+				exact: true,
+			});
+			await expect(allow).toBeVisible();
+			await page.getByRole("button", { name: "Deny", exact: true }).click();
+			await expect(page.getByRole("status")).toHaveText("Decision recorded.");
+			await expect(allow).toHaveCount(0);
+			expect((await answered).ok()).toBe(true);
+			if (mobile)
+				await page
+					.getByRole("button", { name: "Conversation", exact: true })
+					.click();
 			await page
 				.getByLabel("Message", { exact: true })
 				.fill("team browser message");
@@ -81,6 +103,7 @@ test.describe("real daemon @real", () => {
 			expect((await sent).ok()).toBe(true);
 			await page.goto(`${LOCAL}/#/a/${encodeURIComponent(reviewer)}`);
 			await page.getByRole("button", { name: "Shared", exact: true }).click();
+			await page.getByRole("button", { name: "Make personal" }).click();
 			if (await page.getByRole("dialog", { name: "Prove Human" }).isVisible())
 				await proveInSheet(page);
 			await expect(

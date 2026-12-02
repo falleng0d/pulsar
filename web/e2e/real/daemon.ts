@@ -466,6 +466,18 @@ const control = createServer(async (req, res) => {
 		res.end(JSON.stringify(presence ?? {}));
 		return;
 	}
+	if (req.method === "POST" && url.pathname === "/reviewer-approval") {
+		const result = await reviewer.client.call("interaction.ask", {
+			ref: randomUUID(),
+			kind: "permission",
+			tool: "Bash",
+			input: { command: "git status" },
+			timeoutMs: 20000,
+		});
+		res.writeHead(200, { "content-type": "application/json" });
+		res.end(JSON.stringify(result));
+		return;
+	}
 	if (req.method === "POST" && url.pathname === "/append-media") {
 		appendMedia();
 		res.writeHead(200, { "content-type": "application/json" });

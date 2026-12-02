@@ -1,3 +1,5 @@
+@import "../features/sharing/share-control.css";
+
 /* pulsar pool app. Dense and calm: system-ui 13px, monospace for ids/tools,
    amber = needs you (the only thing that pulses), blue busy, grey idle,
    red for failures and Stop only, violet for peers. */

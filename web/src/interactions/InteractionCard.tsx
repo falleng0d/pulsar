@@ -17,6 +17,7 @@ import {
 	MobileSheetHead,
 	usePromptCard,
 } from "../approval/promptCard.tsx";
+import { ToolInput } from "../approval/ToolInput.tsx";
 import { can } from "../lib/store.ts";
 import { interactionTitle, rendererFor } from "./registry.ts";
 
@@ -248,7 +249,17 @@ export function SharedPrompt({
 	const Renderer = prompt && rendererFor(harness, prompt);
 	return (
 		<>
-			<Exact value={approval.input} />
+			{!approval.kind || approval.kind === "permission" ? (
+				<>
+					<ToolInput tool={approval.tool} input={approval.input} />
+					<details className="team-arguments">
+						<summary>Exact arguments</summary>
+						<Exact value={approval.input} />
+					</details>
+				</>
+			) : (
+				<Exact value={approval.input} />
+			)}
 			{prompt && Renderer && approval.state === "pending" && (
 				<Renderer
 					approval={approval}
