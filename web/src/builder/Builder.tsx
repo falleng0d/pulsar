@@ -50,7 +50,7 @@ import {
 	wakeFor,
 } from "../lib/format.ts";
 import { useInFlight } from "../lib/inflight.ts";
-import { back, hrefFor } from "../lib/router.ts";
+import { back, hrefFor, navigate, type Route } from "../lib/router.ts";
 import {
 	addTerm,
 	has,
@@ -423,6 +423,11 @@ function BuilderImpl({
 
 	// ------------------------------------------------------------ results
 	if (sent) {
+		const report: Route = {
+			view: "page",
+			name: "broadcast-results",
+			arg: sent.id,
+		};
 		const board = (
 			<div className={`bc bc-results${mobile ? " bc--phone" : ""}`}>
 				<header className="bc-head">
@@ -436,11 +441,19 @@ function BuilderImpl({
 				</header>
 				<a
 					className="d-btn"
-					href={hrefFor({
-						view: "page",
-						name: "broadcast-results",
-						arg: sent.id,
-					})}
+					href={hrefFor(report)}
+					onClick={(event) => {
+						if (
+							event.button !== 0 ||
+							event.metaKey ||
+							event.ctrlKey ||
+							event.shiftKey ||
+							event.altKey
+						)
+							return;
+						event.preventDefault();
+						navigate(report, { replace: mobile });
+					}}
 				>
 					View recipients and follow up
 				</a>
