@@ -17,6 +17,11 @@ import { findAgent } from "../../lib/store.ts";
 import { checksSummary } from "../git/PrCard.tsx";
 import { asChanged, openThreads, useReview } from "./data.ts";
 import {
+	type ReviewTarget,
+	useReviewNote,
+	useReviewProgress,
+} from "./progress.ts";
+import {
 	Checks,
 	EMPTY_REVIEW_DRAFT,
 	FileReview,
@@ -27,6 +32,7 @@ import {
 	Summary,
 	ThreadsTruncated,
 } from "./Review.tsx";
+import { ReviewNavigation, UnanchoredDrafts } from "./ReviewNavigation.tsx";
 import "../../changes/changes.css";
 import "../git/git.css";
 import "./prreview.css";
@@ -59,8 +65,15 @@ function WhenNear({ children }: { children: ReactNode }) {
 
 function Files({ agent, r }: { agent: AgentRow; r: GitPrReview }) {
 	const [layout, setLayout] = useState<"split" | "unified">("split");
-	const [current, setCurrent] = useState<string | null>(null);
+	const [current, setCurrent] = useState<ReviewTarget | null>(null);
+	const progress = useReviewProgress(r);
 	const pane = useRef<HTMLDivElement | null>(null);
+	function go(target: ReviewTarget) {
+		setCurrent(target);
+		pane.current
+			?.querySelector(`[data-file="${CSS.escape(target.path)}"]`)
+			?.scrollIntoView({ block: "start" });
+	}
 	if (r.files.length === 0)
 		return <p className="prv-empty">{r.message ?? "No files changed."}</p>;
 	return (
@@ -71,13 +84,9 @@ function Files({ agent, r }: { agent: AgentRow; r: GitPrReview }) {
 					<FileList
 						files={r.files.map(asChanged)}
 						label="Changed files"
-						selected={current}
-						onSelect={(f) => {
-							setCurrent(f.path);
-							pane.current
-								?.querySelector(`[data-file="${CSS.escape(f.path)}"]`)
-								?.scrollIntoView({ block: "start" });
-						}}
+						reviewed={(f) => progress.has(f.path)}
+						selected={current?.path ?? null}
+						onSelect={(f) => go({ path: f.path })}
 					/>
 					{r.truncated && (
 						<p className="cv-more">Showing the first {r.files.length} files.</p>
@@ -85,6 +94,7 @@ function Files({ agent, r }: { agent: AgentRow; r: GitPrReview }) {
 				</nav>
 				<div className="prv-files-main" ref={pane}>
 					<div className="prv-files-bar">
+						<ReviewNavigation r={r} current={current} go={go} />
 						<div className="cv-modes" role="radiogroup" aria-label="Layout">
 							{(["split", "unified"] as const).map((l) => (
 								<button
@@ -131,6 +141,9 @@ function Files({ agent, r }: { agent: AgentRow; r: GitPrReview }) {
 										r={r}
 										file={f}
 										layout={layout}
+										thread={
+											current?.path === f.path ? current.thread : undefined
+										}
 										mobile={false}
 									/>
 								</WhenNear>
@@ -145,7 +158,11 @@ function Files({ agent, r }: { agent: AgentRow; r: GitPrReview }) {
 
 function SubmitReview({ agent, r }: { agent: AgentRow; r: GitPrReview }) {
 	const [open, setOpen] = useState(false);
-	const [draft, setDraft] = useState<ReviewDraft>(EMPTY_REVIEW_DRAFT);
+	const [draft, setDraft] = useReviewNote<ReviewDraft>(
+		r,
+		["verdict"],
+		EMPTY_REVIEW_DRAFT,
+	);
 	return (
 		<Popover.Root open={open} onOpenChange={setOpen}>
 			<Popover.Trigger asChild>
@@ -230,6 +247,7 @@ function ReviewDesktopImpl({ arg, params }: PageProps) {
 				<PrHead r={r} />
 				<SubmitReview key={`${agent.id}:${r.pr.url}`} agent={agent} r={r} />
 			</header>
+			<UnanchoredDrafts r={r} />
 			<div className="prv-tabs" role="tablist" aria-label="Review">
 				{TABS.map((t) => (
 					<button
@@ -253,7 +271,7 @@ function ReviewDesktopImpl({ arg, params }: PageProps) {
 				className={`prv-panel ${tab}`}
 			>
 				{tab === "summary" && <Summary r={r} onFiles={() => setTab("files")} />}
-				{tab === "files" && <Files agent={agent} r={r} />}
+				{tab === "files" && <Files key={r.pr.url} agent={agent} r={r} />}
 				{tab === "checks" && <Checks checks={r.checks} />}
 			</section>
 		</main>

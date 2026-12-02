@@ -259,6 +259,10 @@ test.describe("PR review", () => {
 		await main.getByRole("tab", { name: /Files/ }).click();
 		await main.getByRole("button", { name: "Submit review" }).click();
 		await expect(summary).toHaveValue("Please keep the new test.");
+		await expect(submit).toBeDisabled();
+		await form
+			.getByRole("button", { name: "Use draft on this revision" })
+			.click();
 		await expect(submit).toBeEnabled();
 		await submit.click();
 		await expect(toast(page, "Review submitted")).toBeVisible();
@@ -373,4 +377,123 @@ test.describe("PR review", () => {
 		expect(t.resolved).toBe(true);
 		expect(t.comments.at(-1)?.body).toBe("On it.");
 	});
+});
+
+test("PR review progress and drafts survive a reload and require fresh anchors", async ({
+	page,
+	request,
+}) => {
+	const id = await agentId(request, "name=apparish-auth");
+	const url = `/#/pr/${encodeURIComponent(id)}?t=files`;
+	await page.goto(url);
+	const main = page.getByRole("main", { name: "Pull request review" });
+	await main.getByRole("button", { name: "Next unresolved thread" }).click();
+	const refresh = main.getByRole("region", { name: "src/auth/refresh.ts" });
+	const open = refresh
+		.getByRole("region", {
+			name: "Thread by reviewer",
+			exact: true,
+		})
+		.filter({ hasText: "Use the mutex here too." });
+	await expect(open).toBeFocused();
+	await refresh.getByRole("button", { name: "Mark reviewed" }).click();
+	await main.getByRole("button", { name: "Next unreviewed file" }).click();
+	await expect(
+		main
+			.getByRole("list", { name: "Changed files" })
+			.getByRole("button", { name: /refresh.test.ts/ }),
+	).toHaveAttribute("aria-current", "true");
+	await open.getByRole("button", { name: "Reply", exact: true }).click();
+	await open.getByRole("textbox", { name: "Reply" }).fill("Saved thread reply");
+	await open.getByRole("button", { name: "Cancel" }).click();
+	const add = refresh.getByRole("button", {
+		name: "Comment on line 41",
+		exact: true,
+	});
+	await add.hover();
+	await add.click();
+	await refresh
+		.getByRole("textbox", { name: "New comment" })
+		.fill("Saved inline text");
+	const review = main.getByRole("button", { name: "Submit review" });
+	const summary = page.getByRole("dialog", { name: "Submit review" });
+	await review.click();
+	await summary
+		.getByRole("textbox", { name: "Review summary" })
+		.fill("Saved verdict summary");
+	await page.reload();
+	await review.click();
+	await expect(
+		summary.getByRole("textbox", { name: "Review summary" }),
+	).toHaveValue("Saved verdict summary");
+	await summary.getByRole("button", { name: "Cancel" }).click();
+	await expect(
+		refresh.getByRole("button", { name: "Reviewed", exact: true }),
+	).toHaveAttribute("aria-pressed", "true");
+	await expect(
+		refresh.getByRole("textbox", { name: "New comment" }),
+	).toHaveValue("Saved inline text");
+	await open.getByRole("button", { name: "Resume reply" }).click();
+	await expect(open.getByRole("textbox", { name: "Reply" })).toHaveValue(
+		"Saved thread reply",
+	);
+	try {
+		await mock(request, "prreview", {
+			agent: "apparish-auth",
+			set: { head: "d".repeat(40) },
+		});
+		await page.reload();
+		await expect(
+			refresh.getByRole("button", { name: "Mark reviewed" }),
+		).toHaveAttribute("aria-pressed", "false");
+		await expect(
+			refresh.getByText("Saved inline text", { exact: true }),
+		).toBeVisible();
+		await expect(
+			refresh.getByRole("textbox", { name: "New comment" }),
+		).toHaveCount(0);
+		await open.getByRole("button", { name: "Resume reply" }).click();
+		await expect(
+			open.getByRole("button", { name: "Reply", exact: true }),
+		).toBeDisabled();
+		await open
+			.getByRole("button", { name: "Use reply on this revision" })
+			.click();
+		await expect(
+			open.getByRole("button", { name: "Reply", exact: true }),
+		).toBeEnabled();
+		await add.hover();
+		await add.click();
+		await expect(
+			refresh.getByRole("textbox", { name: "New comment" }),
+		).toHaveValue("Saved inline text");
+		await page.route("**/git/review", async (route) => {
+			const response = await route.fetch();
+			const review = await response.json();
+			return route.fulfill({
+				response,
+				json: {
+					...review,
+					files: review.files.filter(
+						(f: { path: string }) => f.path !== "src/auth/refresh.ts",
+					),
+					threads: review.threads.filter(
+						(t: { path: string }) => t.path !== "src/auth/refresh.ts",
+					),
+				},
+			});
+		});
+		await page.reload();
+		await page
+			.getByText("Saved drafts without an anchor (2)", { exact: true })
+			.click();
+		await expect(
+			page.getByText("Saved inline text", { exact: true }),
+		).toBeVisible();
+		await expect(
+			page.getByText("Saved thread reply", { exact: true }),
+		).toBeVisible();
+	} finally {
+		await mock(request, "realtime", { action: "restore" });
+	}
 });

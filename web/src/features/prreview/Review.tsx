@@ -15,7 +15,7 @@ import {
 	MessageSquarePlusIcon,
 	XIcon,
 } from "lucide-react";
-import { type ReactNode, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import type {
 	AgentRow,
 	GitCheck,
@@ -32,6 +32,7 @@ import { DiffBody, type DiffRow, type DiffSide } from "../../session/Diff.tsx";
 import { langForPath, useTokens } from "../../session/highlight.tsx";
 import { checksSummary, PR_STATE } from "../git/PrCard.tsx";
 import { threadIndex, useReviewFile, write } from "./data.ts";
+import { useReviewNote, useReviewProgress } from "./progress.ts";
 
 const REVIEW: Record<NonNullable<GitPrReview["review"]>, string> = {
 	approved: "Approved",
@@ -233,17 +234,27 @@ export function TextBox({
 	send,
 	placeholder,
 	onSend,
+	controlled,
 	onCancel,
+	onSent = onCancel,
+	blocked = false,
+	focus = true,
 	mobile,
 }: {
 	label: string;
 	send: string;
 	placeholder: string;
 	onSend: (text: string) => Promise<boolean>;
+	controlled?: { value: string; update: (v: string) => void };
 	onCancel: () => void;
+	onSent?: () => void;
+	blocked?: boolean;
+	focus?: boolean;
 	mobile: boolean;
 }) {
-	const [text, setText] = useState("");
+	const [local, setLocal] = useState("");
+	const text = controlled?.value ?? local;
+	const setText = controlled?.update ?? setLocal;
 	const [busy, setBusy] = useState(false);
 	return (
 		<div className="prv-box">
@@ -253,8 +264,9 @@ export function TextBox({
 				placeholder={placeholder}
 				value={text}
 				rows={3}
+				disabled={busy}
 				// biome-ignore lint/a11y/noAutofocus: opened by the operator's tap
-				autoFocus
+				autoFocus={focus}
 				onChange={(e) => setText(e.target.value)}
 				onKeyDown={(e) => {
 					if (e.key === "Escape") onCancel();
@@ -273,13 +285,13 @@ export function TextBox({
 					<button
 						type="button"
 						className={mobile ? "m-btn" : "d-btn sm primary"}
-						disabled={!text.trim()}
+						disabled={blocked || !text.trim()}
 						title={text.trim() ? undefined : "Write something first."}
 						onClick={async () => {
 							setBusy(true);
 							const ok = await onSend(text);
 							setBusy(false);
-							if (ok) onCancel();
+							if (ok) onSent();
 						}}
 					>
 						{send}
@@ -292,13 +304,13 @@ export function TextBox({
 
 export function Thread({
 	agentId,
-	number,
+	r,
 	t,
 	mobile,
 	apart = false,
 }: {
 	agentId: string;
-	number: number;
+	r: GitPrReview;
 	t: GitReviewThread;
 	mobile: boolean;
 	/** Shown above the diff, not at its line: say which line. */
@@ -307,12 +319,20 @@ export function Thread({
 	const [shown, setShown] = useState(!t.resolved);
 	const [replying, setReplying] = useState(false);
 	const [busy, setBusy] = useState(false);
+	const number = r.pr!.number;
+	const [reply, setReply] = useReviewNote(r, ["reply", t.id], {
+		head: r.head,
+		text: "",
+	});
+	const stale = !!reply.text && reply.head !== r.head;
 	const first = t.comments[0];
 	const label = `Thread by ${first?.author ?? "someone"}${t.resolved ? ", resolved" : ""}`;
 	return (
 		<section
 			className={`prv-thread${t.resolved ? " resolved" : ""}`}
 			aria-label={label}
+			data-review-thread={t.id}
+			tabIndex={-1}
 		>
 			<header className="prv-thread-head">
 				{t.outdated && <span className="prv-tag">Outdated</span>}
@@ -364,16 +384,41 @@ export function Thread({
 						</p>
 					) : null}
 					{replying ? (
-						<TextBox
-							label="Reply"
-							send="Reply"
-							placeholder="Write a reply…"
-							mobile={mobile}
-							onCancel={() => setReplying(false)}
-							onSend={(body) =>
-								write(agentId, "reply", { number, thread: t.id, body })
-							}
-						/>
+						<>
+							{stale && (
+								<div className="prv-note warn" role="status">
+									The PR changed. Read this thread before using your reply.
+									<button
+										type="button"
+										className="d-btn sm"
+										disabled={!r.head}
+										onClick={() => setReply({ ...reply, head: r.head })}
+									>
+										Use reply on this revision
+									</button>
+								</div>
+							)}
+							<TextBox
+								label="Reply"
+								send="Reply"
+								placeholder="Write a reply…"
+								mobile={mobile}
+								onCancel={() => setReplying(false)}
+								controlled={{
+									value: reply.text,
+									update: (text) =>
+										setReply({ head: stale ? reply.head : r.head, text }),
+								}}
+								blocked={stale || !r.head || !t.canReply}
+								onSent={() => {
+									setReply({ head: r.head, text: "" }, reply);
+									setReplying(false);
+								}}
+								onSend={(body) =>
+									write(agentId, "reply", { number, thread: t.id, body })
+								}
+							/>
+						</>
 					) : (
 						<div className="prv-thread-foot">
 							<button
@@ -385,7 +430,7 @@ export function Thread({
 								}
 								onClick={() => setReplying(true)}
 							>
-								Reply
+								{reply.text ? "Resume reply" : "Reply"}
 							</button>
 							<Busy
 								busy={busy}
@@ -431,25 +476,68 @@ export function FileReview({
 	file,
 	layout,
 	mobile,
+	thread,
 }: {
 	agent: AgentRow;
 	r: GitPrReview;
 	file: GitReviewFile;
 	layout: "split" | "unified";
 	mobile: boolean;
+	thread?: string;
 }) {
 	const q = useReviewFile(agent.id, r.head, file);
 	const threads = useMemo(
 		() => threadIndex(r.threads).get(file.path),
 		[r.threads, file.path],
 	);
-	const [draft, setDraft] = useState<string | null>(null);
+	const progress = useReviewProgress(r);
+	const [note, setNote] = useReviewNote(r, ["line", file.path], {
+		head: "",
+		anchor: "",
+		text: "",
+	});
+	const [focusAnchor, setFocusAnchor] = useState<string | null>(null);
+	const root = useRef<HTMLDivElement>(null);
+	useEffect(() => {
+		if (!thread || !root.current) return;
+		const target = root.current.querySelector<HTMLElement>(
+			`[data-review-thread="${CSS.escape(thread)}"]`,
+		);
+		target?.scrollIntoView({ block: "center" });
+		target?.focus({ preventScroll: true });
+	}, [thread, q.data, q.error]);
+	const setDraft = (anchor: string | null) =>
+		setNote({
+			head: anchor ? (r.head ?? "") : note.head,
+			anchor: anchor ?? "",
+			text: note.text,
+		});
 	const number = r.pr!.number;
 	const patch = q.data?.patch;
 	const parsed = useMemo(
 		() => (patch != null ? parsePatch(patch) : null),
 		[patch],
 	);
+	const draft =
+		note.head === r.head &&
+		parsed?.items.some(
+			(row) =>
+				"sign" in row &&
+				(note.anchor === `LEFT:${row.oldLine}` ||
+					note.anchor === `RIGHT:${row.newLine}`),
+		)
+			? note.anchor
+			: null;
+	const needsAnchor =
+		!!note.text &&
+		!draft &&
+		(note.head !== r.head ||
+			q.isSuccess ||
+			q.isError ||
+			!note.anchor ||
+			file.binary ||
+			file.tooLarge);
+
 	// Threads whose line no row shows (a file not shown, a line outside the
 	// hunks) go above the diff with outdated ones, never out of sight.
 	// A diff that failed to load places nothing: its threads go above it.
@@ -494,7 +582,11 @@ export function FileReview({
 								className="prv-add"
 								aria-label={`Comment on ${side === "LEFT" ? "old " : ""}line ${line}`}
 								title="Comment on this line"
-								onClick={() => setDraft(`${side}:${line}`)}
+								onClick={() => {
+									const anchor = `${side}:${line}`;
+									setFocusAnchor(anchor);
+									setDraft(anchor);
+								}}
 							>
 								<MessageSquarePlusIcon aria-hidden="true" />
 							</button>
@@ -513,7 +605,7 @@ export function FileReview({
 									<Thread
 										key={t.id}
 										agentId={agent.id}
-										number={number}
+										r={r}
 										t={t}
 										mobile={mobile}
 									/>
@@ -521,10 +613,24 @@ export function FileReview({
 								{box && (
 									<TextBox
 										label="New comment"
+										focus={focusAnchor === k}
+										controlled={{
+											value: note.text,
+											update: (text) => setNote({ ...note, text }),
+										}}
 										send="Comment"
 										placeholder="Leave a comment…"
 										mobile={mobile}
-										onCancel={() => setDraft(null)}
+										onCancel={() => {
+											setFocusAnchor(null);
+											setDraft(null);
+										}}
+										onSent={() =>
+											setNote(
+												{ head: r.head ?? "", anchor: "", text: "" },
+												note,
+											)
+										}
 										onSend={(text) =>
 											write(agent.id, "comment", {
 												number,
@@ -552,7 +658,27 @@ export function FileReview({
 			</div>
 		);
 	return (
-		<div className="prv-file-body">
+		<div className="prv-file-body" ref={root}>
+			{r.head && (
+				<button
+					type="button"
+					className="d-btn sm"
+					aria-pressed={progress.has(file.path)}
+					onClick={() => progress.toggle(file.path)}
+				>
+					{progress.has(file.path) ? "Reviewed" : "Mark reviewed"}
+				</button>
+			)}
+			{needsAnchor && (
+				<div className="prv-note warn" role="status">
+					<strong>
+						{note.head !== r.head
+							? "The PR changed. Choose a line for your saved comment."
+							: "Choose a line to resume your saved comment."}
+					</strong>
+					<p>{note.text}</p>
+				</div>
+			)}
 			{mobile && parsed && r.head && (
 				<p className="prv-tip">Tap a line number to comment.</p>
 			)}
@@ -562,7 +688,7 @@ export function FileReview({
 						<Thread
 							key={t.id}
 							agentId={agent.id}
-							number={number}
+							r={r}
 							t={t}
 							mobile={mobile}
 							apart
@@ -623,9 +749,12 @@ const EVENTS: {
 export const EMPTY_REVIEW_DRAFT = {
 	event: "comment",
 	body: "",
-} satisfies Pick<GitReviewParams, "event" | "body">;
+	head: null,
+} satisfies ReviewDraft;
 
-export type ReviewDraft = Pick<GitReviewParams, "event" | "body">;
+export type ReviewDraft = Pick<GitReviewParams, "event" | "body"> & {
+	head: string | null;
+};
 
 /** Submit a review: Comment, Approve or Request changes, with a summary. */
 export function ReviewForm({
@@ -641,16 +770,19 @@ export function ReviewForm({
 	mobile: boolean;
 	onDone: () => void;
 	draft: ReviewDraft;
-	onDraft: (draft: ReviewDraft) => void;
+	onDraft: (draft: ReviewDraft, expected?: ReviewDraft) => void;
 }) {
-	const [target] = useState(() => ({
+	const [target, setTarget] = useState(() => ({
 		number: r.pr!.number,
 		url: r.pr!.url,
 		head: r.head,
 	}));
 	const { event, body } = draft;
 	const [busy, setBusy] = useState(false);
-	const stale = r.pr?.url !== target.url || r.head !== target.head;
+	const stale =
+		r.pr?.url !== target.url ||
+		r.head !== target.head ||
+		(!!draft.head && draft.head !== r.head);
 	const own = r.ownPr;
 	const needsText = event !== "approve" && !body.trim();
 	return (
@@ -658,6 +790,17 @@ export function ReviewForm({
 			{stale && (
 				<p className="prv-note warn" role="alert">
 					The pull request changed. Review the latest code before submitting.
+					<button
+						type="button"
+						className="d-btn sm"
+						disabled={!r.head || busy}
+						onClick={() => {
+							setTarget({ head: r.head, url: r.pr!.url, number: r.pr!.number });
+							onDraft({ ...draft, head: r.head });
+						}}
+					>
+						Use draft on this revision
+					</button>
 				</p>
 			)}
 			{!target.head && (
@@ -671,7 +814,14 @@ export function ReviewForm({
 				placeholder="Leave a summary…"
 				value={body}
 				rows={mobile ? 5 : 4}
-				onChange={(e) => onDraft({ ...draft, body: e.target.value })}
+				disabled={busy}
+				onChange={(e) =>
+					onDraft({
+						...draft,
+						head: draft.head ?? target.head,
+						body: e.target.value,
+					})
+				}
 			/>
 			<div className="prv-events" role="radiogroup" aria-label="Verdict">
 				{EVENTS.map((e) => {
@@ -691,8 +841,14 @@ export function ReviewForm({
 								name="prv-event"
 								value={e.event}
 								checked={event === e.event}
-								disabled={off}
-								onChange={() => onDraft({ ...draft, event: e.event })}
+								disabled={off || busy}
+								onChange={() =>
+									onDraft({
+										...draft,
+										head: draft.head ?? target.head,
+										event: e.event,
+									})
+								}
 							/>
 							<span>
 								<strong>{e.label}</strong>
@@ -732,7 +888,7 @@ export function ReviewForm({
 							});
 							setBusy(false);
 							if (ok) {
-								onDraft(EMPTY_REVIEW_DRAFT);
+								onDraft(EMPTY_REVIEW_DRAFT, draft);
 								onDone();
 							}
 						}}

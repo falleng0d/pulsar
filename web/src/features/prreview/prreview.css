@@ -239,15 +239,29 @@
 	min-width: 0;
 }
 .prv-files-bar {
+	position: sticky;
+	top: 0;
+	z-index: 2;
+	padding-block: 6px;
+	background: var(--ds-bg);
 	display: flex;
-	justify-content: flex-end;
+	flex-wrap: wrap;
+	justify-content: space-between;
+	gap: 6px;
+}
+.prv-phone-file > .prv-walk {
+	position: sticky;
+	top: 0;
+	z-index: 2;
+	padding-block: 6px;
+	background: var(--ds-bg);
 }
 .prv-file {
 	min-width: 0;
 	border: 1px solid var(--ds-border);
 	border-radius: 8px;
 	overflow: hidden;
-	scroll-margin-top: 8px;
+	scroll-margin-top: 76px;
 }
 .prv-file-head {
 	display: flex;
@@ -554,4 +568,18 @@ html.md .prv-phone .prv-box .g-textarea {
 	border-color: var(--ds-border-strong);
 	border-radius: 4px;
 	background: transparent;
+}
+
+.prv-walk {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+}
+.prv-note.warn > button {
+	display: block;
+	margin-top: 6px;
+}
+.prv-note.warn > p {
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
 }

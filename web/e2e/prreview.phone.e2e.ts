@@ -147,3 +147,42 @@ test.describe("PR review (phone)", () => {
 		await expect(page.getByText("No PR for this branch.")).toBeVisible();
 	});
 });
+
+test("PR review progress and inline draft survive switching files on a phone", async ({
+	page,
+	request,
+}) => {
+	const id = await agentId(request, "name=apparish-auth");
+	const url = `/#/pr/${encodeURIComponent(id)}?t=files`;
+	await page.goto(url);
+	await page.getByRole("button", { name: "Next unresolved thread" }).click();
+	const file = page.locator(".prv-phone-file:visible").last();
+	await expect(
+		file
+			.getByRole("region", { name: "Thread by reviewer", exact: true })
+			.filter({ hasText: "Use the mutex here too." }),
+	).toBeFocused();
+	await file.getByRole("button", { name: "Mark reviewed" }).click();
+	await file
+		.getByRole("button", { name: "Comment on line 41", exact: true })
+		.click();
+	await file
+		.getByRole("textbox", { name: "New comment" })
+		.fill("Keep this for later");
+	await file.getByRole("button", { name: "Next unreviewed file" }).click();
+	await expect(page).toHaveURL(/refresh\.test\.ts/);
+	await page.goBack();
+	const overview = page
+		.locator(".prv-phone:not(.prv-phone-file):visible")
+		.last();
+	await overview
+		.getByRole("button", { name: /refresh\.ts/ })
+		.first()
+		.click();
+	await expect(
+		file.getByRole("button", { name: "Reviewed", exact: true }),
+	).toHaveAttribute("aria-pressed", "true");
+	await expect(file.getByRole("textbox", { name: "New comment" })).toHaveValue(
+		"Keep this for later",
+	);
+});
