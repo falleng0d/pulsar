@@ -173,7 +173,12 @@ export class SessionHistory {
 		);
 	}
 
-	search(query: string, liveIds: string[]): SavedSessionHit[] {
+	search(
+		query: string,
+		liveIds: string[],
+		limit = 30,
+		before?: Pick<SavedSessionHit, "lastSeen" | "id">,
+	): SavedSessionHit[] {
 		const rows = this.store.db
 			.prepare(`
 			SELECT id, coalesce(nullif(json_extract(binding,'$.meta.acpTitle'),''),json_extract(binding,'$.name')) AS name,
@@ -183,11 +188,17 @@ export class SessionHistory {
 			FROM session_history
 			WHERE id NOT IN (SELECT value FROM json_each(?))
 				AND NOT EXISTS (SELECT 1 FROM json_each(?) t WHERE instr(lower(json_extract(binding,'$.name') || ' ' || coalesce(json_extract(binding,'$.project'),'') || ' ' || coalesce(json_extract(binding,'$.meta.acpTitle'),'') || ' ' || session_history.id),t.value)=0)
-			ORDER BY lastSeen DESC, id LIMIT 30
+			AND (? IS NULL OR lastSeen < ? OR (lastSeen = ? AND id > ?))
+			ORDER BY lastSeen DESC, id LIMIT ?
 		`)
 			.all(
 				JSON.stringify(liveIds),
 				JSON.stringify(query.trim().toLowerCase().split(/\s+/)),
+				before?.lastSeen ?? null,
+				before?.lastSeen ?? null,
+				before?.lastSeen ?? null,
+				before?.id ?? null,
+				limit,
 			);
 		return rows as unknown as SavedSessionHit[];
 	}

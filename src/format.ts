@@ -108,6 +108,9 @@ export function terminalReplyText(
 		case "withdrawn":
 			outcome = "was withdrawn by the operator";
 			break;
+		case "unknown":
+			outcome = "has unconfirmed delivery";
+			break;
 		case "nacked":
 			outcome = receipts.some((r) => receiptLabel(r) === "unconfirmed")
 				? "has unconfirmed delivery"
@@ -121,8 +124,8 @@ export function terminalReplyText(
 
 export function waitText(r: WaitAnswer, timeout: number): string {
 	if (r.event === "timeout") return `Nothing happened within ${timeout}s.`;
-	if (["dead", "nacked", "withdrawn"].includes(r.event) && r.receipt)
-		return `${r.event === "nacked" ? receiptLabel(r.receipt) : r.event}:\n${receiptsText([r.receipt])}`;
+	if (["dead", "nacked", "unknown", "withdrawn"].includes(r.event) && r.receipt)
+		return `${r.event === "nacked" || r.event === "unknown" ? receiptLabel(r.receipt) : r.event}:\n${receiptsText([r.receipt])}`;
 	if (r.message) return `${r.event}:\n${messageText(r.message)}`;
 	if (r.agent)
 		return r.event === "gone"

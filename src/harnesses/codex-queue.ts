@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { CodexRpcError, codexRpc } from "./codex-rpc.ts";
 import { CODEX_THREAD_ID } from "./codex-spawn.ts";
-import type { DeliveryResult } from "./types.ts";
+import type { DeliveryResult, ProviderDelivery } from "./types.ts";
 
 const QUEUE = "codex-queue";
 const START = "codex-queue-start";
@@ -23,10 +23,11 @@ export async function wakeCodexQueue(
 	text: string,
 	child: boolean,
 	rpc: Rpc = realRpc,
+	reserve?: (identity: ProviderDelivery | null) => boolean,
 ): Promise<DeliveryResult> {
 	if (!threadId || !CODEX_THREAD_ID.test(threadId))
 		return refused("Codex has no exact thread ID.");
-	const send = () => submit(threadId, text, child, rpc);
+	const send = () => submit(threadId, text, child, rpc, reserve);
 	const pending = (submits.get(threadId) ?? Promise.resolve()).then(send, send);
 	submits.set(threadId, pending);
 	try {
@@ -48,6 +49,7 @@ async function submit(
 	text: string,
 	child: boolean,
 	rpc: Rpc,
+	reserve?: (identity: ProviderDelivery | null) => boolean,
 ): Promise<DeliveryResult> {
 	const call = async <T>(
 		method: string,
@@ -84,32 +86,20 @@ async function submit(
 	}
 
 	const clientUserMessageId = randomUUID();
+	const identity = { threadId, inputId: clientUserMessageId };
+	if (reserve && !reserve(identity))
+		return {
+			...refused("This submission already has a provider receipt."),
+			uncertain: true,
+		};
 	const consumed = async (
 		mayHaveStarted = false,
 	): Promise<DeliveryResult | null> => {
-		const pauses = mayHaveStarted ? [0, 50, 100, 200] : [0];
-		for (const pause of pauses) {
+		for (const pause of mayHaveStarted ? [0, 50, 100, 200] : [0]) {
 			if (pause) await delay(pause);
-			try {
-				const latest = await call<{ data?: RecentTurn[] }>(
-					"thread/turns/list",
-					{
-						limit: 2,
-						itemsView: "full",
-					},
-				);
-				for (const turn of latest?.data ?? []) {
-					const userMessages = turn.items?.filter(
-						(item) => item.type === "userMessage",
-					);
-					const at =
-						userMessages?.findIndex(
-							(item) => item.clientId === clientUserMessageId,
-						) ?? -1;
-					if (at === 0) return started;
-					if (at > 0) return { ok: true, via: CONSUMED };
-				}
-			} catch {}
+			const at = await codexInputPosition(identity, rpc, 2);
+			if (at === 0) return { ...started, confirmed: true };
+			if (at > 0) return { ok: true, via: CONSUMED, confirmed: true };
 		}
 		return null;
 	};
@@ -130,8 +120,10 @@ async function submit(
 		if (
 			error instanceof CodexRpcError &&
 			[-32600, -32601, -32602].includes(error.code)
-		)
+		) {
+			reserve?.(null);
 			return refused(error.message);
+		}
 	}
 	const confirmed =
 		item?.id && item.clientUserMessageId === clientUserMessageId;
@@ -181,4 +173,29 @@ async function submit(
 	// The app server can start the head automatically, including on resume.
 	// Confirm exact consumption if the explicit start misses it.
 	return (await consumed(true)) ?? queued;
+}
+
+/** Read only. Absence of the exact provider ID is never grounds to resend it. */
+export async function codexInputPosition(
+	{ threadId, inputId }: ProviderDelivery,
+	rpc: Rpc = realRpc,
+	limit = 20,
+): Promise<number> {
+	if (!CODEX_THREAD_ID.test(threadId) || !CODEX_THREAD_ID.test(inputId))
+		return -1;
+	try {
+		const [raw] = await rpc([
+			["thread/turns/list", { threadId, limit, itemsView: "full" }],
+		]);
+		for (const turn of (raw as { data?: RecentTurn[] })?.data ?? []) {
+			const at =
+				turn.items
+					?.filter((item) => item.type === "userMessage")
+					.findIndex((item) => item.clientId === inputId) ?? -1;
+			if (at >= 0) return at;
+		}
+	} catch {
+		// A reconnect or an unavailable app server supplies no evidence.
+	}
+	return -1;
 }

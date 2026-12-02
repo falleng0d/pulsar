@@ -1275,6 +1275,7 @@ const RECEIPT_ORDER: Record<ReceiptState, number> = {
 	acked: 8,
 	done: 9,
 	nacked: 10,
+	unknown: 14,
 	expired: 11,
 	withdrawn: 13,
 	dead: 12,

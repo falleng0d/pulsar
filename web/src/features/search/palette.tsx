@@ -22,9 +22,10 @@ export async function messageResults(
 	q: string,
 	signal: AbortSignal,
 	saved = false,
+	cursor?: string,
 ): Promise<Exclude<PaletteSearch, PaletteResult[]>> {
 	if (!can("search") || !searchable(q)) return { items: [] };
-	const res = await searchMessages(q, { signal, saved });
+	const res = await searchMessages(q, { signal, saved, cursor });
 	const rows = new Map(res.agents.map((a) => [a.id, a]));
 	const items = res.hits.map((hit) => {
 		const a = rows.get(hit.agentId);
@@ -44,6 +45,8 @@ export async function messageResults(
 	return {
 		items,
 		limited: res.savedLimited,
+		nextCursor: res.nextCursor,
+		savedCoverage: res.savedCoverage,
 		missing: res.partial
 			? (res.missing ?? ["one or more machines"])
 			: undefined,

@@ -13,6 +13,7 @@ import type {
 	SubagentList,
 	Wake,
 } from "../http/wire.ts";
+import { receiptLabel } from "../receipt-label.ts";
 import { RpcError } from "../rpc.ts";
 import type { RelayedAct } from "../service/acting.ts";
 import { ATTACH_LIMITS } from "../service/attachments.ts";
@@ -28,6 +29,7 @@ import {
 	type PoolView,
 	type RemoteApprovals,
 	type RemoteQueue,
+	type SavedSearchPeer,
 	splitAddress,
 } from "../service/pool.ts";
 import { delivered, writeReceipt } from "../service/util.ts";
@@ -63,6 +65,8 @@ import {
 	parseHello,
 	portOf,
 	RECEIPTS2,
+	SAVED_MESSAGE_SEARCH,
+	UNKNOWN_RECEIPTS,
 	type UpFrame,
 } from "./protocol.ts";
 import { readSse, sseStream } from "./sse.ts";
@@ -651,6 +655,108 @@ export class Federation implements PoolView {
 				?.filter((s) => typeof s.id === "string" && s.id && !s.id.includes("/"))
 				.map((s) => ({ ...s, id: `${machineId}/${s.id}` })),
 		};
+	}
+
+	/** Archive searches are explicit and stay on each archive's home machine. */
+	async searchSavedMessages(
+		q: string,
+		as: Principal,
+		limit: number,
+		previous: SavedSearchPeer[],
+	) {
+		const peers = [...this.state.peers.values()];
+		const byId = new Map(previous.map((peer) => [peer.machineId, peer]));
+		const results = new Map(byId);
+		const deadline = Date.now() + Math.min(3500, this.iv.askTimeoutMs);
+		const remaining = peers.values();
+		const scan = async () => {
+			for (const peer of remaining) {
+				const { machineId, name: machine } = peer;
+				const prior = byId.get(machineId);
+				if (
+					prior &&
+					!prior.cursor &&
+					(prior.status === "complete" || prior.status === "partial")
+				)
+					continue;
+				const timeout = deadline - Date.now();
+				const unavailable: SavedSearchPeer = {
+					machineId,
+					machine,
+					status: "unavailable",
+					cursor: prior?.cursor,
+				};
+				if (peer.link !== "tailnet" || timeout <= 0) {
+					results.set(machineId, unavailable);
+					continue;
+				}
+				if (!peer.hello?.features.includes(SAVED_MESSAGE_SEARCH)) {
+					results.set(machineId, { machineId, machine, status: "unsupported" });
+					continue;
+				}
+				try {
+					const r = await this.act(
+						`${machineId}/`,
+						{
+							op: "search.saved",
+							q,
+							limit,
+							...(prior?.cursor && { cursor: prior.cursor }),
+						},
+						as,
+						timeout,
+					);
+					if (!Array.isArray(r.hits) || !Array.isArray(r.agents))
+						throw new Error("No saved search page");
+					const cursor =
+						typeof r.nextCursor === "string" &&
+						/^[a-f0-9-]{36}$/.test(r.nextCursor) &&
+						r.nextCursor !== prior?.cursor
+							? r.nextCursor
+							: undefined;
+					const remoteStatus = Array.isArray(r.savedCoverage)
+						? r.savedCoverage[0]?.status
+						: undefined;
+					const status = cursor
+						? "more"
+						: remoteStatus === "disabled"
+							? "disabled"
+							: r.savedLimited
+								? "partial"
+								: "complete";
+					results.set(machineId, {
+						machineId,
+						machine,
+						status,
+						cursor,
+						hits: r.hits.slice(0, limit),
+						agents: r.agents.slice(0, limit),
+					});
+				} catch (error) {
+					// An expired cursor cannot be continued on the home machine.
+					results.set(
+						machineId,
+						error instanceof RpcError && error.code === "bad_cursor"
+							? { machineId, machine, status: "partial" }
+							: unavailable,
+					);
+				}
+			}
+		};
+		await Promise.all(Array.from({ length: Math.min(8, peers.length) }, scan));
+		for (const [id, prior] of byId)
+			if (
+				!this.state.peers.has(id) &&
+				(prior.status === "more" || prior.cursor)
+			)
+				results.set(id, {
+					machineId: id,
+					machine: prior.machine,
+					status: "unavailable",
+				});
+		return [...results.values()].sort((a, b) =>
+			a.machine.localeCompare(b.machine),
+		);
 	}
 
 	/** Message search on every reachable peer, each over its own agents. */
@@ -1792,7 +1898,7 @@ export class Federation implements PoolView {
 			messageId,
 			agentId: address,
 			agentName: shown?.name ?? r.agentName,
-			state: r.state,
+			state: receiptLabel(r) === "unconfirmed" ? "unknown" : r.state,
 			via: r.via,
 			detail: r.detail,
 			updatedAt: r.updatedAt,
@@ -1881,7 +1987,13 @@ export class Federation implements PoolView {
 				frame: {
 					type: "receipts",
 					messageId: id,
-					receipts: receipts.map((r) => fedReceipt(r, receipts2)),
+					receipts: receipts.map((r) =>
+						fedReceipt(
+							r,
+							receipts2,
+							this.peerHas(t.machineId, UNKNOWN_RECEIPTS),
+						),
+					),
 				},
 			});
 			byPeer.set(t.machineId, list);
@@ -2531,7 +2643,13 @@ export class Federation implements PoolView {
 				receipts: store
 					.receiptsFor(stored.id)
 					.filter((r) => wanted.has(r.agentId))
-					.map((r) => fedReceipt(r, receipts2)),
+					.map((r) =>
+						fedReceipt(
+							r,
+							receipts2,
+							this.peerHas(peer.machineId, UNKNOWN_RECEIPTS),
+						),
+					),
 			};
 		}
 
@@ -2585,7 +2703,13 @@ export class Federation implements PoolView {
 		});
 		return {
 			ok: true,
-			receipts: receipts.map((r) => fedReceipt(r, receipts2)),
+			receipts: receipts.map((r) =>
+				fedReceipt(
+					r,
+					receipts2,
+					this.peerHas(peer.machineId, UNKNOWN_RECEIPTS),
+				),
+			),
 		};
 	}
 
@@ -2986,6 +3110,26 @@ export class Federation implements PoolView {
 					{ localOnly: true },
 				);
 				return { ok: true, response };
+			}
+			case "search.saved": {
+				authorize(user, "transcript.read");
+				if (
+					typeof action.q !== "string" ||
+					action.q.length > 200 ||
+					(action.cursor !== undefined &&
+						(typeof action.cursor !== "string" || action.cursor.length > 64))
+				)
+					return fail("bad_request", "Invalid saved message search");
+				return {
+					ok: true,
+					...(await this.service.messages.saved(
+						action.q,
+						user,
+						Number(action.limit) || 20,
+						undefined,
+						action.cursor,
+					)),
+				};
 			}
 			case "search.messages": {
 				// Transcript text: the transcript.read rule, like a page read.

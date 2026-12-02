@@ -451,9 +451,9 @@ describe("a scanned session pushed through its harness driver", () => {
 			const a = await session("s-a");
 			const q = await ask(a, target.name, "uncertain");
 			expect(q.sent.receipts).toMatchObject([
-				{ state: "nacked", detail: "Delivery unknown: Reply lost." },
+				{ state: "unknown", detail: "Delivery unknown: Reply lost." },
 			]);
-			expect(await q.waiting).toMatchObject({ event: "nacked" });
+			expect(await q.waiting).toMatchObject({ event: "unknown" });
 			await router.flushQueued(target);
 			expect(attempts).toBe(1);
 		} finally {

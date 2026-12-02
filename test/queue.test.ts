@@ -324,7 +324,7 @@ describe("what the queue lists", () => {
 				expect(t.store.receipt(lost.id, id)?.state).toBe("sent");
 				await t.service.deliveries.tick(Date.now() + 6_000);
 				expect(t.store.receipt(lost.id, id)).toMatchObject({
-					state: "nacked",
+					state: "unknown",
 					detail: expect.stringMatching(/delivery is unknown/i),
 				});
 				expect(ext.pushes).toEqual([]);

@@ -1,8 +1,9 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type {
 	AgentRow,
 	MessageHit,
 	MessageSearchResponse,
+	SavedSearchCoverage,
 	SavedSessionHit,
 } from "../http/wire.ts";
 import { debugLog } from "../log.ts";
@@ -26,8 +27,12 @@ import type { Store } from "../store.ts";
 import { visibleSystemTitle } from "../transcripts/system-title.ts";
 import type { TranscriptEvent } from "../transcripts/types.ts";
 import type { Agent } from "../types.ts";
-import type { Principal } from "./caller.ts";
-import { isLocalSubagentId, splitAddress } from "./pool.ts";
+import { type Principal, principalLabel } from "./caller.ts";
+import {
+	isLocalSubagentId,
+	type SavedSearchPeer,
+	splitAddress,
+} from "./pool.ts";
 import type { Registry } from "./registry.ts";
 import type { TranscriptPageResult, Transcripts } from "./transcripts.ts";
 import type { Views } from "./views.ts";
@@ -55,6 +60,51 @@ const SCOPED_SEARCH_PAGES = 6;
 const SAVED_SESSIONS = 12;
 const SAVED_PAGES = 2;
 const SAVED_DEADLINE_MS = 2500;
+const SAVED_CURSOR_TTL = 10 * 60_000;
+type SavedKey = Pick<SavedSessionHit, "id" | "lastSeen">;
+type SavedPosition = {
+	before?: SavedKey;
+	current?: SavedKey;
+	page?: string;
+	partial?: boolean;
+};
+type PoolSavedPosition = {
+	local?: string;
+	localStatus?: SavedSearchCoverage["status"];
+	peers: SavedSearchPeer[];
+};
+
+class SavedCursors<T> {
+	private readonly entries = new Map<
+		string,
+		{ scope: string; until: number; position: T }
+	>();
+
+	read(token: string, scope: string): T {
+		const entry = this.entries.get(token);
+		if (!entry || entry.scope !== scope || entry.until < Date.now())
+			throw new RpcError(
+				"bad_cursor",
+				"Saved search expired. Start the search again.",
+			);
+		return entry.position;
+	}
+
+	put(scope: string, position: T): string {
+		while (this.entries.size >= 128) {
+			const oldest = this.entries.keys().next().value;
+			if (oldest === undefined) break;
+			this.entries.delete(oldest);
+		}
+		const token = randomUUID();
+		this.entries.set(token, {
+			scope,
+			position,
+			until: Date.now() + SAVED_CURSOR_TTL,
+		});
+		return token;
+	}
+}
 const SCOPED_CACHE_CHARS = 1_000_000;
 const SCOPED_CACHE_PAGES = 24;
 type ScopedPage = { docs: Doc[]; older: string | null; bytes: number };
@@ -81,9 +131,15 @@ export class MessageSearch {
 	readonly off: boolean;
 	private readonly transcripts: Transcripts;
 	private readonly archivedId?: (id: string) => Promise<string | undefined>;
-	private readonly savedCandidates?: (as: Principal) => SavedSessionHit[];
+	private readonly savedCandidates?: (
+		limit: number,
+		before?: SavedKey,
+	) => SavedSessionHit[];
 	private readonly savedRow?: (id: string) => AgentRow | undefined;
 	private savedScanning = false;
+	private readonly savedCursors = new SavedCursors<SavedPosition>();
+	private readonly poolSavedCursors = new SavedCursors<PoolSavedPosition>();
+	private readonly machineId: string;
 	private readonly registry: Registry;
 	private readonly views: Views;
 	private readonly redact: (text: string) => string;
@@ -96,7 +152,7 @@ export class MessageSearch {
 		store: Store;
 		transcripts: Transcripts;
 		archivedId?: (id: string) => Promise<string | undefined>;
-		savedCandidates?: (as: Principal) => SavedSessionHit[];
+		savedCandidates?: (limit: number, before?: SavedKey) => SavedSessionHit[];
 		savedRow?: (id: string) => AgentRow | undefined;
 		registry: Registry;
 		views: Views;
@@ -110,6 +166,7 @@ export class MessageSearch {
 			deps.engine ? { engine: deps.engine } : {},
 		);
 		this.off = deps.off ?? false;
+		this.machineId = deps.store.machineId();
 		this.transcripts = deps.transcripts;
 		this.archivedId = deps.archivedId;
 		this.savedCandidates = deps.savedCandidates;
@@ -405,6 +462,7 @@ export class MessageSearch {
 		range: {
 			pages?: number;
 			signal?: AbortSignal;
+			deadline?: AbortSignal;
 			includeOlder?: boolean;
 		} = {},
 	): Promise<LocalHits> {
@@ -418,7 +476,11 @@ export class MessageSearch {
 		const live = !!known && known.status !== "gone";
 		if (!child && !live) {
 			const archived = await this.archivedId?.(agentId);
-			if (!archived) return { hits: [] };
+			if (!archived) {
+				if (range.includeOlder)
+					throw new RpcError("unreachable", "Saved transcript is unavailable");
+				return { hits: [] };
+			}
 			sourceId = archived;
 		}
 		range.signal?.throwIfAborted();
@@ -498,7 +560,8 @@ export class MessageSearch {
 			}
 			if (!older || older === pos.page) break;
 			pos = { page: older };
-			if (i + 1 === pages) return searchPage(hits, scope, pos);
+			if (i + 1 === pages || range.deadline?.aborted)
+				return searchPage(hits, scope, pos);
 			await yieldLoop();
 		}
 		return searchPage(hits, scope);
@@ -547,68 +610,189 @@ export class MessageSearch {
 		return value;
 	}
 
-	/** Search recent verified local archives on demand without adding their contents to the index. */
-	async saved(
-		q: string,
-		as: Principal,
-		limit = MAX_HITS,
-		client?: AbortSignal,
-	): Promise<MessageSearchResponse> {
+	private savedScope(q: string, as: Principal) {
 		if (as.kind !== "human" && as.kind !== "terminal")
 			throw new RpcError(
 				"forbidden",
 				"Only the operator may search saved messages",
 			);
+		return JSON.stringify([principalLabel(as), q]);
+	}
+
+	/** Read a bounded range of verified local archives without indexing their contents. */
+	async saved(
+		q: string,
+		as: Principal,
+		limit = MAX_HITS,
+		client?: AbortSignal,
+		cursor?: string,
+	): Promise<MessageSearchResponse> {
+		const scope = this.savedScope(q, as);
+		const local = { machineId: this.machineId, machine: this.registry.machine };
 		const empty = { q, hits: [], agents: [] };
-		if (this.off || !parseQuery(q) || !this.savedCandidates) return empty;
+		if (!parseQuery(q)) return empty;
+		if (this.off || !this.savedCandidates)
+			return {
+				...empty,
+				savedLimited: true,
+				savedCoverage: [{ ...local, status: "disabled" }],
+			};
 		if (this.savedScanning)
 			throw new RpcError(
 				"unreachable",
 				"A saved message search is in progress",
 			);
+		const position = cursor ? { ...this.savedCursors.read(cursor, scope) } : {};
 		this.savedScanning = true;
 		try {
 			const deadline = AbortSignal.timeout(SAVED_DEADLINE_MS);
-			const signal = client ? AbortSignal.any([deadline, client]) : deadline;
-			const sessions = this.savedCandidates(as);
+			const sessions: SavedKey[] = position.current
+				? [
+						position.current,
+						...this.savedCandidates(SAVED_SESSIONS, position.current),
+					]
+				: this.savedCandidates(SAVED_SESSIONS + 1, position.before);
 			const hits: MessageHit[] = [];
-			let limited = sessions.length > SAVED_SESSIONS;
-			for (const { id } of sessions.slice(0, SAVED_SESSIONS)) {
+			let more = sessions.length > SAVED_SESSIONS;
+			for (const session of sessions.slice(0, SAVED_SESSIONS)) {
 				client?.throwIfAborted();
 				if (deadline.aborted) {
-					limited = true;
+					more = true;
 					break;
 				}
-				if (this.liveAgent(id)) continue;
-				try {
-					const found = await this.scopedLocal(q, id, MAX_HITS, undefined, {
-						pages: SAVED_PAGES,
-						signal,
-						includeOlder: true,
-					});
-					limited ||= !!found.nextCursor;
-					hits.push(
-						...found.hits
-							.sort((a, b) => b.score - a.score || b.ts - a.ts)
-							.slice(0, PER_AGENT),
-					);
-				} catch (e) {
-					client?.throwIfAborted();
-					limited = true;
-					if (!deadline.aborted)
-						debugLog(`search saved ${id}: ${(e as Error).message}`);
+				const before = { id: session.id, lastSeen: session.lastSeen };
+				if (!this.liveAgent(session.id)) {
+					try {
+						const found = await this.scopedLocal(
+							q,
+							session.id,
+							clamp(limit, MAX_HITS) - hits.length,
+							position.page,
+							{
+								pages: SAVED_PAGES,
+								signal: client,
+								deadline,
+								includeOlder: true,
+							},
+						);
+						// Page every hit from the searched segment before moving the cursor.
+						hits.push(...found.hits);
+						if (found.nextCursor) {
+							position.current = before;
+							position.page = found.nextCursor;
+							more = true;
+							break;
+						}
+					} catch (e) {
+						client?.throwIfAborted();
+						position.partial = true;
+						if (!deadline.aborted)
+							debugLog(`search saved ${session.id}: ${(e as Error).message}`);
+					}
+				}
+				position.before = before;
+				delete position.page;
+				delete position.current;
+				if (
+					hits.length >= clamp(limit, MAX_HITS) &&
+					session !== sessions.at(-1)
+				) {
+					more = true;
+					break;
 				}
 			}
-			const top = hits
-				.sort((a, b) => b.score - a.score || b.ts - a.ts)
-				.slice(0, clamp(limit, MAX_HITS));
-			const agents = [...new Set(top.map((h) => h.agentId))]
+			const agents = [...new Set(hits.map((hit) => hit.agentId))]
 				.map((id) => this.savedRow?.(id))
 				.filter((row): row is AgentRow => !!row);
-			return { q, hits: top, agents, ...(limited && { savedLimited: true }) };
+			return {
+				q,
+				hits: hits.sort((a, b) => b.score - a.score || b.ts - a.ts),
+				agents,
+				savedCoverage: [
+					{
+						...local,
+						status: more ? "more" : position.partial ? "partial" : "complete",
+					},
+				],
+				...(more || position.partial ? { savedLimited: true } : {}),
+				...(more && { nextCursor: this.savedCursors.put(scope, position) }),
+			};
 		} finally {
 			this.savedScanning = false;
 		}
+	}
+
+	async savedAcrossPool(
+		q: string,
+		as: Principal,
+		limit: number,
+		client: AbortSignal,
+		cursor?: string,
+	): Promise<MessageSearchResponse> {
+		const scope = this.savedScope(q, as);
+		const pool = this.registry.pool;
+		if (this.off || !parseQuery(q) || !pool?.searchSavedMessages)
+			return this.saved(q, as, limit, client, cursor);
+		const previous = cursor
+			? this.poolSavedCursors.read(cursor, scope)
+			: undefined;
+		const [home, peers] = await Promise.all([
+			previous?.localStatus && !previous.local
+				? null
+				: this.saved(q, as, limit, client, previous?.local),
+			pool.searchSavedMessages(q, as, limit, previous?.peers ?? []),
+		]);
+		client.throwIfAborted();
+		const localStatus =
+			home?.savedCoverage?.[0]?.status ?? previous?.localStatus ?? "complete";
+		const hits = [...(home?.hits ?? [])];
+		const rows = [...(home?.agents ?? [])];
+		for (const peer of peers) {
+			for (const raw of peer.hits ?? []) {
+				const hit = cleanHit(raw, peer.machineId);
+				if (hit) hits.push(hit);
+			}
+			for (const row of peer.agents ?? []) {
+				if (
+					!row ||
+					typeof row.id !== "string" ||
+					row.id.includes("/") ||
+					typeof row.name !== "string" ||
+					typeof row.harness !== "string"
+				)
+					continue;
+				const id = `${peer.machineId}/${row.id}`;
+				rows.push({ ...row, id, machine: peer.machine, archived: true });
+			}
+		}
+		const next: PoolSavedPosition = {
+			local: home?.nextCursor,
+			localStatus,
+			peers: peers.map(({ hits: _hits, agents: _agents, ...peer }) => peer),
+		};
+		const savedCoverage: SavedSearchCoverage[] = [
+			{
+				machineId: this.machineId,
+				machine: this.registry.machine,
+				status: localStatus,
+			},
+			...peers.map(({ machineId, machine, status }) => ({
+				machineId,
+				machine,
+				status,
+			})),
+		];
+		const more = !!next.local || peers.some(({ cursor }) => !!cursor);
+		return {
+			q,
+			hits: hits.sort((a, b) => b.score - a.score || b.ts - a.ts),
+			agents: rows,
+			savedCoverage,
+			...(savedCoverage.some(({ status }) => status !== "complete") && {
+				savedLimited: true,
+			}),
+			...(more && { nextCursor: this.poolSavedCursors.put(scope, next) }),
+		};
 	}
 
 	/**

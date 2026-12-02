@@ -1058,6 +1058,7 @@ export class HttpTransport {
 				items: service.catchUp.list(me.login),
 				requests,
 				loading: service.catchUp.loading,
+				coverage: service.catchUp.coverage,
 			});
 		});
 		api.get("/catch-up/turn", async (c) => {
@@ -1642,17 +1643,18 @@ export class HttpTransport {
 			const q = parse(Q.searchMessages, c.req.query());
 			this.service.authorize(who(c), "transcript.read", q.agent);
 			if (q.saved) {
-				if (q.agent || q.cursor)
+				if (q.agent)
 					throw new RpcError(
 						"bad_request",
 						"Search saved messages or one conversation",
 					);
 				return c.json(
-					await this.service.messages.saved(
+					await this.service.messages.savedAcrossPool(
 						q.q,
 						who(c),
 						q.limit,
 						c.req.raw.signal,
+						q.cursor,
 					),
 				);
 			}

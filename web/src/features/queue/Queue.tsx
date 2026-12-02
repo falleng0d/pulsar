@@ -156,11 +156,13 @@ function Row({ item }: { item: QueueItem }) {
 				toast("Queued for the next model call");
 			else if (
 				r.receipt &&
-				["queued", "refused", "failed", "nacked"].includes(r.receipt.state)
+				["queued", "refused", "failed", "unknown", "nacked"].includes(
+					r.receipt.state,
+				)
 			)
 				toast(
 					receiptLabel(r.receipt) === "unconfirmed"
-						? "Delivery unconfirmed"
+						? "Delivery unknown"
 						: "Couldn't send it now",
 					{
 						tone: "warning",

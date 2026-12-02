@@ -834,6 +834,61 @@ describe("message search service", () => {
 		).rejects.toMatchObject({ code: "forbidden" });
 	});
 
+	test("saved search continues beyond its bounded range and binds the cursor to the query", async () => {
+		const oldestId = "archive-range-0";
+		for (let i = 0; i <= 35; i++) {
+			const agent = addAgent(
+				`archive-range-${i}`,
+				piLine(
+					`range-${i}`,
+					"user",
+					i === 0 ? "xylography original" : "other",
+				) +
+					(i === 0
+						? Array.from({ length: 480 }, (_, j) =>
+								piLine(`later-${j}`, "assistant", "later archive history"),
+							).join("")
+						: ""),
+			);
+			await get(`/agents/${encodeURIComponent(agent.id)}`);
+			service.registry.delete(agent.id);
+			service.store.db
+				.prepare(
+					"UPDATE session_history SET binding=json_set(binding,'$.lastSeen',?) WHERE id=?",
+				)
+				.run(i + 200_000_000_000_000, agent.id);
+		}
+		const hits: string[] = [];
+		let cursor: string | undefined;
+		let status: string | undefined;
+		let attempts = 0;
+		do {
+			const params = new URLSearchParams({
+				q: "xylography",
+				saved: "1",
+				...(cursor && { cursor }),
+			});
+			const result = await get(`/search/messages?${params}`);
+			expect(result.status).toBe(200);
+			const body = result.body as MessageSearchResponse;
+			hits.push(...body.hits.map((hit) => hit.agentId));
+			cursor = body.nextCursor;
+			status = body.savedCoverage?.[0]?.status;
+			if (attempts++ === 0) {
+				expect(status).toBe("more");
+				expect(hits).toEqual([]);
+				expect(
+					(await get(`/search/messages?q=disparate&saved=1&cursor=${cursor}`))
+						.status,
+				).toBe(400);
+			}
+			expect(attempts).toBeLessThan(9);
+		} while (cursor);
+		expect(status).toBe("complete");
+		expect(hits).toEqual([`pi:${oldestId}`]);
+		expect(service.messages.index.find(q("xylography"))).toEqual([]);
+	});
+
 	test("GET /search/messages?agent=: one agent's hits, oldest first, past the per-agent cap", async () => {
 		const agent = addAgent(
 			"find-1",

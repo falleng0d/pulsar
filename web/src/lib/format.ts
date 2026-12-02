@@ -200,6 +200,7 @@ export const RECEIPT_WORDS: Record<ReceiptState, string> = {
 	acked: "Working on it",
 	done: "Done",
 	nacked: "Declined",
+	unknown: "Delivery unknown",
 	expired: "Expired",
 	dead: "Gave up",
 	withdrawn: "Withdrawn",

@@ -17,7 +17,11 @@
  * the first-load budget), and import nothing that reads the route at load.
  */
 import type { ComponentType, ReactNode, RefObject } from "react";
-import type { AgentRow, SubagentRow } from "../api/types.ts";
+import type {
+	AgentRow,
+	MessageSearchResponse,
+	SubagentRow,
+} from "../api/types.ts";
 import type { Target } from "../components/Composer.tsx";
 import type { ComposerDraft } from "./composer-draft.ts";
 import { type Route, registerPageName } from "./hash.ts";
@@ -211,7 +215,13 @@ export interface PaletteResult {
 
 export type PaletteSearch =
 	| PaletteResult[]
-	| { items: PaletteResult[]; missing?: string[]; limited?: boolean };
+	| {
+			items: PaletteResult[];
+			missing?: string[];
+			limited?: boolean;
+			nextCursor?: string;
+			savedCoverage?: MessageSearchResponse["savedCoverage"];
+	  };
 
 export interface PaletteProvider extends Entry {
 	/** The group heading its results show under ("In messages"). */

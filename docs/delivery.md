@@ -19,10 +19,11 @@ Use `send await_reply=true` or `expect_reply=true` to track a request that needs
 | Replied / Done / Declined | The agent responded with `reply`, `done`, or a final `declined`. |
 | Refused | A delivery policy, limit, or the receiving machine refused the message. |
 | Failed | Pulsar could not complete delivery. Check the receipt detail. |
+| Delivery unknown | The harness may have received the message. Pulsar keeps the receipt and waits for confirmation. |
 | Expired / Gave up | The tracked request reached its time or attempt limit. |
 | Withdrawn | The operator cancelled the pending delivery. |
 
-A receipt can stay at **Handed over** after a harness accepts the message. Use a later receipt or the conversation to check what happened next.
+A receipt can stay at **Handed over** after a harness accepts the message. Use a later receipt or the conversation to check what happened next. For **Delivery unknown**, check the conversation before sending a new message. Pulsar does not resend this attempt automatically. When Codex later confirms the exact input, its receipt changes to **In its conversation**.
 
 ## When Pulsar delivers again
 

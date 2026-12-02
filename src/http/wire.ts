@@ -845,6 +845,20 @@ export interface MessageHit {
  * (the find bar): only that agent's hits, oldest first, up to `limit` (200),
  * searched on its home machine.
  */
+export type SavedSearchStatus =
+	| "complete"
+	| "more"
+	| "partial"
+	| "unavailable"
+	| "unsupported"
+	| "disabled";
+
+export interface SavedSearchCoverage {
+	machineId: string;
+	machine: string;
+	status: SavedSearchStatus;
+}
+
 export interface MessageSearchResponse {
 	q: string;
 	hits: MessageHit[];
@@ -853,6 +867,8 @@ export interface MessageSearchResponse {
 	agents: AgentRow[];
 	/** Recent saved message search did not cover all saved transcripts. */
 	savedLimited?: boolean;
+	/** Coverage of the current saved search across machine archives. */
+	savedCoverage?: SavedSearchCoverage[];
 	/** Machines that did not answer in time. */
 	partial?: true;
 	missing?: string[];

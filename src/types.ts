@@ -165,6 +165,8 @@ export type ReceiptState =
 	| "done"
 	/** The agent declined it for good (`nack` without retry). */
 	| "nacked"
+	/** Submission could have succeeded. Only positive evidence can settle it. */
+	| "unknown"
 	/** Its time to live passed before it was done. */
 	| "expired"
 	/** Pulsar gave up after the last attempt. */
@@ -185,16 +187,18 @@ export const RECEIPT_STATES: readonly ReceiptState[] = [
 	"acked",
 	"done",
 	"nacked",
+	"unknown",
 	"expired",
 	"dead",
 	"withdrawn",
 ];
 
-/** States after which a receipt never changes within its attempt. */
+/** States that stop automatic delivery, including an unconfirmed handoff. */
 export const FINAL_STATES: ReadonlySet<ReceiptState> = new Set([
 	"replied",
 	"done",
 	"nacked",
+	"unknown",
 	"expired",
 	"dead",
 	"withdrawn",

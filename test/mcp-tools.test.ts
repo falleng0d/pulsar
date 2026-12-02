@@ -305,7 +305,7 @@ describe("send await_reply, list_agents question, inbox history, set_identity", 
 		const id = b.pushes[0]!.message.id;
 		const receipt: Receipt = {
 			...daemon.store.receipt(id, b.agent.id)!,
-			state: "nacked",
+			state: "unknown",
 			detail: "Delivery unknown: the terminal closed before confirming.",
 		};
 		daemon.store.setReceipt(receipt);

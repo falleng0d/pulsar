@@ -175,6 +175,53 @@ const receiptOn = (n: Node, id: string) =>
 	n.store.receiptsFor(id)[0] as unknown as Tracked | undefined;
 
 describe("redelivery across machines", () => {
+	test("federation carries delivery unknown then reconciles an exact late affirmation", async () => {
+		const alpha = agent(a, "alpha-unknown", "s-alpha-unknown", 921_001);
+		const target = agent(b, "target-unknown", "s-target-unknown", 921_002);
+		const remote = await linked(a, target.agent.name);
+		const sent = await alpha.call<{ message: { id: string } }>("send", {
+			to: remote.name,
+			body: "send once",
+			expectReply: true,
+		});
+		const id = sent.message.id;
+		await until(() => target.pushes.some((p) => p.message.id === id), 5000);
+		const home = b.store.receipt(id, target.agent.id)!;
+		b.store.setReceipt({
+			...home,
+			state: "unknown",
+			detail: "Delivery unknown: reply lost.",
+			updatedAt: Date.now(),
+		});
+		b.store.setDelivery(id, target.agent.id, { dueAt: null });
+		await until(() => receiptOn(a, id)?.state === "unknown", 5000);
+		await target.call("ack", { messageId: id, via: "extension" });
+		await until(() => receiptOn(a, id)?.state === "delivered", 5000);
+		expect(target.pushes.filter((p) => p.message.id === id)).toHaveLength(1);
+		alpha.close();
+		target.close();
+	});
+
+	test("saved message coverage includes peers without archive search support", async () => {
+		const target = agent(old, "archive-coverage", "archive-coverage", 921_003);
+		await linked(a, target.agent.name);
+		const result = await a.service.messages.savedAcrossPool(
+			"xylography",
+			{ kind: "human", login: OWNER, node: "a" },
+			20,
+			new AbortController().signal,
+		);
+		expect(result.savedCoverage).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({ machine: "a" }),
+				expect.objectContaining({ machine: "old", status: "unsupported" }),
+				expect.objectContaining({ machine: "b" }),
+			]),
+		);
+		expect(result.savedLimited).toBe(true);
+		target.close();
+	});
+
 	test("B on another node restarts its session: its home node redelivers; A's ask gets the reply", async () => {
 		const alpha = agent(a, "alpha", "s-alpha", 920_001);
 		const bravo = agent(b, "bravo", "s-bravo", 920_101);

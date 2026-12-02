@@ -889,6 +889,7 @@ const STATE_ORDER: ReceiptState[] = [
 	"held",
 	"refused",
 	"nacked",
+	"unknown",
 	"failed",
 	"expired",
 	"dead",
@@ -984,10 +985,10 @@ function ReceiptsImpl({
 		(counts.delivered ?? 0) + (counts.read ?? 0) + (counts.replied ?? 0);
 	const cantWake = (counts.held ?? 0) + (counts.refused ?? 0);
 	const nacked = items.filter((item) => item.state === "nacked");
-	const unconfirmed = nacked.filter(
+	const legacyUnconfirmed = nacked.filter(
 		(item) => receiptLabel(item) === "unconfirmed",
 	).length;
-	const declined = nacked.length - unconfirmed;
+	const declined = nacked.length - legacyUnconfirmed;
 	const otherClosed = Math.max(0, (counts.nacked ?? 0) - nacked.length);
 	const summary = [
 		delivered && `${num(delivered)} delivered`,
@@ -995,7 +996,8 @@ function ReceiptsImpl({
 		counts.queued && `${num(counts.queued)} waiting`,
 		cantWake && `${num(cantWake)} can't be woken`,
 		counts.failed && `${num(counts.failed)} failed`,
-		unconfirmed && `${num(unconfirmed)} unconfirmed`,
+		(counts.unknown ?? 0) + legacyUnconfirmed > 0 &&
+			`${num((counts.unknown ?? 0) + legacyUnconfirmed)} delivery unknown`,
 		declined && `${num(declined)} declined`,
 		otherClosed && `${num(otherClosed)} closed`,
 		counts.withdrawn && `${num(counts.withdrawn)} withdrawn`,

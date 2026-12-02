@@ -461,6 +461,7 @@ export class PulsarService {
 		this.router.onHandoff = (m, agent, r) =>
 			this.deliveries.handedOff(m, agent, r);
 		this.router.onUncertain = (receipt) => {
+			if (receipt.state !== "unknown") return;
 			this.store.setDelivery(receipt.messageId, receipt.agentId, {
 				dueAt: null,
 			});
@@ -647,7 +648,7 @@ export class PulsarService {
 					if (receipt && receipt.state !== "sent") {
 						if (
 							receipt.detail &&
-							["nacked", "queued", "dead"].includes(receipt.state)
+							["nacked", "unknown", "queued", "dead"].includes(receipt.state)
 						)
 							throw new Error(receipt.detail);
 						return receipt.state;
@@ -851,7 +852,13 @@ export class PulsarService {
 				const key = known ? archiveAddress(known) : id;
 				return key ? (await history.resolve(key))?.id : undefined;
 			},
-			savedCandidates: (as) => this.app.savedSessions(as, "").items,
+			savedCandidates: (limit, before) =>
+				history.search(
+					"",
+					this.registry.live().map((a) => archiveAddress(a) ?? a.id),
+					limit,
+					before,
+				),
 			savedRow: (id) => {
 				const saved = history.get(id);
 				return saved

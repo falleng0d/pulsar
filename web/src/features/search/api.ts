@@ -42,8 +42,8 @@ export function searchMessages(
 	if (opts.agent) {
 		params.set("agent", opts.agent);
 		params.set("limit", "200");
-		if (opts.cursor) params.set("cursor", opts.cursor);
 	}
+	if (opts.cursor) params.set("cursor", opts.cursor);
 	return request<MessageSearchResponse>(`/search/messages?${params}`, {
 		...(opts.signal ? { signal: opts.signal } : {}),
 	});

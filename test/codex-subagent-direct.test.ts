@@ -3,8 +3,10 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { codex } from "../src/harnesses/codex.ts";
+import { codexInputPosition } from "../src/harnesses/codex-queue.ts";
 import { codexControlSocket } from "../src/harnesses/codex-rpc.ts";
 import { codexThreadHistory } from "../src/harnesses/codex-thread-history.ts";
+import type { ProviderDelivery } from "../src/harnesses/types.ts";
 import { patchFiles, patchText } from "../src/transcripts/describe.ts";
 import { FakeCodex } from "./codex-fake.ts";
 import { agentRecord } from "./subagent-fixtures.ts";
@@ -423,6 +425,52 @@ test("a missing or lost Codex child queue receipt is terminal to avoid duplicate
 	expect(
 		server.calls.filter((c) => c.method === "thread/queue/add"),
 	).toHaveLength(2);
+});
+
+test("Codex reserves an input identity before a lost submission and later reads its exact echo", async () => {
+	activeChild(true, "idle");
+	const reservations: ProviderDelivery[] = [];
+	server.handlers.set("thread/queue/add", (params) => {
+		expect(reservations[0]).toEqual({
+			threadId: childId,
+			inputId: String(params.clientUserMessageId),
+		});
+		server.dropClients();
+		return {};
+	});
+	const receipt = await codex.push!.deliver(
+		child,
+		"Uncertain once",
+		"normal",
+		"Operator",
+		(identity) => {
+			if (identity) reservations.push(identity);
+			return true;
+		},
+	);
+	expect(receipt.uncertain).toBe(true);
+	const exact = reservations[0]!;
+	server.handlers.set("thread/turns/list", (params) => {
+		expect(params.threadId).toBe(childId);
+		return {
+			data: [
+				{
+					items: [
+						{ type: "agentMessage", clientId: exact.inputId },
+						{ type: "userMessage", clientId: parentId },
+					],
+				},
+			],
+		};
+	});
+	expect(await codexInputPosition(exact)).toBe(-1);
+	server.handlers.set("thread/turns/list", () => ({
+		data: [{ items: [{ type: "userMessage", clientId: exact.inputId }] }],
+	}));
+	expect(await codexInputPosition(exact)).toBe(0);
+	expect(
+		server.calls.filter((call) => call.method === "thread/queue/add"),
+	).toHaveLength(1);
 });
 
 test("a child without a rollout reads its own paged thread history, including peer and tool activity", async () => {

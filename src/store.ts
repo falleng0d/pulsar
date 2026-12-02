@@ -7,6 +7,7 @@ import {
 	ACP_STEER_OWNED,
 	PI_STEER_OWNED,
 } from "./harnesses/acp-steer-receipt.ts";
+import type { ProviderDelivery } from "./harnesses/types.ts";
 import { daemonLog } from "./log.ts";
 import type { OutgoingPreview } from "./service/outgoing-previews.ts";
 import type { Agent, Message, Receipt, ReceiptState } from "./types.ts";
@@ -501,6 +502,25 @@ CREATE INDEX IF NOT EXISTS usage_native_owner ON usage_native_responses(response
 				db.exec("ALTER TABLE search_state ADD COLUMN poll TEXT");
 		},
 	},
+	{
+		ensure: (db) => {
+			for (const [column, affinity] of [
+				["provider_thread", "TEXT"],
+				["provider_input", "TEXT"],
+				["provider_check_at", "INTEGER"],
+			] as const)
+				if (!hasColumn(db, "receipts", column))
+					db.exec(`ALTER TABLE receipts ADD COLUMN ${column} ${affinity}`);
+			db.exec(
+				`CREATE INDEX IF NOT EXISTS receipt_provider_checks ON receipts(provider_check_at) WHERE provider_check_at IS NOT NULL AND state IN ('sent','unknown');`,
+			);
+		},
+	},
+	`UPDATE receipts SET state = 'unknown', due_at = NULL WHERE state IN ('nacked','failed','refused') AND (
+	  detail LIKE 'Delivery unknown:%'
+	  OR detail LIKE 'Dirac did not confirm the whisper. Delivery is unknown.%'
+	  OR detail = 'Pi could no longer confirm the message; delivery is unknown'
+	);`,
 ];
 
 /** The schema version this pulsar writes. */
@@ -566,7 +586,7 @@ function toPending(r: Row): PendingDelivery {
 
 /** Final states as an SQL list. */
 const FINAL_SQL =
-	"('replied', 'done', 'nacked', 'expired', 'dead', 'withdrawn')";
+	"('replied', 'done', 'nacked', 'unknown', 'expired', 'dead', 'withdrawn')";
 // A missing scope keeps the process-level behavior for other harnesses.
 const IN_CONVERSATION = "(? = 0 OR r.resume_key IS NULL OR r.resume_key = ?)";
 function scopeArgs(scope: string | null | undefined): [number, string | null] {
@@ -874,10 +894,10 @@ export class Store {
 
 	/**
 	 * Writes a receipt, guarded: within one
-	 * attempt a final state never changes and `acked` never falls back to
-	 * sent/delivered/read (a late extension ack after a reply). A higher
-	 * attempt (a redelivery) always applies. `attempt` absent keeps the
-	 * stored one. Returns false when the guard dropped the write.
+	 * attempt a final state stays settled except when a delivery confirmation
+	 * resolves an unknown outcome. A higher attempt can reopen other states.
+	 * An agent acknowledgement never falls back to sent, delivered, or read.
+	 * Omitting `attempt` keeps the stored one. Returns false if the guard rejected the write.
 	 */
 	setReceipt(r: Receipt, resumeKey?: string | null): boolean {
 		this.writes++;
@@ -891,9 +911,16 @@ export class Store {
 				   detail = excluded.detail, updated_at = excluded.updated_at,
 				   attempt = COALESCE(?8, receipts.attempt),
 				   result = COALESCE(excluded.result, receipts.result),
-				   resume_key = COALESCE(receipts.resume_key, excluded.resume_key)
-				 WHERE COALESCE(?8, receipts.attempt) > receipts.attempt
+				   resume_key = COALESCE(receipts.resume_key, excluded.resume_key),
+				   provider_thread = CASE WHEN COALESCE(?8, receipts.attempt) > receipts.attempt THEN NULL ELSE receipts.provider_thread END,
+				   provider_input = CASE WHEN COALESCE(?8, receipts.attempt) > receipts.attempt THEN NULL ELSE receipts.provider_input END,
+				   provider_check_at = CASE WHEN COALESCE(?8, receipts.attempt) > receipts.attempt THEN NULL ELSE receipts.provider_check_at END
+				 WHERE (receipts.state <> 'unknown' AND COALESCE(?8, receipts.attempt) > receipts.attempt)
+				   OR (receipts.state = 'unknown' AND COALESCE(?8, receipts.attempt) = receipts.attempt
+				     AND excluded.state IN ('delivered', 'read', 'acked', 'replied', 'done')
+				     AND excluded.updated_at >= receipts.updated_at)
 				   OR (receipts.state NOT IN ${FINAL_SQL}
+				     AND (excluded.state <> 'unknown' OR receipts.state IN ('queued', 'sent', 'held', 'failed'))
 				     AND NOT (receipts.state = 'acked' AND excluded.state IN ('sent', 'delivered', 'read')))`,
 			)
 			.run(
@@ -911,13 +938,80 @@ export class Store {
 		return Number(result.changes) > 0;
 	}
 
+	/** Save the exact Codex input before invoking its queue API. */
+	reserveProviderDelivery(
+		messageId: string,
+		agentId: string,
+		identity: ProviderDelivery | null,
+	) {
+		if (!identity) {
+			this.db
+				.prepare(`UPDATE receipts SET state='queued', via=NULL, provider_thread=NULL, provider_input=NULL, provider_check_at=NULL
+				WHERE message_id=? AND agent_id=? AND via='codex-queue-pending'`)
+				.run(messageId, agentId);
+			return true;
+		}
+		return (
+			this.db
+				.prepare(`UPDATE receipts SET state='sent', via='codex-queue-pending',
+			 due_at=NULL, provider_thread=?, provider_input=?, provider_check_at=?
+			WHERE message_id=? AND agent_id=? AND state IN ('queued','sent') AND provider_input IS NULL`)
+				.run(
+					identity.threadId,
+					identity.inputId,
+					Date.now() + 15_000,
+					messageId,
+					agentId,
+				).changes > 0
+		);
+	}
+
+	dueProviderDeliveries(now: number) {
+		const rows = this.db
+			.prepare(`SELECT r.*, COALESCE(m.received_at, m.created_at) AS created_at FROM receipts r JOIN messages m ON m.id=r.message_id
+			WHERE provider_check_at <= ? AND state IN ('sent','unknown')
+			ORDER BY provider_check_at LIMIT 4`)
+			.all(now);
+		return rows.map((row) => ({
+			receipt: toReceipt(row as Row),
+			createdAt: Number(row.created_at),
+			identity: {
+				threadId: String(row.provider_thread),
+				inputId: String(row.provider_input),
+			},
+		}));
+	}
+
+	recheckProviderDelivery(
+		r: Receipt,
+		identity: ProviderDelivery,
+		at: number | null,
+	) {
+		this.db
+			.prepare(`UPDATE receipts SET provider_check_at=? WHERE message_id=? AND agent_id=?
+			AND provider_thread=? AND provider_input=? AND state IN ('sent','unknown')`)
+			.run(at, r.messageId, r.agentId, identity.threadId, identity.inputId);
+	}
+
+	confirmProviderDelivery(r: Receipt, identity: ProviderDelivery, now: number) {
+		return (
+			this.db
+				.prepare(`UPDATE receipts SET state='delivered', via='codex-queue-consumed',
+			detail=NULL, updated_at=?, provider_check_at=NULL, due_at=NULL
+			WHERE message_id=? AND agent_id=? AND provider_thread=? AND provider_input=?
+			AND state IN ('sent','unknown')`)
+				.run(now, r.messageId, r.agentId, identity.threadId, identity.inputId)
+				.changes > 0
+		);
+	}
+
 	/** A hook whose daemon exited cannot confirm its last local handoff.
 	 * The host may already have consumed the text, so retry is explicit. */
 	recoverNativeHookReceipts() {
 		this.db
 			.prepare(
-				`UPDATE receipts SET state = 'nacked', due_at = NULL, detail = ?, updated_at = ?
-			 WHERE state = 'sent' AND via IN ('native-hook','native-wake')
+				`UPDATE receipts SET state = 'unknown', due_at = NULL, detail = ?, updated_at = ?
+			 WHERE state = 'sent' AND via IN ('native-hook','native-wake','codex-queue-pending')
 			 AND (instr(agent_id, '/') = 0 OR (instr(agent_id, ':') BETWEEN 1 AND instr(agent_id, '/') - 1
 				 AND substr(agent_id, instr(agent_id, '/'), 5) = '/sub:'))`,
 			)

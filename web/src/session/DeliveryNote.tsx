@@ -30,6 +30,7 @@ const NEEDS_STATUS = new Set([
 	"failed",
 	"refused",
 	"nacked",
+	"unknown",
 	"expired",
 	"withdrawn",
 ]);
@@ -58,7 +59,9 @@ export function DeliveryNote({
 	const one = r.items[0];
 	if (!one) return null;
 	const label = receiptLabel(one);
-	const bad = ["failed", "refused", "nacked", "expired"].includes(one.state);
+	const bad = ["failed", "refused", "unknown", "nacked", "expired"].includes(
+		one.state,
+	);
 	if (
 		!latest &&
 		!NEEDS_STATUS.has(one.state) &&
@@ -75,7 +78,7 @@ export function DeliveryNote({
 			data-state={one.state}
 		>
 			{label === "unconfirmed"
-				? "Delivery unconfirmed"
+				? "Delivery unknown"
 				: (WORD[one.state] ?? RECEIPT_WORDS[one.state])}
 			{retryError && <span role="alert"> {retryError}</span>}
 			{one.state === "failed" && (

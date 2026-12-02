@@ -214,6 +214,7 @@ export function searchSuite(platform: "desktop" | "phone") {
 		const result = await fixture.json();
 		const target = result.hits[0];
 		let archiveRequests = 0;
+		let archiveCursor: string | null = null;
 		await page.route("**/api/v1/search/messages?*", (route) => {
 			const params = new URL(route.request().url()).searchParams;
 			if (params.has("agent")) return route.continue();
@@ -222,16 +223,26 @@ export function searchSuite(platform: "desktop" | "phone") {
 					json: { q: "fake timers", hits: [], agents: [] },
 				});
 			archiveRequests++;
+			archiveCursor = params.get("cursor");
 			return route.fulfill({
 				json: {
 					q: "fake timers",
-					hits: [target],
+					hits: archiveCursor ? [target, target] : [target],
 					agents: result.agents.map((agent: { id: string }) => ({
 						...agent,
 						archived: true,
 						conversationTitle: "Archived release verification",
 					})),
 					savedLimited: true,
+					nextCursor: archiveCursor ? undefined : "next-range",
+					savedCoverage: [
+						{
+							machineId: "local",
+							machine: "Studio",
+							status: archiveCursor ? "complete" : "more",
+						},
+						{ machineId: "old", machine: "Laptop", status: "unsupported" },
+					],
 				},
 			});
 		});
@@ -245,13 +256,15 @@ export function searchSuite(platform: "desktop" | "phone") {
 			await expect(page.getByText(/No matches for/)).toBeVisible();
 		}
 		expect(archiveRequests).toBe(0);
-		await page
-			.getByRole("button", { name: "Search saved messages on this machine" })
-			.click();
-		await expect(
-			page.getByText("The search covered some saved conversations."),
-		).toBeVisible();
+		await page.getByRole("button", { name: "Search saved messages" }).click();
+		await expect(page.getByText("Laptop: Upgrade needed")).toBeVisible();
 		expect(archiveRequests).toBe(1);
+		await page
+			.getByRole("button", { name: "Search older saved messages" })
+			.click();
+		await expect(page.getByText("Studio: Searched")).toBeVisible();
+		expect(archiveRequests).toBe(2);
+		expect(archiveCursor).toBe("next-range");
 		const match = page.getByRole(phone ? "button" : "option", {
 			name: /Archived release verification/,
 		});

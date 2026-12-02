@@ -714,7 +714,7 @@ test("managed ACP sends prompts, renders transcript, binds MCP tools, denies per
 		});
 		const cancelledReceipt = () =>
 			daemon.service.store.receipt(cancelled.message.id, agentId);
-		await until(() => cancelledReceipt()?.state === "nacked");
+		await until(() => cancelledReceipt()?.state === "unknown");
 		expect(cancelledReceipt()?.detail).toContain("before confirming delivery");
 		expect(
 			(await daemon.service.transcripts.page(agentId)).events.some(
@@ -1166,7 +1166,7 @@ test("managed ACP sends prompts, renders transcript, binds MCP tools, denies per
 		await until(
 			() =>
 				daemon.store.receipt(unconfirmed.message.id, agentId)?.state ===
-				"nacked",
+				"unknown",
 		);
 		expect(daemon.store.receipt(unconfirmed.message.id, agentId)?.detail).toBe(
 			"Delivery unknown: ACP did not confirm in-turn delivery",
@@ -1288,7 +1288,7 @@ test("managed ACP sends prompts, renders transcript, binds MCP tools, denies per
 			await until(
 				() =>
 					daemon.store.receipt(uncertainPrompt.message.id, agentId)?.state ===
-					"nacked",
+					"unknown",
 			);
 			expect(
 				daemon.store.receipt(uncertainPrompt.message.id, agentId)?.detail,

@@ -19,6 +19,7 @@ import type {
 	MessageHit,
 	NeedsYou,
 	QueueItem,
+	SavedSearchCoverage,
 	SavedSessionHit,
 	SubagentCounts,
 	SubagentList,
@@ -33,6 +34,12 @@ import type { Principal } from "./caller.ts";
 import type { RemoteControls } from "./controls.ts";
 import type { LaunchRead } from "./launch.ts";
 import type { TranscriptPageResult } from "./transcripts.ts";
+
+export interface SavedSearchPeer extends SavedSearchCoverage {
+	cursor?: string;
+	hits?: MessageHit[];
+	agents?: AgentRow[];
+}
 
 /**
  * The rest of the pool as this node's service sees it. Federation
@@ -119,6 +126,12 @@ export interface PoolView extends ActingRelay {
 		answers: { machineId: string; hits: MessageHit[] }[];
 		missing: string[];
 	}>;
+	searchSavedMessages?(
+		q: string,
+		as: Principal,
+		limit: number,
+		previous: SavedSearchPeer[],
+	): Promise<SavedSearchPeer[]>;
 	searchSavedSessions?(
 		query: string,
 		as: Principal,

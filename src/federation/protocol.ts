@@ -189,6 +189,8 @@ export interface FedReceipt {
 
 /** Hello feature: the peer understands acked/done/nacked/expired/dead and attempts. */
 export const RECEIPTS2 = "receipts2";
+export const UNKNOWN_RECEIPTS = "unknown-receipts";
+export const SAVED_MESSAGE_SEARCH = "saved-message-search";
 
 /** This node's hello features. */
 export const FED_FEATURES = [
@@ -199,6 +201,8 @@ export const FED_FEATURES = [
 	"saved-sessions",
 	"stop",
 	RECEIPTS2,
+	UNKNOWN_RECEIPTS,
+	SAVED_MESSAGE_SEARCH,
 ];
 
 /** A new receipt state as a peer without `receipts2` understands it. */
@@ -212,7 +216,11 @@ const MAP_DOWN: Partial<Record<ReceiptState, ReceiptState>> = {
 };
 
 /** A receipt for the wire; new states map down for a peer without `receipts2`. */
-export function fedReceipt(r: Receipt, receipts2: boolean): FedReceipt {
+export function fedReceipt(
+	r: Receipt,
+	receipts2: boolean,
+	unknown = false,
+): FedReceipt {
 	const base = {
 		agentId: r.agentId,
 		agentName: r.agentName,
@@ -220,10 +228,16 @@ export function fedReceipt(r: Receipt, receipts2: boolean): FedReceipt {
 		detail: r.detail,
 		updatedAt: r.updatedAt,
 	};
-	if (!receipts2) return { ...base, state: MAP_DOWN[r.state] ?? r.state };
+	const state =
+		r.state === "unknown" && !unknown
+			? receipts2
+				? "nacked"
+				: "refused"
+			: r.state;
+	if (!receipts2) return { ...base, state: MAP_DOWN[state] ?? state };
 	return {
 		...base,
-		state: r.state,
+		state,
 		attempt: r.attempt ?? 1,
 		result: r.result ?? null,
 	};
@@ -232,6 +246,7 @@ export function fedReceipt(r: Receipt, receipts2: boolean): FedReceipt {
 /** A user action on an agent, forwarded to the agent's home node. */
 export type FedAction =
 	| { op: "sessions.saved"; q: string }
+	| { op: "search.saved"; q: string; limit: number; cursor?: string }
 	| { op: "sessions.detail"; agent: string }
 	| { op: "transcript.page"; agent: string; cursor: string | null }
 	| { op: "transcript.image"; agent: string; imageId: string }

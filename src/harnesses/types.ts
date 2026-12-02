@@ -128,8 +128,16 @@ export type SessionRef = Pick<Agent, "harness" | "sessionId" | "cwd"> & {
 	meta?: Record<string, string>;
 };
 
+/** An identity created before handing input to its provider. */
+export interface ProviderDelivery {
+	threadId: string;
+	inputId: string;
+}
+
 export interface DeliveryResult {
 	ok: boolean;
+	/** A provider read confirmed that the exact input reached its turn. */
+	confirmed?: boolean;
 	/** Delivery may have succeeded. Replaying this input can duplicate it. */
 	uncertain?: boolean;
 	via: string;
@@ -409,6 +417,7 @@ export interface HarnessDriver {
 			text: string,
 			priority: Priority,
 			fromName: string,
+			reserve?: (identity: ProviderDelivery | null) => boolean,
 		): Promise<DeliveryResult>;
 	};
 

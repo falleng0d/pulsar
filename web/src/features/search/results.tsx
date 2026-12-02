@@ -4,7 +4,7 @@
  * (HomeResults.tsx) and the search page (SearchPage.tsx).
  */
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { defs } from "../../data/queries.ts";
 import { queryClient } from "../../data/runtime.ts";
 import { AgentAvatar } from "../../ds/index.ts";
@@ -27,7 +27,14 @@ export type Result =
 	| { kind: "idle" }
 	| { kind: "loading" }
 	| { kind: "error"; retry: () => void }
-	| { kind: "done"; res: MessageSearchResponse; retry: () => void };
+	| {
+			kind: "done";
+			res: MessageSearchResponse;
+			retry: () => void;
+			more: () => void;
+			loadingMore: boolean;
+			continuationFailed: boolean;
+	  };
 
 /** The pool's message hits for `q` (idle under 3 letters or when `off`). */
 export function useMessageSearch(
@@ -42,6 +49,61 @@ export function useMessageSearch(
 		request: number;
 		res?: MessageSearchResponse;
 	}>();
+	const continuation = useRef<AbortController | null>(null);
+	const [loadingMore, setLoadingMore] = useState(false);
+	const [continuationFailed, setContinuationFailed] = useState(false);
+	useEffect(() => {
+		setLoadingMore(false);
+		setContinuationFailed(false);
+		return () => {
+			continuation.current?.abort();
+			continuation.current = null;
+		};
+	}, [q, off, request, saved]);
+	const more = () => {
+		if (!saved || !result?.res?.nextCursor || continuation.current) return;
+		const previous = result.res;
+		const ctrl = new AbortController();
+		continuation.current = ctrl;
+		setLoadingMore(true);
+		setContinuationFailed(false);
+		void searchMessages(q, {
+			signal: ctrl.signal,
+			saved,
+			cursor: previous.nextCursor,
+		})
+			.then((page) => {
+				if (ctrl.signal.aborted) return;
+				const hits = new Map(
+					previous.hits.map((hit) => [
+						JSON.stringify([hit.agentId, hit.eventId]),
+						hit,
+					]),
+				);
+				for (const hit of page.hits)
+					hits.set(JSON.stringify([hit.agentId, hit.eventId]), hit);
+				const agents = new Map(
+					[...previous.agents, ...page.agents].map((row) => [row.id, row]),
+				);
+				setResult({
+					q,
+					request,
+					res: {
+						...page,
+						hits: [...hits.values()],
+						agents: [...agents.values()],
+					},
+				});
+			})
+			.catch(() => {
+				if (!ctrl.signal.aborted) setContinuationFailed(true);
+			})
+			.finally(() => {
+				if (continuation.current !== ctrl) return;
+				continuation.current = null;
+				setLoadingMore(false);
+			});
+	};
 	useEffect(() => {
 		if (off || !searchable(q)) return;
 		const ctrl = new AbortController();
@@ -62,7 +124,14 @@ export function useMessageSearch(
 	if (!result || result.q !== q || result.request !== request)
 		return { kind: "loading" };
 	return result.res
-		? { kind: "done", res: result.res, retry }
+		? {
+				kind: "done",
+				res: result.res,
+				retry,
+				more,
+				loadingMore,
+				continuationFailed,
+			}
 		: { kind: "error", retry };
 }
 

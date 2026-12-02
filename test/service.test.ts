@@ -385,11 +385,11 @@ test("native hook drains stored messages after restart and preserves sender trus
 		service = new PulsarService({ store, scan: false, machine: "test" });
 		service.start();
 		expect(store.receipt(claimed.id, targetId)).toMatchObject({
-			state: "nacked",
+			state: "unknown",
 			via: "native-hook",
 			detail: expect.stringContaining("Delivery unknown"),
 		});
-		expect(store.receipt(claimed.id, child)?.state).toBe("nacked");
+		expect(store.receipt(claimed.id, child)?.state).toBe("unknown");
 		expect(store.receipt(claimed.id, peer)?.state).toBe("sent");
 		expect(store.receipt(claimed.id, "already-confirmed")?.state).toBe(
 			"delivered",

@@ -360,7 +360,8 @@ if (operation === "get-conversation-metadata") {
 			}
 			await until(
 				() =>
-					daemon.service.store.receipt(lost.message.id, id)?.state === "nacked",
+					daemon.service.store.receipt(lost.message.id, id)?.state ===
+					"unknown",
 			);
 			expect(await hook("PreInvocation", unbound)).toEqual({});
 			// The preceding invocation ended. A failed or cancelled idle turn
@@ -416,7 +417,7 @@ if (operation === "get-conversation-metadata") {
 			expect((await send("REJECT_FIXTURE")).receipts[0]?.state).toBe("queued");
 			const unconfirmed = await send("WRONG_RESPONSE");
 			expect(unconfirmed.receipts[0]).toMatchObject({
-				state: "nacked",
+				state: "unknown",
 				via: "native-wake",
 			});
 			expect(
@@ -426,7 +427,7 @@ if (operation === "get-conversation-metadata") {
 			).toBe(false);
 			const lostReply = await send("LOST_REPLY");
 			expect(lostReply.receipts[0]).toMatchObject({
-				state: "nacked",
+				state: "unknown",
 				via: "native-wake",
 			});
 			expect(

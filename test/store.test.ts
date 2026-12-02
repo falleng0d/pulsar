@@ -83,7 +83,7 @@ describe("migrations", () => {
 		old.close();
 
 		const store = new Store(path);
-		expect(SCHEMA_VERSION).toBe(22);
+		expect(SCHEMA_VERSION).toBe(24);
 		expect(
 			store.db.prepare("SELECT poll FROM search_state LIMIT 1").get(),
 		).toBeUndefined();
@@ -276,8 +276,8 @@ describe("idempotent messages", () => {
 		const before = new Store(path);
 		before.addMessage(message());
 		const cases = [
-			["agy:a", "native-wake", "sent", "nacked"],
-			["agy:a/sub:b", "native-hook", "sent", "nacked"],
+			["agy:a", "native-wake", "sent", "unknown"],
+			["agy:a/sub:b", "native-hook", "sent", "unknown"],
 			["agy:c", "native-wake", "queued", "queued"],
 			["peer/agy:a", "native-wake", "sent", "sent"],
 			["peer/agy:a/sub:b", "native-hook", "sent", "sent"],
@@ -299,8 +299,52 @@ describe("idempotent messages", () => {
 		after.recoverNativeHookReceipts();
 		for (const [agentId, , , expected] of cases) {
 			expect(after.receipt("m1", agentId)?.state).toBe(expected);
-			if (expected === "nacked") expect(after.unread(agentId)).toBeEmpty();
+			if (expected === "unknown") expect(after.unread(agentId)).toBeEmpty();
 		}
+		after.close();
+	});
+
+	test("a provider reservation survives restart and accepts only exact late confirmation", () => {
+		const path = tempDb();
+		const before = new Store(path);
+		before.addMessage(message());
+		const r = {
+			messageId: "m1",
+			agentId: "codex:a",
+			agentName: "a",
+			state: "queued" as const,
+			via: null,
+			detail: null,
+			updatedAt: Date.now(),
+		};
+		const exact = { threadId: "thread-a", inputId: "input-a" };
+		before.setReceipt(r);
+		expect(before.reserveProviderDelivery("m1", r.agentId, exact)).toBe(true);
+		expect(before.reserveProviderDelivery("m1", r.agentId, exact)).toBe(false);
+		before.close();
+		const after = new Store(path);
+		after.recoverNativeHookReceipts();
+		expect(after.receipt("m1", r.agentId)?.state).toBe("unknown");
+		expect(after.unread(r.agentId)).toEqual([]);
+		expect(after.setReceipt({ ...r, attempt: 2 })).toBe(false);
+		const [pending] = after.dueProviderDeliveries(Date.now() + 20_000);
+		expect(pending?.identity).toEqual(exact);
+		expect(
+			after.confirmProviderDelivery(
+				r,
+				{ ...exact, inputId: "input-other" },
+				Date.now(),
+			),
+		).toBe(false);
+		expect(
+			after.confirmProviderDelivery(
+				{ ...r, agentId: "codex:other" },
+				exact,
+				Date.now(),
+			),
+		).toBe(false);
+		expect(after.confirmProviderDelivery(r, exact, Date.now())).toBe(true);
+		expect(after.receipt("m1", r.agentId)?.state).toBe("delivered");
 		after.close();
 	});
 

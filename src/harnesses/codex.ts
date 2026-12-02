@@ -289,7 +289,7 @@ export const codex: HarnessDriver = {
 		canSteer(agent) {
 			return this.canPush(agent) && codexControlAvailable();
 		},
-		async deliver(agent, text, priority) {
+		async deliver(agent, text, priority, _from, reserve) {
 			if (priority === "urgent" && agent.sessionId) {
 				const steered = await steerCodexTurn(
 					agent.sessionId,
@@ -298,7 +298,13 @@ export const codex: HarnessDriver = {
 				);
 				if (steered) return steered;
 			}
-			return wakeCodexQueue(agent.sessionId, text, !!agent.meta.subagentOf);
+			return wakeCodexQueue(
+				agent.sessionId,
+				text,
+				!!agent.meta.subagentOf,
+				undefined,
+				reserve,
+			);
 		},
 	},
 

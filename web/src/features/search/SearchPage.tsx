@@ -19,6 +19,7 @@ import {
 	SessionMatches,
 	useMessageSearch,
 } from "./results.tsx";
+import { SavedCoverage } from "./SavedCoverage.tsx";
 import "../../mobile/home.css";
 
 export default function SearchPage({ params }: PageProps) {
@@ -123,7 +124,7 @@ export default function SearchPage({ params }: PageProps) {
 							className="msr-all"
 							link
 							linkComponent="button"
-							title="Search saved messages on this machine"
+							title="Search saved messages"
 							onClick={() => setSearchSaved(true)}
 						/>
 					) : archive.kind === "loading" ? (
@@ -148,18 +149,35 @@ export default function SearchPage({ params }: PageProps) {
 									q={q}
 								/>
 							))}
-							{(archive.res.savedLimited || archive.res.hits.length === 0) && (
+							{archive.res.hits.length === 0 && !archive.res.nextCursor && (
 								<ListItem
 									title={
 										<span role="status">
-											{archive.res.hits.length
-												? ""
-												: "No saved messages match. "}
 											{archive.res.savedLimited
-												? "The search covered some saved conversations."
-												: ""}
+												? "No matches in searched conversations."
+												: "No saved messages match."}
 										</span>
 									}
+								/>
+							)}
+							{(archive.res.savedCoverage || archive.res.savedLimited) && (
+								<ListItem
+									title={<SavedCoverage coverage={archive.res.savedCoverage} />}
+								/>
+							)}
+							{archive.res.nextCursor && (
+								<ListItem
+									className="msr-all"
+									link
+									linkComponent="button"
+									title={
+										archive.loadingMore
+											? "Searching…"
+											: archive.continuationFailed
+												? "Retry older saved messages"
+												: "Search older saved messages"
+									}
+									onClick={archive.more}
 								/>
 							)}
 						</>

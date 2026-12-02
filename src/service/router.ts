@@ -119,7 +119,7 @@ export class Router {
 					const receipt = this.receipt(
 						message.id,
 						target,
-						"nacked",
+						"unknown",
 						via,
 						"Delivery unknown: the session did not confirm the message.",
 					);
@@ -202,7 +202,17 @@ export class Router {
 		via: string | null,
 		detail: string | null,
 	) {
-		return writeReceipt(this.store, messageId, agent, state, via, detail);
+		const written = writeReceipt(
+			this.store,
+			messageId,
+			agent,
+			state,
+			via,
+			detail,
+		);
+		return state === "unknown"
+			? (this.store.receipt(messageId, agent.id) ?? written)
+			: written;
 	}
 
 	async deliver(
@@ -642,7 +652,7 @@ export class Router {
 							this.receipt(
 								m.id,
 								target,
-								"nacked",
+								"unknown",
 								"native-hook",
 								"Delivery unknown: the native hook closed before it confirmed submission.",
 							),
@@ -755,12 +765,14 @@ export class Router {
 			text,
 			message.priority,
 			neutralizeHumanTag(sender.name),
+			(identity) =>
+				this.store.reserveProviderDelivery(message.id, target.id, identity),
 		);
 		if (result.uncertain) {
 			const receipt = this.receipt(
 				message.id,
 				target,
-				"nacked",
+				"unknown",
 				result.via,
 				`Delivery unknown: ${result.detail ?? "the session did not confirm the handoff."}`,
 			);
@@ -771,7 +783,7 @@ export class Router {
 			? this.receipt(
 					message.id,
 					target,
-					"sent",
+					result.confirmed ? "delivered" : "sent",
 					result.via,
 					result.detail ?? detail,
 				)

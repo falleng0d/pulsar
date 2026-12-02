@@ -50,7 +50,7 @@ import {
 	wakeFor,
 } from "../lib/format.ts";
 import { useInFlight } from "../lib/inflight.ts";
-import { back } from "../lib/router.ts";
+import { back, hrefFor } from "../lib/router.ts";
 import {
 	addTerm,
 	has,
@@ -434,6 +434,16 @@ function BuilderImpl({
 						</p>
 					)}
 				</header>
+				<a
+					className="d-btn"
+					href={hrefFor({
+						view: "page",
+						name: "broadcast-results",
+						arg: sent.id,
+					})}
+				>
+					View recipients and follow up
+				</a>
 				<ResultsBoard
 					messageId={sent.id}
 					total={sent.total}
@@ -1072,7 +1082,7 @@ function ResultsBoardImpl({
 								<span
 									key={it.agentId}
 									className="bc-face"
-									title={`${it.agentName} · ${receiptLabel(it) === "unconfirmed" ? "Delivery unconfirmed" : RECEIPT_WORDS[it.state]}`}
+									title={`${it.agentName} · ${receiptLabel(it) === "unconfirmed" ? "Delivery unknown" : RECEIPT_WORDS[it.state]}`}
 									data-state={it.state}
 								>
 									<AgentAvatar

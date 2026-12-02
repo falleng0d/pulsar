@@ -1,4 +1,5 @@
 import { ownsSteering } from "../harnesses/acp-steer-receipt.ts";
+import { codexInputPosition } from "../harnesses/codex-queue.ts";
 import { pidAlive } from "../processes.ts";
 import { RpcError } from "../rpc.ts";
 import type { PendingDelivery, Store } from "../store.ts";
@@ -14,7 +15,8 @@ import type { Waiters } from "./waiters.ts";
 
 /** The reply wait outcome for a tracked message that ended without a reply. */
 export function terminalReplyEvent(state: ReceiptState) {
-	if (state === "nacked" || state === "withdrawn") return state;
+	if (state === "nacked" || state === "unknown" || state === "withdrawn")
+		return state;
 	if (state === "dead" || state === "expired") return "dead";
 	return null;
 }
@@ -136,7 +138,12 @@ export class Deliveries {
 	 * `ask`/`wait`, an inbox read): which session, and the next deadline.
 	 */
 	handedOff(message: Message, agent: Agent, receipt: Receipt) {
-		if (!message.tracked || ownsSteering(receipt.via)) return;
+		if (
+			!message.tracked ||
+			ownsSteering(receipt.via) ||
+			receipt.via?.startsWith("codex-queue")
+		)
+			return;
 		if (!HANDED.has(receipt.state)) {
 			// Not in a session yet (inbox, held, push failed): it still expires.
 			if (
@@ -394,16 +401,58 @@ export class Deliveries {
 		this.finish(
 			receipt.messageId,
 			{ id: receipt.agentId, name: receipt.agentName },
-			"nacked",
+			"unknown",
 			receipt.agentId.startsWith("dirac:")
 				? "Dirac did not confirm the whisper. Delivery is unknown. Pulsar will not resend it."
 				: "Pi could no longer confirm the message; delivery is unknown",
 		);
 	}
 
+	private reconcilingProvider = false;
+
+	private async reconcileProviderDeliveries(now: number) {
+		if (this.reconcilingProvider) return;
+		this.reconcilingProvider = true;
+		try {
+			await Promise.all(
+				this.store
+					.dueProviderDeliveries(now)
+					.map(async ({ receipt, identity, createdAt }) => {
+						if (this.router.activeHandoff(receipt.agentId, receipt.messageId))
+							return;
+						if ((await codexInputPosition(identity)) >= 0) {
+							this.store.confirmProviderDelivery(receipt, identity, Date.now());
+							return;
+						}
+						if (this.registry.closed) return;
+						const expired = now - createdAt >= this.config.ttlMs;
+						this.store.recheckProviderDelivery(
+							receipt,
+							identity,
+							expired ? null : now + 30_000,
+						);
+						if (
+							expired &&
+							this.store.receipt(receipt.messageId, receipt.agentId)?.state ===
+								"sent"
+						)
+							this.finish(
+								receipt.messageId,
+								{ id: receipt.agentId, name: receipt.agentName },
+								"unknown",
+								"Delivery unknown: Codex did not confirm the input in its conversation.",
+							);
+					}),
+			);
+		} finally {
+			this.reconcilingProvider = false;
+		}
+	}
+
 	/** One scheduler pass: timeouts, leases, retries after backoff, expiry. */
 	async tick(now = Date.now()) {
 		if (this.registry.closed) return;
+		void this.reconcileProviderDeliveries(now).catch(() => {});
 		for (const { receipt, owner } of this.store.pendingAcpSteers(now)) {
 			const agent = this.registry.get(receipt.agentId);
 			const pid = Number(owner.split(".", 1)[0]);
@@ -485,7 +534,7 @@ export class Deliveries {
 	private finish(
 		messageId: string,
 		agent: Pick<Agent, "id" | "name">,
-		state: "dead" | "expired" | "nacked",
+		state: "dead" | "expired" | "nacked" | "unknown",
 		detail: string,
 		result: string | null = null,
 	) {
@@ -501,7 +550,7 @@ export class Deliveries {
 			attempt: current?.attempt ?? 1,
 			result,
 		};
-		this.store.setReceipt(r);
+		if (!this.store.setReceipt(r)) return;
 		this.store.setDelivery(messageId, agent.id, { dueAt: null });
 		this.settle(messageId, r);
 	}
@@ -523,7 +572,7 @@ export class Deliveries {
 			event,
 			receipt,
 		});
-		if (receipt.state === "nacked") return;
+		if (receipt.state === "nacked" || receipt.state === "unknown") return;
 		const sender = this.registry.get(message.fromId);
 		if (!sender || sender.status === "gone" || isRemote(sender)) return;
 		void this.notice(message, receipt, sender);
@@ -571,7 +620,8 @@ export class Deliveries {
 	/** `ack`: the agent took the message on; starts or renews its lease. */
 	ack(me: Agent, messageId: string) {
 		const r = this.mine(me, messageId);
-		if (FINAL_STATES.has(r.state)) return { ok: true, state: r.state };
+		if (FINAL_STATES.has(r.state) && r.state !== "unknown")
+			return { ok: true, state: r.state };
 		const now = Date.now();
 		this.store.setReceipt({
 			...r,
@@ -585,7 +635,10 @@ export class Deliveries {
 			ackedAt: now,
 			deliveredGen: r.state === "queued" ? (generationOf(me) ?? "") : undefined,
 			// A lease only for a single-recipient ask (level 2).
-			dueAt: m?.tracked === 2 ? now + this.config.leaseMs : null,
+			dueAt:
+				m?.tracked === 2 && r.state !== "unknown"
+					? now + this.config.leaseMs
+					: null,
 		});
 		return { ok: true, state: "acked" as const };
 	}
@@ -609,8 +662,8 @@ export class Deliveries {
 		const receipt = this.mine(me, messageId);
 		if (FINAL_STATES.has(receipt.state))
 			return { ok: true, state: receipt.state };
-		this.finish(messageId, me, "nacked", `Delivery unknown: ${reason}`);
-		return { ok: true, state: "nacked" as const };
+		this.finish(messageId, me, "unknown", `Delivery unknown: ${reason}`);
+		return { ok: true, state: "unknown" as const };
 	}
 
 	/** `nack`: declined; with `retry`, delivered again after a backoff. */

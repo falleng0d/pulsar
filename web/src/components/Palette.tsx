@@ -15,6 +15,7 @@ import type { SearchResponse } from "../api/types.ts";
 import { openAttention } from "../approval/focus.ts";
 import { AgentAvatar, AgentStatus, Kbd } from "../ds/index.ts";
 import { searchable } from "../features/search/api.ts";
+import { SavedCoverage } from "../features/search/SavedCoverage.tsx";
 import { plural } from "../lib/format.ts";
 import {
 	matchingCommands,
@@ -54,18 +55,38 @@ export default function Palette({ onClose }: { onClose: () => void }) {
 		"loading" | "error" | Exclude<PaletteSearch, PaletteResult[]>
 	>();
 	const archiveRequest = useRef<AbortController | null>(null);
-	const searchArchive = () => {
-		if (archive === "loading") return;
+	const [loadingMore, setLoadingMore] = useState(false);
+	const [moreFailed, setMoreFailed] = useState(false);
+	const searchArchive = (older = false) => {
+		if (archive === "loading" || loadingMore) return;
+		const previous = older && typeof archive === "object" ? archive : undefined;
 		const ctrl = new AbortController();
 		archiveRequest.current = ctrl;
-		setArchive("loading");
+		if (previous) {
+			setLoadingMore(true);
+			setMoreFailed(false);
+		} else setArchive("loading");
 		void import("../features/search/palette.tsx")
-			.then(({ messageResults }) => messageResults(q, ctrl.signal, true))
+			.then(({ messageResults }) =>
+				messageResults(q, ctrl.signal, true, previous?.nextCursor),
+			)
 			.then((data) => {
-				if (!ctrl.signal.aborted) setArchive(data);
+				if (ctrl.signal.aborted) return;
+				const items = new Map(
+					[...(previous?.items ?? []), ...data.items].map((item) => [
+						item.key,
+						item,
+					]),
+				);
+				setArchive({ ...data, items: [...items.values()] });
 			})
 			.catch(() => {
-				if (!ctrl.signal.aborted) setArchive("error");
+				if (ctrl.signal.aborted) return;
+				if (previous) setMoreFailed(true);
+				else setArchive("error");
+			})
+			.finally(() => {
+				if (!ctrl.signal.aborted) setLoadingMore(false);
 			});
 	};
 	useEffect(() => () => archiveRequest.current?.abort(), []);
@@ -340,6 +361,8 @@ export default function Palette({ onClose }: { onClose: () => void }) {
 					onChange={(e) => {
 						setQ((e.target as HTMLInputElement).value);
 						archiveRequest.current?.abort();
+						setLoadingMore(false);
+						setMoreFailed(false);
 						setArchive(undefined);
 						reset();
 					}}
@@ -414,17 +437,41 @@ export default function Palette({ onClose }: { onClose: () => void }) {
 				searchable(q) &&
 				(typeof archive !== "object" ||
 					archive.limited ||
+					archive.savedCoverage ||
 					!archive.items.length) && (
 					<div className="d-pal-foot">
 						{archive === "loading" ? (
 							<span role="status">Searching saved messages…</span>
 						) : typeof archive === "object" ? (
-							<span role="status">
-								{archive.items.length ? "" : "No saved messages match. "}
-								{archive.limited
-									? "The search covered some saved conversations."
-									: ""}
-							</span>
+							<>
+								{!archive.items.length && !archive.nextCursor && (
+									<span role="status">
+										{archive.limited
+											? "No matches in searched conversations."
+											: "No saved messages match."}
+									</span>
+								)}
+								{(archive.savedCoverage || archive.limited) && (
+									<SavedCoverage coverage={archive.savedCoverage} />
+								)}
+								{archive.nextCursor && (
+									<button
+										type="button"
+										className="d-btn sm"
+										disabled={loadingMore}
+										onClick={() => {
+											searchArchive(true);
+											input.current?.focus();
+										}}
+									>
+										{loadingMore
+											? "Searching…"
+											: moreFailed
+												? "Retry older saved messages"
+												: "Search older saved messages"}
+									</button>
+								)}
+							</>
 						) : (
 							<button
 								type="button"
@@ -436,7 +483,7 @@ export default function Palette({ onClose }: { onClose: () => void }) {
 							>
 								{archive === "error"
 									? "Retry saved message search"
-									: "Search saved messages on this machine"}
+									: "Search saved messages"}
 							</button>
 						)}
 					</div>
