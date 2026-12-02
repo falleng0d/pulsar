@@ -49,7 +49,7 @@ function FilesButton({
 
 registerSlot("session.header", {
 	id: "files",
-	component: FilesButton,
+	component: (props) => (props.mobile ? null : <FilesButton {...props} />),
 });
 registerSlot("subagent.header", { id: "files", component: FilesButton });
 registerSlot("archive.header", { id: "files", component: FilesButton });

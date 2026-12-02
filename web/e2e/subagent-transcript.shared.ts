@@ -162,7 +162,7 @@ export function subagentTranscriptTests() {
 			});
 			const copy = page
 				.getByTestId("actions")
-				.getByRole("button", { name: "Copy" });
+				.getByRole("button", { name: "Copy", exact: true });
 			await expect(copy).toBeVisible();
 			await turn.dispatchEvent("touchend");
 			await copy.click();

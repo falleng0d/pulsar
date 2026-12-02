@@ -297,7 +297,9 @@ test.describe("tab pages", () => {
 		await page.unroute("**/api/v1/**");
 		await page.route("**/api/v1/hello**", async (r) => {
 			const res = await r.fetch();
-			await r.fulfill({ json: { ...(await res.json()), firstRun: true } });
+			await r.fulfill({
+				json: { ...(await res.json()), firstRun: true, agents: 0 },
+			});
 		});
 		await page.goto("/");
 		const steps = page.getByRole("region", { name: "Get Started" });

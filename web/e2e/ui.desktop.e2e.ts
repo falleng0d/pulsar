@@ -33,7 +33,7 @@ const SCREENS: Screen[] = [
 		"session",
 		async (page, id) => {
 			await page.goto(`/#/a/${encodeURIComponent(id)}`);
-			await page.locator(".transcript .ev").first().waitFor();
+			await page.locator(".transcript .ev:visible").first().waitFor();
 		},
 	],
 	[
@@ -128,7 +128,7 @@ test.describe("desktop UI", () => {
 			await page.setViewportSize({ width: w, height: h });
 			const id = await agentId(request, "name=apparish-auth");
 			await page.goto(`/#/a/${encodeURIComponent(id)}`);
-			await page.locator(".transcript .ev").first().waitFor();
+			await page.locator(".transcript .ev:visible").first().waitFor();
 			await expectBarInside(
 				page.getByRole("radiogroup", { name: "Priority" }),
 				"composer priority",

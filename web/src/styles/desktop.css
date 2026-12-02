@@ -754,10 +754,12 @@
 .d-needs-group + .d-needs-group {
 	margin-top: 12px;
 }
-.d-needs-group h3 {
+.d-needs-group h3,
+.d-needs-label {
 	margin: 0 0 6px;
 	color: var(--d-fg-2);
 	font-size: 13px;
+	line-height: 1.2;
 	font-weight: 600;
 }
 .d-link {

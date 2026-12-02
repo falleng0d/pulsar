@@ -1,5 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 import { agentId, expect, ready, test } from "./fixtures.ts";
+import { openContainingWorkGroups } from "./work-groups.ts";
 
 /**
  * One color per subagent, everywhere its name shows (lib/agent-color.ts).
@@ -73,6 +74,7 @@ export function subagentColorSuite(phone: boolean) {
 		);
 		// A message to a subagent (SendMessage `to: reviewer`).
 		const sent = conv.locator('[data-tool="SendMessage"]').first();
+		await openContainingWorkGroups(sent);
 		expect(await colorOf(sent.locator(".ds-agent-mark"), "reviewer")).toBe(
 			listed.reviewer,
 		);
@@ -81,6 +83,7 @@ export function subagentColorSuite(phone: boolean) {
 			.locator('.ds-task[data-tool="Agent"]')
 			.filter({ hasText: "Find other refresh callers" })
 			.first();
+		await openContainingWorkGroups(card);
 		expect(
 			await colorOf(
 				card.locator(".ds-tool-head .ds-agent-mark"),

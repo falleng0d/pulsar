@@ -58,7 +58,7 @@ test.describe("real daemon @real", () => {
 		// The agent that asked the user shows under Needs you.
 		await expect(
 			page.getByRole("button", {
-				name: "docs-writer on studio: Which README section should the lock note go in?",
+				name: /Which README section should the lock note go in\?.*docs-writer on studio/,
 			}),
 		).toBeVisible();
 	});

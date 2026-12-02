@@ -229,7 +229,9 @@ test.describe("ios gestures", () => {
 		await page.waitForTimeout(650);
 		await touch(page, "touchend", c);
 		const sheet = page.getByTestId("actions");
-		await expect(sheet.getByRole("button", { name: "Copy" })).toBeVisible();
+		await expect(
+			sheet.getByRole("button", { name: "Copy", exact: true }),
+		).toBeVisible();
 		await sheet.getByRole("button", { name: "Cancel" }).tap();
 		await expect(sheet).toHaveCount(0);
 	});

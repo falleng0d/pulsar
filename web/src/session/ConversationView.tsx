@@ -87,11 +87,29 @@ function ConversationScroll() {
 			}
 		});
 		viewport.observe(el);
+		// The phone scroller has different overflow values on each axis. The
+		// scroll library only detects wheel intent on a single-axis shorthand.
+		const leaveEnd = (event: WheelEvent) => {
+			if (event.deltaY >= 0 || el.scrollHeight <= el.clientHeight) return;
+			let child = event.target instanceof Element ? event.target : null;
+			while (child && child !== el) {
+				if (
+					child.scrollTop > 0 &&
+					/auto|scroll/.test(getComputedStyle(child).overflowY)
+				)
+					return;
+				child = child.parentElement;
+			}
+			el.setAttribute("data-reading", "");
+			stopScroll();
+		};
+		el.addEventListener("wheel", leaveEnd, { passive: true });
 		// A transcript search can take the reader away from the newest turn.
 		el.addEventListener("pulsar:stop-follow", stopScroll);
 		el.addEventListener("scroll", update, { passive: true });
 		return () => {
 			viewport.disconnect();
+			el.removeEventListener("wheel", leaveEnd);
 			el.removeEventListener("pulsar:stop-follow", stopScroll);
 			el.removeEventListener("scroll", update);
 		};

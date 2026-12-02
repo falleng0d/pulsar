@@ -1,5 +1,6 @@
 import type { Locator } from "@playwright/test";
 import { agentId, expect, test } from "./fixtures.ts";
+import { openWorkGroups } from "./work-groups.ts";
 
 /** Open a card: a tap while the list still renders can miss, so tap until it opens. */
 async function openCard(card: Locator) {
@@ -22,10 +23,10 @@ export function pulsarCardsSuite(platform: "desktop" | "phone") {
 	}) => {
 		const id = await agentId(request, "fixture=blocks");
 		await page.goto(`/#/a/${encodeURIComponent(id)}`);
-		const cards = page
-			.locator(".ds-conv")
-			.first()
-			.locator(".ds-tool.is-pulsar");
+		const conv = page.locator(".ds-conv").first();
+		const cards = conv.locator(".ds-tool.is-pulsar");
+		await expect(cards.first()).toBeAttached();
+		await openWorkGroups(conv);
 		for (const [label, note] of [
 			["unconfirmed", "Pulsar could not confirm delivery."],
 			["withdrawn", "The operator withdrew it."],
@@ -49,6 +50,7 @@ export function pulsarCardsSuite(platform: "desktop" | "phone") {
 			const conv = page.locator(".ds-conv").first();
 			const cards = conv.locator(".ds-tool.is-pulsar");
 			await expect(cards.first()).toBeAttached();
+			await openWorkGroups(conv);
 			expect(await cards.count()).toBeGreaterThanOrEqual(15);
 			// Every harness's name for a Pulsar tool.
 			for (const name of [

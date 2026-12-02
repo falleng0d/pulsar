@@ -4,6 +4,7 @@ import type { Page } from "@playwright/test";
 import { SAMPLE_PDF } from "../mock/images.ts";
 import { expectCleanCopy } from "./copy.ts";
 import { agentId, expect, test } from "./fixtures.ts";
+import { openContainingWorkGroups, openWorkGroups } from "./work-groups.ts";
 
 /**
  * The chat-blocks gallery (fixture=blocks): every block the harness parsers
@@ -152,17 +153,13 @@ export function blocksSuite(platform: "desktop" | "phone") {
 	/** Opens every closed card and waits for the lazy bodies. */
 	async function openAll(page: Page) {
 		const conv = page.locator(".ds-conv").first();
-		for (let pass = 0; pass < 3; pass++) {
-			const closed = conv.locator(
-				'.ds-tool[data-state="closed"] > .ds-tool-head, .ds-reason[data-state="closed"] > .ds-reason-head',
-			);
-			const n = await closed.count();
-			if (!n) break;
-			for (let i = n - 1; i >= 0; i--) {
-				const head = closed.nth(i);
-				await head.scrollIntoViewIfNeeded();
-				await head.click();
-			}
+		const closed = conv.locator(
+			'.ds-tool[data-state="closed"] > .ds-tool-head:visible, .ds-reason[data-state="closed"] > .ds-reason-head:visible',
+		);
+		for (;;) {
+			await openWorkGroups(conv);
+			if (!(await closed.count())) break;
+			await closed.last().click({ position: { x: 8, y: 8 } });
 		}
 		await expect(conv.getByText("Loading…")).toHaveCount(0, {
 			timeout: 15_000,
@@ -241,16 +238,19 @@ export function blocksSuite(platform: "desktop" | "phone") {
 			.locator('[data-tool="spawn_agent"]')
 			.filter({ hasText: "runtime_debt" })
 			.first();
+		await openContainingWorkGroups(spawn);
 		await spawn.locator(".ds-tool-head").click();
 		await expect(spawn).toContainText(
 			"The transcript stores this message encrypted.",
 		);
 		await expect(spawn).not.toContainText("gAAAA");
 		const followup = page.locator('[data-tool="followup_task"]').first();
+		await openContainingWorkGroups(followup);
 		await followup.locator(".ds-tool-head").click();
 		await expect(followup.locator(".ds-sent")).toHaveText("Review is ready.");
 		const cards = page.locator('[data-tool="send_message"]');
 		const encrypted = cards.filter({ hasText: "inventory" }).first();
+		await openContainingWorkGroups(encrypted);
 		await encrypted.locator(".ds-tool-head").click();
 		await expect(encrypted).toContainText(
 			"The transcript stores this message encrypted.",
@@ -266,6 +266,7 @@ export function blocksSuite(platform: "desktop" | "phone") {
 			),
 		).toBeLessThan(1.5);
 		const encoded = cards.filter({ hasText: "reviewer" }).first();
+		await openContainingWorkGroups(encoded);
 		await encoded.locator(".ds-tool-head").click();
 		await expect(encoded.locator(".ds-sent")).toHaveText("Review is ready.");
 	});
@@ -331,8 +332,12 @@ export function blocksSuite(platform: "desktop" | "phone") {
 				"wait",
 			])
 				await has(`[data-tool="${tool}"]`);
-			await has(".is-cut-json");
-			await has('[data-tool="mcp__tracker__list_issues"]');
+			const truncated = conv.locator('[data-tool="mcp__tracker__list_issues"]');
+			await openContainingWorkGroups(truncated);
+			const truncatedHead = truncated.locator(".ds-tool-head");
+			if ((await truncatedHead.getAttribute("aria-expanded")) !== "true")
+				await truncatedHead.click({ position: { x: 8, y: 8 } });
+			await expect(truncated.locator(".is-cut-json")).toBeVisible();
 			// omp: an MCP call through `write xd://…` reads as the MCP call.
 			const xd = conv.locator('[data-tool="mcp__issue-desk__label_issue"]');
 			await expect(xd.locator(".ds-tool-head")).toContainText(

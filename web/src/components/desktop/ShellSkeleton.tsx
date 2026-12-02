@@ -120,11 +120,18 @@ export function ShellSkeleton() {
 								<Skeleton data-shine="" style={{ width: 300, height: 12 }} />
 							</div>
 						</header>
+						<Skeleton data-shine="" style={{ width: 76, height: 32 }} />
 						<div className="d-block">
 							<div className="d-block-head">
 								<div className="d-skel-line" style={{ height: 18 }}>
 									<Skeleton data-shine="" style={{ width: 72, height: 10 }} />
 								</div>
+							</div>
+							<div
+								className="d-needs-label d-skel-line"
+								style={{ height: "1lh" }}
+							>
+								<Skeleton style={{ width: 68, height: 10 }} />
 							</div>
 							<ul className="d-card">
 								{[0, 1, 2, 3].map((i) => (

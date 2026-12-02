@@ -109,7 +109,7 @@ test.describe("presence checks @real", () => {
 		await withPasskey(page, request, context, { mock: false });
 		await presence(request, "third@example.com", "terminal");
 		const needs = page.getByRole("button", {
-			name: /operator on studio: Confirm: make third@example\.com the pool owner/,
+			name: /Confirm: make third@example\.com the pool owner.*operator on studio/,
 		});
 		await expect(needs).toBeVisible();
 		await needs.click();

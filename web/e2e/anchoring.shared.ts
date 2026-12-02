@@ -74,7 +74,9 @@ async function open(
 	await page.evaluate((id) => {
 		location.hash = `#/a/${encodeURIComponent(id)}`;
 	}, id);
-	await expect(page.locator(".transcript .ev").first()).toBeVisible();
+	await expect(
+		page.locator(".transcript .ds-conv > :visible").first(),
+	).toBeVisible();
 	// Settled at the end: images, code and diagrams in view have their size.
 	if (atEnd) await expect.poll(() => fromEnd(page)).toBeLessThan(2);
 	await page.waitForTimeout(800);

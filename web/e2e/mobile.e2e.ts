@@ -227,7 +227,7 @@ test.describe("mobile", () => {
 			.click();
 		await expect(page).toHaveURL(
 			new RegExp(
-				`#/a/${encodeURIComponent(id).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`,
+				`#/approval/${encodeURIComponent(id).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`,
 			),
 		);
 		await expect(page.locator(".p-nav-title h1")).toHaveText("apparish-auth");
