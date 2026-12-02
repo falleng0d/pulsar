@@ -215,7 +215,10 @@ function SavedGroup({ q, scope }: { q: string; scope: SavedScope }) {
 					title={s.name}
 					text={[s.machine, s.project ?? s.harness].filter(Boolean).join(" · ")}
 					after={ago(s.lastSeen)}
-					onClick={() => navigate({ view: "agent", id: s.id })}
+					linkProps={{
+						type: "button",
+						onClick: () => navigate({ view: "agent", id: s.id }),
+					}}
 				/>
 			))}
 		</GroupedList>

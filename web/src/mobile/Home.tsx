@@ -457,7 +457,7 @@ function HomeListImpl() {
 					</div>
 				)}
 			</div>
-			{q.trim() ? <Slot name="home.search" query={q} /> : <PoolFooter />}
+			{!q.trim() && <PoolFooter />}
 		</>
 	);
 }
@@ -713,6 +713,7 @@ function HomeImpl() {
 	// branches is a plain Map: read the tree version so tree changes re-render
 	// (a used read: the minifier drops bare `x.value;` statements).
 	const version = treeVersion.value;
+	const query = filter.value;
 	const top = branches.get("");
 	const loading =
 		version < 0 ||
@@ -751,6 +752,7 @@ function HomeImpl() {
 					</button>
 				)}
 				<NeedsSummary />
+				{query.trim() && <Slot name="home.search" query={query} />}
 				{loading ? <SkeletonRows count={9} section /> : <HomeList />}
 			</div>
 			{isMaterial && (

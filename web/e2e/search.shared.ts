@@ -58,10 +58,13 @@ export function searchSuite(platform: "desktop" | "phone") {
 	}) => {
 		const id = await agentId(request, "name=apparish-auth");
 		const remote = await agentId(request, "machine=mbp-a");
+		const project = "saved-search-fixture";
 		const peerReply = Promise.withResolvers<void>();
 		await page.route("**/api/v1/sessions/saved?*", async (route) => {
-			const peer =
-				new URL(route.request().url()).searchParams.get("scope") === "peers";
+			const params = new URL(route.request().url()).searchParams;
+			if (params.get("q") !== project)
+				return route.fulfill({ json: { items: [] } });
+			const peer = params.get("scope") === "peers";
 			if (peer) await peerReply.promise;
 			await route.fulfill({
 				json: {
@@ -69,7 +72,7 @@ export function searchSuite(platform: "desktop" | "phone") {
 						{
 							id: peer ? remote : id,
 							name: peer ? "Remote notebook" : "Saved auth investigation",
-							project: "apparish",
+							project,
 							harness: "claude",
 							lastSeen: Date.now(),
 							...(peer ? { machine: "mbp-a" } : {}),
@@ -78,18 +81,32 @@ export function searchSuite(platform: "desktop" | "phone") {
 				},
 			});
 		});
-		await ready(page);
 		if (phone) {
-			await page.getByLabel("Search agents and messages").fill("apparish");
+			test.setTimeout(45_000);
+			await page.goto("/");
+			const local = page.waitForResponse((response) => {
+				const url = new URL(response.url());
+				return (
+					url.pathname === "/api/v1/sessions/saved" &&
+					url.searchParams.get("q") === project &&
+					url.searchParams.get("scope") === "local"
+				);
+			});
+			await page
+				.getByLabel("Search agents and messages")
+				.and(page.locator(".k-searchbar:not(.p-search-plain) input"))
+				.fill(project);
+			expect((await local).ok()).toBe(true);
 			await expect(
 				page.getByText("Saved auth investigation", { exact: true }),
 			).toBeVisible();
 			peerReply.resolve();
-			await page.getByText("Remote notebook", { exact: true }).click();
+			await page.getByRole("button", { name: /Remote notebook/ }).tap();
 		} else {
+			await ready(page);
 			await page.locator("button.d-nav-item", { hasText: "Search" }).click();
 			const dialog = page.getByRole("dialog", { name: "Search the pool" });
-			await dialog.getByLabel("Search").fill("apparish");
+			await dialog.getByLabel("Search").fill(project);
 			await expect(
 				dialog
 					.getByRole("option")
