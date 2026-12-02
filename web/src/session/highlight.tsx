@@ -91,7 +91,15 @@ export async function tokenize(code: string, lang: string): Promise<Lines> {
 	const h = await highlighter();
 	const id = await ensureLang(h, lang);
 	const lines = id
-		? h.codeToTokens(code, { lang: id as never, theme: "pulsar" }).tokens
+		? h.codeToTokens(code, {
+				lang: id as never,
+				theme: "pulsar",
+				// A cold grammar can spend the default 500 ms compiling its first
+				// patterns on WebKit. Give short, single-line previews time to finish.
+				...(code.length < 256 && !code.includes("\n")
+					? { tokenizeTimeLimit: 1500 }
+					: {}),
+			}).tokens
 		: code.split("\n").map((l) => (l ? [{ content: l, offset: 0 }] : []));
 	if (cache.size >= CACHE_MAX) cache.delete(cache.keys().next().value!);
 	cache.set(k, lines as Lines);

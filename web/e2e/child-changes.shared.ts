@@ -278,9 +278,8 @@ export function childChangesTest(phone: boolean) {
 			.last();
 		await earlier.click();
 		const choose = page
-			.locator(".cv-file:visible")
-			.filter({ hasText: "refresh.ts" })
-			.last();
+			.getByRole("list", { name: "Changed files" })
+			.getByRole("button", { name: /refresh\.ts/ });
 		await choose.click();
 		await expect(page.locator(".cv-diff:visible")).toContainText(
 			"return firstWindow;",
@@ -299,6 +298,8 @@ export function childChangesTest(phone: boolean) {
 			`/#/changes/${address}?cursor=${encodeURIComponent(older)}`,
 		);
 		await earlier.click();
+		await expect(page).toHaveURL(/cursor=second%2Fpage/);
+		await expect(earlier).toBeHidden();
 		await choose.click();
 		await expect(page.locator(".cv-diff:visible")).toContainText(
 			"return secondWindow;",

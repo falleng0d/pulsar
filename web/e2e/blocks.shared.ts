@@ -51,13 +51,15 @@ export function blocksSuite(platform: "desktop" | "phone") {
 		const preview = card.locator('.ds-tool-head code[data-lang="javascript"]');
 		await expect(preview).toHaveText(code);
 		await expect
-			.poll(() =>
-				preview
-					.locator(".ds-code-line span")
-					.evaluateAll(
-						(spans) =>
-							new Set(spans.map((s) => getComputedStyle(s).color)).size,
-					),
+			.poll(
+				() =>
+					preview
+						.locator(".ds-code-line span")
+						.evaluateAll(
+							(spans) =>
+								new Set(spans.map((s) => getComputedStyle(s).color)).size,
+						),
+				{ timeout: 15_000 },
 			)
 			.toBeGreaterThan(1);
 		await expect(card).toHaveAttribute("data-state", "closed");
@@ -274,7 +276,7 @@ export function blocksSuite(platform: "desktop" | "phone") {
 		}
 	});
 
-	test(`message cards show readable content and center the recipient (${platform})`, async ({
+	test(`message cards show readable content and align the recipient (${platform})`, async ({
 		page,
 		request,
 	}) => {
@@ -302,15 +304,20 @@ export function blocksSuite(platform: "desktop" | "phone") {
 			"The transcript stores this message encrypted.",
 		);
 		await expect(encrypted).not.toContainText("gAAAA");
-		const center = async (selector: string) => {
-			const box = await encrypted.locator(selector).boundingBox();
-			return box!.y + box!.height / 2;
-		};
-		expect(
-			Math.abs(
-				(await center(".ds-tool-verb")) - (await center(".ds-tool-target")),
-			),
-		).toBeLessThan(1.5);
+		const verb = await encrypted.locator(".ds-tool-verb").boundingBox();
+		const recipient = await encrypted.locator(".ds-tool-target").boundingBox();
+		expect(verb).not.toBeNull();
+		expect(recipient).not.toBeNull();
+		if (platform === "phone") {
+			expect(recipient!.y).toBeGreaterThanOrEqual(verb!.y + verb!.height);
+			expect(Math.abs(recipient!.x - verb!.x)).toBeLessThan(1.5);
+		} else {
+			expect(
+				Math.abs(
+					verb!.y + verb!.height / 2 - (recipient!.y + recipient!.height / 2),
+				),
+			).toBeLessThan(1.5);
+		}
 		const encoded = cards.filter({ hasText: "reviewer" }).first();
 		await openContainingWorkGroups(encoded);
 		await encoded.locator(".ds-tool-head").click();

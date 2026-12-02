@@ -1901,7 +1901,8 @@ test("managed Antigravity overlaps urgent prompts and waits before delivering th
 			state: "queued",
 			via: "pulsar-next-turn",
 		});
-		expect(receipts(urgent.message.id)?.state).toBe("sent");
+		// The provider can acknowledge the urgent input before its reply finishes.
+		expect(["sent", "delivered"]).toContain(receipts(urgent.message.id)?.state);
 		release.resolve();
 		await until(
 			() =>
