@@ -184,8 +184,8 @@ describe("pulsar hook claude-permission (end to end)", () => {
 			r = await run.done;
 			expect(r.out).toBe("");
 			const after = await ended;
-			expect(after.state).toBe("answered-locally");
-			expect(after.outcome).toMatch(/^Answered on /);
+			expect(after.state).toBe("expired");
+			expect(after.outcome).toMatch(/^Connection closed/);
 			expect(service.registry.needsYou(a.agentId)).toBeNull();
 		} finally {
 			await daemon.stop();

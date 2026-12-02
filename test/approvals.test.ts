@@ -695,14 +695,14 @@ describe("approvals", () => {
 		expect(ops).toContain("passkeys.remove:false");
 	});
 
-	test("the hook's connection closing means the terminal answered", async () => {
+	test("a disconnected hook supplies no confirmed decision", async () => {
 		const { service, agent } = setup();
 		const a = ask(service, agent.id);
 		a.close();
 		expect(await a.decision).toBeNull();
 		const got = service.approvals.get(a.id)!;
-		expect(got.state).toBe("answered-locally");
-		expect(got.outcome).toMatch(/^Answered on studio · /);
+		expect(got.state).toBe("expired");
+		expect(got.outcome).toMatch(/^Connection closed/);
 		expect(service.registry.needsYou(agent.id)).toBeNull();
 	});
 
@@ -725,7 +725,7 @@ describe("approvals", () => {
 		expect(service.approvals.get(a.id)?.state).toBe("expired");
 	});
 
-	test("an approval answered locally reports the outcome to a late app decision", async () => {
+	test("a signed tap cannot decide a disconnected approval", async () => {
 		const { service, agent } = setup();
 		const auth = await enroll(service);
 		const a = ask(service, agent.id);
@@ -737,7 +737,7 @@ describe("approvals", () => {
 			assertion,
 		});
 		expect(r.won).toBe(false);
-		expect(r.approval.outcome).toMatch(/^Answered on studio/);
+		expect(r.approval.outcome).toMatch(/^Connection closed/);
 	});
 
 	test("pending prompts from before a restart expire", () => {

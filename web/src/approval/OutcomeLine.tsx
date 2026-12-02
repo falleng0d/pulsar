@@ -1,4 +1,8 @@
-import { CircleCheckIcon, CircleSlashIcon } from "lucide-react";
+import {
+	CircleCheckIcon,
+	CircleMinusIcon,
+	CircleSlashIcon,
+} from "lucide-react";
 import { useState } from "react";
 import { hrefFor, route } from "../lib/router.ts";
 import { nextAttention } from "./attention.ts";
@@ -26,7 +30,9 @@ export function OutcomeLine({
 				role="status"
 				id="approval"
 			>
-				{no ? (
+				{/^(Connection closed|Closed:)/.test(outcome) ? (
+					<CircleMinusIcon aria-hidden="true" />
+				) : no ? (
 					<CircleSlashIcon aria-hidden="true" />
 				) : (
 					<CircleCheckIcon aria-hidden="true" />

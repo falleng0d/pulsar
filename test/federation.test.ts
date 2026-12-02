@@ -2108,7 +2108,7 @@ describe("approvals across machines (relayed ceremony: the home node verifies)",
 		expect(Date.now() - started).toBeLessThan(1000);
 	});
 
-	test("first answer wins: C's own prompt answers first, B's later decision loses", async () => {
+	test("a lost connection on C rejects B's stale signed decision", async () => {
 		const auth = await enrollOn(c);
 		const q = ask();
 		await until(
@@ -2116,11 +2116,8 @@ describe("approvals across machines (relayed ceremony: the home node verifies)",
 			8000,
 		);
 		const assertion = await sign(b, q.address, "deny", auth);
-		q.close(); // answered on C's own screen
-		await until(
-			() => c.service.approvals.get(q.id)!.state === "answered-locally",
-			8000,
-		);
+		q.close();
+		await until(() => c.service.approvals.get(q.id)!.state === "expired", 8000);
 		const r = await b.service.approvals.decide(user, rpOf("b"), q.address, {
 			decision: "deny",
 			assertion,

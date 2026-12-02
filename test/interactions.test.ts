@@ -368,13 +368,13 @@ describe("interactions through the hook", () => {
 		expect(d?.behavior === "deny" && d.message).toContain("add a test step");
 	});
 
-	test("first answer wins: the terminal answered, a later app answer loses", async () => {
+	test("a disconnected plan prompt rejects a later app answer", async () => {
 		const { service, agent } = setup();
 		const auth = await enroll(service);
 		const a = hookAsk(service, agent.id, askReq("ExitPlanMode", { plan: "x" }));
 		a.close();
 		expect(await a.decision).toBeNull();
-		expect(service.approvals.get(a.id)?.state).toBe("answered-locally");
+		expect(service.approvals.get(a.id)?.state).toBe("expired");
 		const options = code(
 			service.approvals.options(user, rp, a.id, "answer", {
 				answer: { kind: "plan", choice: "approve" },

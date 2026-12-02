@@ -1,6 +1,10 @@
 import type { HarnessDriver, ServerPrompt } from "../harnesses/types.ts";
 import type { Agent } from "../types.ts";
-import type { Approvals, InteractionResult } from "./approvals.ts";
+import {
+	type Approvals,
+	type InteractionResult,
+	NATIVE_PROMPT_CLOSED,
+} from "./approvals.ts";
 import type { Registry } from "./registry.ts";
 
 type Source = NonNullable<HarnessDriver["serverInteractions"]>;
@@ -145,7 +149,7 @@ export class ServerInteractions {
 				this.open.delete(key);
 				// Answered in the harness (or by the app, already settled): ends
 				// a still-pending interaction as answered locally.
-				gone.abort();
+				gone.abort(NATIVE_PROMPT_CLOSED);
 			}
 	}
 

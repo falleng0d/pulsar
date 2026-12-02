@@ -72,6 +72,9 @@ import type { Registry } from "./registry.ts";
 
 export type { HookDecision };
 
+/** The provider confirmed that its prompt left the pending list. */
+export const NATIVE_PROMPT_CLOSED = Symbol("native-prompt-closed");
+
 /** A harness's interactive-tool adapter (the driver's `interactions`). */
 export type InteractionAdapter = NonNullable<HarnessDriver["interactions"]>;
 
@@ -713,10 +716,24 @@ export class Approvals {
 			// The harness killed the hook (Escape or "No" in the terminal), or
 			// the extension's connection went away.
 			// A presence check's caller going away (Ctrl-C) just ends it.
-			const onClose = () =>
-				rec.source === "presence"
-					? this.finish(id, "expired", { answeredBy: "cancelled" }, null)
-					: this.finish(id, "answered-locally", { answeredBy: "local" }, null);
+			const onClose = () => {
+				if (caller.closed.reason === NATIVE_PROMPT_CLOSED)
+					return this.finish(
+						id,
+						"answered-locally",
+						{ answeredBy: "local" },
+						null,
+					);
+				return this.finish(
+					id,
+					"expired",
+					{
+						answeredBy:
+							rec.source === "presence" ? "cancelled" : "disconnected",
+					},
+					null,
+				);
+			};
 			caller.closed.addEventListener("abort", onClose, { once: true });
 			let check: LocalAnswerCheck | null = null;
 			if (rec.source === "hook")
@@ -963,6 +980,8 @@ export class Approvals {
 			a.outcome = `${what} by ${who}${method}${device} · ${hhmm(at)}`;
 		} else if (state === "answered-locally")
 			a.outcome = `Answered on ${machine} · ${hhmm(at)}`;
+		else if (state === "expired" && r.answered_by === "disconnected")
+			a.outcome = `Connection closed. No decision confirmed · ${hhmm(at)}`;
 		else if (state === "expired" && r.source === "presence")
 			a.outcome =
 				r.answered_by === "timeout"
