@@ -646,6 +646,8 @@ export interface CatchUpItem {
 	text: string;
 	files: number;
 	event?: string;
+	turnId?: string;
+	failed?: boolean;
 }
 
 export interface TurnSummary {

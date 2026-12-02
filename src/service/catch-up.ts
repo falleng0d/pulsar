@@ -1,11 +1,13 @@
 import type { CatchUpItem, TurnSummary } from "../http/wire.ts";
+import { RpcError } from "../rpc.ts";
 import type { Store } from "../store.ts";
+import type { TranscriptEvent } from "../transcripts/types.ts";
 import { type Agent, isFolderGuess } from "../types.ts";
 import type { Principal } from "./caller.ts";
 import { isLocalSubagentId, splitAddress } from "./pool.ts";
 import { archiveAddress } from "./session-history.ts";
 import type { Transcripts } from "./transcripts.ts";
-import { transcriptTurns } from "./turn-summary.ts";
+import { startsTurn, transcriptTurns } from "./turn-summary.ts";
 
 const REFRESH_MS = 60_000;
 const UNKNOWN_SETTLE_MS = 5_000;
@@ -23,7 +25,7 @@ export function catchUpConversation(agent: Agent): string {
 		: (archiveAddress(agent) ?? agent.id);
 }
 
-type StoredTurn = CatchUpItem & { turnId?: string; resultAt?: number };
+type StoredTurn = CatchUpItem & { resultAt?: number };
 
 export class CatchUp {
 	private seeding: Promise<void> | null = null;
@@ -97,28 +99,39 @@ export class CatchUp {
 			"SELECT 1 FROM catch_up_turn WHERE agent=? AND at=?",
 		);
 		let position = matching ? Number(matching.at) : base;
-		if (matching && seeded) return;
 		if (!matching && (summary.turnId || summary.event))
 			while (occupied.get(id, position)) position++;
 
 		const prior = matching
 			? (JSON.parse(String(matching.value)) as StoredTurn)
 			: undefined;
-		const item: StoredTurn = {
-			id,
-			at: position,
-			name: agent.name,
-			machine: agent.machine ?? "",
-			project: agent.project,
-			text:
-				summary.error ||
-				summary.text ||
-				(failed ? "Turn failed" : prior?.text || "Files changed"),
-			files: summary.files ?? prior?.files ?? 0,
-			event: summary.event ?? prior?.event,
-			turnId: summary.turnId ?? prior?.turnId,
-			resultAt: prior?.resultAt ?? base,
-		};
+		const item: StoredTurn =
+			seeded && prior
+				? {
+						...prior,
+						turnId: prior.turnId ?? summary.turnId,
+						event: prior.event ?? summary.event,
+						failed: prior.failed || failed || undefined,
+						resultAt: prior.resultAt ?? base,
+					}
+				: {
+						id,
+						at: position,
+						name: agent.name,
+						machine: agent.machine ?? "",
+						project: agent.project,
+						text:
+							summary.error ||
+							summary.text ||
+							(failed ? "Turn failed" : prior?.text || "Files changed"),
+						files: summary.files ?? prior?.files ?? 0,
+						event: summary.event ?? prior?.event,
+						turnId: summary.turnId ?? prior?.turnId,
+						failed: failed || Boolean(summary.error) || prior?.failed,
+						resultAt: prior?.resultAt ?? base,
+					};
+		if (seeded && prior && JSON.stringify(prior) === JSON.stringify(item))
+			return;
 		db.prepare("INSERT OR REPLACE INTO catch_up_turn VALUES (?, ?, ?)").run(
 			id,
 			position,
@@ -206,13 +219,70 @@ export class CatchUp {
 		`)
 			.all(login)
 			.map((row) => {
-				const {
-					turnId: _turnId,
-					resultAt: _resultAt,
-					...item
-				} = JSON.parse(String(row.value)) as StoredTurn;
+				const { resultAt: _resultAt, ...item } = JSON.parse(
+					String(row.value),
+				) as StoredTurn;
 				return item;
 			});
+	}
+
+	/** Read a pinned result, even if another device has marked it read. */
+	async review(
+		id: string,
+		at: number,
+		transcripts: Pick<Transcripts, "page">,
+		as: Principal,
+		signal?: AbortSignal,
+	) {
+		const row = this.store.db
+			.prepare("SELECT value FROM catch_up_turn WHERE agent=? AND at=?")
+			.get(id, at);
+		if (!row) return null;
+		const { resultAt: _resultAt, ...item } = JSON.parse(
+			String(row.value),
+		) as StoredTurn;
+		if (!item.event) return { item, events: null };
+		const pages: TranscriptEvent[][] = [];
+		const visited = new Set<string>();
+		let cursor: string | null = null;
+		// Bound the work for very old results and for incomplete remote archives.
+		for (let n = 0; n < 24; n++) {
+			signal?.throwIfAborted();
+			const page: Awaited<ReturnType<Transcripts["page"]>> | null =
+				await transcripts.page(id, cursor, as).catch((error) => {
+					if (error instanceof RpcError && error.code === "not_found")
+						return null;
+					throw error;
+				});
+			if (!page?.available) break;
+			pages.unshift(page.events);
+			const events = [...new Map(pages.flat().map((e) => [e.id, e])).values()];
+			const result = item.event
+				? events.findIndex((e) => e.id === item.event)
+				: -1;
+			const start = item.turnId
+				? events.findIndex((e) => e.id === item.turnId && startsTurn(e))
+				: result >= 0
+					? events.findLastIndex((e, index) => index < result && startsTurn(e))
+					: -1;
+			if (start >= 0 && result > start) {
+				const next = events.findIndex(
+					(e, index) => index > start && startsTurn(e),
+				);
+				if (next >= 0 && result >= next) break;
+				// The archived result is the last event we can attribute to that
+				// result when the same prompt continues later.
+				const end = result + 1;
+				return {
+					item,
+					events: events.slice(start, end).filter((e) => !e.sidechain),
+				};
+			}
+			if (!page.cursor || visited.has(page.cursor)) break;
+			visited.add(page.cursor);
+			cursor = page.cursor;
+		}
+		return { item, events: null };
 	}
 
 	read(login: string, agent: string, at: number) {

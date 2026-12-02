@@ -319,6 +319,60 @@ describe("turn rules", () => {
 		]);
 	});
 
+	test("backfill enriches a pinned result and review isolates it across transcript pages", async () => {
+		const { service, pi } = setup();
+		const agent = pi("review-catch-up");
+		const feed = service.catchUp;
+		const first = transcriptPair("first", 10, "Transcript text");
+		const second = transcriptPair("second", 20, "Newer result");
+		feed.record(agent, 11, { event: "first-answer", text: "Live text" });
+		expect(feed.list("owner")).toMatchObject([{ at: 11, text: "Live text" }]);
+		await feed.seed(
+			[agent],
+			{
+				page: async () => ({
+					available: true,
+					events: [...first, ...second],
+					cursor: null,
+				}),
+			},
+			user,
+		);
+		expect(feed.list("owner")).toMatchObject([
+			{
+				at: 11,
+				text: "Live text",
+				turnId: "first-prompt",
+			},
+		]);
+		feed.read("owner", agent.id, 11);
+		const source = {
+			page: async (_id: string, cursor?: string | null) =>
+				cursor
+					? { available: true, events: first.slice(0, 1), cursor: null }
+					: {
+							available: true,
+							events: [...first.slice(1), ...second],
+							cursor: "older",
+						},
+		};
+		expect(await feed.review(agent.id, 11, source, user)).toMatchObject({
+			item: { at: 11, text: "Live text" },
+			events: first,
+		});
+		expect(
+			await feed.review(
+				agent.id,
+				21,
+				{
+					page: async () => ({ available: true, events: first, cursor: null }),
+				},
+				user,
+			),
+		).toMatchObject({ item: { at: 21 }, events: null });
+		expect(await feed.review(agent.id, 999, source, user)).toBeNull();
+	});
+
 	test("poll transcripts record completed turns and typed provider failures", async () => {
 		let events = transcriptPair("first", 10, "Completed from a poll");
 		const { service, turns, pi } = setup({

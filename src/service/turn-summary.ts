@@ -10,7 +10,7 @@ import { confirmedTouches } from "./ask-core.ts";
 import { clean, clip, SUMMARY_MAX, type TurnSummary } from "./push-copy.ts";
 
 /** A message that starts a turn: the operator's, or one Pulsar delivered. */
-function starts(e: TranscriptEvent): boolean {
+export function startsTurn(e: TranscriptEvent): boolean {
 	if (e.sidechain) return false;
 	if (e.role === "peer") return true;
 	return (
@@ -29,7 +29,7 @@ export function summarizeTurn(
 ): TurnSummary {
 	let start = -1;
 	for (let i = events.length - 1; i >= 0; i--)
-		if (starts(events[i]!)) {
+		if (startsTurn(events[i]!)) {
 			start = i;
 			break;
 		}
@@ -94,7 +94,7 @@ export function transcriptTurns(
 	const turns: TurnSummary[] = [];
 	let from = 0;
 	for (let at = 1; at < events.length; at++) {
-		if (!starts(events[at]!)) continue;
+		if (!startsTurn(events[at]!)) continue;
 		turns.push(summarizeTurn(events.slice(from, at)));
 		from = at;
 	}

@@ -1,35 +1,54 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { request } from "../../api/client.ts";
 import type { AttentionItem, CatchUpItem } from "../../api/types.ts";
 import { attentionAction } from "../../approval/attention.ts";
 import { openAttention } from "../../approval/focus.ts";
 import { useLive } from "../../data/hooks.ts";
 import { age } from "../../lib/format.ts";
-import { navigate } from "../../lib/router.ts";
+import type { PageProps } from "../../lib/registry.tsx";
+import { route } from "../../lib/router.ts";
+import { observer } from "../../lib/signals.ts";
+import {
+	catchUpRoute,
+	openResult,
+	openReview,
+	saveRead,
+} from "./navigation.ts";
+import { TurnReview } from "./TurnReview.tsx";
 
-let selected: CatchUpItem | undefined;
-function saveRead(item: CatchUpItem) {
-	return request("/catch-up/read", {
-		method: "POST",
-		body: { id: item.id, at: item.at },
-	});
+function groupResults(items: CatchUpItem[]) {
+	const groups = new Map<string, CatchUpItem[]>();
+	for (const item of items) {
+		const project = item.project || "No project";
+		const group = groups.get(project);
+		if (group) group.push(item);
+		else groups.set(project, [item]);
+	}
+	return groups;
 }
-if (typeof window !== "undefined")
-	window.addEventListener("pulsar:event-visible", (event) => {
-		const detail = (event as CustomEvent<{ agentId: string; eventId: string }>)
-			.detail;
-		if (
-			selected?.event &&
-			selected.id === detail?.agentId &&
-			selected.event === detail.eventId
-		) {
-			const item = selected;
-			selected = undefined;
-			void saveRead(item).catch(() => {}); // The server keeps it unread on failure.
-		}
-	});
 
-export function Feed() {
+function scrollFrame(row: HTMLElement) {
+	return row.closest("ion-content") ?? row.closest(".d-scroll");
+}
+
+function remember(row: HTMLElement) {
+	const frame = scrollFrame(row);
+	if (!frame) return;
+	history.replaceState(
+		{
+			...history.state,
+			catchUpPosition: {
+				id: row.dataset.conversation,
+				at: row.dataset.result,
+				top:
+					row.getBoundingClientRect().top - frame.getBoundingClientRect().top,
+			},
+		},
+		"",
+	);
+}
+
+export const Feed = observer(function Feed() {
 	const query = useLive({
 		queryKey: ["catch-up"],
 		queryFn: () =>
@@ -51,8 +70,48 @@ export function Feed() {
 		}
 	}
 	const data = query.data;
+	const root = useRef<HTMLElement>(null);
+	const current = route.value;
+	const visible =
+		current.view === "page" &&
+		current.name === catchUpRoute.name &&
+		!current.arg;
+	useLayoutEffect(() => {
+		const position = history.state?.catchUpPosition;
+		if (!visible || !data || !position || !root.current) return;
+		const section = root.current;
+		const frameElement = scrollFrame(section);
+		if (!frameElement) return;
+		const restore = async () => {
+			const phone = section.closest("ion-content");
+			const scroll = phone ? await phone.getScrollElement() : frameElement;
+			if (
+				!scroll ||
+				!section.isConnected ||
+				history.state?.catchUpPosition?.at !== position.at
+			)
+				return;
+			const rows = [
+				...section.querySelectorAll<HTMLElement>("[data-conversation]"),
+			];
+			const row =
+				rows.find((el) => el.dataset.conversation === position.id) ??
+				rows.find((el) => Number(el.dataset.result) <= Number(position.at)) ??
+				rows.at(-1);
+			if (row) {
+				scroll.scrollTop +=
+					row.getBoundingClientRect().top -
+					frameElement.getBoundingClientRect().top -
+					position.top;
+				row.querySelector("button")?.focus({ preventScroll: true });
+			}
+			history.replaceState({ ...history.state, catchUpPosition: null }, "");
+		};
+		const frame = requestAnimationFrame(() => void restore());
+		return () => cancelAnimationFrame(frame);
+	}, [visible, data]);
 	return (
-		<section className="d-page catch-up">
+		<section ref={root} className="d-page catch-up">
 			{(query.isError || retryItem) && (
 				<p role="alert">
 					{retryItem
@@ -100,52 +159,72 @@ export function Feed() {
 					{data.items.length > 0 && (
 						<>
 							<h2>Unread results</h2>
-							<ul className="d-card">
-								{data.items.map((item) => (
-									<li key={item.id} data-conversation={item.id}>
-										<button
-											type="button"
-											className="d-card-row"
-											onClick={() => {
-												const target = {
-													view: item.id.includes("/sub:")
-														? ("subagent" as const)
-														: ("agent" as const),
-													id: item.id,
-													event: item.event,
-												};
-												selected = item;
-												navigate(target);
-											}}
-										>
-											<span className="d-card-text">
-												<strong>{item.name}</strong>
-												<span className="d-card-sub">
-													{[item.project, item.machine, age(item.at)]
-														.filter(Boolean)
-														.join(" · ")}
-												</span>
-												<span>{item.text}</span>
-												{item.files > 0 && (
-													<span className="d-card-sub">
-														{item.files}{" "}
-														{item.files === 1
-															? "file changed"
-															: "files changed"}
+							{[...groupResults(data.items)].map(([project, items]) => (
+								<section className="catch-up-project" key={project}>
+									<h3>{project}</h3>
+									<ul className="d-card">
+										{items.map((item) => (
+											<li
+												key={item.id}
+												data-conversation={item.id}
+												data-result={item.at}
+											>
+												<button
+													type="button"
+													className="d-card-row"
+													onClick={(e) => {
+														const row = e.currentTarget.closest("li");
+														if (row) remember(row);
+														openResult(item);
+													}}
+												>
+													<span className="d-card-text">
+														<strong>{item.name}</strong>
+														<span className="d-card-sub">
+															{[
+																item.machine,
+																age(item.at),
+																item.failed ? "Failed" : null,
+															]
+																.filter(Boolean)
+																.join(" · ")}
+														</span>
+														<span>{item.text}</span>
+														{item.files > 0 && (
+															<span className="d-card-sub">
+																{item.files}{" "}
+																{item.files === 1
+																	? "file changed"
+																	: "files changed"}
+															</span>
+														)}
 													</span>
-												)}
-											</span>
-										</button>
-										<button
-											type="button"
-											className="d-btn sm"
-											onClick={() => void mark(item)}
-										>
-											Mark read
-										</button>
-									</li>
-								))}
-							</ul>
+												</button>
+												<div className="catch-up-actions">
+													<button
+														type="button"
+														className="d-btn sm"
+														onClick={(e) => {
+															const row = e.currentTarget.closest("li");
+															if (row) remember(row);
+															openReview(item);
+														}}
+													>
+														Review turn
+													</button>
+													<button
+														type="button"
+														className="d-btn sm"
+														onClick={() => void mark(item)}
+													>
+														Mark read
+													</button>
+												</div>
+											</li>
+										))}
+									</ul>
+								</section>
+							))}
 						</>
 					)}
 					{data.loading && <p role="status">Checking conversations…</p>}
@@ -156,14 +235,14 @@ export function Feed() {
 			)}
 		</section>
 	);
-}
-export default function CatchUp() {
+});
+export default function CatchUp({ arg, params }: PageProps) {
 	return (
 		<main className="d-scroll">
 			<header className="d-page-head">
-				<h1 className="d-title">Catch up</h1>
+				<h1 className="d-title">{arg ? "Review turn" : "Catch up"}</h1>
 			</header>
-			<Feed />
+			{arg && params.at ? <TurnReview id={arg} at={params.at} /> : <Feed />}
 		</main>
 	);
 }

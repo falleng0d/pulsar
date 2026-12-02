@@ -1060,6 +1060,30 @@ export class HttpTransport {
 				loading: service.catchUp.loading,
 			});
 		});
+		api.get("/catch-up/turn", async (c) => {
+			const me = who(c);
+			const { id, at } = parse(
+				z.object({
+					id: z.string().min(1).max(1024),
+					at: z
+						.string()
+						.regex(/^\d+$/)
+						.transform(Number)
+						.pipe(z.number().int()),
+				}),
+				c.req.query(),
+			);
+			this.service.authorize(me, "transcript.read", id);
+			const result = await this.service.catchUp.review(
+				id,
+				at,
+				this.service.transcripts,
+				me,
+				c.req.raw.signal,
+			);
+			if (!result) throw new RpcError("not_found", "no such result");
+			return c.json(result);
+		});
 		api.post("/catch-up/read", async (c) => {
 			const me = who(c);
 			this.service.authorize(me, "attention");

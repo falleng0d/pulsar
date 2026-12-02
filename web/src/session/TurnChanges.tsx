@@ -94,13 +94,15 @@ export const TurnChanges = memo(function TurnChanges({
 	changes,
 	layout,
 	agentId,
+	initiallyOpen = false,
 }: {
 	changes: Changes;
 	layout: "split" | "unified";
 	/** Set in the app: each file links to the file viewer when there is one. */
 	agentId?: string;
+	initiallyOpen?: boolean;
 }) {
-	const [open, setOpen] = useState(false);
+	const [open, setOpen] = useState(initiallyOpen);
 	const [shown, setShown] = useState<ReadonlySet<string>>(() => new Set());
 	const n = changes.files.length;
 	const all = shown.size === n;

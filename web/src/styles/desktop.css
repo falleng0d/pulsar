@@ -690,6 +690,29 @@
 
 /* ---------------------------------------------------------------- pages */
 
+.catch-up {
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+.catch-up-project h3 {
+	margin: 18px 0 6px;
+	color: var(--ds-text-2);
+	font-size: 14px;
+	font-weight: 600;
+}
+.catch-up-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	padding: 4px 0;
+}
+.catch-up-summary {
+	white-space: pre-wrap;
+}
+.catch-up .ds-turnchg {
+	max-width: 100%;
+}
+
 .d-scroll {
 	flex: 1;
 	min-height: 0;

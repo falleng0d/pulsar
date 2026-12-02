@@ -21,7 +21,9 @@ Open **Needs You** for permissions, plans, questions, and prompts that need an a
 
 ### Catch up
 
-Open **Catch up** from Agents on a phone or Home on a computer. It shows pending requests and one unread result per conversation. Open the result or choose **Mark read** to advance to the next unread turn. Your read position follows you across devices that connect to the same Pulsar machine with the same login.
+Open **Catch up** from Agents on a phone or Home on a computer. It shows pending requests and groups unread results by project, with one result per conversation. Choose **Review turn** to see the result and the file diffs recorded in that turn. **Draft follow-up** adds an excerpt to the chat draft when the conversation accepts messages. Return to Catch up to continue from the same place in the list.
+
+Open the result in its transcript or choose **Mark read** to advance to the next unread turn. Your read position follows you across devices that connect to the same Pulsar machine with the same login.
 
 ## New agent
 
