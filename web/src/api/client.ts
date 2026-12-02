@@ -587,6 +587,18 @@ export const api = {
 	/** An agent's modes and the current one (src/service/controls.ts). */
 	modes: (agentId: string, signal?: AbortSignal) =>
 		request<AgentModes>(`/agents/${enc(agentId)}/modes`, { signal }),
+	implementCodexPlan: (agentId: string, planId: string) =>
+		api.acting<ControlResult>(
+			"agents.plan",
+			{ agent: agentId },
+			{ planId },
+			(assertion) =>
+				request<ControlResult>(`/agents/${enc(agentId)}/controls/plan`, {
+					method: "POST",
+					body: assertion === undefined ? { planId } : { planId, assertion },
+				}),
+			"control",
+		),
 	/** The composer's `/` menu: commands and skills for one agent. */
 	commands: (agentId: string, signal?: AbortSignal) =>
 		request<CommandCatalog>(`/agents/${enc(agentId)}/commands`, { signal }),
@@ -879,7 +891,8 @@ export type ActingOp =
 	| "queue.withdraw"
 	| "queue.promote"
 	| "agents.mode"
-	| "agents.command";
+	| "agents.command"
+	| "agents.plan";
 
 function attachmentPath(agentId: string, upload: string, index: number) {
 	return `/agents/${enc(agentId)}/attachments/${enc(upload)}/${index}`;

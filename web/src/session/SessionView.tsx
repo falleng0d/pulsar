@@ -12,6 +12,7 @@ import {
 	rememberAgent,
 	terminalItem,
 } from "../lib/store.ts";
+import { CodexPlan, useCodexPlan } from "./CodexPlan.tsx";
 import { ConversationView, TranscriptSkeleton } from "./ConversationView.tsx";
 import { Transcript, type TranscriptProps } from "./Transcript.tsx";
 import {
@@ -82,6 +83,24 @@ function SessionViewImpl({
 	);
 	const last = windowed[windowed.length - 1];
 	const working = agent?.state === "busy" && last?.role === "user";
+	const newest = events.at(-1);
+	const proposal = useCodexPlan(agent, newest?.id, ap?.state === "pending");
+	const proposalEvent =
+		proposal &&
+		windowed.findLast(
+			(event) =>
+				event.role === "assistant" &&
+				event.kind === "text" &&
+				event.text.trim() === proposal.text.trim(),
+		);
+	const planAction = proposal ? (
+		<CodexPlan
+			key={proposal.id}
+			agentId={id}
+			plan={proposal}
+			showProposal={!proposalEvent}
+		/>
+	) : null;
 
 	return (
 		<section
@@ -129,7 +148,13 @@ function SessionViewImpl({
 					working={working}
 					messageActions={messageActions}
 					promptAt={promptAt}
+					proposalAt={
+						proposalEvent
+							? { eventId: proposalEvent.id, node: planAction }
+							: null
+					}
 				/>
+				{!proposalEvent && last === newest && planAction}
 				{!promptAt && prompt}
 				{term && (
 					<Suspense fallback={null}>

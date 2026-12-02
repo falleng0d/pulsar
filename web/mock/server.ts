@@ -1745,6 +1745,7 @@ type RealtimeChange =
 	| { action: "needs-you"; id: string; tool?: string }
 	/** An interaction of one kind (question, plan, confirm, select, input). */
 	| { action: "interaction"; id: string; kind: string; summaryId?: string }
+	| { action: "codex-plan-proposal"; id: string; planId: string; text: string }
 	/** The agent's own screen answered its pending prompt first. */
 	| { action: "answered-locally"; id: string }
 	/**
@@ -1910,6 +1911,9 @@ function realtime(raw: unknown) {
 			out = { ok: true, requestId: a.approval.requestId };
 			break;
 		}
+		case "codex-plan-proposal":
+			codexPlans.set(agentOr404(c.id).id, { id: c.planId, text: c.text });
+			break;
 		case "terminal": {
 			const a = rtTouch(agentOr404(c.id));
 			a.status = "needs-you";
@@ -2023,6 +2027,7 @@ function realtime(raw: unknown) {
 			break;
 		case "restore": {
 			conversationTitles.clear();
+			codexPlans.clear();
 			transcriptHolds.clear();
 			transcriptQuiet.clear();
 			resetChanges();
@@ -2053,6 +2058,7 @@ function realtime(raw: unknown) {
 }
 
 const STATUSES: MockAgent["status"][] = ["busy", "idle"];
+const codexPlans = new Map<string, { id: string; text: string }>();
 function mutate(now: number) {
 	if (!LIVE) return;
 	for (let i = 0; i < 12; i++) {
@@ -3130,6 +3136,36 @@ async function route(
 			throw e;
 		}
 	}
+	if (
+		POST &&
+		seg[0] === "agents" &&
+		seg[2] === "controls" &&
+		seg[3] === "plan"
+	) {
+		const raw = seg[1]!;
+		const a = agentOr404(splitAddress(raw)?.localId ?? raw);
+		const { assertion, planId } = (await jsonBody(req)) as {
+			assertion?: unknown;
+			planId?: unknown;
+		};
+		if (typeof planId !== "string") throw badRequest("planId must be a string");
+		await requireActing(
+			req,
+			"agents.plan",
+			{ agent: raw },
+			{ planId },
+			assertion,
+		);
+		if (codexPlans.get(a.id)?.id !== planId || a.approval?.state === "pending")
+			return json({
+				agentId: raw,
+				result: "blocked",
+				via: "codex-app-server",
+				detail: "This plan is no longer available.",
+			});
+		codexPlans.delete(a.id);
+		return json({ agentId: raw, result: "ok", via: "codex-app-server" });
+	}
 	// Modes and slash commands (web/mock/controls.ts): reads, and two acting
 	// ops (Prove Human here, the home node's check for an address).
 	if (
@@ -3157,7 +3193,11 @@ async function route(
 					},
 				],
 			});
-		if (GET && seg[2] === "modes") return json(mockModes(a!));
+		if (GET && seg[2] === "modes") {
+			const codexPlan =
+				a?.approval?.state !== "pending" && codexPlans.get(path);
+			return json({ ...mockModes(a!), ...(codexPlan ? { codexPlan } : {}) });
+		}
 		if (GET && seg[2] === "commands") return json(mockCommands(a!));
 		if (POST && (seg[2] === "mode" || seg[2] === "command")) {
 			const key = seg[2] === "mode" ? "mode" : "line";

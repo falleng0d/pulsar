@@ -1,4 +1,5 @@
 import type { RequestPermissionRequest } from "@agentclientprotocol/sdk";
+import { cleanPrompt } from "../service/interactions.ts";
 
 /** Antigravity emits descendant permissions on its root session with a namespaced call ID. */
 export function antigravityPermissionChild(
@@ -31,4 +32,35 @@ export function permissionArguments(
 		});
 	}
 	return { changes };
+}
+
+/** codex-acp wraps its review in the existing permission request. */
+export function codexAcpPlan(request: RequestPermissionRequest) {
+	const { rawInput, kind, toolCallId } = request.toolCall;
+	const plan = (rawInput as { plan?: unknown } | null)?.plan;
+	if (
+		!/^plan-review:.+/.test(toolCallId) ||
+		kind !== "switch_mode" ||
+		typeof plan !== "string" ||
+		!plan.trim()
+	)
+		return null;
+	const approve = request.options.find(
+		(option) =>
+			option.optionId === "implement_plan" && option.kind === "allow_once",
+	);
+	const revise = request.options.find(
+		(option) =>
+			option.optionId === "revise_plan" && option.kind === "reject_once",
+	);
+	if (!approve || !revise) return null;
+	return cleanPrompt({
+		kind: "plan",
+		plan,
+		planFile: null,
+		choices: [
+			{ id: approve.optionId, label: approve.name, approves: true },
+			{ id: revise.optionId, label: revise.name, approves: false },
+		],
+	});
 }

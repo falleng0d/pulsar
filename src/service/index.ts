@@ -803,6 +803,7 @@ export class PulsarService {
 				return { cwd: owner.cwd && isAbsolute(owner.cwd) ? owner.cwd : null };
 		});
 		this.controls = new Controls({
+			store: this.store,
 			hasAntigravityHook: (agent) => this.registry.hasNativeHook(agent),
 			invokeSkill: (agent, prompt, user) =>
 				this.app.invokeSkill(agent, prompt, user),

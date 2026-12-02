@@ -44,8 +44,19 @@ export default function InteractionCard({
 	/** Shown only: the harness takes the answer on its own screen (Codex). */
 	const readOnly = ap.readOnly === true;
 	const a = item.agent;
-	const { sup, phase, outcome, error, elsewhere, s, ref, sign, pending, next } =
-		usePromptCard(ap, autofocus);
+	const {
+		sup,
+		phase,
+		outcome,
+		state,
+		error,
+		elsewhere,
+		s,
+		ref,
+		sign,
+		pending,
+		next,
+	} = usePromptCard(ap, autofocus);
 	const label = clock(s);
 	const submit = (answer: InteractionAnswer) =>
 		sign("answer", { answer }, "Answered");
@@ -55,7 +66,7 @@ export default function InteractionCard({
 	const busy = phase !== "idle";
 	const title = interactionTitle(a.harness, ap);
 	const Renderer = prompt ? rendererFor(a.harness, prompt) : null;
-	const declined = outcome ? /^(Declined|Keep|Denied)/i.test(outcome) : false;
+	const declined = state === "denied";
 
 	let body: ReactNode = null;
 	if (!outcome && readOnly)
@@ -164,7 +175,8 @@ export default function InteractionCard({
 	);
 
 	// In the conversation, an answered card collapses to its outcome line.
-	if (inline && outcome) return <OutcomeLine outcome={outcome} next={next} />;
+	if (inline && outcome)
+		return <OutcomeLine outcome={outcome} denied={declined} next={next} />;
 	if (mobile && !inline)
 		return (
 			<article

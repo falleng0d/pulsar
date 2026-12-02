@@ -117,6 +117,8 @@ export interface TranscriptProps {
 	messageActions?: (msg: MessageAction) => ReactNode;
 	/** A prompt card shown right after the tool call that raised it. */
 	promptAt?: { callId: string; node: ReactNode } | null;
+	/** The action attached to a Codex plan already shown as a message. */
+	proposalAt?: { eventId: string; node: ReactNode } | null;
 	/**
 	 * The agent whose subagent list colors the subagent names here, when it
 	 * is not `agent` (a subagent's page: its parent, for its siblings).
@@ -142,6 +144,7 @@ type Ctx = {
 	agent: TranscriptProps["agent"];
 	actions?: TranscriptProps["messageActions"];
 	promptAt?: TranscriptProps["promptAt"];
+	proposalAt?: TranscriptProps["proposalAt"];
 	/** The operator's last sent message: its bubble shows the delivery state. */
 	lastSentId?: string;
 };
@@ -162,6 +165,7 @@ export const Transcript = memo(function Transcript({
 	className,
 	messageActions,
 	promptAt,
+	proposalAt,
 	subagent,
 }: TranscriptProps) {
 	const messages = useMemo(() => toMessages(buildItems(events)), [events]);
@@ -195,6 +199,7 @@ export const Transcript = memo(function Transcript({
 			agent,
 			actions: messageActions,
 			promptAt,
+			proposalAt,
 			lastSentId,
 		}),
 		[
@@ -209,6 +214,7 @@ export const Transcript = memo(function Transcript({
 			agent?.repoUrl,
 			messageActions,
 			promptAt,
+			proposalAt,
 			lastSentId,
 		],
 	);
@@ -608,7 +614,7 @@ function ChildLink({
 }
 
 function PartView({ part, next }: { part: Item; next?: Item }) {
-	const { streaming, variant, agent, promptAt } = useContext(C);
+	const { streaming, variant, agent, promptAt, proposalAt } = useContext(C);
 	const growing = (ev: TranscriptEvent) => streaming.has(ev.id);
 	switch (part.t) {
 		case "msg": {
@@ -638,6 +644,7 @@ function PartView({ part, next }: { part: Item; next?: Item }) {
 						)
 					)}
 					<EventMedia ev={part.ev} />
+					{proposalAt?.eventId === part.ev.id && proposalAt.node}
 				</div>
 			);
 		}

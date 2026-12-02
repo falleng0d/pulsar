@@ -5,6 +5,7 @@ import type { HarnessUi } from "./types.ts";
 export const codex: HarnessUi = {
 	id: "codex",
 	title(approval) {
+		if (approval.kind === "plan") return "Codex's plan";
 		if (approval.tool === "request_user_input") return "Codex asks";
 		return "Codex approval";
 	},

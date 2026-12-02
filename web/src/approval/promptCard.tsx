@@ -164,6 +164,7 @@ export function usePromptCard(ap: Approval, autofocus: boolean | undefined) {
 		sup,
 		phase,
 		outcome: result.text,
+		state: result.state,
 		error,
 		elsewhere,
 		s,

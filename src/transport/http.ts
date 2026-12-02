@@ -1483,6 +1483,7 @@ export class HttpTransport {
 		for (const [path, op, key] of [
 			["mode", "agents.mode", "mode"],
 			["command", "agents.command", "line"],
+			["controls/plan", "agents.plan", "planId"],
 		] as const)
 			api.post(`/agents/:id/${path}`, async (c) => {
 				const raw = await jsonBody(c);

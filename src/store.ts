@@ -1184,6 +1184,17 @@ export class Store {
 			.run(key, value);
 	}
 
+	/** Persists an at-most-once claim before sending an external action. */
+	metaSetOnce(key: string, value: string): boolean {
+		return (
+			this.db
+				.prepare(
+					"INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO NOTHING",
+				)
+				.run(key, value).changes > 0
+		);
+	}
+
 	metaDelete(key: string) {
 		this.db.prepare("DELETE FROM meta WHERE key = ?").run(key);
 	}

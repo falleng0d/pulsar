@@ -43,6 +43,7 @@ export const ACTING_SCOPE: Record<ActingOp, "agent" | "machine"> = {
 	"queue.withdraw": "agent",
 	"queue.promote": "agent",
 	"agents.mode": "agent",
+	"agents.plan": "agent",
 	"agents.command": "agent",
 };
 

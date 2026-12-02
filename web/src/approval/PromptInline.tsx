@@ -95,6 +95,7 @@ function PromptInlineImpl({
 		return (
 			<OutcomeLine
 				outcome={ap.outcome}
+				denied={ap.state === "denied"}
 				next={answered(ap.state) ? ap.requestId : undefined}
 			/>
 		);

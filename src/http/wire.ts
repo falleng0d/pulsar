@@ -2156,6 +2156,8 @@ export interface ModeOption {
 /** `GET /agents/:id/modes`. */
 export interface AgentModes {
 	agentId: string;
+	/** A completed Codex plan that can start an implementation turn in this thread. */
+	codexPlan?: { id: string; text: string };
 	/** The modes this harness has; empty when it has none. */
 	modes: ModeOption[];
 	/** The mode now, or the last one seen (`live: false`); null when unknown. */

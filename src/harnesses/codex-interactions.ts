@@ -2,6 +2,7 @@ import type { InteractionPrompt } from "../http/wire.ts";
 import { cleanPrompt } from "../service/interactions.ts";
 import type { Agent } from "../types.ts";
 import { statAsync, tailAsync } from "../util.ts";
+import { type CodexPlan, codexPlanIn } from "./codex-plan-review.ts";
 import type { ServerPrompt } from "./types.ts";
 
 /**
@@ -124,11 +125,41 @@ const TAIL_BYTES = 256 * 1024;
 /** Each rollout's pending calls, kept while its size and mtime stay the same. */
 const pendingCache = new Map<
 	string,
-	{ size: number; mtimeMs: number; pending: Omit<ServerPrompt, "sessionId">[] }
+	{
+		size: number;
+		mtimeMs: number;
+		pending: Omit<ServerPrompt, "sessionId">[];
+		plan: CodexPlan | null;
+	}
 >();
 
 /** Bytes read from rollouts so far (tests check that unchanged files are not re-read). */
 export const codexReadStats = { bytes: 0 };
+
+/** A rollout's unchanged prompt and plan state shares one bounded read. */
+async function codexPendingFile(file: string) {
+	const st = await statAsync(file);
+	if (!st) return null;
+	let hit = pendingCache.get(file);
+	if (!hit || hit.size !== st.size || hit.mtimeMs !== st.mtimeMs) {
+		const text = await tailAsync(file, TAIL_BYTES);
+		codexReadStats.bytes += Buffer.byteLength(text);
+		hit = {
+			size: st.size,
+			mtimeMs: st.mtimeMs,
+			pending: codexPendingIn(text),
+			plan: codexPlanIn(text),
+		};
+		pendingCache.set(file, hit);
+	}
+	return hit;
+}
+
+export async function codexPendingPlan(
+	file: string | null,
+): Promise<CodexPlan | null> {
+	return file ? ((await codexPendingFile(file))?.plan ?? null) : null;
+}
 
 /**
  * Pending prompts of every live Codex thread. A rollout that has not changed
@@ -137,6 +168,7 @@ export const codexReadStats = { bytes: 0 };
 export async function codexPending(
 	agents: Agent[],
 	rollout: (threadId: string) => Promise<string | null>,
+	review?: (agent: Agent, plan: CodexPlan) => Promise<ServerPrompt | null>,
 ): Promise<ServerPrompt[]> {
 	const out: ServerPrompt[] = [];
 	const seen = new Set<string>();
@@ -144,21 +176,15 @@ export async function codexPending(
 		// Codex reports no busy/idle: every live thread is checked.
 		if (!a.sessionId || a.status === "gone") continue;
 		const file = await rollout(a.sessionId);
-		const st = file ? await statAsync(file) : null;
-		if (!file || !st) continue;
+		if (!file) continue;
+		const hit = await codexPendingFile(file);
+		if (!hit) continue;
 		seen.add(file);
-		let hit = pendingCache.get(file);
-		if (!hit || hit.size !== st.size || hit.mtimeMs !== st.mtimeMs) {
-			const text = await tailAsync(file, TAIL_BYTES);
-			codexReadStats.bytes += Buffer.byteLength(text);
-			hit = {
-				size: st.size,
-				mtimeMs: st.mtimeMs,
-				pending: codexPendingIn(text),
-			};
-			pendingCache.set(file, hit);
-		}
 		for (const p of hit.pending) out.push({ ...p, sessionId: a.sessionId });
+		if (hit.plan && review && !a.meta?.subagentOf) {
+			const prompt = await review(a, hit.plan);
+			if (prompt) out.push(prompt);
+		}
 	}
 	// Threads that ended (or left the registry) drop out of the cache.
 	for (const file of pendingCache.keys())

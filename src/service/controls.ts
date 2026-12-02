@@ -6,6 +6,7 @@ import {
 	submitAntigravityCommand,
 	withAntigravityPane,
 } from "../harnesses/antigravity-pane.ts";
+import { codexLatestPlan } from "../harnesses/codex.ts";
 import { codexControlReady, codexRpc } from "../harnesses/codex-rpc.ts";
 import { driverFor } from "../harnesses/index.ts";
 import {
@@ -28,6 +29,7 @@ import type {
 } from "../http/wire.ts";
 import { processSnapshot } from "../processes.ts";
 import { RpcError } from "../rpc.ts";
+import type { Store } from "../store.ts";
 import {
 	capture,
 	paneOf,
@@ -44,6 +46,7 @@ import {
 } from "./antigravity-controls.ts";
 import type { Principal } from "./caller.ts";
 import { type CatalogPorts, Catalogs } from "./catalog.ts";
+import { CodexPlanAction } from "./codex-plan-action.ts";
 import { invokeNativeSkill, nativeSkillNames } from "./native-skills.ts";
 import { isLocalSubagentId, splitAddress } from "./pool.ts";
 import { readRecordedMode } from "./recorded-mode.ts";
@@ -298,12 +301,15 @@ export class Controls {
 		{ agentId: string; resolve: (r: Record<string, unknown> | null) => void }
 	>();
 
+	private readonly codexPlans: CodexPlanAction | undefined;
+
 	constructor(deps: {
 		lookup: (id: string) => Agent | undefined;
 		commandChild?: (id: string) => Promise<Agent | undefined>;
 		machineId?: () => string;
 		sessions: Pick<Sessions, "extensionFor">;
 		acting?: Acting;
+		store?: Store;
 		invokeSkill?: InvokeSkill;
 		hasAntigravityHook?: (agent: Agent) => boolean;
 		ports?: Partial<ControlPorts>;
@@ -316,6 +322,26 @@ export class Controls {
 		this.hasAntigravityHook = deps.hasAntigravityHook;
 		this.sessions = deps.sessions;
 		this.ports = { ...realControlPorts, ...deps.ports };
+		if (deps.store) {
+			const codexPlans = new CodexPlanAction(
+				{
+					codex: this.ports.codex,
+					codexReady: this.ports.codexReady,
+					readPlan: codexLatestPlan,
+				},
+				deps.store,
+			);
+			this.codexPlans = codexPlans;
+			deps.acting?.register("agents.plan", async ({ agent, params }) => {
+				const planId = (params as { planId?: unknown } | null)?.planId;
+				if (typeof planId !== "string" || !/^[a-f0-9]{64}$/.test(planId))
+					throw new RpcError(
+						"bad_request",
+						"planId must identify a Codex plan",
+					);
+				return codexPlans.implement(this.local(agent!), planId);
+			});
+		}
 		this.catalogs = new Catalogs({
 			opencode: this.ports.opencode,
 			extension: (agent) => this.askExtension(agent, { kind: "commands" }),
@@ -354,7 +380,11 @@ export class Controls {
 				return this.remote.modes(agentId, as);
 			throw new RpcError("not_found", `no agent ${agentId}`);
 		}
-		return this.readModes(agent);
+		const [modes, codexPlan] = await Promise.all([
+			this.readModes(agent),
+			this.codexPlans?.read(agent),
+		]);
+		return codexPlan ? { ...modes, codexPlan } : modes;
 	}
 
 	/** `GET /agents/:id/commands`. Callers authorize first. */

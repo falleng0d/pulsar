@@ -77,6 +77,7 @@ import { ACP_IDENTITY_ENV, ACP_UNSCOPED_SHELL } from "./acp-identity.ts";
 import { type AcpMediaRef, AcpMediaWriter } from "./acp-media.ts";
 import {
 	antigravityPermissionChild,
+	codexAcpPlan,
 	permissionArguments,
 } from "./acp-permission.ts";
 import { PI_ACP_STEERING, PiAcpSteering } from "./acp-pi-steering.ts";
@@ -2109,6 +2110,22 @@ class Bridge {
 					? question.answer(answer.answer.answers)
 					: undefined;
 			return selected ? select(selected) : cancelled;
+		}
+		if (
+			this.options.harness === "codex" &&
+			request.toolCall.toolCallId.startsWith("plan-review:")
+		) {
+			const prompt = codexAcpPlan(request);
+			if (!prompt) return cancelled;
+			const result = await this.interaction(turn, signal, {
+				kind: "plan",
+				tool: "plan_review",
+				prompt,
+			});
+			if (signal.aborted || turn.cancelled) return cancelled;
+			return result?.answer?.kind === "plan"
+				? select(result.answer.choice)
+				: cancelled;
 		}
 		const pending = turn.childSessionId
 			? this.children?.permissionInput(

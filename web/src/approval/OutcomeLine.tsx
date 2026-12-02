@@ -7,12 +7,15 @@ import { openAttention } from "./focus.ts";
 /** An answered prompt in the conversation: one line where its card was. */
 export function OutcomeLine({
 	outcome,
+	denied,
 	next,
 }: {
 	outcome: string;
+	denied?: boolean;
 	next?: string;
 }) {
 	const no =
+		denied ||
 		/^(Denied|Declined|Keep|Expired|Already answered: (Denied|Declined))/i.test(
 			outcome,
 		);

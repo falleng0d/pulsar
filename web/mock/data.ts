@@ -528,7 +528,8 @@ export function makeApproval(a: MockAgent, tool: string): Approval {
 
 /**
  * An interaction of one kind, shaped like each harness sends it: Claude's
- * AskUserQuestion and ExitPlanMode, an omp/pi extension dialog.
+ * AskUserQuestion and ExitPlanMode, Codex's plan picker, an omp/pi extension
+ * dialog.
  */
 export function makeInteraction(a: MockAgent, kind: string): Approval {
 	const base = {
@@ -566,29 +567,54 @@ export function makeInteraction(a: MockAgent, kind: string): Approval {
 				prompt: { kind: "question", questions },
 			};
 		}
-		case "plan": {
+		case "plan":
+		case "codex-plan":
+		case "codex-plan-with-clear-context": {
+			const codex = kind !== "plan";
 			const input = {
 				plan: "## Fix the token refresh race\n\n1. Serialize `refresh()` behind a lock.\n2. Retry the failed request once with the new token.\n3. Add a test that fires 10 parallel requests with an expired token.\n\n```ts\nawait lock.run(() => refresh());\n```",
-				planFilePath: "~/.claude/plans/fix-token-race.md",
+				planFilePath: codex ? null : "~/.claude/plans/fix-token-race.md",
 			};
 			return {
 				...base,
 				kind: "plan",
-				tool: "ExitPlanMode",
-				input,
+				tool: codex ? "plan_review" : "ExitPlanMode",
+				input: codex ? {} : input,
 				prompt: {
 					kind: "plan",
 					plan: input.plan,
 					planFile: input.planFilePath,
-					choices: [
-						{ id: "approve", label: "Approve plan", approves: true },
-						{
-							id: "keep-planning",
-							label: "Keep planning",
-							approves: false,
-							feedback: true,
-						},
-					],
+					choices: codex
+						? [
+								{
+									id: "approve",
+									label: "Yes, implement this plan",
+									approves: true,
+								},
+								...(kind === "codex-plan-with-clear-context"
+									? [
+											{
+												id: "clear-context",
+												label: "Yes, clear context and implement",
+												approves: true,
+											},
+										]
+									: []),
+								{
+									id: "revise",
+									label: "No, stay in Plan mode",
+									approves: false,
+								},
+							]
+						: [
+								{ id: "approve", label: "Approve plan", approves: true },
+								{
+									id: "keep-planning",
+									label: "Keep planning",
+									approves: false,
+									feedback: true,
+								},
+							],
 				},
 			};
 		}

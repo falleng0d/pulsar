@@ -104,11 +104,15 @@ Extension host tests verified the steering and follow-up requests for pi and omp
 | OpenCode | Permission prompts, the `question` tool |
 | omp | `ask` forms, tool approvals, plan review, extension dialogs |
 | pi | Extension dialogs (select, confirm, input) |
-| Codex | Approvals and questions on the app server. Embedded sessions show read-only cards. |
+| Codex | App-server approvals and questions. A native Codex plan in a connected tmux pane shows the choices from its terminal. A managed Codex ACP session shows the choices from its provider. |
 | Native Antigravity 1.5.18 and 1.5.20 | **Needs You** shows the requested command, file access, or question and its choices. Answer in the original terminal or, if enabled for that session, in [Antigravity Remote Control](https://antigravity.google/docs/remote-control/). If Pulsar knows the tmux pane and process, the card offers a tmux attach command to run on the named machine. The card clears when the dialog closes. |
 | Managed ACP | Permission requests and supported question forms from the connected provider, including child requests with a session ID. |
 
-MCP elicitation forms, Codex's "Implement this plan?" and pi `custom()` dialogs are not relayed. An unanswered card ends after 9 minutes for a permission prompt and 59 minutes for a question or plan; the terminal prompt stays. `pulsar setup --no-approvals` keeps Claude Code prompts out of the app.
+In a native Codex plan review, **Yes, implement this plan** starts work in the same thread. **Yes, clear context and implement** starts a new thread with the approved plan. **No, stay in Plan mode** closes the picker. Pulsar checks that the same plan and options are still on screen before it sends your choice.
+
+If Pulsar cannot reach the picker, open the conversation and select **Implement in this thread** on the latest completed plan. This starts a new turn in the same idle Codex app-server thread. The terminal picker can stay visible. Once Pulsar confirms the new turn, you can dismiss that picker with Escape.
+
+MCP elicitation forms outside the supported adapters and pi `custom()` dialogs stay in the harness. An unanswered card ends after 9 minutes for a permission prompt and 59 minutes for a question or plan; the terminal prompt stays. `pulsar setup --no-approvals` keeps Claude Code prompts out of the app.
 
 ## Stop
 

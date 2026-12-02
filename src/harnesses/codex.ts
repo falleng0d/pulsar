@@ -9,8 +9,9 @@ import { MAX_BLOCK_SECONDS } from "../types.ts";
 import { headAsync, lastModel, run, statAsync, tailAsync } from "../util.ts";
 import { codexRolloutIdentity } from "./codex-child-ident.ts";
 import { CODEX_THREAD_ID, codexIdent } from "./codex-ident.ts";
-import { codexPending } from "./codex-interactions.ts";
+import { codexPending, codexPendingPlan } from "./codex-interactions.ts";
 import { codexNames, searchCodexNames } from "./codex-names.ts";
+import { CodexPlanReview } from "./codex-plan-review.ts";
 import {
 	CodexRpcError,
 	codexControlAvailable,
@@ -83,6 +84,12 @@ export async function codexRolloutAsync(
 	codexMisses.set(cacheKey, Date.now());
 	return null;
 }
+
+export async function codexLatestPlan(id: string) {
+	return codexPendingPlan(await codexRolloutAsync(id));
+}
+
+const planReview = new CodexPlanReview(codexLatestPlan);
 
 async function recentTurns(threadId: string, limit: number) {
 	const [turns] = (await codexRpc(
@@ -494,9 +501,13 @@ export const codex: HarnessDriver = {
 				}
 			const now = Date.now();
 			const seen = new Set<string>();
-			for (const p of await codexPending(live, codexRolloutAsync)) {
+			for (const p of await codexPending(
+				live,
+				codexRolloutAsync,
+				(agent, plan) => planReview.pending(agent, plan),
+			)) {
 				const calls = covered.get(p.sessionId);
-				if (!calls) {
+				if (!calls || p.kind === "plan") {
 					out.push(p);
 					continue;
 				}
@@ -512,7 +523,8 @@ export const codex: HarnessDriver = {
 			for (const id of orphans.keys()) if (!seen.has(id)) orphans.delete(id);
 			return out;
 		},
-		reply: (p, r) => codexWatch().reply(p, r),
+		reply: (p, r) =>
+			p.kind === "plan" ? planReview.reply(p, r) : codexWatch().reply(p, r),
 	},
 
 	names: { intervalMs: 5000, read: (agents) => codexNames(agents) },

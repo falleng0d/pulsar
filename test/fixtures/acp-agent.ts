@@ -1049,6 +1049,32 @@ for await (const line of lines) {
 			} else if (text.includes("fixture-normal-while-busy")) {
 				update("Normal turn ran separately");
 				reply(id, { stopReason: "end_turn" });
+			} else if (text.includes("fixture-plan-review")) {
+				emit(
+					"session/request_permission",
+					{
+						sessionId,
+						toolCall: {
+							title: "Implement this plan?",
+							kind: "switch_mode",
+							toolCallId: "plan-review:fixture",
+							rawInput: { plan: "# Fixture plan\n\nWrite a local test." },
+						},
+						options: [
+							{
+								optionId: "implement_plan",
+								kind: "allow_once",
+								name: "Implement plan",
+							},
+							{
+								optionId: "revise_plan",
+								kind: "reject_once",
+								name: "Revise plan",
+							},
+						],
+					},
+					permissionId,
+				);
 			} else if (text.includes("fixture-permission")) {
 				const byId = text.includes("fixture-permission-id");
 				if (byId)

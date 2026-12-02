@@ -1,5 +1,9 @@
 import type { APIRequestContext, Locator, Page } from "@playwright/test";
-import type { AttentionItem, AttentionList } from "../../src/http/wire.ts";
+import type {
+	Approval,
+	AttentionItem,
+	AttentionList,
+} from "../../src/http/wire.ts";
 import {
 	addAuthenticator,
 	agentId,
@@ -333,6 +337,123 @@ test.describe("interactions", () => {
 		await expect(page.locator(".prompt-outcome")).toContainText(
 			/Answered: staging by You/,
 		);
+	});
+
+	for (const [choice, label, state] of [
+		["approve", "Yes, implement this plan", "allowed"],
+		["clear-context", "Yes, clear context and implement", "allowed"],
+		["revise", "No, stay in Plan mode", "denied"],
+	] as const) {
+		test(`Codex plan review: ${label}`, async ({ page, request, context }) => {
+			const id = await agentId(request, "name=codex@apparish");
+			await page.goto(localhostBase());
+			await withPasskey(page, request, context);
+			const { requestId } = await change(request, {
+				action: "interaction",
+				id,
+				kind:
+					choice === "clear-context"
+						? "codex-plan-with-clear-context"
+						: "codex-plan",
+			});
+			const card = await open(page, id);
+			await expect(card).toHaveAccessibleName(/^Codex's plan:/);
+			await expect(
+				card.getByRole("heading", { name: "Fix the token refresh race" }),
+			).toBeVisible();
+			if (choice !== "clear-context") {
+				await expect(
+					card.getByRole("button", {
+						name: "Yes, clear context and implement",
+					}),
+				).toHaveCount(0);
+			}
+			await card.getByRole("button", { name: label, exact: true }).click();
+			await proveInSheet(page);
+			const outcome = page.locator(".prompt-outcome");
+			await expect(outcome).toContainText(`${label} by You`);
+			if (state === "denied") await expect(outcome).toHaveClass(/\bno\b/);
+			const response = await request.get(`/api/v1/approvals/${requestId}`, {
+				headers: { "X-Pulsar": "1" },
+			});
+			expect(response.ok()).toBe(true);
+			expect((await response.json()) as Approval).toMatchObject({
+				state,
+				answer: { kind: "plan", choice },
+			});
+		});
+	}
+
+	test("a Codex proposal offers a separate, proved implementation action", async ({
+		page,
+		request,
+		context,
+	}) => {
+		const id = await agentId(request, "name=codex@apparish");
+		const planId = "latest-plan";
+		const text = "## Implement the parser\n\nAdd coverage for empty input.";
+		await change(request, { action: "status", id, status: "idle" });
+		await change(request, { action: "transcript", id, text });
+		await change(request, { action: "codex-plan-proposal", id, planId, text });
+		await page.goto(localhostBase());
+		await withPasskey(page, request, context);
+		await page.goto(`${localhostBase()}/#/a/${encodeURIComponent(id)}`);
+		const proposal = page.getByRole("region", { name: "Codex plan proposal" });
+		const action = proposal.getByRole("button", {
+			name: "Implement in this thread",
+		});
+		await expect(action).toBeVisible();
+		await expect(
+			proposal
+				.locator("xpath=ancestor::*[contains(@class, 'ds-prose')][1]")
+				.getByRole("heading", { name: "Implement the parser" }),
+		).toBeVisible();
+		await expect(proposal).toContainText(
+			"The terminal plan picker may stay open.",
+		);
+		const response = await request.get("/api/v1/attention", {
+			headers: { "X-Pulsar": "1" },
+		});
+		expect(
+			((await response.json()) as AttentionList).items.some(
+				(item) => item.agent.id === id,
+			),
+		).toBe(false);
+		const submit = page.waitForResponse((response) =>
+			response.url().endsWith("/controls/plan"),
+		);
+		await action.click();
+		await proveInSheet(page);
+		const result = await submit;
+		expect(result.request().postDataJSON()).toEqual({ planId });
+		expect(await result.json()).toMatchObject({ result: "ok" });
+		await expect(
+			page.getByText("Implementation requested", { exact: true }),
+		).toBeVisible();
+	});
+
+	test("a native Codex review replaces the separate proposal action", async ({
+		page,
+		request,
+	}) => {
+		const id = await agentId(request, "name=codex@apparish");
+		await change(request, { action: "status", id, status: "idle" });
+		await change(request, {
+			action: "codex-plan-proposal",
+			id,
+			planId: "latest-plan",
+			text: "## Fix the token refresh race",
+		});
+		await page.goto(`${localhostBase()}/#/a/${encodeURIComponent(id)}`);
+		const action = page.getByRole("button", {
+			name: "Implement in this thread",
+		});
+		await expect(action).toBeVisible();
+		await change(request, { action: "interaction", id, kind: "codex-plan" });
+		await expect(
+			page.getByRole("button", { name: "Yes, implement this plan" }),
+		).toBeVisible();
+		await expect(action).toHaveCount(0);
 	});
 
 	test("Codex with --no-daemon: shown read-only, answered only in its terminal", async ({

@@ -89,6 +89,7 @@ export const ACTING_OPS = [
 	"queue.promote",
 	/** Switch an agent's mode (src/service/controls.ts). */
 	"agents.mode",
+	"agents.plan",
 	/** Run a slash command in an agent's session: typed into its terminal, or its harness's API. */
 	"agents.command",
 ] as const;

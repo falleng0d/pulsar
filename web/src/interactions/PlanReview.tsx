@@ -12,9 +12,8 @@ const Markdown = lazy(() =>
 );
 
 /**
- * Plan approval (Claude's ExitPlanMode, omp's plan review): the plan as
- * Markdown, then the harness's choices. A choice that takes feedback
- * (Keep planning, Refine) opens a note first.
+ * Plan approval: the plan as Markdown, then the harness's choices.
+ * A choice that takes feedback (Keep planning, Refine) opens a note first.
  */
 export function PlanReview({
 	approval,
