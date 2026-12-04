@@ -112,11 +112,14 @@ export function inspectCert(
 		// sync-ok: as above
 		const mode = statSync(files.key).mode;
 		// World-readable is refused; group-readable (a renewer's group) is noted.
-		if ((mode & 0o007) !== 0)
+		// Windows has no mode bits (every file reads 0o666): access is the
+		// folder's access list, private to the user under their profile.
+		const modeBits = process.platform !== "win32";
+		if (modeBits && (mode & 0o007) !== 0)
 			problems.push(
 				`${files.key} is readable by every user: chmod 600 ${files.key}`,
 			);
-		else if ((mode & 0o070) !== 0)
+		else if (modeBits && (mode & 0o070) !== 0)
 			notes.push(
 				`${files.key} is readable by its group; chmod 600 if no renewer needs that`,
 			);

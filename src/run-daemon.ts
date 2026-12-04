@@ -25,7 +25,7 @@ async function exit(code: number): Promise<never> {
 
 /**
  * Runs the daemon until it is idle for a long time or told to stop. With
- * `service` (launchd/systemd own the process) it never exits on idle, never
+ * `service` (launchd, systemd or Task Scheduler own the process) it never exits on idle, never
  * hands off to a newer install, and refuses the socket `shutdown` call.
  */
 export async function runDaemon(opts: { service?: boolean } = {}) {
@@ -87,6 +87,9 @@ export async function runDaemon(opts: { service?: boolean } = {}) {
 	};
 	process.on("SIGTERM", () => void stop("SIGTERM"));
 	process.on("SIGINT", () => void stop("SIGINT"));
+	// Windows sends no signal when the scheduled task ends: watch its host.
+	if (service && process.platform === "win32")
+		void watchTaskHost(() => void stop("the scheduled task ended"));
 	// A build activation SIGHUPs the daemon. Stop cleanly; a service exits
 	// nonzero so launchd/systemd start the new build instead of leaving the
 	// old code serving (KeepAlive{SuccessfulExit:false}).
@@ -110,6 +113,56 @@ export async function runDaemon(opts: { service?: boolean } = {}) {
 	// stalled every request for hundreds of ms.
 	setInterval(() => fullGc(false, false), GC_EVERY_MS).unref();
 	await new Promise(() => {});
+}
+
+/**
+ * Windows service mode: the scheduled task runs conhost.exe → cmd.exe →
+ * this daemon (setup/service.ts), and Task Scheduler's End (or the user
+ * logging off) ends only conhost.exe. Calls `ended` once a host this daemon
+ * started under has exited, so the daemon stops as it would on SIGTERM.
+ */
+async function watchTaskHost(ended: () => void) {
+	const { windowsProcessBackend, windowsProcesses, windowsProcessStart } =
+		await import("./win-processes.ts");
+	// Without FFI a start time costs a PowerShell run: check the pid alone.
+	const ffi = (await windowsProcessBackend()) === "ffi";
+	const startOf = async (pid: number) => {
+		if (ffi) return windowsProcessStart(pid, "background");
+		try {
+			process.kill(pid, 0);
+			return "alive";
+		} catch {
+			return null;
+		}
+	};
+	const rows = await windowsProcesses("background");
+	const byPid = new Map((rows ?? []).map((r) => [r.pid, r]));
+	const hosts: { pid: number; start: string | null }[] = [];
+	for (
+		let p = byPid.get(process.pid)?.ppid;
+		p && hosts.length < 2;
+		p = byPid.get(p)?.ppid
+	) {
+		const exe = byPid.get(p)?.exe?.toLowerCase() ?? "";
+		if (!/[\\/](conhost|cmd)\.exe$/.test(exe)) break;
+		hosts.push({ pid: p, start: await startOf(p) });
+	}
+	if (!hosts.length) return;
+	log(
+		`daemon ${VERSION}: stops when its task host exits (${hosts.map((h) => h.pid).join(", ")})`,
+	);
+	const timer = setInterval(async () => {
+		for (const host of hosts) {
+			const start = await startOf(host.pid);
+			// Gone, or its pid now names a newer process.
+			if (start === null || (host.start !== null && start !== host.start)) {
+				clearInterval(timer);
+				ended();
+				return;
+			}
+		}
+	}, 2000);
+	timer.unref();
 }
 
 /** How often an on-demand daemon asks the service manager to start the service. */
@@ -288,6 +341,7 @@ async function handOffToNewer(): Promise<boolean> {
 		spawn(process.execPath, [...daemonRuntimeFlags(), installed, "daemon"], {
 			detached: true,
 			stdio: "ignore",
+			windowsHide: true,
 		}).unref();
 		log(`daemon ${VERSION} handed off to installed ${pkg.version}`);
 		return true;

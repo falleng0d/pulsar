@@ -12,9 +12,14 @@ import {
 } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { ensureDir } from "../src/paths.ts";
 import { installBuild } from "../src/setup/build.ts";
+import { MODE_BITS } from "./helpers.ts";
+
+/** The build `current` names (a Windows junction holds an absolute path). */
+const linked = (current: string) =>
+	basename(readlinkSync(current).replace(/[\\/]+$/, ""));
 
 test("same-version setup keeps running code intact and only switches complete builds", async () => {
 	const tmp = mkdtempSync(join(tmpdir(), "p-build-"));
@@ -28,21 +33,24 @@ test("same-version setup keeps running code intact and only switches complete bu
 		const cli = join(dist, "cli.js");
 		writeFileSync(cli, "first build");
 		await installBuild(source, root, "1.0.0");
-		const first = readlinkSync(current);
+		const first = linked(current);
 		await installBuild(source, root, "1.0.0");
-		expect(readlinkSync(current)).toBe(first);
+		expect(linked(current)).toBe(first);
 		writeFileSync(cli, "second build");
 		// A socket cannot be copied. Even after cli.js was staged, the active
 		// tree must remain complete and the staging directory must be removed.
-		await new Promise<void>((done) =>
-			server.listen(join(dist, "socket"), done),
-		);
-		await expect(installBuild(source, root, "1.0.0")).rejects.toThrow();
-		expect(readFileSync(join(current, "dist", "cli.js"), "utf8")).toBe(
-			"first build",
-		);
-		expect(readdirSync(root).sort()).toEqual([first, "current"]);
-		await new Promise<void>((done) => server.close(() => done()));
+		// (Windows has no socket files: a named pipe lives outside the folder.)
+		if (process.platform !== "win32") {
+			await new Promise<void>((done) =>
+				server.listen(join(dist, "socket"), done),
+			);
+			await expect(installBuild(source, root, "1.0.0")).rejects.toThrow();
+			expect(readFileSync(join(current, "dist", "cli.js"), "utf8")).toBe(
+				"first build",
+			);
+			expect(readdirSync(root).sort()).toEqual([first, "current"]);
+			await new Promise<void>((done) => server.close(() => done()));
+		}
 		await Promise.all([
 			installBuild(source, root, "1.0.0"),
 			installBuild(source, root, "1.0.0"),
@@ -54,10 +62,10 @@ test("same-version setup keeps running code intact and only switches complete bu
 			"first build",
 		);
 		expect(readdirSync(root)).toHaveLength(3);
-		const damaged = readlinkSync(current);
+		const damaged = linked(current);
 		rmSync(join(current, "dist", "cli.js"));
 		await installBuild(source, root, "1.0.0");
-		expect(readlinkSync(current)).not.toBe(damaged);
+		expect(linked(current)).not.toBe(damaged);
 		expect(readFileSync(join(current, "dist", "cli.js"), "utf8")).toBe(
 			"second build",
 		);
@@ -76,7 +84,8 @@ test("a state directory removed between uses is recreated with private permissio
 		rmSync(dir, { recursive: true });
 		await Promise.all([ensureDir(dir), ensureDir(dir)]);
 		expect(existsSync(dir)).toBe(true);
-		expect(statSync(dir).mode & 0o777).toBe(0o700);
+		// Windows: the folder's access list, inherited from the user's profile.
+		if (MODE_BITS) expect(statSync(dir).mode & 0o777).toBe(0o700);
 	} finally {
 		rmSync(tmp, { recursive: true, force: true });
 	}

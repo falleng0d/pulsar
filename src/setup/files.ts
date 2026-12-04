@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import {
 	accessSync,
 	constants,
@@ -10,12 +10,18 @@ import {
 	statSync,
 	writeFileSync,
 } from "node:fs";
-import { delimiter, dirname, join } from "node:path";
+import { delimiter, dirname, extname, join } from "node:path";
 import type {
 	JSONPath,
 	ModificationOptions,
 	ParseError,
 } from "jsonc-parser/lib/esm/main.js";
+import {
+	batchCommand,
+	npmLauncherScript,
+	pathExtensions,
+	type ResolvedCommand,
+} from "../win-command.ts";
 
 export type JsoncParser = typeof import("jsonc-parser/lib/esm/main.js");
 let jsonc: JsoncParser | null = null;
@@ -33,14 +39,23 @@ export function which(
 	cmd: string,
 	path = process.env.PATH ?? "",
 ): string | null {
+	// Windows runs a bare name through PATHEXT (`claude.exe`, npm's
+	// `opencode.cmd`); the extensionless sh launcher npm writes beside it is
+	// not a program there.
+	const names =
+		process.platform === "win32" && !extname(cmd)
+			? pathExtensions().map((ext) => cmd + ext)
+			: [cmd];
 	for (const dir of path.split(delimiter)) {
-		const full = join(dir, cmd);
 		if (!dir) continue;
-		try {
-			accessSync(full, constants.X_OK);
-			if (statSync(full).isFile()) return full;
-		} catch {
-			// Try the next PATH entry.
+		for (const name of names) {
+			const full = join(dir.replace(/^"(.*)"$/, "$1"), name);
+			try {
+				accessSync(full, constants.X_OK);
+				if (statSync(full).isFile()) return full;
+			} catch {
+				// Try the next PATH entry.
+			}
 		}
 	}
 	return null;
@@ -139,14 +154,49 @@ export function editJson(file: string, path: JSONPath, value: unknown) {
 	writeFileSync(file, next);
 }
 
+/**
+ * How Windows starts a command by name: execFile finds only `.exe` and
+ * `.com`, and npm installs harness CLIs as `.cmd` launchers. An npm launcher
+ * runs its script directly; another batch file runs through cmd.exe.
+ * Unchanged elsewhere. (src/win-command.ts `resolveCommand`, synchronously:
+ * setup runs from the CLI.)
+ */
+export function cliCommand(
+	cmd: string,
+	args: string[],
+	env: NodeJS.ProcessEnv = process.env,
+): ResolvedCommand {
+	if (process.platform !== "win32") return { file: cmd, args };
+	const found = which(cmd, env.PATH ?? env.Path ?? "");
+	if (!found || !/\.(cmd|bat)$/i.test(found))
+		return { file: found ?? cmd, args };
+	const script = npmLauncherScript(found, readFileSync(found, "utf8"));
+	if (!script) return batchCommand(found, args, env);
+	if (!script.node) return { file: script.target, args };
+	const local = join(dirname(found), "node.exe");
+	return {
+		file: existsSync(local) ? local : "node",
+		args: [script.target, ...args],
+	};
+}
+
 /** Runs a harness CLI. Throws with its stderr on failure. */
 export function runCli(cmd: string, args: string[], env = process.env): string {
-	return execFileSync(cmd, args, {
+	const command = cliCommand(cmd, args, env);
+	const r = spawnSync(command.file, command.args, {
 		env,
 		encoding: "utf8",
 		stdio: ["ignore", "pipe", "pipe"],
 		timeout: 60_000,
+		windowsHide: true,
+		windowsVerbatimArguments: command.windowsVerbatimArguments === true,
 	});
+	if (r.error) throw r.error;
+	if (r.status !== 0)
+		throw new Error(
+			`${[cmd, ...args].join(" ")} failed (exit ${r.status ?? r.signal}): ${(r.stderr || r.stdout || "").trim().slice(0, 1000)}`,
+		);
+	return r.stdout;
 }
 
 export function tryCli(

@@ -16,6 +16,7 @@ import { join } from "node:path";
  * - macOS App Store app: a file `sameuserproof-<port>-<token>` in the app's
  *   group container (`~/Library/Group Containers/io.tailscale.ipn.macos`).
  * - tailscaled (Linux, the open-source macOS daemon): a unix socket.
+ * - Windows: none; the CLI (see below in `discoverLocalApi`).
  *
  * The token goes in HTTP Basic auth (empty user) and never into a log.
  * Anything unexpected (no endpoint, refused, 401/403, a bad answer) is a
@@ -88,6 +89,11 @@ export async function discoverLocalApi(
 			if (p2 && m?.[2]) return { kind: "tcp", port: p2, token: m[2] };
 		}
 	}
+	// Windows: tailscaled's named pipe answers Node's pipe client with 401
+	// ("Unable to impersonate using a named pipe"): it can't impersonate a
+	// handle opened the way libuv opens it. The CLI, which starts fast there,
+	// does the asking.
+	if (platform === "win32") return null;
 	for (const path of UNIX_SOCKETS)
 		if (await attempt(() => fs.isSocket(path))) return { kind: "unix", path };
 	return null;

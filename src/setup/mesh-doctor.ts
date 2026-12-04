@@ -85,10 +85,39 @@ export function parseLsofListen(out: string): string[] {
 	return [...addrs];
 }
 
+/**
+ * The addresses something listens on for `port`, from Windows' `netstat -a -n`
+ * (`TCP    0.0.0.0:7337    0.0.0.0:0    LISTENING`, `[::]:7337` for IPv6).
+ */
+export function parseNetstatListen(out: string, port: number): string[] {
+	const addrs = new Set<string>();
+	for (const line of out.split(/\r?\n/)) {
+		const [proto, local, , state] = line.trim().split(/\s+/);
+		if (proto !== "TCP" || state !== "LISTENING" || !local) continue;
+		const colon = local.lastIndexOf(":");
+		if (colon <= 0 || local.slice(colon + 1) !== String(port)) continue;
+		const host = local.slice(0, colon).replace(/^\[|\]$/g, "");
+		addrs.add(host === "0.0.0.0" || host === "::" ? "*" : host);
+	}
+	return [...addrs];
+}
+
 async function listening(
 	run: CommandRunner,
 	port: number,
+	platform: NodeJS.Platform,
 ): Promise<string[] | null> {
+	if (platform === "win32") {
+		const r = await run("netstat", ["-a", "-n", "-p", "TCP"]);
+		const r6 = await run("netstat", ["-a", "-n", "-p", "TCPv6"]);
+		if (r.missing && r6.missing) return null;
+		return [
+			...new Set([
+				...parseNetstatListen(r.stdout, port),
+				...parseNetstatListen(r6.stdout.replace(/\bTCPv6\b/g, "TCP"), port),
+			]),
+		];
+	}
 	const args = ["-nP", `-iTCP:${port}`, "-sTCP:LISTEN", "-Fn"];
 	for (const bin of ["lsof", "/usr/sbin/lsof", "/usr/bin/lsof"]) {
 		const r = await run(bin, args);
@@ -124,7 +153,11 @@ function tailscaleCertCheck(
 				`node certificate expires in ${days} day(s); the daemon renews it daily`,
 			);
 		else ok(`node certificate valid for ${days} days`);
-		if ((statSync(paths.key).mode & 0o077) !== 0)
+		// Windows has no mode bits: every file reads 0o666.
+		if (
+			process.platform !== "win32" &&
+			(statSync(paths.key).mode & 0o077) !== 0
+		)
 			bad(
 				`certificate key ${paths.key} is readable by others`,
 				`chmod 600 ${paths.key}`,
@@ -238,8 +271,11 @@ export async function meshChecks(
 			bad(`service CLI ${cli} is missing`, "run `pulsar mesh on`");
 	}
 
-	const addrs = await listening(deps.run, deps.port);
-	if (addrs === null) note("could not check listeners (no lsof)");
+	const addrs = await listening(deps.run, deps.port, env.platform);
+	if (addrs === null)
+		note(
+			`could not check listeners (no ${env.platform === "win32" ? "netstat" : "lsof"})`,
+		);
 	else if (addrs.length === 0) {
 		const app = deps.remoteOn ? await deps.app?.().catch(() => null) : null;
 		const waiting = app ? appWaitingLine(app, now, { short: true }) : null;

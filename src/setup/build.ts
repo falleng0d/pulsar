@@ -39,6 +39,14 @@ function fingerprint(dir: string) {
 	return hash.digest("hex").slice(0, 24);
 }
 
+const WINDOWS = process.platform === "win32";
+
+/** The build a `current` link names (a junction holds an absolute path). */
+function linkTarget(link: string): string {
+	const target = readlinkSync(link);
+	return WINDOWS ? basename(target.replace(/[\\/]+$/, "")) : target;
+}
+
 /** Publish a complete immutable build before switching the stable CLI link. */
 export async function installBuild(
 	source: string,
@@ -72,12 +80,12 @@ export async function installBuild(
 				renameSync(copy, target);
 				break;
 			} catch (err) {
-				if (
-					!["ENOTEMPTY", "EEXIST", "ENOTDIR"].includes(
-						(err as NodeJS.ErrnoException).code ?? "",
-					)
-				)
-					throw err;
+				const code = (err as NodeJS.ErrnoException).code ?? "";
+				// Windows refuses a rename onto an existing folder with EPERM.
+				const taken =
+					["ENOTEMPTY", "EEXIST", "ENOTDIR"].includes(code) ||
+					(WINDOWS && code === "EPERM" && existsSync(target));
+				if (!taken) throw err;
 			}
 			if (lstatSync(target).isDirectory() && fingerprint(target) === digest) {
 				const now = new Date();
@@ -89,12 +97,17 @@ export async function installBuild(
 		}
 		let previous: string | undefined;
 		try {
-			previous = readlinkSync(current);
+			previous = linkTarget(current);
 		} catch (err) {
 			if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
 		}
 		const link = join(stage, "current");
-		symlinkSync(build, link);
+		if (WINDOWS) {
+			// A junction needs no symlink privilege (Developer Mode); Windows
+			// renames nothing over a folder, so the old link goes first.
+			symlinkSync(join(root, build), link, "junction");
+			rmSync(current, { force: true });
+		} else symlinkSync(build, link);
 		renameSync(link, current);
 		const candidates = readdirSync(root).filter((name) => /^\d/.test(name));
 		const keep = new Set([
@@ -104,7 +117,7 @@ export async function installBuild(
 			...(await retainedBuilds(root)),
 		]);
 		for (const name of candidates) {
-			if (!keep.has(name) && name !== readlinkSync(current))
+			if (!keep.has(name) && name !== linkTarget(current))
 				rmSync(join(root, name), { recursive: true, force: true });
 		}
 		return current;

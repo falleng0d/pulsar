@@ -10,6 +10,7 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { basename, delimiter, join } from "node:path";
+import { which } from "./files.ts";
 
 /** Marks a `pulsar` command setup wrote, so nothing else is ever overwritten or removed. */
 const SHIM_MARKER = "# pulsar shim: written by `pulsar setup`";
@@ -19,12 +20,22 @@ export function binDir(home = homedir()): string {
 	return join(home, ".local", "bin");
 }
 
-export function shimPath(home = homedir()): string {
-	return join(binDir(home), "pulsar");
+/** On Windows the shim is a batch file: cmd.exe and PowerShell run `pulsar.cmd` as `pulsar`. */
+export function shimPath(
+	home = homedir(),
+	platform: string = process.platform,
+): string {
+	return join(binDir(home), platform === "win32" ? "pulsar.cmd" : "pulsar");
 }
 
-/** A two-line sh wrapper: the node setup ran with, the stable copy's CLI. */
-export function shimScript(node: string, cli: string): string {
+/** A two-line wrapper: the node setup ran with, the stable copy's CLI. */
+export function shimScript(
+	node: string,
+	cli: string,
+	platform: string = process.platform,
+): string {
+	if (platform === "win32")
+		return `@echo off\r\nrem ${SHIM_MARKER}\r\n"${node}" "${cli}" %*\r\n`;
 	return `#!/bin/sh\n${SHIM_MARKER}\nexec ${sq(node)} ${sq(cli)} "$@"\n`;
 }
 
@@ -58,10 +69,19 @@ export function removeShim(path: string) {
 	if (existsSync(path) && ownsShim(path)) rmSync(path, { force: true });
 }
 
-/** Whether `dir` is on `PATH` (ignoring a trailing slash). */
+/** Whether `dir` is on `PATH` (ignoring a trailing slash; on Windows, case and either slash). */
 export function onPath(dir: string, path = process.env.PATH ?? ""): boolean {
-	const want = dir.replace(/\/+$/, "");
-	return path.split(delimiter).some((p) => p.replace(/\/+$/, "") === want);
+	const windows = process.platform === "win32";
+	const norm = (p: string) =>
+		windows
+			? p
+					.replace(/^"(.*)"$/, "$1")
+					.replace(/\//g, "\\")
+					.replace(/\\+$/, "")
+					.toLowerCase()
+			: p.replace(/\/+$/, "");
+	const want = norm(dir);
+	return path.split(delimiter).some((p) => norm(p) === want);
 }
 
 /**
@@ -72,6 +92,12 @@ export function pathHint(
 	shell = process.env.SHELL ?? "",
 	platform = process.platform,
 ): { command: string; file: string } {
+	if (platform === "win32")
+		return {
+			// setx would cut a long PATH at 1024 characters.
+			command: `powershell -NoProfile -Command "[Environment]::SetEnvironmentVariable('Path', [Environment]::GetEnvironmentVariable('Path', 'User') + ';' + $env:USERPROFILE + '\\.local\\bin', 'User')"`,
+			file: "your user PATH",
+		};
 	const name = basename(shell);
 	if (name === "fish")
 		return {
@@ -94,6 +120,7 @@ export function pathHint(
  * the folder exists: then a new login is all it takes.
  */
 function profileAddsBin(home = homedir()): boolean {
+	if (process.platform === "win32") return false;
 	try {
 		return readFileSync(join(home, ".profile"), "utf8").includes(".local/bin");
 	} catch {
@@ -114,6 +141,7 @@ function resolveOnPath(
 	name = "pulsar",
 	path = process.env.PATH ?? "",
 ): string | null {
+	if (process.platform === "win32") return which(name, path);
 	for (const dir of path.split(delimiter)) {
 		if (!dir) continue;
 		const file = join(dir, name);
@@ -128,8 +156,11 @@ function resolveOnPath(
 /** The node and CLI a shim setup wrote runs, or null. */
 export function shimTarget(path: string): { node: string; cli: string } | null {
 	try {
+		const text = readFileSync(path, "utf8");
+		const batch = /^"([^"\r\n]*)" "([^"\r\n]*)" %\*\r?$/m.exec(text);
+		if (batch) return { node: batch[1]!, cli: batch[2]! };
 		const m = /^exec '((?:[^']|'\\'')*)' '((?:[^']|'\\'')*)' "\$@"$/m.exec(
-			readFileSync(path, "utf8"),
+			text,
 		);
 		if (!m) return null;
 		const un = (s: string) => s.replace(/'\\''/g, "'");

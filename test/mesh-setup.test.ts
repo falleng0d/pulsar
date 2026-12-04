@@ -23,22 +23,31 @@ import {
 	type MeshFacts,
 	meshChecks,
 	parseLsofListen,
+	parseNetstatListen,
 } from "../src/setup/mesh-doctor.ts";
 import {
 	type CommandResult,
+	envFileText,
 	installService,
 	LAUNCHD_LABEL,
 	launchdPlist,
 	plistArgs,
 	readServiceRecord,
 	removeService,
+	restartService,
+	SCHTASKS_NAME,
 	type ServiceEnv,
+	serviceEnvFile,
 	serviceStatus,
 	serviceVariables,
 	systemdUnit,
+	taskArgs,
+	taskCommand,
+	taskXml,
 	unitArgs,
 } from "../src/setup/service.ts";
 import type { AppStatus } from "../src/types.ts";
+import { MODE_BITS, opensslBin } from "./helpers.ts";
 
 /** A fake machine: HOME, state and install folders in a temp dir; every command stubbed. */
 function fakeEnv(
@@ -61,7 +70,10 @@ function fakeEnv(
 		env: serviceVariables(
 			{ PULSAR_HOME: join(root, "state"), HOME: "ignored" },
 			process.execPath,
+			platform,
 		),
+		user: "HOST\\me",
+		systemRoot: "C:\\Windows",
 		run: async (cmd, args) => {
 			calls.push([cmd, ...args].join(" "));
 			return handler(cmd, args);
@@ -124,6 +136,51 @@ describe("service files", () => {
 			"daemon",
 			"--service",
 		]);
+	});
+
+	test("scheduled task runs the daemon hidden at this user's logon", () => {
+		const { env } = fakeEnv("win32");
+		env.node = "C:\\Program Files\\nodejs\\node.exe";
+		const task = taskXml(env);
+		expect(task).toContain('encoding="UTF-16"');
+		expect(task).toMatch(
+			/<LogonTrigger>\s*<Enabled>true<\/Enabled>\s*<UserId>HOST\\me<\/UserId>/,
+		);
+		expect(task).toContain("<LogonType>InteractiveToken</LogonType>");
+		expect(task).toContain("<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>");
+		expect(task).toContain("<MultipleInstancesPolicy>IgnoreNew");
+		expect(task).toMatch(/<RestartOnFailure>\s*<Interval>PT1M<\/Interval>/);
+		// conhost hosts node's console without a window; cmd keeps service.log.
+		const { command, arguments: args } = taskCommand(env);
+		expect(command).toBe(join("C:\\Windows", "System32", "conhost.exe"));
+		expect(args.startsWith("--headless ")).toBe(true);
+		expect(args).toContain(`>> "${join(env.stateDir, "service.log")}" 2>&1`);
+		expect(taskArgs(task)).toEqual([
+			"C:\\Program Files\\nodejs\\node.exe",
+			`--env-file=${serviceEnvFile(env)}`,
+			"--max-semi-space-size=2",
+			join(env.installDir, "dist", "cli.js"),
+			"daemon",
+			"--service",
+		]);
+	});
+
+	test("the task's env file keeps Windows paths as written", () => {
+		expect(
+			envFileText({
+				PULSAR_HOME: "C:\\Users\\me\\pulsar state",
+				BAD: "two\nlines",
+			}),
+		).toBe("PULSAR_HOME=C:\\Users\\me\\pulsar state\n");
+		const vars = serviceVariables(
+			{ PATH: "C:\\Windows;C:\\tools", PULSAR_HOME: "C:\\p" },
+			"C:\\node\\node.exe",
+			"win32",
+		);
+		expect(vars).toEqual({
+			PATH: "C:\\node;C:\\Windows;C:\\tools",
+			PULSAR_HOME: "C:\\p",
+		});
 	});
 });
 
@@ -247,6 +304,98 @@ describe("service install", () => {
 		expect(await serviceStatus(env)).toBeNull();
 		expect(existsSync(file)).toBe(true);
 		expect(calls).toEqual([]);
+	});
+
+	test("schtasks: register and run; reinstall ends and runs again; status; remove", async () => {
+		let registered = false;
+		const { env, calls } = fakeEnv("win32", (cmd, args) => {
+			if (cmd !== "schtasks") return OK;
+			if (args[0] === "/Query") return registered ? OK : FAIL;
+			if (args[0] === "/Create") registered = true;
+			if (args[0] === "/Delete") registered = false;
+			return OK;
+		});
+		const first = await installService(env);
+		expect(first).toEqual({
+			kind: "schtasks",
+			file: join(env.stateDir, "service-task.xml"),
+			change: "installed",
+		});
+		expect(calls).toEqual([
+			`schtasks /Query /TN ${SCHTASKS_NAME}`,
+			`schtasks /Create /TN ${SCHTASKS_NAME} /XML ${first.file} /F`,
+			`schtasks /End /TN ${SCHTASKS_NAME}`,
+			`schtasks /Run /TN ${SCHTASKS_NAME}`,
+		]);
+		// Task Scheduler reads the file as UTF-16 with a byte order mark.
+		const raw = readFileSync(first.file);
+		expect([raw[0], raw[1]]).toEqual([0xff, 0xfe]);
+		expect(raw.toString("utf16le", 2)).toBe(taskXml(env));
+		expect(readFileSync(serviceEnvFile(env), "utf8")).toBe(
+			envFileText(env.env),
+		);
+
+		calls.length = 0;
+		expect((await installService(env)).change).toBe("restarted");
+		expect(calls).toEqual([
+			`schtasks /Query /TN ${SCHTASKS_NAME}`,
+			`schtasks /End /TN ${SCHTASKS_NAME}`,
+			`schtasks /Run /TN ${SCHTASKS_NAME}`,
+		]);
+
+		// A new variable changes only the env file: the task is registered again.
+		calls.length = 0;
+		env.env = { ...env.env, PULSAR_HTTP_PORT: "7444" };
+		expect((await installService(env)).change).toBe("updated");
+		expect(calls).toContain(
+			`schtasks /Create /TN ${SCHTASKS_NAME} /XML ${first.file} /F`,
+		);
+
+		// Running: the daemon's lock names a live process (this one).
+		writeFileSync(join(env.stateDir, "bus.sock.lock"), `${process.pid}\n1\n`);
+		expect(await serviceStatus(env)).toMatchObject({
+			kind: "schtasks",
+			loaded: true,
+			running: true,
+			pid: process.pid,
+		});
+		expect((await serviceStatus(env))?.args).toContain(
+			join(env.installDir, "dist", "cli.js"),
+		);
+		rmSync(join(env.stateDir, "bus.sock.lock"));
+		expect(await serviceStatus(env)).toMatchObject({
+			loaded: true,
+			running: false,
+			pid: null,
+		});
+
+		calls.length = 0;
+		expect(await restartService(env)).toBe(true);
+		expect(calls).toEqual([
+			`schtasks /End /TN ${SCHTASKS_NAME}`,
+			`schtasks /Run /TN ${SCHTASKS_NAME}`,
+		]);
+
+		calls.length = 0;
+		expect(await removeService(env)).toBe(first.file);
+		expect(calls).toEqual([
+			`schtasks /End /TN ${SCHTASKS_NAME}`,
+			`schtasks /Delete /TN ${SCHTASKS_NAME} /F`,
+		]);
+		expect(existsSync(first.file)).toBe(false);
+		expect(existsSync(serviceEnvFile(env))).toBe(false);
+		expect(readServiceRecord(env.stateDir)).toBeNull();
+	});
+
+	test("schtasks: an unregistered task reads as not loaded", async () => {
+		const { env } = fakeEnv("win32", (_cmd, args) =>
+			args[0] === "/Query" ? FAIL : OK,
+		);
+		await installService(env);
+		expect(await serviceStatus(env)).toMatchObject({
+			loaded: false,
+			running: false,
+		});
 	});
 
 	test("launchd remove boots out and deletes the plist", async () => {
@@ -454,7 +603,7 @@ describe("pulsar mesh on", () => {
 		expect(m.prompts).toHaveLength(2);
 		expect(calls.filter((c) => c[0] === "cert")).toHaveLength(1);
 		const key = join(m.deps.certDir, `${DNS}.key`);
-		expect(statSync(key).mode & 0o777).toBe(0o600);
+		if (MODE_BITS) expect(statSync(key).mode & 0o777).toBe(0o600);
 		expect(m.remote()).toBe(true);
 		expect(r.service?.change).toBe("installed");
 		expect(m.calls.some((c) => c.startsWith("launchctl bootstrap"))).toBe(true);
@@ -619,6 +768,30 @@ describe("tailscale state", () => {
 		).toEqual(["100.1.2.3", "fd7a:115c:a1e0::1"]);
 		expect(parseLsofListen("p1\nf3\nn*:7337\n")).toEqual(["*"]);
 	});
+
+	test("netstat (Windows): listening addresses for the port, any address as *", () => {
+		const out = [
+			"",
+			"Active Connections",
+			"",
+			"  Proto  Local Address          Foreign Address        State",
+			"  TCP    0.0.0.0:135            0.0.0.0:0              LISTENING",
+			"  TCP    100.1.2.3:7337         0.0.0.0:0              LISTENING",
+			"  TCP    100.1.2.3:7337         100.9.9.9:50123        ESTABLISHED",
+			"  TCP    [fd7a:115c:a1e0::1]:7337  [::]:0              LISTENING",
+			"  TCP    127.0.0.1:17337        0.0.0.0:0              LISTENING",
+		].join("\r\n");
+		expect(parseNetstatListen(out, 7337)).toEqual([
+			"100.1.2.3",
+			"fd7a:115c:a1e0::1",
+		]);
+		expect(
+			parseNetstatListen(
+				"  TCP    0.0.0.0:7337    0.0.0.0:0    LISTENING\r\n  TCP    [::]:7337    [::]:0    LISTENING",
+				7337,
+			),
+		).toEqual(["*"]);
+	});
 });
 
 describe("pulsar doctor: mesh checks", () => {
@@ -627,7 +800,7 @@ describe("pulsar doctor: mesh checks", () => {
 		const cert = join(dir, `${DNS}.crt`);
 		const key = join(dir, `${DNS}.key`);
 		execFileSync(
-			"openssl",
+			opensslBin(),
 			[
 				"req",
 				"-x509",

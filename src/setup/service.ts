@@ -7,15 +7,16 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { access, readFile } from "node:fs/promises";
-import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { homedir, userInfo } from "node:os";
+import { dirname, join, win32 } from "node:path";
 import { daemonRuntimeFlags } from "../lazy.ts";
 import { installRoot, stateDir } from "../paths.ts";
 
 /**
  * The always-on daemon as a user service: a launchd agent on macOS, a
- * systemd user unit on Linux. Both run `<node> <install>/current/dist/cli.js
- * daemon --service`, restart it when it fails and start it at login.
+ * systemd user unit on Linux, a scheduled task at logon on Windows. All run
+ * `<node> <install>/current/dist/cli.js daemon --service`, restart it when
+ * it fails and start it at login.
  *
  * Setup records the install in `<state>/service.json`. Only that record
  * makes pulsar treat the service as its own, so a test with another
@@ -46,7 +47,7 @@ export const runCommand: CommandRunner = (cmd, args, timeoutMs = 10_000) =>
 			execFile(
 				cmd,
 				args,
-				{ timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024 },
+				{ timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024, windowsHide: true },
 				(err, stdout, stderr) =>
 					resolve({
 						ok: !err,
@@ -60,7 +61,12 @@ export const runCommand: CommandRunner = (cmd, args, timeoutMs = 10_000) =>
 		}
 	});
 
-export type ServiceKind = "launchd" | "systemd";
+export type ServiceKind = "launchd" | "systemd" | "schtasks";
+
+const KINDS: readonly ServiceKind[] = ["launchd", "systemd", "schtasks"];
+
+/** The per-user scheduled task on Windows. */
+export const SCHTASKS_NAME = "Pulsar";
 
 /** Everything the service code reads from the machine, so tests can fake all of it. */
 export interface ServiceEnv {
@@ -79,6 +85,15 @@ export interface ServiceEnv {
 	run: CommandRunner;
 	/** Waits between launchd retries; tests pass a no-op. */
 	wait?: (ms: number) => Promise<void>;
+	/** Windows: the account the task runs as (`DOMAIN\name`). */
+	user?: string;
+	/** Windows: `%SystemRoot%`, where conhost.exe and cmd.exe live. */
+	systemRoot?: string;
+}
+
+function windowsAccount(env: NodeJS.ProcessEnv): string {
+	const name = env.USERNAME || userInfo().username;
+	return env.USERDOMAIN ? `${env.USERDOMAIN}\\${name}` : name;
 }
 
 /** The service settings for this process (real HOME, uid, node and env). */
@@ -95,6 +110,12 @@ export function serviceEnv(run: CommandRunner = runCommand): ServiceEnv {
 			: {}),
 		env: serviceVariables(process.env, process.execPath),
 		run,
+		...(process.platform === "win32"
+			? {
+					user: windowsAccount(process.env),
+					systemRoot: process.env.SystemRoot || "C:\\Windows",
+				}
+			: {}),
 	};
 }
 
@@ -106,7 +127,14 @@ export function serviceEnv(run: CommandRunner = runCommand): ServiceEnv {
 export function serviceVariables(
 	env: NodeJS.ProcessEnv,
 	node: string,
+	platform: NodeJS.Platform = process.platform,
 ): Record<string, string> {
+	// Windows starts the task with the user's own environment: node's folder first.
+	// win32's dirname: a Windows node path, whatever platform reads it.
+	const windowsPath = [
+		win32.dirname(node),
+		...(env.PATH ?? "").split(";"),
+	].filter(Boolean);
 	const path = [
 		dirname(node),
 		"/opt/homebrew/bin",
@@ -118,7 +146,10 @@ export function serviceVariables(
 		"/sbin",
 	];
 	const out: Record<string, string> = {
-		PATH: [...new Set(path)].join(":"),
+		PATH:
+			platform === "win32"
+				? [...new Set(windowsPath)].join(";")
+				: [...new Set(path)].join(":"),
 	};
 	for (const key of [
 		"PULSAR_HOME",
@@ -138,10 +169,13 @@ export function serviceVariables(
 function serviceKind(platform: NodeJS.Platform): ServiceKind | null {
 	if (platform === "darwin") return "launchd";
 	if (platform === "linux") return "systemd";
+	if (platform === "win32") return "schtasks";
 	return null;
 }
 
 function serviceFile(env: ServiceEnv, kind: ServiceKind): string {
+	// Task Scheduler keeps its own copy; this one is what setup registered.
+	if (kind === "schtasks") return join(env.stateDir, "service-task.xml");
 	if (kind === "launchd")
 		return join(env.home, "Library", "LaunchAgents", `${LAUNCHD_LABEL}.plist`);
 	const config = env.configHome ?? join(env.home, ".config");
@@ -236,6 +270,125 @@ WantedBy=default.target
 `;
 }
 
+/** Windows: the variables the task's node loads (`--env-file`); a task sets none itself. */
+export function serviceEnvFile(env: ServiceEnv): string {
+	return join(env.stateDir, "service.env");
+}
+
+/** `KEY=value` lines for node's `--env-file` (values unquoted: Windows paths keep their backslashes). */
+export function envFileText(vars: Record<string, string>): string {
+	return Object.entries(vars)
+		.filter(([, v]) => !/[\r\n]/.test(v))
+		.map(([k, v]) => `${k}=${v}\n`)
+		.join("");
+}
+
+/**
+ * What the task runs. conhost.exe `--headless` hosts the console node needs
+ * without showing a window; cmd.exe appends node's output to service.log,
+ * as launchd does.
+ */
+export function taskCommand(env: ServiceEnv): {
+	command: string;
+	arguments: string;
+} {
+	const system = join(env.systemRoot ?? "C:\\Windows", "System32");
+	const [node, ...rest] = serviceArgs(env);
+	const words = [node!, `--env-file=${serviceEnvFile(env)}`, ...rest];
+	// Windows paths can't hold a double quote, so quoting each word is enough.
+	const line = `${words.map((w) => `"${w}"`).join(" ")} >> "${join(env.stateDir, "service.log")}" 2>&1`;
+	return {
+		command: join(system, "conhost.exe"),
+		arguments: `--headless "${join(system, "cmd.exe")}" /d /s /c "${line}"`,
+	};
+}
+
+/** The scheduled task: at this user's logon, restarted after a failure, never stopped for running long. */
+export function taskXml(env: ServiceEnv): string {
+	const { command, arguments: args } = taskCommand(env);
+	const user = xml(env.user ?? "");
+	return `<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+	<RegistrationInfo>
+		<Description>pulsar daemon (agent mesh)</Description>
+	</RegistrationInfo>
+	<Triggers>
+		<LogonTrigger>
+			<Enabled>true</Enabled>
+			<UserId>${user}</UserId>
+		</LogonTrigger>
+	</Triggers>
+	<Principals>
+		<Principal id="Author">
+			<UserId>${user}</UserId>
+			<LogonType>InteractiveToken</LogonType>
+			<RunLevel>LeastPrivilege</RunLevel>
+		</Principal>
+	</Principals>
+	<Settings>
+		<MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+		<DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+		<StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+		<AllowHardTerminate>true</AllowHardTerminate>
+		<StartWhenAvailable>true</StartWhenAvailable>
+		<RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
+		<IdleSettings>
+			<StopOnIdleEnd>false</StopOnIdleEnd>
+			<RestartOnIdle>false</RestartOnIdle>
+		</IdleSettings>
+		<AllowStartOnDemand>true</AllowStartOnDemand>
+		<Enabled>true</Enabled>
+		<Hidden>false</Hidden>
+		<RunOnlyIfIdle>false</RunOnlyIfIdle>
+		<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+		<Priority>7</Priority>
+		<RestartOnFailure>
+			<Interval>PT1M</Interval>
+			<Count>999</Count>
+		</RestartOnFailure>
+	</Settings>
+	<Actions Context="Author">
+		<Exec>
+			<Command>${xml(command)}</Command>
+			<Arguments>${xml(args)}</Arguments>
+			<WorkingDirectory>${xml(env.stateDir)}</WorkingDirectory>
+		</Exec>
+	</Actions>
+</Task>
+`;
+}
+
+/** The node command a task runs (node, flags, CLI, arguments), as `taskXml` writes it. */
+export function taskArgs(task: string): string[] {
+	const raw = /<Arguments>([\s\S]*?)<\/Arguments>/.exec(task)?.[1];
+	if (!raw) return [];
+	const args = raw
+		.replace(/&quot;/g, '"')
+		.replace(/&lt;/g, "<")
+		.replace(/&gt;/g, ">")
+		.replace(/&amp;/g, "&");
+	const line = /\/c "(.*)"\s*$/.exec(args)?.[1];
+	if (!line) return [];
+	return [
+		...line.replace(/\s*>>\s*"[^"]*"\s*2>&1\s*$/, "").matchAll(/"([^"]*)"/g),
+	].map((m) => m[1]!);
+}
+
+/** Task Scheduler reads a task file as UTF-16 with a byte order mark. */
+function utf16(text: string): Buffer {
+	return Buffer.concat([
+		Buffer.from([0xff, 0xfe]),
+		Buffer.from(text, "utf16le"),
+	]);
+}
+
+function readServiceFile(kind: ServiceKind, file: string): string {
+	const data = readFileSync(file);
+	if (kind !== "schtasks") return data.toString("utf8");
+	const bom = data[0] === 0xff && data[1] === 0xfe ? 2 : 0;
+	return data.toString("utf16le", bom);
+}
+
 interface ServiceRecord {
 	kind: ServiceKind;
 	file: string;
@@ -253,7 +406,7 @@ export function readServiceRecord(
 		const r = JSON.parse(
 			readFileSync(recordPath(dir), "utf8"),
 		) as ServiceRecord;
-		return r.kind === "launchd" || r.kind === "systemd" ? r : null;
+		return KINDS.includes(r.kind) ? r : null;
 	} catch {
 		return null;
 	}
@@ -282,7 +435,7 @@ async function readServiceRecordAsync(
 		const r = JSON.parse(
 			await readFile(recordPath(dir), "utf8"),
 		) as ServiceRecord;
-		return r.kind === "launchd" || r.kind === "systemd" ? r : null;
+		return KINDS.includes(r.kind) ? r : null;
 	} catch {
 		return null;
 	}
@@ -318,6 +471,8 @@ export async function serviceManagerAvailable(
 ): Promise<boolean> {
 	const kind = serviceKind(env.platform);
 	if (kind === "launchd") return true;
+	// Task Scheduler takes a user's own tasks without elevation.
+	if (kind === "schtasks") return !(await env.run("schtasks", ["/?"])).missing;
 	if (kind !== "systemd") return false;
 	return (await env.run("systemctl", ["--user", "show-environment"])).ok;
 }
@@ -332,20 +487,36 @@ export async function installService(env: ServiceEnv): Promise<InstallResult> {
 	if (!kind)
 		throw new Error(`no background service support on ${env.platform}`);
 	const file = serviceFile(env, kind);
-	const content = kind === "launchd" ? launchdPlist(env) : systemdUnit(env);
+	const content =
+		kind === "launchd"
+			? launchdPlist(env)
+			: kind === "schtasks"
+				? taskXml(env)
+				: systemdUnit(env);
 	const existed = existsSync(file);
-	const changed = !existed || readFileSync(file, "utf8") !== content;
+	let changed = !existed || readServiceFile(kind, file) !== content;
+	mkdirSync(env.stateDir, { recursive: true, mode: 0o700 });
+	if (kind === "schtasks") {
+		const vars = envFileText(env.env);
+		const envFile = serviceEnvFile(env);
+		if (!existsSync(envFile) || readFileSync(envFile, "utf8") !== vars) {
+			writeFileSync(envFile, vars, { mode: 0o600 });
+			changed = true;
+		}
+	}
 	if (changed) {
 		mkdirSync(dirname(file), { recursive: true });
-		writeFileSync(file, content, { mode: 0o644 });
+		writeFileSync(file, kind === "schtasks" ? utf16(content) : content, {
+			mode: 0o644,
+		});
 	}
-	mkdirSync(env.stateDir, { recursive: true, mode: 0o700 });
 	writeFileSync(
 		recordPath(env.stateDir),
 		`${JSON.stringify({ kind, file } satisfies ServiceRecord, null, "\t")}\n`,
 	);
 	const change = !existed ? "installed" : changed ? "updated" : "restarted";
 	if (kind === "launchd") await loadLaunchd(env, file, changed);
+	else if (kind === "schtasks") await loadTask(env, file, changed);
 	else await loadSystemd(env);
 	installedNow = true;
 	return { kind, file, change };
@@ -384,6 +555,53 @@ async function loadLaunchd(env: ServiceEnv, file: string, changed: boolean) {
 	);
 }
 
+/** The pid in the daemon's lock file for this state folder, when that process runs. */
+function lockedDaemonPid(env: ServiceEnv): number | null {
+	try {
+		const pid = Number(
+			readFileSync(join(env.stateDir, "bus.sock.lock"), "utf8").split("\n")[0],
+		);
+		if (!Number.isSafeInteger(pid) || pid <= 0) return null;
+		process.kill(pid, 0);
+		return pid;
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * Ends the task's run and waits for its daemon to exit: with
+ * MultipleInstancesPolicy IgnoreNew, a `/Run` while the old run lasts is
+ * dropped. `/End` ends only conhost.exe; the daemon sees its host go and
+ * stops on its own (run-daemon.ts), else it is ended here after 5 s.
+ */
+async function endTask(env: ServiceEnv) {
+	await env.run("schtasks", ["/End", "/TN", SCHTASKS_NAME]);
+	const wait = env.wait ?? sleep;
+	for (let i = 0; i < 20 && lockedDaemonPid(env) !== null; i++) await wait(250);
+	const left = lockedDaemonPid(env);
+	if (left === null) return;
+	await env.run("taskkill", ["/PID", String(left), "/T", "/F"]);
+	for (let i = 0; i < 8 && lockedDaemonPid(env) !== null; i++) await wait(250);
+}
+
+async function loadTask(env: ServiceEnv, file: string, changed: boolean) {
+	const registered = (
+		await env.run("schtasks", ["/Query", "/TN", SCHTASKS_NAME])
+	).ok;
+	if (changed || !registered)
+		await must(env, "schtasks", [
+			"/Create",
+			"/TN",
+			SCHTASKS_NAME,
+			"/XML",
+			file,
+			"/F",
+		]);
+	await endTask(env);
+	await must(env, "schtasks", ["/Run", "/TN", SCHTASKS_NAME]);
+}
+
 async function loadSystemd(env: ServiceEnv) {
 	await must(env, "systemctl", ["--user", "daemon-reload"]);
 	await must(env, "systemctl", ["--user", "enable", SYSTEMD_UNIT]);
@@ -397,7 +615,10 @@ export async function restartService(env: ServiceEnv): Promise<boolean> {
 	if (!rec) return false;
 	if (rec.kind === "launchd")
 		await must(env, "launchctl", ["kickstart", "-k", launchdTarget(env)]);
-	else await must(env, "systemctl", ["--user", "restart", SYSTEMD_UNIT]);
+	else if (rec.kind === "schtasks") {
+		await endTask(env);
+		await must(env, "schtasks", ["/Run", "/TN", SCHTASKS_NAME]);
+	} else await must(env, "systemctl", ["--user", "restart", SYSTEMD_UNIT]);
 	return true;
 }
 
@@ -413,7 +634,9 @@ export async function startService(
 	const r =
 		rec.kind === "launchd"
 			? await env.run("launchctl", ["kickstart", launchdTarget(env)])
-			: await env.run("systemctl", ["--user", "start", SYSTEMD_UNIT]);
+			: rec.kind === "schtasks"
+				? await env.run("schtasks", ["/Run", "/TN", SCHTASKS_NAME])
+				: await env.run("systemctl", ["--user", "start", SYSTEMD_UNIT]);
 	const why = (r.stderr || r.stdout).trim().split("\n")[0]?.slice(0, 200);
 	return { ok: r.ok, why: r.ok ? "" : why || "failed" };
 }
@@ -424,7 +647,12 @@ export async function removeService(env: ServiceEnv): Promise<string | null> {
 	if (!rec) return null;
 	if (rec.kind === "launchd")
 		await env.run("launchctl", ["bootout", launchdTarget(env)]);
-	else await env.run("systemctl", ["--user", "disable", "--now", SYSTEMD_UNIT]);
+	else if (rec.kind === "schtasks") {
+		await endTask(env);
+		await env.run("schtasks", ["/Delete", "/TN", SCHTASKS_NAME, "/F"]);
+		rmSync(serviceEnvFile(env), { force: true });
+	} else
+		await env.run("systemctl", ["--user", "disable", "--now", SYSTEMD_UNIT]);
 	rmSync(rec.file, { force: true });
 	if (rec.kind === "systemd")
 		await env.run("systemctl", ["--user", "daemon-reload"]);
@@ -444,14 +672,30 @@ export interface ServiceStatus {
 	args: string[];
 }
 
-/** What the service file says and what launchd/systemd report. Null when setup installed none here. */
+/** What the service file says and what launchd, systemd or Task Scheduler report. Null when setup installed none here. */
 export async function serviceStatus(
 	env: ServiceEnv,
 ): Promise<ServiceStatus | null> {
 	const rec = readServiceRecord(env.stateDir);
 	if (!rec) return null;
 	const fileExists = existsSync(rec.file);
-	const text = fileExists ? readFileSync(rec.file, "utf8") : "";
+	const text = fileExists ? readServiceFile(rec.kind, rec.file) : "";
+	if (rec.kind === "schtasks") {
+		const r = await env.run("schtasks", ["/Query", "/TN", SCHTASKS_NAME]);
+		// Its messages are in the system's language: only "it answered" counts.
+		const loaded = r.ok ? true : r.missing ? null : false;
+		const pid = loaded ? lockedDaemonPid(env) : null;
+		return {
+			kind: rec.kind,
+			file: rec.file,
+			fileExists,
+			...(loaded === null && { inspectionError: "schtasks is missing" }),
+			loaded,
+			running: loaded === null ? null : pid !== null,
+			pid,
+			args: taskArgs(text),
+		};
+	}
 	if (rec.kind === "launchd") {
 		const r = await env.run("launchctl", ["print", launchdTarget(env)]);
 		const detail = (r.stderr || r.stdout).trim().split("\n")[0];

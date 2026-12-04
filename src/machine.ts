@@ -27,10 +27,12 @@ export function magicDnsName(status: unknown): string | null {
 	return cleanMachineName(dns.split(".")[0] ?? "") || null;
 }
 
-/** Where the Tailscale CLI lives: on PATH, or inside the macOS app. */
+/** Where the Tailscale CLI lives: on PATH, or inside the macOS app, or the Windows install folder. */
 export const TAILSCALE_BINS = [
 	"tailscale",
-	"/Applications/Tailscale.app/Contents/MacOS/Tailscale",
+	process.platform === "win32"
+		? `${process.env.ProgramFiles || "C:\\Program Files"}\\Tailscale\\tailscale.exe`
+		: "/Applications/Tailscale.app/Contents/MacOS/Tailscale",
 ];
 
 const CACHE_MS = 10 * 60_000;
@@ -42,7 +44,7 @@ function statusFrom(bin: string, timeoutMs: number): Promise<string | null> {
 			execFile(
 				bin,
 				["status", "--json"],
-				{ timeout: timeoutMs, maxBuffer: 32 * 1024 * 1024 },
+				{ timeout: timeoutMs, maxBuffer: 32 * 1024 * 1024, windowsHide: true },
 				(err, stdout) => {
 					if (err) return resolve(null);
 					try {

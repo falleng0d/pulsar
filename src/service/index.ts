@@ -2865,7 +2865,7 @@ export class PulsarService {
 				if (this.serviceMode)
 					throw new RpcError(
 						"service_mode",
-						"this daemon runs as a service; stop it with launchctl or systemctl",
+						"this daemon runs as a service; stop it with launchctl, systemctl or Task Scheduler",
 					);
 				this.onShutdown();
 				return { ok: true };

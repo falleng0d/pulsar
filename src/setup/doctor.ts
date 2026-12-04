@@ -115,6 +115,18 @@ export function parseBinLines(stdout: string): {
 async function loginShellPaths(
 	bins: string[],
 ): Promise<ReturnType<typeof parseBinLines> | null> {
+	if (process.platform === "win32") {
+		// No login shell: a new terminal takes PATH from the registry.
+		const { windowsUserPath } = await import("../win-command.ts");
+		const path = (await windowsUserPath()) ?? process.env.PATH ?? null;
+		if (!path) return null;
+		const found = new Map<string, string>();
+		for (const bin of bins) {
+			const at = which(bin, path);
+			if (at) found.set(bin, at);
+		}
+		return { bins: found, path };
+	}
 	let shell: string | undefined;
 	try {
 		shell = userInfo().shell ?? undefined;
@@ -368,7 +380,7 @@ async function doctorChecks(
 			.split(/\s+/)
 			.slice(0, 2)
 			.map((p) => p.replace(/^'|'$/g, ""))
-			.filter((p) => p.startsWith("/") && !existsSync(p));
+			.filter((p) => isAbsolute(p) && !existsSync(p));
 		if (missing.length)
 			bad(
 				`Claude Code approvals: the hook runs ${missing.join(", ")}, which is missing`,

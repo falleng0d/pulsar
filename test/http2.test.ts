@@ -10,6 +10,7 @@ import { StaticIdentity } from "../src/http/identity.ts";
 import { PulsarService } from "../src/service/index.ts";
 import { Store } from "../src/store.ts";
 import { HttpTransport } from "../src/transport/http.ts";
+import { opensslBin } from "./helpers.ts";
 
 /**
  * The TLS server speaks HTTP/2 (and HTTP/1.1 by ALPN): one connection
@@ -26,7 +27,7 @@ let authority: string;
 beforeAll(async () => {
 	dir = mkdtempSync(join(tmpdir(), "pulsar-h2-"));
 	execFileSync(
-		"openssl",
+		opensslBin(),
 		[
 			"req",
 			"-x509",
