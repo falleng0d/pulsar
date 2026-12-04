@@ -34,7 +34,7 @@ Open the result in its transcript or choose **Mark read** to advance to the next
 3. For a managed session, open **First-turn settings** to set the model or reasoning effort. Empty fields use the provider defaults.
 4. Write the first message and send it. Pulsar sends it when the session is ready.
 
-If the draft shows **Waiting in the terminal**, attach to the displayed tmux session on that machine and answer the prompt there. If the managed provider needs sign-in, **Use native terminal** is available when Pulsar finds its CLI. The draft keeps your first message if setup fails. If the connection drops during launch, choose **Check launch status** before starting another session.
+The app starts agents in tmux sessions; on Windows it uses [psmux](https://github.com/psmux/psmux), Windows' tmux (`winget install marlocarlo.psmux`). If the draft shows **Waiting in the terminal**, attach to the displayed tmux session on that machine and answer the prompt there. If the managed provider needs sign-in, **Use native terminal** is available when Pulsar finds its CLI. The draft keeps your first message if setup fails. If the connection drops during launch, choose **Check launch status** before starting another session.
 
 ## A session
 

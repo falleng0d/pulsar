@@ -14,7 +14,7 @@ The agent mesh shows your agents from several machines in one Pulsar app. Each m
 
 4. Open the URL that setup prints or scan its QR code from a device on your tailnet. The default URL is `https://<machine>.<tailnet>.ts.net:7337`. Use **Prove Human** in each machine's app to register a passkey for that machine. [App setup](app.md#prove-human)
 
-Mesh setup installs a launchd agent on macOS or a systemd user service on Linux. On Linux, run `loginctl enable-linger "$USER"` if the service must stay active after logout. If Tailscale denies certificate requests from your Linux user, set your Tailscale operator with `sudo tailscale set --operator="$USER"`.
+Mesh setup installs a launchd agent on macOS, a systemd user service on Linux, or a scheduled task named `Pulsar` that starts at your logon on Windows (no administrator rights; it runs without a window and logs to `service.log` in the state folder). On Linux, run `loginctl enable-linger "$USER"` if the service must stay active after logout. If Tailscale denies certificate requests from your Linux user, set your Tailscale operator with `sudo tailscale set --operator="$USER"`.
 
 Setup installs the Claude Code permission hook by default. Use `pulsar mesh on --no-approvals` to disable that hook. Set `PULSAR_HTTP_PORT` to choose another app port. See the [Headscale guide](headscale.md#install-a-certificate) to supply a certificate yourself.
 

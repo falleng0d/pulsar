@@ -23,7 +23,7 @@ export interface DaemonOptions {
 	socket?: string;
 	db?: string;
 	scan?: boolean;
-	/** Run under launchd/systemd: the socket `shutdown` RPC is refused. */
+	/** Run under launchd, systemd or Task Scheduler: the socket `shutdown` RPC is refused. */
 	serviceMode?: boolean;
 	/** A fixed machine name; otherwise detected (Tailscale, else the host name). */
 	machine?: string;

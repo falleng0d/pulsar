@@ -38,6 +38,8 @@ npx pulsar@latest setup       # upgrade
 npx pulsar setup --uninstall  # remove the integration
 ```
 
+On Windows, install Node (`winget install OpenJS.NodeJS`) and run `npx pulsar setup`. Node 26 or later reads the process table through system calls; older versions use PowerShell. Starting agents from the app needs [psmux](https://github.com/psmux/psmux) (`winget install marlocarlo.psmux`).
+
 </details>
 
 <details>

@@ -12,6 +12,8 @@ bun run build    # dist/cli.js + dist/extension.js + shared chunks (bundled, no 
 
 `bun run test` runs each test file in its own `bun test` process, half the cores at a time (`PULSAR_TEST_JOBS=n` to change; every core on CI). `bun run test:e2e` runs the Playwright suites on half the cores (`PULSAR_E2E_WORKERS=n` or `50%`); every worker starts its own mock or real daemon on its own port (`web/e2e/infra.ts`), so tests that change server state never collide. Its logs are in `web/e2e-logs/`.
 
+On Windows the suite runs too. `test/preload.ts` gives each test process a temp profile (USERPROFILE and HOME) and limits the process table to the test's own process tree, so no test sees or edits your real agents. Tests whose fixtures only Unix can run (fake programs written as sh scripts, a fake `ps`, POSIX signals) are skipped there with `UNIX_FIXTURES`; check POSIX file modes behind `MODE_BITS`, and use `rejection()` rather than `.rejects` for calls over the daemon's socket (on Windows Bun's `.rejects` can stall a named-pipe reply). All of these are in `test/helpers.ts`.
+
 The source runs directly with Node 22.13+ or Bun (`node src/cli.ts ls`). It uses only erasable TypeScript syntax, so no build step is needed during development.
 
 ## Layout
@@ -35,7 +37,7 @@ The source runs directly with Node 22.13+ or Bun (`node src/cli.ts ls`). It uses
 | `src/identity.ts` | Which harness and session an MCP server serves (asks the drivers) |
 | `src/processes.ts` | Process table |
 | `src/git.ts` | Project, branch and worktree of a folder |
-| `src/setup/` | `pulsar setup` / `pulsar mesh` / `doctor`; shared action helpers in `actions.ts`; the steps after the agent configs in `steps.ts` (`SETUP_STEPS`); `setup.json` in `state.ts`; the `pulsar mesh` commands in `mesh-cli.ts`, the `mesh on` flow in `mesh.ts`, its doctor checks in `mesh-doctor.ts`; the launchd/systemd service in `service.ts`. Every command these run goes through an injected runner, so tests never reach the real `launchctl`, `systemctl` or `tailscale` |
+| `src/setup/` | `pulsar setup` / `pulsar mesh` / `doctor`; shared action helpers in `actions.ts`; the steps after the agent configs in `steps.ts` (`SETUP_STEPS`); `setup.json` in `state.ts`; the `pulsar mesh` commands in `mesh-cli.ts`, the `mesh on` flow in `mesh.ts`, its doctor checks in `mesh-doctor.ts`; the launchd/systemd/scheduled-task service in `service.ts`. Every command these run goes through an injected runner, so tests never reach the real `launchctl`, `systemctl`, `schtasks` or `tailscale` |
 
 ## Adding a harness
 

@@ -54,7 +54,7 @@ Usage:
   pulsar stop                     stop the daemon (it restarts on next use; not the background service)
   pulsar mcp                      run the MCP server (your agent's config runs this)
   pulsar daemon [--service]       run the daemon in the foreground
-                                  (--service: launchd/systemd own it; no idle exit, stop refused)
+                                  (--service: launchd/systemd/Task Scheduler own it; no idle exit, stop refused)
 
 https://github.com/yocontra/pulsar`;
 
