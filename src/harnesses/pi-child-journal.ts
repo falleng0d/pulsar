@@ -99,8 +99,10 @@ export class PiJournalIndex {
 			PRIMARY KEY(path,key)
 		) WITHOUT ROWID;
 		CREATE INDEX IF NOT EXISTS temp.pi_child_recent ON pi_child_journal(path,position DESC);
+		-- dev and ino as text: Windows' 64-bit file ids pass JavaScript's safe
+		-- integers, and node:sqlite refuses to read such an INTEGER back.
 		CREATE TEMP TABLE IF NOT EXISTS pi_child_offsets (
-			path TEXT PRIMARY KEY, dev INTEGER, ino INTEGER, mtime REAL, ctime REAL,
+			path TEXT PRIMARY KEY, dev TEXT, ino TEXT, mtime REAL, ctime REAL,
 			position INTEGER, head BLOB, checkpoint BLOB
 		) WITHOUT ROWID`);
 	}
@@ -275,8 +277,8 @@ export class PiJournalIndex {
 				)
 				.run(
 					path,
-					state.dev,
-					state.ino,
+					String(state.dev),
+					String(state.ino),
 					state.mtime,
 					state.ctime,
 					state.complete,

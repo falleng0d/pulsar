@@ -102,7 +102,11 @@ async function manifestSkills(
 				for (const skill of skills) {
 					const entry = {
 						...skill,
-						manifestPath: relative(target, dirname(skill.path)),
+						// Manifests name nested skills with `/`, on Windows too.
+						manifestPath: relative(target, dirname(skill.path)).replace(
+							/\\/g,
+							"/",
+						),
 					};
 					if (allowed(entry, rule)) out.push(entry);
 				}

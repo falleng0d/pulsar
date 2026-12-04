@@ -1,20 +1,30 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import type { Readable } from "node:stream";
+import { resolveCommand } from "../win-command.ts";
+import { ownChild, preloadJobs } from "../win-job.ts";
 
 const MAX_RESPONSE = 8 * 1024 * 1024;
 
 // The official server deliberately outlives a closed stdin. Keep its direct
 // process handle in a small supervisor so even a killed bridge closes its
-// own server. The helper takes the executable as argv, never as source.
+// own server. The helper takes the command as argv (a JSON array, resolved
+// by the parent: on Windows an npm launcher or cmd.exe), never as source.
 const SUPERVISOR = String.raw`
-const { spawn } = require("node:child_process");
-const server = spawn(process.argv[1], ["web", "--host", "127.0.0.1", "--port", "0", "--json"], {
-	stdio: ["ignore", "inherit", "ignore"]
+const { spawn, spawnSync } = require("node:child_process");
+const [file, ...args] = JSON.parse(process.argv[1]);
+const server = spawn(file, args, {
+	stdio: ["ignore", "inherit", "ignore"],
+	windowsHide: true,
+	windowsVerbatimArguments: process.argv[2] === "verbatim"
 });
 let deadline;
 function stop() {
 	if (deadline || server.exitCode !== null || server.signalCode !== null) return;
-	server.kill("SIGTERM");
+	// Windows: a launcher (cmd.exe) may stand between: end the whole tree.
+	// sync-ok: this script is the supervisor's own process, not the daemon.
+	if (process.platform === "win32" && server.pid)
+		spawnSync("taskkill", ["/pid", String(server.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
+	else server.kill("SIGTERM");
 	deadline = setTimeout(() => server.kill("SIGKILL"), 1500);
 }
 process.stdin.on("end", stop).on("error", stop).resume();
@@ -91,11 +101,31 @@ export class KimiKapClient {
 		env: NodeJS.ProcessEnv,
 		signal?: AbortSignal,
 	) {
-		const child = spawn(process.execPath, ["-e", SUPERVISOR, "--", binary], {
-			cwd,
+		const command = await resolveCommand(
+			binary,
+			["web", "--host", "127.0.0.1", "--port", "0", "--json"],
 			env,
-			stdio: ["pipe", "pipe", "pipe"],
-		});
+		);
+		await preloadJobs();
+		const child = spawn(
+			process.execPath,
+			[
+				"-e",
+				SUPERVISOR,
+				"--",
+				JSON.stringify([command.file, ...command.args]),
+				command.windowsVerbatimArguments ? "verbatim" : "plain",
+			],
+			{
+				cwd,
+				env,
+				stdio: ["pipe", "pipe", "pipe"],
+				windowsHide: true,
+			},
+		);
+		// Windows: the supervisor and the server it starts end with this
+		// bridge, however it ends (a launcher in between included).
+		ownChild(child);
 		const closed = new Promise<void>((done) =>
 			child.once("close", () => done()),
 		);

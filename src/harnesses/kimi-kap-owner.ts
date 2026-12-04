@@ -1,8 +1,8 @@
-import { execFile } from "node:child_process";
-import { constants } from "node:fs";
-import { mkdir, open, writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { basename, delimiter, dirname, join } from "node:path";
 import { bundledCliEntry } from "../client.ts";
+import { exec } from "../exec.ts";
+import { openNoFollow } from "../no-follow.ts";
 import { acpTranscriptPath } from "./acp-transcript.ts";
 import { KIMI_SESSION } from "./kimi-state.ts";
 
@@ -16,19 +16,28 @@ export async function newKimiKapOwner(
 	const [binary, arg] = command;
 	if (
 		!binary ||
-		basename(binary) !== "kimi" ||
+		stockName(binary) !== "kimi" ||
 		command.length !== 2 ||
 		arg !== "acp"
 	)
 		return false;
-	return new Promise<boolean>((resolve) =>
-		execFile(
-			binary,
-			["--version"],
-			{ cwd, env, encoding: "utf8", timeout: 3000, maxBuffer: 4096 },
-			(error, stdout) => resolve(!error && stdout.trim() === "2.8.1"),
-		),
-	);
+	// Resolved as every launch is: npm's kimi.cmd, a kimi.exe from PATHEXT.
+	const r = await exec(binary, ["--version"], {
+		cwd,
+		env,
+		timeoutMs: 3000,
+		maxBuffer: 4096,
+		lane: "user",
+	});
+	return r.ok && r.stdout.trim() === "2.8.1";
+}
+
+/** A command's name as typed: its basename, on Windows without a PATHEXT extension. */
+function stockName(binary: string): string {
+	const name = basename(binary.replace(/\\/g, "/"));
+	return process.platform === "win32"
+		? name.replace(/\.(exe|cmd|bat|com)$/i, "")
+		: name;
 }
 
 /** Child shells may have a different global Pulsar version. Expose this
@@ -44,6 +53,13 @@ export async function kimiKapPath(
 		`#!/bin/sh\nexec ${quote(process.execPath)} ${quote(cli)} "$@"\n`,
 		{ flag: "wx", mode: 0o700 },
 	);
+	// cmd.exe and PowerShell find `pulsar` as `pulsar.cmd` (Git Bash uses the script above).
+	if (process.platform === "win32")
+		await writeFile(
+			join(directory, "pulsar.cmd"),
+			`@echo off\r\n"${process.execPath}" "${cli}" %*\r\n`,
+			{ flag: "wx" },
+		);
 	return original ? `${directory}${delimiter}${original}` : directory;
 }
 
@@ -55,10 +71,7 @@ export async function markKimiKapOwner(id: string) {
 }
 export async function isKimiKapOwner(id: string) {
 	if (!KIMI_SESSION.test(id)) return false;
-	const fd = await open(
-		path(id),
-		constants.O_RDONLY | constants.O_NOFOLLOW,
-	).catch((e: NodeJS.ErrnoException) => {
+	const fd = await openNoFollow(path(id)).catch((e: NodeJS.ErrnoException) => {
 		if (e.code === "ENOENT") return null;
 		throw e;
 	});

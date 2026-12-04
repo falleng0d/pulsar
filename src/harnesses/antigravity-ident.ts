@@ -1,6 +1,6 @@
 import { lstat, readdir, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import { type ExecResult, exec, type Lane } from "../exec.ts";
 import { currentCli } from "../paths.ts";
 import { freshProcessSnapshot, type ProcessInfo } from "../processes.ts";
@@ -25,7 +25,7 @@ export function antigravityFiles(output: string, directory: string) {
 	const presenceDir = join(dirname(directory), "presence");
 	for (const line of output.split("\n")) {
 		if (line.startsWith("f")) fd = line.slice(1);
-		if (!line.startsWith("n/")) continue;
+		if (!line.startsWith("n") || !isAbsolute(line.slice(1))) continue;
 		const path = line.slice(1);
 		if (fd === "cwd") cwd = path;
 		if (
@@ -39,7 +39,7 @@ export function antigravityFiles(output: string, directory: string) {
 		const store = dirname(folder);
 		// A conversation database or presence lock scopes the process to its native store.
 		if (
-			store.endsWith("/.gemini/antigravity-cli") &&
+			store.replace(/\\/g, "/").endsWith("/.gemini/antigravity-cli") &&
 			((basename(folder) === "presence" &&
 				path.endsWith(".lock") &&
 				ANTIGRAVITY_SESSION_ID.test(basename(path, ".lock"))) ||
@@ -73,17 +73,12 @@ export async function antigravityProcess(
 	requirePresence = false,
 	lane: Lane = "background",
 ) {
-	if (!pid || process.platform === "win32")
-		return { cwd: null, sessionId: null };
-	const result = await exec(
-		"lsof",
-		["-n", "-P", "-w", "-Ffn", "-p", String(pid)],
-		{
-			timeoutMs: requirePresence ? 7_500 : 3000,
-			maxBuffer: 4 * 1024 * 1024,
-			lane,
-		},
-	);
+	if (!pid) return { cwd: null, sessionId: null };
+	const result = await processDescriptors(pid, {
+		timeoutMs: requirePresence ? 7_500 : 3000,
+		maxBuffer: 4 * 1024 * 1024,
+		lane,
+	});
 	if (
 		(requirePresence || lane === "user") &&
 		(result.timedOut || result.overflow || (!result.ok && result.code !== 1))
@@ -99,6 +94,37 @@ export async function antigravityProcess(
 		join(canonical, basename(directory)),
 		requirePresence,
 	);
+}
+
+/**
+ * A process's open files as `lsof -Ffn -p <pid>` prints them. On Windows the
+ * handle table stands in for lsof, in the same form.
+ */
+export async function processDescriptors(
+	pid: number,
+	opts: { timeoutMs: number; maxBuffer: number; lane: Lane },
+): Promise<ExecResult> {
+	if (process.platform !== "win32")
+		return exec("lsof", ["-n", "-P", "-w", "-Ffn", "-p", String(pid)], opts);
+	const { lsofFields, windowsOpenFiles } = await import("../win-files.ts");
+	const files = await windowsOpenFiles([pid], opts);
+	if (!files)
+		return {
+			ok: false,
+			stdout: "",
+			code: null,
+			timedOut: false,
+			error: "could not read the handle table",
+		};
+	// lsof exits 1 for a process it can't list.
+	const found = files.has(pid);
+	return {
+		ok: found,
+		stdout: lsofFields(files),
+		code: found ? 0 : 1,
+		timedOut: false,
+		error: null,
+	};
 }
 
 export async function antigravitySession(
@@ -158,8 +184,12 @@ export function nativeAntigravityProcess(args: string) {
 
 /** Verify an already-addressed host without enumerating unrelated processes. */
 export async function nativeAntigravityPid(pid: number, run = exec) {
-	if (!Number.isSafeInteger(pid) || pid <= 1 || process.platform === "win32")
-		return false;
+	if (!Number.isSafeInteger(pid) || pid <= 1) return false;
+	if (process.platform === "win32") {
+		const table = await freshProcessSnapshot();
+		const args = table?.get(pid)?.args;
+		return !!args && nativeAntigravityProcess(args);
+	}
 	const result = await run(
 		process.platform === "darwin" ? "/bin/ps" : "ps",
 		["-p", String(pid), "-o", "args="],
@@ -287,6 +317,19 @@ export async function antigravityPresenceOwners(
 	if (!files.length) return new Map();
 	const look = async (pids: readonly number[]) => {
 		const observedAt = Date.now();
+		if (process.platform === "win32") {
+			const { windowsFileHolders } = await import("../win-files.ts");
+			const holders = await windowsFileHolders(files);
+			const lines: string[] = [];
+			for (const [file, owners] of holders ?? [])
+				for (const pid of owners ?? [])
+					if (!pids.length || pids.includes(pid))
+						lines.push(`p${pid}`, `n${file}`);
+			const owners = parseAntigravityPresenceOwners(lines.join("\n"), files);
+			return new Map(
+				[...owners].map(([pid, sessionId]) => [pid, { sessionId, observedAt }]),
+			);
+		}
 		const result = await run(
 			"lsof",
 			[

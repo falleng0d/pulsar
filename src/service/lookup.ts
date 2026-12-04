@@ -21,6 +21,18 @@ const PAGES = 2;
 const MAX_CACHED = 300;
 const CONCURRENCY = 8;
 
+/**
+ * A path from another machine names a file there: absolute in its own
+ * syntax, POSIX (`/…`) or Windows (`C:\…`, `C:/…`, `\\server\share\…`).
+ */
+export function remoteAbsolute(path: string): boolean {
+	return (
+		path.startsWith("/") ||
+		/^[A-Za-z]:[\\/]/.test(path) ||
+		/^\\\\[^\\]+\\[^\\]+/.test(path)
+	);
+}
+
 function inside(root: string, path: string) {
 	const rel = relative(root, path);
 	return isAbsolute(rel) || rel === ".." || rel.startsWith(`..${sep}`)
@@ -187,7 +199,7 @@ export class Lookup {
 							: null;
 					for (const touch of work.touches) {
 						const remote = splitAddress(row.id);
-						if (remote ? !touch.path.startsWith("/") : !isAbsolute(touch.path))
+						if (remote ? !remoteAbsolute(touch.path) : !isAbsolute(touch.path))
 							continue;
 						const raw = remote ? touch.path : normalize(touch.path);
 						const fromCwd = repo && row.cwd ? inside(row.cwd, raw) : null;

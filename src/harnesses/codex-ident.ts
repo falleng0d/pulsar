@@ -30,17 +30,11 @@ async function codexThreadIds(
 	pid: number,
 	cwd: string | null,
 ): Promise<string[]> {
-	const r = await exec("lsof", ["-p", String(pid), "-Fn"], {
-		lane: "user",
-		timeoutMs: 3000,
-	});
-	if (!r.ok) return [];
-	const out = r.stdout;
+	const files = await openFileNames(pid);
 	const candidates: Array<{ id: string; cwdMatch: boolean; mtime: number }> =
 		[];
-	for (const line of out.split("\n")) {
-		if (!line.startsWith("n") || !/rollout-.*\.jsonl$/.test(line)) continue;
-		const file = line.slice(1);
+	for (const file of files) {
+		if (!/rollout-.*\.jsonl$/.test(file)) continue;
 		const id =
 			/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/.exec(
 				file,
@@ -49,7 +43,7 @@ async function codexThreadIds(
 		try {
 			const head = await readHead(file, 8192);
 			if (head.includes("parent_thread_id")) continue;
-			const recorded = /"cwd":"([^"]+)"/.exec(head)?.[1] ?? null;
+			const recorded = jsonString(/"cwd":("(?:[^"\\]|\\.)+")/.exec(head)?.[1]);
 			if (recorded) codexThreadCwds.set(id, recorded);
 			candidates.push({
 				id,
@@ -63,6 +57,34 @@ async function codexThreadIds(
 			(a, b) => Number(b.cwdMatch) - Number(a.cwdMatch) || b.mtime - a.mtime,
 		)
 		.map((c) => c.id);
+}
+
+/** A JSON string literal's value (a Windows path's backslashes come escaped). */
+function jsonString(literal: string | undefined): string | null {
+	if (!literal) return null;
+	try {
+		return JSON.parse(literal) as string;
+	} catch {
+		return null;
+	}
+}
+
+/** The files a process has open (lsof; the handle table on Windows). */
+async function openFileNames(pid: number): Promise<string[]> {
+	if (process.platform === "win32") {
+		const { windowsOpenFiles } = await import("../win-files.ts");
+		const files = await windowsOpenFiles([pid], { lane: "user" });
+		return (files?.get(pid) ?? []).map((f) => f.path);
+	}
+	const r = await exec("lsof", ["-p", String(pid), "-Fn"], {
+		lane: "user",
+		timeoutMs: 3000,
+	});
+	if (!r.ok) return [];
+	return r.stdout
+		.split("\n")
+		.filter((line) => line.startsWith("n"))
+		.map((line) => line.slice(1));
 }
 
 /** The first `bytes` of a file as text. */

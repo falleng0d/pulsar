@@ -1,9 +1,9 @@
-import { constants } from "node:fs";
-import { access, readFile, stat } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, delimiter, isAbsolute, join } from "node:path";
+import { basename, isAbsolute, join } from "node:path";
 import { exec, type Lane } from "../exec.ts";
 import type { ProcessInfo } from "../processes.ts";
+import { findExecutable } from "../win-command.ts";
 
 /**
  * Talking to OpenCode's background service (OpenCode 2.2.5).
@@ -40,8 +40,9 @@ function serviceExe(
 	servicePid: number | null,
 ): string | null {
 	const p = servicePid ? table.get(servicePid) : undefined;
-	const argv0 = p && SERVICE_ARGS.test(p.args) ? p.args.split(/\s+/)[0]! : "";
-	return isAbsolute(argv0) && /^opencode/i.test(basename(argv0)) ? argv0 : null;
+	if (!p || !SERVICE_ARGS.test(p.args)) return null;
+	const path = p.exe ?? p.args.split(/\s+/)[0]!;
+	return isAbsolute(path) && /^opencode/i.test(basename(path)) ? path : null;
 }
 
 /** OpenCode's own installer puts it here (`curl … | bash`). */
@@ -89,22 +90,11 @@ export async function staleOpencodeOnPath(
 	return version && !apiCapable(version) ? { path, version } : null;
 }
 
-async function whichAsync(
+function whichAsync(
 	name: string,
 	pathEnv = process.env.PATH ?? "",
 ): Promise<string | null> {
-	for (const dir of pathEnv.split(delimiter)) {
-		if (!dir) continue;
-		const p = join(dir, name);
-		if (
-			await access(p, constants.X_OK).then(
-				() => true,
-				() => false,
-			)
-		)
-			return p;
-	}
-	return null;
+	return findExecutable(name, { ...process.env, PATH: pathEnv });
 }
 
 /**
@@ -121,15 +111,7 @@ export async function opencodeBin(
 	const own = serviceExe(table, servicePid);
 	if (own) return own;
 	if (apiCapable(await opencodeVersion("opencode"))) return "opencode";
-	const home = OPENCODE_HOME_BIN();
-	if (
-		await access(home, constants.X_OK).then(
-			() => true,
-			() => false,
-		)
-	)
-		return home;
-	return "opencode";
+	return (await findExecutable(OPENCODE_HOME_BIN())) ?? "opencode";
 }
 
 export interface ServiceEndpoint {

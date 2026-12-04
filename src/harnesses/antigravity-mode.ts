@@ -1,11 +1,25 @@
 import { open, realpath } from "node:fs/promises";
-import { exec } from "../exec.ts";
+import { exec, type Lane } from "../exec.ts";
 import type { Agent } from "../types.ts";
 import {
 	ANTIGRAVITY_SESSION_ID,
 	antigravityConversations,
 	antigravityFiles,
+	processDescriptors,
 } from "./antigravity-ident.ts";
+
+/** The pids holding a log open, as `lsof -t` prints them; "" when unknown. */
+async function logOwners(
+	log: string,
+	opts: { lane: Lane; timeoutMs: number },
+): Promise<string> {
+	if (process.platform === "win32") {
+		const { windowsFileHolders } = await import("../win-files.ts");
+		return ((await windowsFileHolders([log]))?.get(log) ?? []).join("\n");
+	}
+	const owners = await exec("lsof", ["-n", "-P", "-w", "-t", log], opts);
+	return owners.ok ? owners.stdout.trim() : "";
+}
 
 const source = /^I\d{4} \d{2}:\d{2}:\d{2}\.\d+\s+\d+ ([\w.]+):\d+\] (.*)$/;
 const emptyState = () => ({
@@ -180,17 +194,16 @@ export async function recordedAntigravitySettings(agent: Agent) {
 	);
 	if (!directory) return null;
 	const opts = { lane: "user" as const, timeoutMs: 3000 };
-	const fds = await exec(
-		"lsof",
-		["-n", "-P", "-w", "-Ffn", "-p", String(pid)],
-		opts,
-	);
+	const fds = await processDescriptors(pid, {
+		...opts,
+		maxBuffer: 8 * 1024 * 1024,
+	});
 	if (!fds.ok) return null;
 	const { presence, log } = antigravityFiles(fds.stdout, directory);
 	if (presence.length !== 1 || presence[0] !== sessionId || !log) return null;
 	// Log names have second precision. Two sessions launched together can share a file.
-	const owners = await exec("lsof", ["-n", "-P", "-w", "-t", log], opts);
-	if (!owners.ok || owners.stdout.trim() !== String(pid)) return null;
+	const owners = await logOwners(log, opts);
+	if (owners !== String(pid)) return null;
 	return readAntigravitySettings(log, sessionId, pid).catch(() => null);
 }
 

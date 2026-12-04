@@ -1,13 +1,17 @@
+import { type ChildProcess, spawn } from "node:child_process";
+import { EventEmitter } from "node:events";
 import { access } from "node:fs/promises";
-import { connect, type Socket } from "node:net";
+import { connect } from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { lazyCrypto } from "../lazy.ts";
+import { type ResolvedCommand, resolveCommand } from "../win-command.ts";
 
 /**
  * A minimal client for the Codex app-server daemon: JSON-RPC 2.0 in
  * WebSocket text frames over its unix control socket (the transport
- * `codex queue` uses). Enough for one short request/response exchange.
+ * `codex queue` uses; on Windows through `codex app-server proxy`). Enough
+ * for one short request/response exchange.
  */
 
 export function codexHome(): string {
@@ -43,6 +47,108 @@ export function codexControlAvailable(): boolean {
 		void codexControlReady();
 	}
 	return hit?.ok ?? false;
+}
+
+/** What the RPC client and the watcher use of a connection to the control socket. */
+export interface ControlConnection {
+	on(event: "data", listener: (chunk: Buffer) => void): unknown;
+	on(event: "error", listener: (error: Error) => void): unknown;
+	on(event: "close", listener: () => void): unknown;
+	write(data: string | Buffer): unknown;
+	destroy(): unknown;
+	unref(): unknown;
+}
+
+/**
+ * Whether Codex's control socket needs `codex app-server proxy`: on Windows
+ * it is a native AF_UNIX socket, which Node's `net` can't open (a path names
+ * a named pipe there). Bun's `net` opens AF_UNIX paths on Windows itself.
+ */
+export function controlNeedsProxy(
+	platform: string = process.platform,
+	bun = !!process.versions.bun,
+): boolean {
+	return platform === "win32" && !bun;
+}
+
+/**
+ * A connection to Codex's control socket: the socket itself, or where Node
+ * can't open it, Codex's own `codex app-server proxy`, which carries the same
+ * bytes over its stdin and stdout. `proxy` forces one way (tests).
+ */
+export function connectControl(
+	path: string,
+	proxy: boolean = controlNeedsProxy(),
+): ControlConnection {
+	return proxy ? new ProxyConnection(path) : connect(path);
+}
+
+/** `codex app-server proxy --sock <path>` as a socket: its stdout is what the socket sends. */
+class ProxyConnection extends EventEmitter implements ControlConnection {
+	private child: ChildProcess | null = null;
+	private pending: Array<string | Buffer> = [];
+	private closed = false;
+
+	constructor(path: string) {
+		super();
+		void resolveCommand("codex", ["app-server", "proxy", "--sock", path]).then(
+			(command) => this.start(command.file, command.args, command),
+			(error: Error) => this.fail(error),
+		);
+	}
+
+	private start(file: string, args: string[], command: ResolvedCommand) {
+		if (this.closed) return;
+		const child = spawn(file, args, {
+			stdio: ["pipe", "pipe", "ignore"],
+			windowsHide: true,
+			...(command.windowsVerbatimArguments
+				? { windowsVerbatimArguments: true }
+				: {}),
+		});
+		this.child = child;
+		child.on("error", (error) => this.fail(error));
+		child.stdin.on("error", () => {});
+		child.stdout.on("data", (chunk: Buffer) => this.emit("data", chunk));
+		child.on("close", () => this.end());
+		for (const data of this.pending) child.stdin.write(data);
+		this.pending = [];
+		if (this.unrefed) this.unref();
+	}
+
+	private fail(error: Error) {
+		if (this.closed) return;
+		this.emit("error", error);
+		this.end();
+	}
+
+	private end() {
+		if (this.closed) return;
+		this.closed = true;
+		this.child?.kill();
+		this.emit("close");
+	}
+
+	write(data: string | Buffer) {
+		if (this.closed) return false;
+		if (!this.child) this.pending.push(data);
+		else this.child.stdin?.write(data);
+		return true;
+	}
+
+	destroy() {
+		this.end();
+	}
+
+	private unrefed = false;
+	unref() {
+		this.unrefed = true;
+		const child = this.child;
+		if (!child) return;
+		child.unref();
+		(child.stdin as unknown as { unref?(): void } | null)?.unref?.();
+		(child.stdout as unknown as { unref?(): void } | null)?.unref?.();
+	}
 }
 
 export class CodexRpcError extends Error {
@@ -114,10 +220,16 @@ export function takeFrames(buf: Buffer): { texts: string[]; rest: Buffer } {
  */
 export async function codexRpc(
 	calls: Array<[method: string, params: unknown]>,
-	opts: { socket?: string; timeoutMs?: number; experimental?: boolean } = {},
+	opts: {
+		socket?: string;
+		timeoutMs?: number;
+		experimental?: boolean;
+		/** Through `codex app-server proxy` (default: where Node can't open the socket). */
+		proxy?: boolean;
+	} = {},
 ): Promise<unknown[]> {
 	const path = opts.socket ?? codexControlSocket();
-	const sock: Socket = connect(path);
+	const sock = connectControl(path, opts.proxy);
 	const timeout = opts.timeoutMs ?? 5000;
 	let buf: Buffer = Buffer.alloc(0);
 	let upgraded = false;

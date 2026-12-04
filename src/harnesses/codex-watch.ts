@@ -1,9 +1,10 @@
-import { connect, type Socket } from "node:net";
 import { canonicalJson } from "../canonical.ts";
 import { VERSION } from "../version.ts";
 import { codexQuestions } from "./codex-interactions.ts";
 import {
+	type ControlConnection,
 	codexControlSocket,
+	connectControl,
 	frame,
 	handshake,
 	takeFrames,
@@ -224,7 +225,7 @@ export function codexResult(
 }
 
 export class CodexWatch {
-	private sock: Socket | null = null;
+	private sock: ControlConnection | null = null;
 	private connecting: Promise<boolean> | null = null;
 	private failedAt = 0;
 	private gen = 0;
@@ -416,7 +417,7 @@ export class CodexWatch {
 
 	private open(): Promise<boolean> {
 		return new Promise<boolean>((resolve) => {
-			const sock = connect(this.socketPath());
+			const sock = connectControl(this.socketPath());
 			sock.unref();
 			let buf: Buffer = Buffer.alloc(0);
 			let upgraded = false;

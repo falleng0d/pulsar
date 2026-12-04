@@ -825,6 +825,19 @@ describe("locate", () => {
 		]);
 	});
 
+	test("pi/omp folder names on Windows, as omp names them there", () => {
+		const home = "C:\\Users\\me";
+		// The drive's colon and each backslash become `-`.
+		expect(sessionFolderNames("C:\\Projects\\poe2", home)).toContain(
+			"--C--Projects-poe2--",
+		);
+		expect(sessionFolderNames("C:\\Users\\me\\.ai", home)).toContain("-.ai");
+		// The home folder compares without case, by either slash.
+		expect(sessionFolderNames("c:/users/ME/tmp", home)).toContain("-tmp");
+		expect(sessionFolderNames("C:\\Users\\me\\", home)).toContain("-");
+		expect(sessionFolderNames("C:\\Users\\meow\\x", home)).not.toContain("-x");
+	});
+
 	test("pi/omp: no session id: the file the process has open, not the newest", async () => {
 		// Two omp sessions in ~/tmp, registered as pi by an older extension
 		// (no resumeKey): lsof names the one this pid writes.

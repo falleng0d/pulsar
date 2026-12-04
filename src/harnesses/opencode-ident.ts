@@ -1,4 +1,4 @@
-import { basename } from "node:path";
+import { basename, isAbsolute } from "node:path";
 import { processSnapshot } from "../processes.ts";
 import { opencodeGet, opencodeServiceRunning } from "./opencode-api.ts";
 import type { HarnessIdent } from "./types.ts";
@@ -52,7 +52,7 @@ export async function opencodeSessionIdentity(
 	const cwd = info.location?.directory ?? info.directory;
 	return {
 		id: sessionId,
-		cwd: typeof cwd === "string" && cwd.startsWith("/") ? cwd : null,
+		cwd: typeof cwd === "string" && isAbsolute(cwd) ? cwd : null,
 		parentId: parentId ?? null,
 		title:
 			typeof info.title === "string" ? info.title.slice(0, 80) || null : null,

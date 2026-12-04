@@ -54,6 +54,8 @@ import { AcpUsageWriter, loadAcpUsage } from "../usage/acp.ts";
 import { acpTurnUsage, supportsAcpTurnUsage } from "../usage/acp-turn.ts";
 import { VibeAcpUsage } from "../usage/acp-vibe.ts";
 import { VERSION } from "../version.ts";
+import { resolveCommand } from "../win-command.ts";
+import { ownChild, preloadJobs } from "../win-job.ts";
 import {
 	AcpAddressedChildren,
 	OPENCODE_CHILD_UPDATES,
@@ -3571,11 +3573,20 @@ export async function runAcpBridge(options: AcpBridgeOptions): Promise<void> {
 	const [program, launchArgs] = (options.harness === "mistral-vibe"
 		? await vibeSteeringCommand(binary, args, cwd, env.PATH ?? "")
 		: undefined) ?? [binary, args];
-	const child = spawn(program, launchArgs, {
+	const command = await resolveCommand(program, launchArgs, env);
+	await preloadJobs();
+	const child = spawn(command.file, command.args, {
 		cwd,
 		env,
 		stdio: ["pipe", "pipe", "inherit"],
+		windowsHide: true,
+		...(command.windowsVerbatimArguments
+			? { windowsVerbatimArguments: true }
+			: {}),
 	});
+	// Windows: the provider ends with this bridge, even when the bridge is
+	// ended outright (no SIGTERM there to stop it first).
+	ownChild(child);
 	const ended = new Promise<{
 		code: number | null;
 		signal: NodeJS.Signals | null;

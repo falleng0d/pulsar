@@ -9,6 +9,7 @@ import {
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import {
 	antigravityImagesByEnvelope,
 	antigravitySource,
@@ -36,7 +37,10 @@ import { agentClient, operator, registration, startDaemon } from "./helpers.ts";
 
 const first = "11111111-1111-4111-8111-111111111111";
 const second = "22222222-2222-4222-8222-222222222222";
-const root = "/home/test/.gemini/antigravity-cli";
+/** An absolute path on this platform (C:\ on Windows). */
+const abs = (...parts: string[]) =>
+	join(process.platform === "win32" ? "C:\\" : "/", ...parts);
+const root = abs("home", "test", ".gemini", "antigravity-cli");
 const logLine = (id: string) =>
 	`I1124 22:01:02.345678 122 server.go:1287] Starting conversation update stream for ${id}`;
 
@@ -71,13 +75,13 @@ test("closed native sessions can be looked up by their exact conversation id", a
 					first,
 					JSON.stringify([
 						"https://example.com",
-						"file:///workspace/my%20project",
+						pathToFileURL(abs("workspace", "my project")).href,
 					]),
 					"Saved work",
 					"2026-11-25 05:52:41.955703+00:00",
 				);
 			expect(await readAntigravitySession(first, conversations)).toEqual({
-				cwd: "/workspace/my project",
+				cwd: abs("workspace", "my project"),
 				name: "Saved work",
 				lastSeen: 1795585961955,
 			});
@@ -103,14 +107,19 @@ test("Antigravity uses only its open conversation databases and own CLI log", ()
 	])
 		expect(nativeAntigravityProcess(args)).toBe(false);
 	expect(nativeAntigravityProcess("agy --remote-control")).toBe(true);
-	const conversations = `${root}/conversations`;
-	const log = `${root}/log/cli-20261124_220102.log`;
+	const conversations = join(root, "conversations");
+	const log = join(root, "log", "cli-20261124_220102.log");
 	expect(
 		antigravityFiles(
-			`fcwd\nn/project\nf1\nn${log}\nf2\nn${log}\nf3\nn${conversations}/${first}.db\nf4\nn${conversations}/${second}.db\nf5\nn/unrelated/${first}.db`,
+			`fcwd\nn${abs("project")}\nf1\nn${log}\nf2\nn${log}\nf3\nn${join(conversations, `${first}.db`)}\nf4\nn${join(conversations, `${second}.db`)}\nf5\nn${abs("unrelated", `${first}.db`)}`,
 			conversations,
 		),
-	).toEqual({ cwd: "/project", sessions: [first, second], presence: [], log });
+	).toEqual({
+		cwd: abs("project"),
+		sessions: [first, second],
+		presence: [],
+		log,
+	});
 	expect(
 		antigravityActiveConversation(
 			`${logLine(first)}\n${logLine(second)}\n${logLine(first)} untrusted trailing text`,
@@ -174,45 +183,49 @@ test("the Antigravity scan can verify native PIDs when the all-argv snapshot fai
 	expect(commands).toEqual([
 		["-p", "131,130", "-o", "pid=,ppid=,lstart=,args="],
 	]);
-	const active = `${root}/presence/${first}.lock`;
-	const ambiguous = `${root}/presence/${second}.lock`;
+	const active = join(root, "presence", `${first}.lock`);
+	const ambiguous = join(root, "presence", `${second}.lock`);
 	expect(
 		parseAntigravityPresenceOwners(
-			`p130\nn${active}\np131\nn${active}\nn${ambiguous}\np133\nn/tmp/${first}.lock`,
+			`p130\nn${active}\np131\nn${active}\nn${ambiguous}\np133\nn${abs("tmp", `${first}.lock`)}`,
 			[active, ambiguous],
 		),
 	).toEqual(new Map([[130, first]]));
 });
 
-test("the wake verifier asks ps for only the addressed native PID", async () => {
-	let argv = "/opt/bin/agy --continue";
-	const requests: string[][] = [];
-	const run = async (_command: string, args: string[]) => {
-		requests.push(args);
-		return { ok: true, stdout: argv, code: 0, timedOut: false, error: null };
-	};
-	expect(await nativeAntigravityPid(19, run)).toBe(true);
-	expect(requests).toEqual([["-p", "19", "-o", "args="]]);
-	argv = "agy acp --stdio";
-	expect(await nativeAntigravityPid(19, run)).toBe(false);
-	expect(await nativeAntigravityPid(-1, run)).toBe(false);
-	expect(requests).toHaveLength(2);
-});
+// Windows reads the process table instead of running ps.
+test.skipIf(process.platform === "win32")(
+	"the wake verifier asks ps for only the addressed native PID",
+	async () => {
+		let argv = "/opt/bin/agy --continue";
+		const requests: string[][] = [];
+		const run = async (_command: string, args: string[]) => {
+			requests.push(args);
+			return { ok: true, stdout: argv, code: 0, timedOut: false, error: null };
+		};
+		expect(await nativeAntigravityPid(19, run)).toBe(true);
+		expect(requests).toEqual([["-p", "19", "-o", "args="]]);
+		argv = "agy acp --stdio";
+		expect(await nativeAntigravityPid(19, run)).toBe(false);
+		expect(await nativeAntigravityPid(-1, run)).toBe(false);
+		expect(requests).toHaveLength(2);
+	},
+);
 
 test("Antigravity detects an open conversation in a different native store", async () => {
-	const local = "/home/local/.gemini/antigravity-cli";
-	const foreign = "/home/scratch/.gemini/antigravity-cli";
+	const local = abs("home", "local", ".gemini", "antigravity-cli");
+	const foreign = abs("home", "scratch", ".gemini", "antigravity-cli");
 	const conversations = join(local, "conversations");
-	const foreignLock = `f80\nn${foreign}/presence/${first}.lock`;
+	const foreignLock = `f80\nn${join(foreign, "presence", `${first}.lock`)}`;
 	expect(await antigravitySession(foreignLock, conversations)).toMatchObject({
 		sessionId: null,
 		foreignStore: true,
 	});
 	for (const localEvidence of [
-		`f81\nn${local}/presence/${second}.lock`,
-		`f81\nn${local}/conversations/${second}.db`,
-		`f2\nn${local}/log/cli-20261124_220102.log`,
-		`f81\nn/home/other/.gemini/antigravity-cli/presence/${first}.lock`,
+		`f81\nn${join(local, "presence", `${second}.lock`)}`,
+		`f81\nn${join(local, "conversations", `${second}.db`)}`,
+		`f2\nn${join(local, "log", "cli-20261124_220102.log")}`,
+		`f81\nn${abs("home", "other", ".gemini", "antigravity-cli", "presence", `${first}.lock`)}`,
 	]) {
 		expect(
 			(
@@ -226,7 +239,7 @@ test("Antigravity detects an open conversation in a different native store", asy
 	expect(
 		(
 			await antigravitySession(
-				`f80\nn/work/presence/${first}.lock`,
+				`f80\nn${abs("work", "presence", `${first}.lock`)}`,
 				conversations,
 			)
 		).foreignStore,
@@ -241,12 +254,12 @@ test("an idle Antigravity session can close its database and keep its own log op
 		mkdirSync(join(dir, "log"));
 		const log = join(dir, "log", "cli-20261124_220102.log");
 		writeFileSync(log, logLine(first));
-		const fds = `fcwd\nn/work\nf2\nn${log}`;
+		const fds = `fcwd\nn${abs("work")}\nf2\nn${log}`;
 		expect((await antigravitySession(fds, db)).sessionId).toBeNull();
 		writeFileSync(join(db, `${first}.db`), "");
 		expect((await antigravitySession(fds, db)).sessionId).toBe(first);
 		expect(
-			(await antigravitySession(`${fds}\nf3\nn${db}/${second}.db`, db))
+			(await antigravitySession(`${fds}\nf3\nn${join(db, `${second}.db`)}`, db))
 				.sessionId,
 		).toBeNull();
 	} finally {

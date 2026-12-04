@@ -1,8 +1,9 @@
 import { constants } from "node:fs";
-import { access, mkdtemp, rm, stat } from "node:fs/promises";
+import { access, mkdtemp, rm } from "node:fs/promises";
 import { platform, tmpdir } from "node:os";
-import { delimiter, join, resolve } from "node:path";
+import { join } from "node:path";
 import { exec } from "../exec.ts";
+import { findExecutable } from "../win-command.ts";
 import {
 	type HostedPage,
 	type HostedProvider,
@@ -46,20 +47,9 @@ function safeUrl(v: unknown, host: string, prefix: string): string | null {
 	}
 }
 
-async function which(cmd: string) {
-	for (const dir of (process.env.PATH ?? "").split(delimiter).filter(Boolean)) {
-		const file = resolve(dir, cmd);
-		if (
-			await access(file, constants.X_OK)
-				.then(() => stat(file))
-				.then(
-					(info) => info.isFile(),
-					() => false,
-				)
-		)
-			return file;
-	}
-	return null;
+/** The CLI on PATH: an executable file; on Windows through PATHEXT (`gh.exe`, npm's `codex.cmd`). */
+function which(cmd: string) {
+	return findExecutable(cmd);
 }
 
 async function cliEnvironment(): Promise<NodeJS.ProcessEnv> {

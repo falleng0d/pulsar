@@ -22,10 +22,18 @@ export function sessionFolderNames(cwd: string, home = homedir()): string[] {
 		const nodots = strict.replace(/\./g, "-");
 		return [...new Set([plain, strict, nodots])];
 	};
-	const names = forms(cwd).map((d) => `--${d}--`);
-	if (cwd === home) names.push("-");
-	else if (cwd.startsWith(`${home}/`))
-		for (const d of forms(cwd.slice(home.length))) names.push(`-${d}`);
+	// Windows paths (`C:\Projects\x` is `--C--Projects-x--`, the strict form):
+	// either slash, and the home folder matched without case.
+	const windows = /^(?:[A-Za-z]:[\\/]|\\\\)/.test(home);
+	const norm = (p: string) =>
+		windows ? p.replace(/\\/g, "/").replace(/(?<=.)\/+$/, "") : p;
+	const fold = (p: string) => (windows ? p.toLowerCase() : p);
+	const dir = norm(cwd);
+	const base = norm(home);
+	const names = forms(dir).map((d) => `--${d}--`);
+	if (fold(dir) === fold(base)) names.push("-");
+	else if (fold(dir).startsWith(`${fold(base)}/`))
+		for (const d of forms(dir.slice(base.length))) names.push(`-${d}`);
 	return [...new Set(names)];
 }
 
@@ -33,7 +41,11 @@ export function sessionFolderNames(cwd: string, home = homedir()): string[] {
 export type OpenFiles = (pid: number) => Promise<string[]>;
 
 const lsofOpenFiles: OpenFiles = async (pid) => {
-	if (process.platform === "win32") return [];
+	if (process.platform === "win32") {
+		const { windowsOpenFiles } = await import("../win-files.ts");
+		const files = (await windowsOpenFiles([pid]))?.get(pid) ?? [];
+		return files.filter((f) => f.fd !== "cwd").map((f) => f.path);
+	}
 	const r = await exec("lsof", ["-n", "-P", "-w", "-Fn", "-p", String(pid)], {
 		timeoutMs: 3000,
 		maxBuffer: 4 * 1024 * 1024,

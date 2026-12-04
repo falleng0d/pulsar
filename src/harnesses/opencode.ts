@@ -118,6 +118,14 @@ async function processCwds(
 		// Not readable in /proc (another user, a hardened /proc): ask lsof.
 		want = want.filter((_, i) => !read[i]);
 	}
+	if (want.length > 0 && process.platform === "win32") {
+		const { windowsProcessCwd } = await import("../win-processes.ts");
+		for (const pid of want) {
+			const cwd = await windowsProcessCwd(pid);
+			if (cwd) cwdCache.set(pid, cwd);
+		}
+		want = [];
+	}
 	if (want.length > 0) {
 		// `-a -d cwd`: only the cwd entry of each process; exits 1 when one is gone.
 		const args = ["-a", "-d", "cwd", "-Fpn", "-p", want.join(",")];

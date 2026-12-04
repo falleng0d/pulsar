@@ -1,6 +1,8 @@
 import { constants } from "node:fs";
 import { access, open } from "node:fs/promises";
 import { basename, delimiter, isAbsolute, resolve } from "node:path";
+import { inflateRawSync } from "node:zlib";
+import { findExecutable } from "../win-command.ts";
 
 export const VIBE_CHILD_HISTORY = "pulsar.vibe.childHistory";
 export const VIBE_CHILD_RESTORE_METHOD = "_pulsar/vibe/restore_children";
@@ -190,6 +192,105 @@ if __name__ == "__main__":
     sys.exit(main())
 `;
 
+/**
+ * The Python and the console script inside a Windows launcher `.exe`, as
+ * uv writes it (the launcher, a zip holding `__main__.py` with a `#!python`
+ * line, the Python path, its length and `UVSC`) or as pip's distlib does (the
+ * launcher, a `#!python` line, then the zip). Null for anything else.
+ */
+export function windowsLauncherScript(
+	exe: Buffer,
+): { python: string; script: string } | null {
+	const eocd = exe.lastIndexOf(Buffer.from("PK\x05\x06", "latin1"));
+	if (eocd < 0 || eocd + 22 > exe.length) return null;
+	const entries = exe.readUInt16LE(eocd + 10);
+	const cdSize = exe.readUInt32LE(eocd + 12);
+	const cdOffset = exe.readUInt32LE(eocd + 16);
+	const zipStart = eocd - cdSize - cdOffset;
+	if (entries !== 1 || zipStart < 0) return null;
+	const cd = eocd - cdSize;
+	if (exe.readUInt32LE(cd) !== 0x02014b50) return null;
+	const method = exe.readUInt16LE(cd + 10);
+	const size = exe.readUInt32LE(cd + 20);
+	const nameLength = exe.readUInt16LE(cd + 28);
+	if (exe.toString("utf8", cd + 46, cd + 46 + nameLength) !== "__main__.py")
+		return null;
+	const local = zipStart + exe.readUInt32LE(cd + 42);
+	if (local + 30 > exe.length || exe.readUInt32LE(local) !== 0x04034b50)
+		return null;
+	const start =
+		local + 30 + exe.readUInt16LE(local + 26) + exe.readUInt16LE(local + 28);
+	if (start + size > cd || size > 64 * 1024) return null;
+	const data = exe.subarray(start, start + size);
+	let text: string;
+	if (method === 0) text = data.toString("utf8");
+	else if (method === 8) text = inflateRawSync(data).toString("utf8");
+	else return null;
+	text = text.replaceAll("\r\n", "\n");
+	const tail = exe.subarray(eocd + 22);
+	if (tail.length >= 8 && tail.subarray(-4).toString("latin1") === "UVSC") {
+		// uv: the script starts with its `#!python` line.
+		const shebang = /^#!([^\n]+)\n/.exec(text);
+		const length = tail.readUInt32LE(tail.length - 8);
+		const python = tail.toString(
+			"utf8",
+			tail.length - 8 - length,
+			tail.length - 8,
+		);
+		if (!shebang || shebang[1] !== python || length + 8 !== tail.length)
+			return null;
+		return { python, script: text.slice(shebang[0].length) };
+	}
+	// distlib: `#!python` right before the zip.
+	if (tail.length) return null;
+	const before = exe
+		.subarray(Math.max(0, zipStart - 1024), zipStart)
+		.toString("utf8")
+		.replaceAll("\r\n", "\n");
+	const shebang = /#!([^\n]+)\n$/.exec(before);
+	if (!shebang) return null;
+	return { python: shebang[1]!.replace(/^"(.*)"$/, "$1"), script: text };
+}
+
+/** Windows: a stock `vibe-acp.exe` (uv or pip) runs its script under its own Python, steered. */
+async function windowsVibeCommand(
+	command: string,
+	cwd: string,
+	path: string,
+): Promise<[string, string[]] | undefined> {
+	const name = basename(command.replace(/\\/g, "/")).replace(/\.exe$/i, "");
+	if (name !== "vibe-acp") return;
+	// The same file a launch would start.
+	const exe = await findExecutable(
+		/[\\/]/.test(command) ? resolve(cwd, command) : command,
+		{ ...process.env, PATH: path },
+		"win32",
+	);
+	if (!exe || !/\.exe$/i.test(exe)) return;
+	const file = await open(exe, constants.O_RDONLY).catch(() => undefined);
+	if (!file) return;
+	try {
+		const stat = await file.stat();
+		if (!stat.isFile() || stat.size > 4 * 1024 * 1024) return;
+		const { bytesRead, buffer } = await file.read(Buffer.alloc(stat.size));
+		const found = windowsLauncherScript(buffer.subarray(0, bytesRead));
+		if (
+			!found ||
+			!isAbsolute(found.python) ||
+			!/[\\/]pythonw?(?:\d+(?:\.\d+)?)?\.exe$/i.test(found.python) ||
+			found.script.replaceAll("'", '"') !== stockConsoleScript
+		)
+			return;
+		await access(found.python, constants.F_OK);
+		// Python runs the zip inside the launcher as the script.
+		return [found.python, ["-P", "-c", launcher, exe]];
+	} catch {
+		return;
+	} finally {
+		await file.close();
+	}
+}
+
 /** Recognize the stock pip/uv console script without executing shell wrappers. */
 export async function vibeSteeringCommand(
 	command: string,
@@ -197,6 +298,8 @@ export async function vibeSteeringCommand(
 	cwd: string,
 	path: string,
 ): Promise<[string, string[]] | undefined> {
+	if (process.platform === "win32")
+		return args.length ? undefined : windowsVibeCommand(command, cwd, path);
 	if (args.length || basename(command) !== "vibe-acp") return;
 	const candidates = command.includes("/")
 		? [resolve(cwd, command)]
