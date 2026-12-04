@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
-import { open } from "node:fs/promises";
+import { openNoFollow } from "./no-follow.ts";
 import type { UploadedImage } from "./upload-images.ts";
 
 export interface UploadedImageContent {
@@ -26,12 +26,11 @@ export async function readVerifiedUpload(
 ): Promise<Buffer> {
 	if (image.expiresAt <= Date.now())
 		throw new Error("An uploaded file expired. Attach it again.");
-	const file = await open(
-		image.path,
-		constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
-	).catch(() => {
-		throw new Error("An uploaded image is unavailable. Attach it again.");
-	});
+	const file = await openNoFollow(image.path, constants.O_NONBLOCK).catch(
+		() => {
+			throw new Error("An uploaded image is unavailable. Attach it again.");
+		},
+	);
 	try {
 		const stat = await file.stat();
 		if (!stat.isFile() || stat.size !== image.size)

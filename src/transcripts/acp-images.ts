@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
-import { lstat, open } from "node:fs/promises";
+import { lstat } from "node:fs/promises";
 import { join } from "node:path";
+import { openNoFollow } from "../no-follow.ts";
 import {
 	DOCUMENT_MAX_BYTES,
 	IMAGE_MAX_BYTES,
@@ -78,9 +79,9 @@ export async function readAcpMedia(
 	const directory = acpImageDirectory(transcript, value.scope);
 	try {
 		if (!(await lstat(directory)).isDirectory()) return null;
-		const file = await open(
+		const file = await openNoFollow(
 			join(directory, value.digest),
-			constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+			constants.O_NONBLOCK,
 		);
 		try {
 			const st = await file.stat();

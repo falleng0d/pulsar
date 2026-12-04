@@ -1,8 +1,9 @@
 import { constants } from "node:fs";
-import { type FileHandle, open, realpath } from "node:fs/promises";
+import { type FileHandle, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import type { ContentBlock } from "@agentclientprotocol/sdk";
+import { openNoFollow } from "../no-follow.ts";
 
 const MAX_APPEND = 32 * 1024 * 1024;
 const UUID = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
@@ -68,10 +69,7 @@ export class QwenSteeringInput {
 		if (!UUID.test(session)) return;
 		const { canonical, directory } = await qwenProject(cwd, env);
 		const path = join(directory, "chats", `${session}.jsonl`);
-		const journal = await open(
-			path,
-			constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
-		);
+		const journal = await openNoFollow(path, constants.O_NONBLOCK);
 		try {
 			const stat = await journal.stat();
 			if (!stat.isFile()) throw new Error("Qwen session journal unavailable");

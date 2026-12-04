@@ -1,7 +1,8 @@
 import { constants } from "node:fs";
-import { open, realpath } from "node:fs/promises";
+import { realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
+import { openNoFollow } from "../no-follow.ts";
 
 /** Dirac 0.6.3 looks for slash commands anywhere after whitespace in user
  * steering. Keep such input on the existing regular-prompt path. */
@@ -10,10 +11,7 @@ export function diracWhisperText(text: string) {
 }
 
 async function readJournal(path: string, limit: number, tail = false) {
-	const handle = await open(
-		path,
-		constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
-	);
+	const handle = await openNoFollow(path, constants.O_NONBLOCK);
 	try {
 		const stat = await handle.stat();
 		if (!stat.isFile()) throw new Error("Invalid Dirac journal");

@@ -261,7 +261,7 @@ function runOnce(
 			execFile(
 				bin,
 				args,
-				{ timeout: timeoutMs, maxBuffer: 32 * 1024 * 1024 },
+				{ timeout: timeoutMs, maxBuffer: 32 * 1024 * 1024, windowsHide: true },
 				(err, stdout, stderr) => {
 					const missing =
 						(err as NodeJS.ErrnoException | null)?.code === "ENOENT";

@@ -1,6 +1,7 @@
 import { constants } from "node:fs";
 import { open, stat } from "node:fs/promises";
 import { join } from "node:path";
+import { openNoFollow } from "../no-follow.ts";
 import { acpImageDirectory } from "../transcripts/acp-images.ts";
 import type {
 	TranscriptEvent,
@@ -65,10 +66,7 @@ export function nativeChildEdits(
 				const tool = event.tool!;
 				try {
 					const path = join(directory, tool.callId);
-					const marker = await open(
-						path,
-						constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
-					);
+					const marker = await openNoFollow(path, constants.O_NONBLOCK);
 					let location: string;
 					try {
 						const meta = await marker.stat();

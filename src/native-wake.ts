@@ -52,6 +52,7 @@ export async function startNativeWake(
 		detached: true,
 		stdio: ["ignore", "ignore", "ignore", "ipc"],
 		execArgv: [],
+		windowsHide: true,
 	});
 	worker.on("error", () => {});
 	await new Promise<void>((resolve, reject) =>

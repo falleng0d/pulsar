@@ -1,6 +1,7 @@
 import { constants } from "node:fs";
-import { open, opendir, realpath } from "node:fs/promises";
+import { opendir, realpath } from "node:fs/promises";
 import { join } from "node:path";
+import { openNoFollow } from "../no-follow.ts";
 import type { Agent } from "../types.ts";
 import { hash, MAX_CHILDREN } from "./acp-child-index.ts";
 import { qwenProject } from "./acp-qwen-steering.ts";
@@ -24,10 +25,7 @@ type Directory = NonNullable<Awaited<ReturnType<typeof qwenChildDirectory>>>;
 
 // Read only the metadata or first complete native journal record, from regular files.
 async function header(path: string, firstLine: boolean) {
-	const file = await open(
-		path,
-		constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
-	);
+	const file = await openNoFollow(path, constants.O_NONBLOCK);
 	try {
 		const info = await file.stat();
 		const limit = firstLine ? 256 * 1024 : 64 * 1024;

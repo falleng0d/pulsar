@@ -1,13 +1,15 @@
-import { lstat, readFile } from "node:fs/promises";
+import { lstat, readdir, readFile } from "node:fs/promises";
 import { basename, dirname } from "node:path";
 import { exec } from "../exec.ts";
-import { processStart } from "../processes.ts";
+import { ipcEndpoint } from "../ipc.ts";
+import { processSnapshot, processStart } from "../processes.ts";
 
 /** A listening Pulsar socket and its daemon lock tie an ancestor to a
  * particular instance. Ordinary terminal processes have no such ancestor. */
 export async function foreignDiscoveryPids(pids: number[], socket: string) {
 	const foreign = new Set<number>();
-	if (!pids.length || process.platform === "win32") return foreign;
+	if (!pids.length) return foreign;
+	if (process.platform === "win32") return windowsForeignPids(pids, socket);
 	// Ancestry needs no command lines or environment. Keep this independent
 	// of the argv snapshot, which can lag a newly started harness.
 	const snapshot = await exec("ps", ["-axo", "pid=,ppid="], {
@@ -95,6 +97,64 @@ export async function foreignDiscoveryPids(pids: number[], socket: string) {
 	for (const [pid, parents] of chains) {
 		const owner = parents.find((p) => owners.has(p));
 		if (owner !== undefined && owners.get(owner) === false) foreign.add(pid);
+	}
+	return foreign;
+}
+
+/** Pipe servers by name, briefly: a daemon keeps its pipe for its life. */
+const pipeServers = new Map<string, { pid: number | null; at: number }>();
+const PIPE_SERVER_MS = 30_000;
+
+/**
+ * Windows: every daemon's endpoint is a named pipe `pulsar-<hash>` (ipc.ts).
+ * An ancestor serving another daemon's pipe ties the process to that
+ * instance; this daemon (it serves ours) ties it to this one. The nearest
+ * of either up the tree decides, as the socket holders do on Unix.
+ */
+async function windowsForeignPids(pids: number[], socket: string) {
+	const foreign = new Set<number>();
+	const ours = basename(ipcEndpoint(socket)).toLowerCase();
+	let names: string[];
+	try {
+		names = (await readdir("\\\\.\\pipe\\")).filter(
+			(n) => /^pulsar-[0-9a-f]{32}$/i.test(n) && n.toLowerCase() !== ours,
+		);
+	} catch {
+		return foreign;
+	}
+	if (!names.length) return foreign;
+	const now = Date.now();
+	const ask = names.filter((n) => {
+		const hit = pipeServers.get(n);
+		return !hit || now - hit.at >= PIPE_SERVER_MS;
+	});
+	if (ask.length) {
+		const { windowsPipeServers } = await import("../win-files.ts");
+		for (const [name, pid] of (await windowsPipeServers(ask)) ?? [])
+			pipeServers.set(name, { pid, at: now });
+	}
+	if (pipeServers.size > 256)
+		for (const name of pipeServers.keys())
+			if (!names.includes(name)) pipeServers.delete(name);
+	const hosts = new Set(
+		names
+			.map((n) => pipeServers.get(n)?.pid)
+			.filter((p): p is number => !!p && p !== process.pid),
+	);
+	if (!hosts.size) return foreign;
+	const table = await processSnapshot(2000, "background");
+	for (const pid of pids) {
+		for (
+			let p = pid, hops = 0;
+			p > 4 && hops < 32;
+			p = table.get(p)?.ppid ?? 0, hops++
+		) {
+			if (p === process.pid) break;
+			if (hosts.has(p)) {
+				foreign.add(pid);
+				break;
+			}
+		}
 	}
 	return foreign;
 }

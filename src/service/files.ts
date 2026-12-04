@@ -1,5 +1,4 @@
-import { constants } from "node:fs";
-import { lstat, open, readdir, realpath, stat } from "node:fs/promises";
+import { lstat, readdir, realpath, stat } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import { insideRepo } from "../changes/read.ts";
 import { runGit } from "../git-write.ts";
@@ -10,6 +9,7 @@ import type {
 	FileSearch,
 	FileTree,
 } from "../http/wire.ts";
+import { openNoFollow } from "../no-follow.ts";
 import { RpcError } from "../rpc.ts";
 import { sniffImage } from "../transcripts/tailer.ts";
 import type { Principal } from "./caller.ts";
@@ -483,7 +483,7 @@ async function readFolder(
 
 /** The first `n` bytes of a file (a regular file, not a link). */
 async function readHead(file: string, n: number): Promise<Buffer> {
-	const fh = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW);
+	const fh = await openNoFollow(file);
 	try {
 		const buf = Buffer.alloc(n);
 		let got = 0;

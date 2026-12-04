@@ -1,5 +1,6 @@
 import { constants } from "node:fs";
 import { open, rename, rm } from "node:fs/promises";
+import { openNoFollow } from "../no-follow.ts";
 import { parsePush } from "../push-frame.ts";
 import type { TranscriptEvent } from "../transcripts/types.ts";
 import type { AcpMediaRef, AcpMediaWriter } from "./acp-media.ts";
@@ -92,10 +93,7 @@ export async function restoreAntigravityReplayMedia(
 	toolLookup?: Parameters<typeof recoverAntigravityToolMedia>[4],
 ) {
 	if (!ANTIGRAVITY_SESSION_ID.test(session) || !bytes || bytes > limit) return;
-	const original = await open(
-		stage,
-		constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
-	);
+	const original = await openNoFollow(stage, constants.O_NONBLOCK);
 	const buffer = Buffer.alloc(bytes);
 	try {
 		const st = await original.stat();

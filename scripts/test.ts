@@ -22,7 +22,7 @@ const CACHE = join(ROOT, ".cache/test-times.json");
 
 const filters = process.argv.slice(2);
 const files = [...new Bun.Glob("**/*.test.{ts,tsx}").scanSync({ cwd: ROOT })]
-	.filter((f) => !/(^|\/)(node_modules|dist)\//.test(f))
+	.filter((f) => !/(^|[\\/])(node_modules|dist)[\\/]/.test(f))
 	.filter((f) => filters.length === 0 || filters.some((x) => f.includes(x)))
 	.sort();
 if (files.length === 0) {

@@ -19,6 +19,7 @@ import type {
 	AttachmentSaved,
 	AttachmentUpload,
 } from "../http/wire.ts";
+import { openNoFollow } from "../no-follow.ts";
 import { RpcError } from "../rpc.ts";
 import { sniffImage } from "../transcripts/tailer.ts";
 import type { UploadedImage } from "../upload-images.ts";
@@ -661,10 +662,9 @@ export class Attachments {
 
 /** Check the stored receipt again before revealing the path to the parent. */
 async function checkForwardFile(saved: UploadedImage): Promise<boolean> {
-	const file = await open(
-		saved.path,
-		constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
-	).catch(() => null);
+	const file = await openNoFollow(saved.path, constants.O_NONBLOCK).catch(
+		() => null,
+	);
 	if (!file) return false;
 	try {
 		const st = await file.stat();

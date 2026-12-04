@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import { constants, type Stats } from "node:fs";
-import { lstat, open, readlink, realpath } from "node:fs/promises";
+import type { Stats } from "node:fs";
+import { lstat, readlink, realpath } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, sep } from "node:path";
 import { exec, type Lane } from "../exec.ts";
 import type {
@@ -11,6 +11,7 @@ import type {
 	ChangesSummary,
 	FileDiff,
 } from "../http/wire.ts";
+import { openNoFollow } from "../no-follow.ts";
 
 /**
  * What an agent's worktree has dirty, read with git. Read-only and safe to
@@ -470,7 +471,7 @@ async function readUntracked(
 				};
 			budget.left -= st.size;
 		}
-		const fh = await open(abs, constants.O_RDONLY | constants.O_NOFOLLOW);
+		const fh = await openNoFollow(abs);
 		let buf: Buffer;
 		try {
 			buf = await fh.readFile();

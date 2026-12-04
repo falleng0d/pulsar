@@ -4,23 +4,48 @@ export interface ProcessInfo {
 	pid: number;
 	ppid: number;
 	args: string;
+	/** The executable's full path, where the table knows it (Windows); `args` holds a form for matching. */
+	exe?: string;
 }
 
 /**
- * One fresh `ps` call; every process keyed by pid. Empty when `ps` fails.
- * Agent-side code (MCP server, hook, CLI) uses this; the daemon shares
- * `processSnapshot`.
+ * Every process keyed by pid, or null when the table could not be read:
+ * `ps` on Unix, src/win-processes.ts on Windows.
  */
-export async function processTable(): Promise<Map<number, ProcessInfo>> {
-	if (process.platform === "win32") return new Map();
+async function readTable(lane: Lane): Promise<Map<number, ProcessInfo> | null> {
+	if (process.platform === "win32") {
+		const { windowsProcesses } = await import("./win-processes.ts");
+		const rows = await windowsProcesses(lane);
+		if (!rows) return null;
+		return new Map(
+			rows.map((r) => [
+				r.pid,
+				{
+					pid: r.pid,
+					ppid: r.ppid,
+					args: r.args,
+					...(r.exe ? { exe: r.exe } : {}),
+				},
+			]),
+		);
+	}
 	// Bounded: ps can stall on a busy machine (reading the args of processes
 	// in odd states).
 	const r = await exec("ps", ["-axo", "pid=,ppid=,args="], {
 		maxBuffer: 32 * 1024 * 1024,
 		timeoutMs: 5000,
-		lane: "user",
+		lane,
 	});
-	return r.ok ? parsePs(r.stdout) : new Map();
+	return r.ok ? parsePs(r.stdout) : null;
+}
+
+/**
+ * One fresh read of the process table; every process keyed by pid. Empty
+ * when it fails. Agent-side code (MCP server, hook, CLI) uses this; the
+ * daemon shares `processSnapshot`.
+ */
+export async function processTable(): Promise<Map<number, ProcessInfo>> {
+	return (await readTable("user")) ?? new Map();
 }
 
 function parsePs(out: string): Map<number, ProcessInfo> {
@@ -69,18 +94,12 @@ export function freshProcessSnapshot(
 	maxAgeMs = 2000,
 	lane: Lane = "background",
 ): Promise<Map<number, ProcessInfo> | null> {
-	if (process.platform === "win32") return Promise.resolve(new Map());
 	// A clock set back makes the age negative: stale, not fresh forever.
 	const age = snapshot ? Date.now() - snapshot.at : -1;
 	if (snapshot && age >= 0 && age < maxAgeMs)
 		return Promise.resolve(snapshot.table);
-	pending ??= exec("ps", ["-axo", "pid=,ppid=,args="], {
-		maxBuffer: 32 * 1024 * 1024,
-		timeoutMs: 5000,
-		lane,
-	})
-		.then((r) => {
-			const table = r.ok ? parsePs(r.stdout) : null;
+	pending ??= readTable(lane)
+		.then((table) => {
 			if (!table?.size) {
 				snapshot = null;
 				return null;
@@ -115,6 +134,10 @@ export async function processStart(
 	pid: number,
 	lane: Lane = "user",
 ): Promise<string | null> {
+	if (process.platform === "win32") {
+		const { windowsProcessStart } = await import("./win-processes.ts");
+		return windowsProcessStart(pid, lane);
+	}
 	// A fixed zone and locale: lstart is printed in both, and every caller
 	// (a daemon, a client, a shell with its own TZ) must read the same text.
 	// Generous: it runs before the daemon serves, and a timeout reads as
