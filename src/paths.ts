@@ -1,6 +1,7 @@
 import { lstat, mkdir, readdir, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { usesPipe } from "./ipc.ts";
 import { lazyCrypto } from "./lazy.ts";
 
 /**
@@ -19,7 +20,44 @@ export function stateDir(): string {
 
 /** Recreate private state directories if they have been removed since the last use. */
 export async function ensureDir(dir: string): Promise<void> {
-	await mkdir(dir, { recursive: true, mode: 0o700 });
+	const created = await mkdir(dir, { recursive: true, mode: 0o700 });
+	// Windows ignores the mode: a new folder inherits its parent's access
+	// list, which outside the user's profile may let other accounts in.
+	if (created && process.platform === "win32") await makePrivate(created);
+}
+
+/**
+ * The access list `mode: 0o700` means on Unix: this user, plus SYSTEM and
+ * Administrators as in every profile folder; nothing inherited from the
+ * parent. The folders below inherit it.
+ */
+export function privateAclArgs(dir: string, user: string): string[] {
+	return [
+		dir,
+		"/inheritance:r",
+		"/grant:r",
+		`${user}:(OI)(CI)F`,
+		"*S-1-5-18:(OI)(CI)F",
+		"*S-1-5-32-544:(OI)(CI)F",
+	];
+}
+
+async function makePrivate(dir: string): Promise<void> {
+	const user = process.env.USERNAME;
+	if (!user) return;
+	const account = process.env.USERDOMAIN
+		? `${process.env.USERDOMAIN}\\${user}`
+		: user;
+	// Loaded here: the hook and MCP server import this module and stay small.
+	const { execFile } = await import("node:child_process");
+	await new Promise<void>((done) =>
+		execFile(
+			"icacls",
+			privateAclArgs(dir, account),
+			{ timeout: 10_000, windowsHide: true },
+			() => done(),
+		),
+	);
 }
 
 /** The state folder, created when missing. */
@@ -44,7 +82,8 @@ export const MAX_SOCKET_PATH = 103;
 export function socketPath(): string {
 	const state = stateDir();
 	const path = join(state, "bus.sock");
-	if (Buffer.byteLength(path) <= MAX_SOCKET_PATH) return path;
+	// A Windows pipe name is a hash of the path, so any length binds.
+	if (usesPipe() || Buffer.byteLength(path) <= MAX_SOCKET_PATH) return path;
 	return shortSocketPath(state);
 }
 

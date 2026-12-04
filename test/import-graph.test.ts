@@ -7,7 +7,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 
 const SRC = join(import.meta.dir, "..", "src");
 
@@ -40,7 +40,8 @@ function graph(entry: string): Set<string> {
 	const walk = (file: string) => {
 		if (seen.has(file)) return;
 		seen.add(file);
-		if (!file.startsWith("/")) return;
+		// Packages and builtins are leaves; a module is a path (C:\… on Windows).
+		if (!isAbsolute(file)) return;
 		for (const spec of staticImports(file))
 			walk(spec.startsWith(".") ? resolve(dirname(file), spec) : spec);
 	};
@@ -48,7 +49,8 @@ function graph(entry: string): Set<string> {
 	return seen;
 }
 
-const rel = (s: string) => (s.startsWith(SRC) ? s.slice(SRC.length + 1) : s);
+const rel = (s: string) =>
+	s.startsWith(SRC) ? s.slice(SRC.length + 1).replace(/\\/g, "/") : s;
 
 const FORBIDDEN = [
 	/^zod/,
@@ -83,6 +85,7 @@ describe("startup import graphs", () => {
 			.filter((m) => m.endsWith(".ts"));
 		expect(loaded.sort()).toEqual([
 			"hook.ts",
+			"ipc.ts",
 			"lazy.ts",
 			"paths.ts",
 			"rpc.ts",

@@ -97,6 +97,8 @@ export function readFrames(socket: Socket, onFrame: (f: Frame) => void) {
 			}
 		}
 	});
+	// A socket that finished the Windows pipe handshake arrives paused.
+	if (socket.isPaused?.()) socket.resume();
 }
 
 export class RpcError extends Error {

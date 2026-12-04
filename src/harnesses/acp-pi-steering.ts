@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { connect, createServer, type Server, type Socket } from "node:net";
+import { ipcEndpoint } from "../ipc.ts";
 import { readFrames, writeFrame } from "../rpc.ts";
 
 export const PI_ACP_STEERING = "PULSAR_PI_ACP_STEERING";
@@ -89,7 +90,7 @@ export class PiAcpSteering {
 	async listen() {
 		await new Promise<void>((resolve, reject) => {
 			this.server.once("error", reject);
-			this.server.listen(this.path, () => {
+			this.server.listen(ipcEndpoint(this.path), () => {
 				this.server.off("error", reject);
 				resolve();
 			});
@@ -173,7 +174,7 @@ export async function bindPiAcpHost(
 		return false;
 	const session = initial?.sessionManager?.getSessionId?.();
 	if (!session || !initial?.isIdle) return true;
-	const socket = connect(path);
+	const socket = connect(ipcEndpoint(path));
 	let ctx = initial;
 	let pending: string | undefined;
 	let running = false;

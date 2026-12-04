@@ -1,4 +1,5 @@
-import { connect, type Socket } from "node:net";
+import type { Socket } from "node:net";
+import { connectIpc } from "./ipc.ts";
 import { checkedSocketPath } from "./paths.ts";
 import { type Frame, readFrames, writeFrame } from "./rpc.ts";
 import { PROTOCOL_VERSION, type Registration } from "./types.ts";
@@ -79,11 +80,7 @@ function readStdin(): Promise<string> {
 }
 
 function open(path: string): Promise<Socket | null> {
-	return new Promise((resolve) => {
-		const s = connect(path);
-		s.once("connect", () => resolve(s));
-		s.once("error", () => resolve(null));
-	});
+	return connectIpc(path).catch(() => null);
 }
 
 const str = (v: unknown) => (typeof v === "string" && v ? v : null);

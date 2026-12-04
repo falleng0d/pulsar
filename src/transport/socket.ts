@@ -9,6 +9,12 @@ import {
 } from "../harnesses/antigravity-ident.ts";
 import { driverFor } from "../harnesses/index.ts";
 import { ompWorkerKind } from "../harnesses/simple-ident.ts";
+import {
+	acceptPipeClient,
+	ensurePipeKey,
+	ipcEndpoint,
+	usesPipe,
+} from "../ipc.ts";
 import { freshProcessSnapshot, processStart } from "../processes.ts";
 import { type Frame, RpcError, readFrames, writeFrame } from "../rpc.ts";
 import type { Caller } from "../service/caller.ts";
@@ -19,6 +25,8 @@ import { VERSION } from "../version.ts";
 
 /** Open connections in all; past it, new ones are refused with `too_many_connections`. */
 export const MAX_CONNECTIONS = 1024;
+/** Windows pipe connections that may be mid-handshake at once; others are dropped. */
+const MAX_UNPROVEN = 64;
 
 // Published pi/OMP extensions that dispatch urgent pushes with deliverAs: "steer"
 // but predate capability negotiation. Their session-local inbox tools varied.
@@ -44,6 +52,9 @@ const LEGACY_STEERING_VERSIONS = new Set([
 export class SocketTransport {
 	private server: Server | null = null;
 	private sockets = new Set<Socket>();
+	/** Windows pipe connections still in their handshake. */
+	private unproven = new Set<Socket>();
+	private pipeKey: Buffer | null = null;
 	private readonly service: PulsarService;
 	readonly path: string;
 
@@ -54,6 +65,7 @@ export class SocketTransport {
 
 	/** Binds the socket. Resolves false when another live daemon already owns it. */
 	async listen(): Promise<boolean> {
+		if (usesPipe()) return this.listenPipe();
 		const exists = await access(this.path).then(
 			() => true,
 			() => false,
@@ -90,13 +102,62 @@ export class SocketTransport {
 		return true;
 	}
 
+	/**
+	 * Windows: listens on the socket path's named pipe and admits only
+	 * connections that prove they hold the key beside the path (src/ipc.ts).
+	 * Libuv creates the pipe as its first instance, so a pipe another
+	 * process already serves fails with EADDRINUSE; the pipe goes away with
+	 * the process, so there is no file to clean up.
+	 */
+	private async listenPipe(): Promise<boolean> {
+		this.pipeKey = await ensurePipeKey(this.path);
+		const server = createServer((socket) => void this.admit(socket));
+		this.server = server;
+		try {
+			await new Promise<void>((resolve, reject) => {
+				server.once("error", reject);
+				server.listen(ipcEndpoint(this.path), () => resolve());
+			});
+		} catch (e) {
+			this.server = null;
+			if ((e as NodeJS.ErrnoException).code === "EADDRINUSE") return false;
+			throw e;
+		}
+		return true;
+	}
+
+	/** Accepts a pipe connection once its handshake passes; the rest are dropped. */
+	private async admit(socket: Socket) {
+		const key = this.pipeKey;
+		if (!key || this.unproven.size >= MAX_UNPROVEN) {
+			socket.destroy();
+			return;
+		}
+		this.unproven.add(socket);
+		socket.on("error", () => {});
+		try {
+			if (!(await acceptPipeClient(socket, key))) {
+				socket.destroy();
+				return;
+			}
+		} finally {
+			this.unproven.delete(socket);
+		}
+		if (!this.server || socket.destroyed) {
+			socket.destroy();
+			return;
+		}
+		this.accept(socket);
+	}
+
 	/** Drops every connection, stops listening and removes the socket file. */
 	async close() {
 		for (const s of this.sockets) s.destroy();
+		for (const s of this.unproven) s.destroy();
 		await new Promise<void>((resolve) =>
 			this.server ? this.server.close(() => resolve()) : resolve(),
 		);
-		await unlink(this.path).catch(() => {});
+		if (!usesPipe()) await unlink(this.path).catch(() => {});
 	}
 
 	/**

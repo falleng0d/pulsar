@@ -1,22 +1,17 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { access, stat, writeFile } from "node:fs/promises";
-import { connect, type Socket } from "node:net";
+import type { Socket } from "node:net";
 import { fileURLToPath } from "node:url";
 import { DaemonLock, serviceClaim } from "./daemon-lock.ts";
+import { connectIpc } from "./ipc.ts";
 import { daemonRuntimeFlags, pulsarRuntime } from "./lazy.ts";
 import { checkedSocketPath, currentCli } from "./paths.ts";
 import { type Frame, RpcError, readFrames, writeFrame } from "./rpc.ts";
 
 type Pending = { resolve: (v: unknown) => void; reject: (e: Error) => void };
 
-function tryConnect(path: string): Promise<Socket> {
-	return new Promise((resolve, reject) => {
-		const socket = connect(path);
-		socket.once("connect", () => resolve(socket));
-		socket.once("error", reject);
-	});
-}
+const tryConnect = connectIpc;
 
 /** The CLI entry the daemon is started from (works from src/ and from dist/). */
 async function cliEntry(): Promise<string> {
@@ -51,6 +46,7 @@ async function spawnDaemon() {
 		{
 			detached: true,
 			stdio: "ignore",
+			windowsHide: true,
 			env: process.env,
 		},
 	);

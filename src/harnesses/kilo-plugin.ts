@@ -1,6 +1,7 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { ipcEndpoint } from "../ipc.ts";
 import { KILO_HOST_EVENTS } from "./kilo-host-events.ts";
 
 /** Kilo imports this private plugin before the model can invoke any tool.
@@ -41,7 +42,7 @@ const {tool:secret,events:eventKey}=JSON.parse(await readFile(keyPath,"utf8"));
 await unlink(keyPath);
 ${KILO_HOST_EVENTS}
 export default async ({client}) => ({
-  ...(eventKey && {event:watchKilo(client,${JSON.stringify(events?.path ?? "")},eventKey)}),
+  ...(eventKey && {event:watchKilo(client,${JSON.stringify(events ? ipcEndpoint(events.path) : "")},eventKey)}),
   "tool.execute.before": async(input,output) => {
     const tool=/^pulsar_([a-z_]+)$/.exec(input.tool)?.[1];
     if (!tool) return;

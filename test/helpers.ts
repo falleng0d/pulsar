@@ -18,6 +18,25 @@ import type {
 } from "../src/types.ts";
 import { PROTOCOL_VERSION } from "../src/types.ts";
 
+/**
+ * Removes a folder, retrying for a few seconds while it is busy: on
+ * Windows a process that just stopped can hold its folder a moment (EBUSY,
+ * EPERM). Bun's rm ignores `maxRetries`, so the retry is here.
+ */
+export function removeTree(path: string, tries = 50) {
+	for (let i = 1; ; i++) {
+		try {
+			rmSync(path, { recursive: true, force: true });
+			return;
+		} catch (error) {
+			const code = (error as NodeJS.ErrnoException).code;
+			if (i >= tries || !["EBUSY", "EPERM", "ENOTEMPTY"].includes(code ?? ""))
+				throw error;
+			Bun.sleepSync(100);
+		}
+	}
+}
+
 /** Sets an env var back to a saved value, deleting it when it was unset. */
 export function restoreEnv(name: string, value: string | undefined) {
 	if (value === undefined) delete process.env[name];
@@ -35,7 +54,7 @@ export async function startDaemon(opts: DaemonOptions = {}) {
 	process.env.PULSAR_HOME = home;
 	const cleanup = () => {
 		restoreEnv("PULSAR_HOME", previous);
-		rmSync(home, { recursive: true, force: true });
+		removeTree(home);
 	};
 	try {
 		const daemon = new Daemon({
@@ -132,6 +151,49 @@ function newestMtime(dir: string): number {
 		);
 	}
 	return newest;
+}
+
+/**
+ * The openssl CLI that tests make certificates with: the one on PATH, else
+ * on Windows the copy Git for Windows ships (the CI image has it there).
+ */
+export function opensslBin(): string {
+	const onPath = Bun.which("openssl");
+	if (onPath || process.platform !== "win32") return onPath ?? "openssl";
+	const git = join(process.env.ProgramFiles ?? "C:\\Program Files", "Git");
+	for (const dir of [join(git, "usr", "bin"), join(git, "mingw64", "bin")]) {
+		const exe = join(dir, "openssl.exe");
+		if (existsSync(exe)) return exe;
+	}
+	return "openssl";
+}
+
+/** Windows keeps no Unix permission bits: every file reads 0o666 (0o444 read-only). */
+export const MODE_BITS = process.platform !== "win32";
+
+/**
+ * Tests whose fixtures only Unix can run: fake programs written as sh
+ * scripts or extensionless `#!` files, a fake `ps` on PATH (Windows reads
+ * the process table from the system), POSIX signals (SIGUSR1, SIGHUP), or
+ * a Unix socket. Skip them elsewhere with `test.skipIf(!UNIX_FIXTURES)`.
+ */
+export const UNIX_FIXTURES = process.platform !== "win32";
+
+/**
+ * The error a promise rejects with; fails when it resolves. Use instead of
+ * `expect(p).rejects` for calls over the daemon's socket: on Windows, Bun
+ * 1.4's `.rejects` can stall a pending named-pipe reply until the test
+ * times out, while a plain `await` gets it.
+ */
+export async function rejection(
+	promise: Promise<unknown>,
+): Promise<Error & { code?: string }> {
+	try {
+		await promise;
+	} catch (error) {
+		return error as Error & { code?: string };
+	}
+	throw new Error("expected the promise to reject, but it resolved");
 }
 
 /**

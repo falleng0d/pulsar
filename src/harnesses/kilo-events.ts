@@ -1,5 +1,6 @@
 import { createHmac, randomUUID } from "node:crypto";
 import { createServer, type Server, type Socket } from "node:net";
+import { ipcEndpoint } from "../ipc.ts";
 import { parsePush } from "../push-frame.ts";
 import { readFrames, writeFrame } from "../rpc.ts";
 import { hash } from "./acp-child-index.ts";
@@ -82,7 +83,7 @@ export class KiloEvents {
 		this.server = server;
 		await new Promise<void>((resolve, reject) => {
 			server.once("error", reject);
-			server.listen(this.path, () => {
+			server.listen(ipcEndpoint(this.path), () => {
 				server.off("error", reject);
 				resolve();
 			});
