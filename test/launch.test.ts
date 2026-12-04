@@ -42,13 +42,14 @@ import {
 	parseProbe,
 	piExtensionConfigured,
 	terminalDialog,
+	windowsHarnessArgv,
 } from "../src/service/launch.ts";
 import { SessionHistory } from "../src/service/session-history.ts";
 import { Store } from "../src/store.ts";
 import { paneOf } from "../src/tmux.ts";
 import { HttpTransport } from "../src/transport/http.ts";
 import { FakeTailnet } from "./fake-tailnet.ts";
-import { registration, until } from "./helpers.ts";
+import { registration, UNIX_FIXTURES, until } from "./helpers.ts";
 import { SoftAuthenticator } from "./webauthn.ts";
 
 /**
@@ -61,7 +62,8 @@ import { SoftAuthenticator } from "./webauthn.ts";
 
 setDefaultTimeout(30_000);
 
-const HAS_TMUX = Boolean(Bun.which("tmux"));
+// The fake harness is a shell script: Unix tmux only (Windows' psmux runs programs).
+const HAS_TMUX = UNIX_FIXTURES && Boolean(Bun.which("tmux"));
 const SOCKET = `pulsar-launch-${process.pid}`;
 const root = realpathSync(mkdtempSync(join(tmpdir(), "pulsar-launch-")));
 const HOME = join(root, "home");
@@ -343,81 +345,93 @@ describe("launch params and commands", () => {
 		workspace: "current",
 	};
 
-	test("new launches prefer installed ACP and preserve native fallback", () => {
-		const bin = mkdtempSync(join(root, "launch-modes-"));
-		const entries = [
-			["claude", "claude-agent-acp"],
-			["codex", "codex-acp"],
-			["opencode", "opencode"],
-			["pi", "pi-acp"],
-		] as const;
-		const shell = (harness: LaunchHarness) =>
-			execFileSync("/bin/sh", ["-c", harnessCommand(harness)], {
-				env: { PATH: bin },
-				encoding: "utf8",
-			}).trim();
-		for (const [id] of entries)
-			writeFileSync(join(bin, id), `#!/bin/sh\nprintf '%s' '${id}'\n`, {
-				mode: 0o755,
-			});
-		writeFileSync(
-			join(bin, "pulsar"),
-			'#!/bin/sh\nprintf \'%s %s\' "$1" "$2"\n',
-			{ mode: 0o755 },
-		);
-		expect(shell("claude")).toBe("claude");
-		expect(shell("codex")).toBe("codex");
-		expect(shell("pi")).toBe("pi");
-		for (const [id, acp] of entries) {
-			if (id !== acp)
-				writeFileSync(join(bin, acp), "#!/bin/sh\n", { mode: 0o755 });
-			expect(shell(id)).toBe(`acp ${id}`);
-		}
-		rmSync(join(bin, "pulsar"));
-		expect(shell("opencode")).toBe("opencode");
-		expect(harnessCommand("omp")).toBe("exec omp");
-		expect(harnessCommand("antigravity")).toBe("exec pulsar acp antigravity");
-		expect(harnessCommand("copilot")).toBe("exec pulsar acp copilot");
-	});
+	// This tests the Unix command with /bin/sh and extensionless fake programs.
+	test.skipIf(!UNIX_FIXTURES)(
+		"new launches prefer installed ACP and preserve native fallback",
+		() => {
+			const bin = mkdtempSync(join(root, "launch-modes-"));
+			const entries = [
+				["claude", "claude-agent-acp"],
+				["codex", "codex-acp"],
+				["opencode", "opencode"],
+				["pi", "pi-acp"],
+			] as const;
+			const shell = (harness: LaunchHarness) =>
+				execFileSync("/bin/sh", ["-c", harnessCommand(harness)], {
+					env: { PATH: bin },
+					encoding: "utf8",
+				}).trim();
+			for (const [id] of entries)
+				writeFileSync(join(bin, id), `#!/bin/sh\nprintf '%s' '${id}'\n`, {
+					mode: 0o755,
+				});
+			writeFileSync(
+				join(bin, "pulsar"),
+				'#!/bin/sh\nprintf \'%s %s\' "$1" "$2"\n',
+				{ mode: 0o755 },
+			);
+			expect(shell("claude")).toBe("claude");
+			expect(shell("codex")).toBe("codex");
+			expect(shell("pi")).toBe("pi");
+			for (const [id, acp] of entries) {
+				if (id !== acp)
+					writeFileSync(join(bin, acp), "#!/bin/sh\n", { mode: 0o755 });
+				expect(shell(id)).toBe(`acp ${id}`);
+			}
+			rmSync(join(bin, "pulsar"));
+			expect(shell("opencode")).toBe("opencode");
+			expect(harnessCommand("omp")).toBe("exec omp");
+			expect(harnessCommand("antigravity")).toBe("exec pulsar acp antigravity");
+			expect(harnessCommand("copilot")).toBe("exec pulsar acp copilot");
+		},
+	);
 
-	test("a bundled extension accompanies only native pi and OMP launch args", () => {
-		const extension = "/a path/reader's extension.js";
-		const bin = mkdtempSync(join(root, "launch-extensions-"));
-		for (const command of ["pi", "omp", "pulsar"])
-			writeFileSync(join(bin, command), "#!/bin/sh\nprintf '%s\\n' \"$@\"\n", {
-				mode: 0o755,
-			});
-		const run = (command: string) =>
-			execFileSync("/bin/sh", ["-c", command], {
-				env: { PATH: bin },
-				encoding: "utf8",
-			})
-				.trimEnd()
-				.split("\n");
-		expect(run(harnessCommand("pi", undefined, false, extension))).toEqual([
-			"--extension",
-			extension,
-		]);
-		expect(
-			run(
-				harnessCommand(
-					"omp",
-					["omp", "--session", "existing"],
-					false,
-					extension,
+	// This tests Unix shell quoting with /bin/sh.
+	test.skipIf(!UNIX_FIXTURES)(
+		"a bundled extension accompanies only native pi and OMP launch args",
+		() => {
+			const extension = "/a path/reader's extension.js";
+			const bin = mkdtempSync(join(root, "launch-extensions-"));
+			for (const command of ["pi", "omp", "pulsar"])
+				writeFileSync(
+					join(bin, command),
+					"#!/bin/sh\nprintf '%s\\n' \"$@\"\n",
+					{
+						mode: 0o755,
+					},
+				);
+			const run = (command: string) =>
+				execFileSync("/bin/sh", ["-c", command], {
+					env: { PATH: bin },
+					encoding: "utf8",
+				})
+					.trimEnd()
+					.split("\n");
+			expect(run(harnessCommand("pi", undefined, false, extension))).toEqual([
+				"--extension",
+				extension,
+			]);
+			expect(
+				run(
+					harnessCommand(
+						"omp",
+						["omp", "--session", "existing"],
+						false,
+						extension,
+					),
 				),
-			),
-		).toEqual(["--session", "existing", "--extension", extension]);
-		writeFileSync(join(bin, "pi-acp"), "#!/bin/sh\n", { mode: 0o755 });
-		expect(run(harnessCommand("pi", undefined, false, extension))).toEqual([
-			"acp",
-			"pi",
-		]);
-		expect(run(harnessCommand("pi", undefined, true, extension))).toEqual([
-			"--extension",
-			extension,
-		]);
-	});
+			).toEqual(["--session", "existing", "--extension", extension]);
+			writeFileSync(join(bin, "pi-acp"), "#!/bin/sh\n", { mode: 0o755 });
+			expect(run(harnessCommand("pi", undefined, false, extension))).toEqual([
+				"acp",
+				"pi",
+			]);
+			expect(run(harnessCommand("pi", undefined, true, extension))).toEqual([
+				"--extension",
+				extension,
+			]);
+		},
+	);
 
 	test("pi's project and user settings identify only the actual Pulsar package or extension", async () => {
 		const dir = mkdtempSync(join(root, "pi-launch-packages-"));
@@ -1263,14 +1277,18 @@ describe("the installed-harness probe", () => {
 	const installed = (o: LaunchOptions) =>
 		o.harnesses.filter((h) => h.installed).map((h) => h.id);
 
-	test("escape codes, a banner and stderr noise hide no harness", async () => {
-		const f = fakeShell();
-		const o = await launches(f.sh, {}).options();
-		expect(o.checked).toBe(true);
-		expect(installed(o)).toEqual(["claude", "codex"]);
-		expect(o.harnesses.find((h) => h.id === "claude")?.mode).toBe("native");
-		expect(o.harnesses.find((h) => h.id === "codex")?.mode).toBe("acp");
-	});
+	// The integration tests execute the injected POSIX login shell above.
+	test.skipIf(!UNIX_FIXTURES)(
+		"escape codes, a banner and stderr noise hide no harness",
+		async () => {
+			const f = fakeShell();
+			const o = await launches(f.sh, {}).options();
+			expect(o.checked).toBe(true);
+			expect(installed(o)).toEqual(["claude", "codex"]);
+			expect(o.harnesses.find((h) => h.id === "claude")?.mode).toBe("native");
+			expect(o.harnesses.find((h) => h.id === "codex")?.mode).toBe("acp");
+		},
+	);
 
 	test("the marked lines are read anywhere in the output, escapes stripped", () => {
 		const out =
@@ -1279,42 +1297,54 @@ describe("the installed-harness probe", () => {
 		expect([...parseProbe(out)]).toEqual(["claude", "pi"]);
 	});
 
-	test("a slow login shell: reads say not checked yet, then its answer is kept", async () => {
-		const f = fakeShell();
-		writeFileSync(f.slow, "1");
-		const l = launches(f.sh, { probeMs: 5000, probeWaitMs: 200 });
-		const first = await l.options();
-		expect(first.checked).toBe(false);
-		expect(installed(first)).toEqual([]);
-		await until(async () => (await l.options()).checked === true, 4000);
-		expect(installed(await l.options())).toEqual(["claude", "codex"]);
-		expect(f.runs()).toBe(1);
-	});
+	// The fake login shell implements the delay with POSIX sleep.
+	test.skipIf(!UNIX_FIXTURES)(
+		"a slow login shell: reads say not checked yet, then its answer is kept",
+		async () => {
+			const f = fakeShell();
+			writeFileSync(f.slow, "1");
+			const l = launches(f.sh, { probeMs: 5000, probeWaitMs: 200 });
+			const first = await l.options();
+			expect(first.checked).toBe(false);
+			expect(installed(first)).toEqual([]);
+			await until(async () => (await l.options()).checked === true, 4000);
+			expect(installed(await l.options())).toEqual(["claude", "codex"]);
+			expect(f.runs()).toBe(1);
+		},
+	);
 
-	test("a probe that timed out is not kept; the next read asks again", async () => {
-		const f = fakeShell();
-		// A normal catalog probe starts dozens of shell commands. Leave it
-		// time to finish even on a busy machine; only the first run hangs.
-		writeFileSync(f.slow, "timeout");
-		const l = launches(f.sh, { probeMs: 1500, probeWaitMs: 3000 });
-		expect((await l.options()).checked).toBe(false);
-		writeFileSync(f.slow, "");
-		const o = await l.options();
-		expect(o.checked).toBe(true);
-		expect(installed(o)).toEqual(["claude", "codex"]);
-		expect(f.runs()).toBe(2);
-		// A finished probe is kept.
-		await l.options();
-		expect(f.runs()).toBe(2);
-	});
+	// The timeout is simulated by the injected POSIX login shell.
+	test.skipIf(!UNIX_FIXTURES)(
+		"a probe that timed out is not kept; the next read asks again",
+		async () => {
+			const f = fakeShell();
+			// A normal catalog probe starts dozens of shell commands. Leave it
+			// time to finish even on a busy machine; only the first run hangs.
+			writeFileSync(f.slow, "timeout");
+			const l = launches(f.sh, { probeMs: 1500, probeWaitMs: 3000 });
+			expect((await l.options()).checked).toBe(false);
+			writeFileSync(f.slow, "");
+			const o = await l.options();
+			expect(o.checked).toBe(true);
+			expect(installed(o)).toEqual(["claude", "codex"]);
+			expect(f.runs()).toBe(2);
+			// A finished probe is kept.
+			await l.options();
+			expect(f.runs()).toBe(2);
+		},
+	);
 
-	test("reads at the same time share one login shell", async () => {
-		const f = fakeShell();
-		const l = launches(f.sh, {});
-		const all = await Promise.all([l.options(), l.options(), l.options()]);
-		for (const o of all) expect(installed(o)).toEqual(["claude", "codex"]);
-		expect(f.runs()).toBe(1);
-	});
+	// The invocation counter belongs to the injected POSIX login shell.
+	test.skipIf(!UNIX_FIXTURES)(
+		"reads at the same time share one login shell",
+		async () => {
+			const f = fakeShell();
+			const l = launches(f.sh, {});
+			const all = await Promise.all([l.options(), l.options(), l.options()]);
+			for (const o of all) expect(installed(o)).toEqual(["claude", "codex"]);
+			expect(f.runs()).toBe(1);
+		},
+	);
 });
 
 describe("this machine by name", () => {
@@ -1392,7 +1422,8 @@ describe("who may launch", () => {
 		expect(o.harnesses.map((h) => h.id)).toEqual(
 			Object.keys(LAUNCH_HARNESSES) as LaunchHarness[],
 		);
-		// The login shell's PATH (the temp HOME's profile), not the daemon's.
+		// Only the Unix login probe reads the fixture's shell profile.
+		if (!UNIX_FIXTURES) return;
 		expect(o.harnesses.find((h) => h.id === "codex")?.installed).toBe(true);
 		expect(o.harnesses.find((h) => h.id === "antigravity")?.installed).toBe(
 			true,
@@ -1740,4 +1771,31 @@ describe.skipIf(!HAS_TMUX)("over HTTP", () => {
 		await until(() => now(home, r.body.id).step === "waiting", 5000);
 		tmux("kill-session", "-t", `=${r.body.session}`);
 	});
+});
+
+test("Windows launch: ACP when pulsar and the provider's program are on the terminal's PATH, else native", async () => {
+	const bin = mkdtempSync(join(tmpdir(), "pulsar-winlaunch-"));
+	try {
+		expect(await windowsHarnessArgv("opencode", bin)).toEqual(["opencode"]);
+		// PATHEXT names: npm's launcher and a native program.
+		writeFileSync(join(bin, "opencode.cmd"), "");
+		writeFileSync(join(bin, "pulsar.exe"), "");
+		expect(await windowsHarnessArgv("opencode", bin)).toEqual([
+			"pulsar",
+			"acp",
+			"opencode",
+		]);
+		expect(await windowsHarnessArgv("opencode", bin, undefined, true)).toEqual([
+			"opencode",
+		]);
+		expect(
+			await windowsHarnessArgv("opencode", bin, ["opencode", "-s", "ses_1"]),
+		).toEqual(["opencode", "-s", "ses_1"]);
+		// Native OMP takes Pulsar's extension when none is configured.
+		expect(
+			await windowsHarnessArgv("omp", bin, undefined, false, "C:\\x\\ext.js"),
+		).toEqual(["omp", "--extension", "C:\\x\\ext.js"]);
+	} finally {
+		rmSync(bin, { recursive: true, force: true });
+	}
 });

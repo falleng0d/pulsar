@@ -17,13 +17,41 @@ import type { Agent } from "./types.ts";
  * the drivers through a dynamic import.
  */
 
-/** tmux's pane id: `%` and digits. */
-const PANE = /^%\d{1,9}$/;
+/**
+ * tmux's pane id: `%` and digits, or that id under its session and window
+ * (`name:0.%12`), a target tmux takes as well.
+ *
+ * On Windows `tmux` is psmux (github.com/psmux/psmux), where every session
+ * is its own server and numbers its panes from `%1`: there a bare id names
+ * no pane for certain, so Pulsar keeps the qualified form, and asks tmux
+ * for it (`PANE_FORMAT`).
+ */
+const PANE = /^(?:[A-Za-z0-9_-]{1,64}:\d{1,4}\.)?%\d{1,9}$/;
 
-/** True for a tmux pane id (`%12`). */
+/** True for a tmux pane id (`%12`, `name:0.%12`). */
 export function isPane(s: unknown): s is string {
 	return typeof s === "string" && PANE.test(s);
 }
+
+const PSMUX = process.platform === "win32";
+
+/** The pane id format tmux prints for Pulsar (see `PANE`). */
+const PANE_FORMAT = PSMUX
+	? "#{session_name}:#{window_index}.#{pane_id}"
+	: "#{pane_id}";
+
+/** A pane id that names one pane on this platform's tmux. */
+function definite(pane: unknown): pane is string {
+	return isPane(pane) && (!PSMUX || pane.includes(":"));
+}
+
+/**
+ * Input goes in only while the pane does not type into its siblings too.
+ * psmux reports the option as `on`/`off`, tmux as `1`/`0`.
+ */
+const NOT_SYNCHRONIZED = PSMUX
+	? "#{!=:#{synchronize-panes},on}"
+	: "#{==:#{synchronize-panes},0}";
 
 /** Key names `sendKeys` passes on: `Enter`, `Escape`, `C-c`, `Up`, `F5`... */
 const KEY = /^[A-Za-z0-9][A-Za-z0-9-]{0,15}$/;
@@ -54,10 +82,10 @@ export async function paneOf(
 ): Promise<string | null> {
 	// The resumed TUI's PID tracks process lifetime. Its user can switch threads.
 	if (agent.meta.sessionFrom === "native-resume") return null;
-	if (isPane(agent.meta.tmux)) return agent.meta.tmux;
+	if (definite(agent.meta.tmux)) return agent.meta.tmux;
 	const { driverFor } = await import("./harnesses/index.ts");
 	const pane = await driverFor(agent.harness)?.tmuxPane?.(agent);
-	if (isPane(pane)) return pane;
+	if (definite(pane)) return pane;
 	if (!agent.pid) return null;
 	const { processSnapshot } = await import("./processes.ts");
 	const table = await processSnapshot(2000, "user");
@@ -70,7 +98,7 @@ const PANE_HOPS = 6;
 /** The process tmux started in each pane of this server. */
 export async function paneRoots(opts: TmuxOptions = {}) {
 	const r = await tmux(
-		["list-panes", "-a", "-F", "#{pane_id} #{pane_pid}"],
+		["list-panes", "-a", "-F", `${PANE_FORMAT} #{pane_pid}`],
 		opts,
 	);
 	if (!r.ok) return new Map<number, string>();
@@ -92,7 +120,7 @@ async function targetedInput(
 	bracketed = false,
 ): Promise<TmuxResult> {
 	if (!isPane(pane)) return { ok: false, error: `not a tmux pane: ${pane}` };
-	let condition = "#{==:#{synchronize-panes},0}";
+	let condition = NOT_SYNCHRONIZED;
 	if (opts.rootPid !== undefined) {
 		if (!Number.isSafeInteger(opts.rootPid) || opts.rootPid < 1)
 			return { ok: false, error: "invalid tmux pane process" };
@@ -127,7 +155,13 @@ async function paste(
 	bracketed: boolean,
 ): Promise<TmuxResult> {
 	const buffer = `pulsar-${lazyCrypto().randomUUID()}`;
-	const loaded = await tmux(["load-buffer", "-b", buffer, "-"], opts, text);
+	// psmux keeps buffers per session (each its own server): name the pane's.
+	const owner = PSMUX ? ["-t", pane] : [];
+	const loaded = await tmux(
+		["load-buffer", "-b", buffer, ...owner, "-"],
+		opts,
+		text,
+	);
 	if (!loaded.ok) return { ok: false, error: loaded.error ?? "tmux failed" };
 	try {
 		return await targetedInput(
@@ -137,7 +171,7 @@ async function paste(
 			bracketed,
 		);
 	} finally {
-		await tmux(["delete-buffer", "-b", buffer], opts);
+		await tmux(["delete-buffer", "-b", buffer, ...owner], opts);
 	}
 }
 
@@ -252,7 +286,12 @@ export async function newSession(
 	name: string,
 	dir: string,
 	argv: string[],
-	opts: TmuxOptions & { width?: number; height?: number } = {},
+	opts: TmuxOptions & {
+		width?: number;
+		height?: number;
+		/** Variables for the pane's process (`-e`, tmux 3.2 and psmux). */
+		env?: Record<string, string>;
+	} = {},
 ): Promise<{ ok: true; pane: string } | { ok: false; error: string }> {
 	if (!SESSION.test(name))
 		return { ok: false, error: `not a session name: ${name}` };
@@ -269,9 +308,13 @@ export async function newSession(
 			String(opts.width ?? 200),
 			"-y",
 			String(opts.height ?? 50),
+			...Object.entries(opts.env ?? {}).flatMap(([k, v]) => [
+				"-e",
+				`${k}=${v}`,
+			]),
 			"-P",
 			"-F",
-			"#{pane_id}",
+			PANE_FORMAT,
 			"--",
 			...argv,
 		],

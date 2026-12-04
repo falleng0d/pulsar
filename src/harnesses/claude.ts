@@ -23,7 +23,7 @@ import {
 	tryCli,
 	which,
 } from "../setup/files.ts";
-import { isPane, panePid as panePidOf, sendKeys } from "../tmux.ts";
+import { isPane, panePid as panePidOf, paneRoots, sendKeys } from "../tmux.ts";
 import { claudeTurnFailed } from "../transcripts/turn-outcome.ts";
 import type { Agent, AgentStatus } from "../types.ts";
 import { headAsync, lastModel, statAsync, tailAsync } from "../util.ts";
@@ -76,11 +76,33 @@ function tmuxPane(rec: ClaudeSessionRecord | null): string | null {
 	return m && isPane(m[1]) ? m[1] : null;
 }
 
+/**
+ * Whether the session record still names `pane`. psmux (Windows) panes are
+ * session-qualified (`work:3.%17`) while the record keeps the bare id
+ * (`%17`), or none: there the pane comes from the process tree, and the
+ * Escape goes only to a pane whose root process is Claude's (`rootPid`).
+ */
+export function recordNames(
+	recorded: string | null,
+	pane: string,
+	platform: string = process.platform,
+): boolean {
+	if (platform !== "win32") return recorded === pane;
+	return (
+		recorded === null || pane === recorded || pane.endsWith(`.${recorded}`)
+	);
+}
+
 /** An Escape key can stop only the exact conversation running as the pane's
  * root process. A parent shell can change its foreground job between checks. */
 async function ownedClaudePane(pid: number, session: string) {
 	const rec = await readClaudeSessionAsync(pid);
-	const pane = tmuxPane(rec);
+	// psmux (Windows) numbers each session's panes from %1: a bare id from
+	// the record is not this pane for certain; the pane rooted at pid is.
+	const pane =
+		process.platform === "win32"
+			? ((await paneRoots()).get(pid) ?? null)
+			: tmuxPane(rec);
 	if (!pane || rec?.pid !== pid || rec.sessionId !== session) return null;
 	return (await panePidOf(pane)) === pid ? pane : null;
 }
@@ -166,7 +188,7 @@ async function interruptClaude(agent: Agent): Promise<InterruptOutcome> {
 	if (
 		current?.pid !== pid ||
 		current.sessionId !== sessionId ||
-		tmuxPane(current) !== pane
+		!recordNames(tmuxPane(current), pane)
 	)
 		return {
 			result: "unsupported",

@@ -18,7 +18,8 @@ import type { Agent } from "../src/types.ts";
  * TMUX_TMPDIR, no config file): never the user's tmux. Skipped without tmux.
  */
 
-const HAS_TMUX = Boolean(Bun.which("tmux"));
+// Windows' tmux is psmux: test/psmux.test.ts covers it.
+const HAS_TMUX = process.platform !== "win32" && Boolean(Bun.which("tmux"));
 const SOCKET = `pulsar-test-${process.pid}`;
 const dir = mkdtempSync(join(tmpdir(), "pulsar-tmux-"));
 const opts = { socket: SOCKET };
@@ -185,7 +186,8 @@ describe.skipIf(!HAS_TMUX)("tmux helpers (private server)", () => {
 
 describe("paneOf", () => {
 	test("agent.meta.tmux first, then the harness", async () => {
-		expect(await paneOf(agent({ meta: { tmux: "%12" } }))).toBe("%12");
+		const pane = process.platform === "win32" ? "work:0.%12" : "%12";
+		expect(await paneOf(agent({ meta: { tmux: pane } }))).toBe(pane);
 		// Not a pane id: ignored.
 		expect(await paneOf(agent({ meta: { tmux: "work:1" } }))).toBeNull();
 		// A harness that does not know (pi), and Claude without a process.

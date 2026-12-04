@@ -31,6 +31,7 @@ import type {
 	LaunchSettings,
 	LaunchState,
 } from "../http/wire.ts";
+import { fileHolders } from "../open-files.ts";
 import { processSnapshot } from "../processes.ts";
 import { RpcError } from "../rpc.ts";
 import { getPath } from "../setup/files.ts";
@@ -38,6 +39,11 @@ import type { Store } from "../store.ts";
 import { capture, newSession, panePid, type TmuxOptions } from "../tmux.ts";
 import type { Agent, ReceiptState } from "../types.ts";
 import { isFolderGuess } from "../types.ts";
+import {
+	findExecutable,
+	resolveCommand,
+	windowsUserPath,
+} from "../win-command.ts";
 import type { Acting, VerifiedUser } from "./acting.ts";
 import { type Principal, principalLabel } from "./caller.ts";
 import type { EventBus } from "./events.ts";
@@ -108,6 +114,39 @@ export function harnessCommand(
 	return binary
 		? `exec /bin/sh -c ${shellQuote(`case "$(command -v pulsar 2>/dev/null):$(command -v ${binary} 2>/dev/null)" in /*:/*) ${acp} ;; *) ${native} ;; esac`)}`
 		: native;
+}
+
+/**
+ * Windows: the program and arguments a harness starts with. There is no
+ * login shell; psmux runs the program directly, so the choice
+ * `harnessCommand` leaves to `/bin/sh` is made here, on `path` (the PATH a
+ * new terminal gets).
+ */
+export async function windowsHarnessArgv(
+	h: LaunchHarness,
+	path: string,
+	resumeArgs?: string[],
+	forceNative = false,
+	extension?: string,
+): Promise<string[]> {
+	const entry = LAUNCH_HARNESSES[h];
+	const withExtension = (argv: string[]) =>
+		extension && (h === "pi" || h === "omp") && argv[0] === entry.bin
+			? [...argv, "--extension", extension]
+			: argv;
+	if (resumeArgs) return withExtension(resumeArgs);
+	const acp = ["pulsar", "acp", entry.id];
+	if ("managed" in entry) return acp;
+	if (forceNative) return withExtension([entry.bin]);
+	const binary = preferredAcpBinary(h);
+	const env = { ...process.env, PATH: path };
+	if (
+		binary &&
+		(await findExecutable("pulsar", env, "win32")) &&
+		(await findExecutable(binary, env, "win32"))
+	)
+		return acp;
+	return withExtension([entry.bin]);
 }
 
 /** Native pi/OMP need a local extension to accept input and acknowledge delivery. */
@@ -522,6 +561,46 @@ export class Launches {
 		return sh && isAbsolute(sh) ? sh : "/bin/sh";
 	}
 
+	/**
+	 * Windows: starts the harness in a psmux session, as a program with its
+	 * arguments (an npm launcher as its script under node), with the PATH a
+	 * new terminal gets.
+	 */
+	private async startWindows(
+		s: LaunchState,
+		args: string[] | undefined,
+		native: boolean | undefined,
+		authMarker: string | null,
+	) {
+		const path = (await windowsUserPath()) ?? process.env.PATH ?? "";
+		const argv = await windowsHarnessArgv(
+			s.harness,
+			path,
+			args,
+			native,
+			!args || args[0] === s.harness
+				? await launchExtension(s.harness, s.cwd)
+				: undefined,
+		);
+		const env = { ...process.env, PATH: path };
+		const command = await resolveCommand(argv[0]!, argv.slice(1), env);
+		// psmux quotes each argument itself and runs a batch file through
+		// cmd.exe: hand it the batch file rather than an escaped cmd line.
+		const program = command.windowsVerbatimArguments
+			? [
+					(await findExecutable(argv[0]!, env, "win32")) ?? argv[0]!,
+					...argv.slice(1),
+				]
+			: [command.file, ...command.args];
+		return newSession(s.session!, s.cwd, program, {
+			...this.d.tmux,
+			env: {
+				PATH: path,
+				...(authMarker ? { [ACP_LAUNCH_AUTH_ENV]: authMarker } : {}),
+			},
+		});
+	}
+
 	private async command(
 		h: LaunchHarness,
 		cwd: string,
@@ -711,17 +790,16 @@ export class Launches {
 			const scanned = (await driver.scan?.sessions()) ?? [];
 			const rows = Array.isArray(scanned) ? scanned : scanned.sessions;
 			if (!driver.scan && saved.sessionFile) {
-				const open = await exec(
-					"lsof",
-					["-nP", "-t", "--", saved.sessionFile],
-					{ timeoutMs: 4000, lane: "user" },
-				);
-				if (open.stdout.trim())
+				const open = await fileHolders(saved.sessionFile, {
+					timeoutMs: 4000,
+					lane: "user",
+				});
+				if (open?.length)
 					throw new RpcError(
 						"conflict",
 						"The native session file is still open",
 					);
-				if (open.code !== 1 || open.timedOut)
+				if (!open)
 					throw new RpcError(
 						"unavailable",
 						"Could not check whether the native session file is open",
@@ -936,21 +1014,30 @@ export class Launches {
 				? "Confirming first-turn settings with the provider"
 				: null,
 		});
-		const started = await newSession(
-			s.session!,
-			s.cwd,
-			[
-				...(authMarker
-					? ["/usr/bin/env", `${ACP_LAUNCH_AUTH_ENV}=${authMarker}`]
-					: []),
-				this.shell(),
-				"-lic",
-				await this.command(s.harness, s.cwd, args, run.params.native),
-			],
-			this.d.tmux,
-		);
+		const started =
+			process.platform === "win32" && !this.d.command
+				? await this.startWindows(s, args, run.params.native, authMarker)
+				: await newSession(
+						s.session!,
+						s.cwd,
+						[
+							...(authMarker
+								? ["/usr/bin/env", `${ACP_LAUNCH_AUTH_ENV}=${authMarker}`]
+								: []),
+							this.shell(),
+							"-lic",
+							await this.command(s.harness, s.cwd, args, run.params.native),
+						],
+						this.d.tmux,
+					);
 		if (!started.ok)
-			return this.fail(run, user, `Couldn't start tmux: ${started.error}`);
+			return this.fail(
+				run,
+				user,
+				process.platform === "win32"
+					? `Couldn't start psmux (Windows' tmux; install it with \`winget install marlocarlo.psmux\`): ${started.error}`
+					: `Couldn't start tmux: ${started.error}`,
+			);
 		const pane = started.pane;
 		const shellPid = await panePid(pane, this.d.tmux);
 		this.set(run, { step: "waiting" });
@@ -1187,19 +1274,11 @@ export class Launches {
 					s.cwd,
 				).catch(() => null);
 				if (!status && resume.sessionFile) {
-					const owners = await exec(
-						"lsof",
-						["-nP", "-t", "--", resume.sessionFile],
-						{ lane: "user", timeoutMs: 2500 },
-					);
-					if (
-						owners.ok &&
-						owners.stdout
-							.trim()
-							.split(/\s+/)
-							.some((pid) => under(Number(pid)))
-					)
-						status = "unknown";
+					const owners = await fileHolders(resume.sessionFile, {
+						lane: "user",
+						timeoutMs: 2500,
+					});
+					if (owners?.some((pid) => under(pid))) status = "unknown";
 				}
 				if (status) {
 					// Keep the shared server's original registration when it exists. The
@@ -1585,6 +1664,17 @@ export class Launches {
 		cwd: string,
 		timeoutMs = this.t.probeMs,
 	): Promise<Set<string> | null> {
+		if (process.platform === "win32" && !this.d.shell) {
+			// No login shell: what a new terminal's PATH finds (PATHEXT included).
+			const env = {
+				...process.env,
+				PATH: (await windowsUserPath()) ?? process.env.PATH ?? "",
+			};
+			const found = new Set<string>();
+			for (const bin of PROBE_BINARIES)
+				if (await findExecutable(bin, env, "win32")) found.add(bin);
+			return found;
+		}
 		const r = await exec(this.shell(), ["-lic", PROBE_SCRIPT], {
 			lane: "user",
 			timeoutMs,
