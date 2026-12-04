@@ -36,11 +36,17 @@ import {
 	whoisTarget,
 } from "../src/http/identity.ts";
 import { discoverLocalApi, localApiGet } from "../src/http/localapi.ts";
+import {
+	acceptPipeClient,
+	ensurePipeKey,
+	ipcEndpoint,
+	usesPipe,
+} from "../src/ipc.ts";
 import { checkedSocketPath } from "../src/paths.ts";
 import { readFrames, writeFrame } from "../src/rpc.ts";
 import { checkBindAddress } from "../src/transport/http.ts";
 import type { AppStatus } from "../src/types.ts";
-import { restoreEnv } from "./helpers.ts";
+import { MODE_BITS, restoreEnv, UNIX_FIXTURES } from "./helpers.ts";
 
 /**
  * Hand-written from Tailscale's documented `status --json` / `whois --json`
@@ -327,8 +333,8 @@ describe("TailscaleIdentity", () => {
 describe("certificates", () => {
 	test("paths live under the state dir's tls folder", () => {
 		expect(tailscaleCertPaths("studio.tail1234.ts.net", "/s/tls")).toEqual({
-			cert: "/s/tls/studio.tail1234.ts.net.crt",
-			key: "/s/tls/studio.tail1234.ts.net.key",
+			cert: join("/s/tls", "studio.tail1234.ts.net.crt"),
+			key: join("/s/tls", "studio.tail1234.ts.net.key"),
 		});
 	});
 
@@ -420,7 +426,12 @@ describe("remote config", () => {
 		const url = "https://daemon.tail1234.ts.net:8443/";
 		let status: AppStatus = { state: "serving", url, hosts: ["100.64.0.1"] };
 		const calls: string[] = [];
-		const server = createServer((socket) => {
+		let key: Buffer | null = null;
+		const server = createServer(async (socket) => {
+			if (key && !(await acceptPipeClient(socket, key))) {
+				socket.destroy();
+				return;
+			}
 			readFrames(socket, (frame) => {
 				if (!("method" in frame)) return;
 				calls.push(frame.method);
@@ -429,9 +440,12 @@ describe("remote config", () => {
 					result: frame.method === "status" ? { app: status } : {},
 				});
 			});
+			if (key) socket.resume();
 		});
 		try {
-			server.listen(await checkedSocketPath());
+			const path = await checkedSocketPath();
+			if (usesPipe()) key = await ensurePipeKey(path);
+			server.listen(ipcEndpoint(path));
 			await once(server, "listening");
 			const cfg = { mode: "tailscale", port: 7337 } as const;
 			const unknown = async () => null;
@@ -476,73 +490,82 @@ describe("bind addresses", () => {
 	});
 });
 
-describe("TailscaleIdentity with a slow tailscale CLI", () => {
-	// A fake `tailscale` first on PATH: it counts its runs, sleeps, then
-	// answers whois from the fixture (or fails the first N runs).
-	function fakeTailscale(opts: { sleep: number; failFirst?: number }) {
-		const dir = mkdtempSync(join(tmpdir(), "pulsar-ts-"));
-		const count = join(dir, "count");
-		const whois = join(import.meta.dir, "fixtures", "tailscale", "whois.json");
-		writeFileSync(
-			join(dir, "tailscale"),
-			`#!/bin/sh
+// The fake Tailscale CLI is an extensionless shell script.
+describe.skipIf(!UNIX_FIXTURES)(
+	"TailscaleIdentity with a slow tailscale CLI",
+	() => {
+		// A fake `tailscale` first on PATH: it counts its runs, sleeps, then
+		// answers whois from the fixture (or fails the first N runs).
+		function fakeTailscale(opts: { sleep: number; failFirst?: number }) {
+			const dir = mkdtempSync(join(tmpdir(), "pulsar-ts-"));
+			const count = join(dir, "count");
+			const whois = join(
+				import.meta.dir,
+				"fixtures",
+				"tailscale",
+				"whois.json",
+			);
+			writeFileSync(
+				join(dir, "tailscale"),
+				`#!/bin/sh
 n=$(($(cat "${count}" 2>/dev/null || echo 0) + 1)); echo $n > "${count}"
 sleep ${opts.sleep}
 if [ "$n" -le ${opts.failFirst ?? 0} ]; then echo "tailscaled busy" >&2; exit 1; fi
 cat "${whois}"
 `,
-			{ mode: 0o755 },
-		);
-		const prev = process.env.PATH;
-		process.env.PATH = `${dir}:${prev}`;
-		return {
-			runs: () => Number(readFileSync(count, "utf8").trim() || 0),
-			done: () => {
-				process.env.PATH = prev;
-				rmSync(dir, { recursive: true, force: true });
-			},
-		};
-	}
-
-	test("a whois that takes a second still identifies (no 403)", async () => {
-		const ts = fakeTailscale({ sleep: 1 });
-		try {
-			const id = new TailscaleIdentity();
-			expect(await id.identify("100.90.80.70", 1)).toMatchObject({
-				login: "me@example.com",
-			});
-		} finally {
-			ts.done();
-		}
-	});
-
-	test("a failing whois is retried with backoff inside the wait", async () => {
-		const ts = fakeTailscale({ sleep: 0, failFirst: 2 });
-		try {
-			const id = new TailscaleIdentity({ retryMs: 50 });
-			expect(await id.identify("100.90.80.70", 1)).toMatchObject({
-				login: "me@example.com",
-			});
-			expect(ts.runs()).toBe(3);
-		} finally {
-			ts.done();
-		}
-	});
-
-	test("a whois slower than the wait is unavailable (503), not anonymous", async () => {
-		const ts = fakeTailscale({ sleep: 10 });
-		try {
-			const id = new TailscaleIdentity({ waitMs: 1500 });
-			const start = Date.now();
-			await expect(id.identify("100.90.80.70", 1)).rejects.toBeInstanceOf(
-				IdentityUnavailable,
+				{ mode: 0o755 },
 			);
-			expect(Date.now() - start).toBeLessThan(4000);
-		} finally {
-			ts.done();
+			const prev = process.env.PATH;
+			process.env.PATH = `${dir}:${prev}`;
+			return {
+				runs: () => Number(readFileSync(count, "utf8").trim() || 0),
+				done: () => {
+					process.env.PATH = prev;
+					rmSync(dir, { recursive: true, force: true });
+				},
+			};
 		}
-	}, 10_000);
-});
+
+		test("a whois that takes a second still identifies (no 403)", async () => {
+			const ts = fakeTailscale({ sleep: 1 });
+			try {
+				const id = new TailscaleIdentity();
+				expect(await id.identify("100.90.80.70", 1)).toMatchObject({
+					login: "me@example.com",
+				});
+			} finally {
+				ts.done();
+			}
+		});
+
+		test("a failing whois is retried with backoff inside the wait", async () => {
+			const ts = fakeTailscale({ sleep: 0, failFirst: 2 });
+			try {
+				const id = new TailscaleIdentity({ retryMs: 50 });
+				expect(await id.identify("100.90.80.70", 1)).toMatchObject({
+					login: "me@example.com",
+				});
+				expect(ts.runs()).toBe(3);
+			} finally {
+				ts.done();
+			}
+		});
+
+		test("a whois slower than the wait is unavailable (503), not anonymous", async () => {
+			const ts = fakeTailscale({ sleep: 10 });
+			try {
+				const id = new TailscaleIdentity({ waitMs: 1500 });
+				const start = Date.now();
+				await expect(id.identify("100.90.80.70", 1)).rejects.toBeInstanceOf(
+					IdentityUnavailable,
+				);
+				expect(Date.now() - start).toBeLessThan(4000);
+			} finally {
+				ts.done();
+			}
+		}, 10_000);
+	},
+);
 
 describe("TailscaleIdentity persisted cache", () => {
 	const ok = {
@@ -570,7 +593,7 @@ describe("TailscaleIdentity persisted cache", () => {
 			});
 			await first.identify("100.90.80.70", 1);
 			await first.save();
-			expect(statSync(file).mode & 0o777).toBe(0o600);
+			if (MODE_BITS) expect(statSync(file).mode & 0o777).toBe(0o600);
 			// A restart: whois now hangs, yet the known address answers from the file.
 			let release: (r: RunResult) => void = () => {};
 			const calls: string[][] = [];
@@ -768,20 +791,25 @@ describe("whois over the LocalAPI", () => {
 	});
 
 	test("discovery: macsys port and token, the App Store's shared dir, a unix socket", async () => {
+		// The fake filesystem models Unix paths, even when join runs on Windows.
+		const unixPath = (path: string) => path.replaceAll("\\", "/");
 		const fs = (
 			files: Record<string, string>,
 			links: Record<string, string> = {},
 			sockets: string[] = [],
 		) => ({
 			readlink: async (p: string) => {
+				p = unixPath(p);
 				if (p in links) return links[p]!;
 				throw new Error("ENOENT");
 			},
 			readFile: async (p: string) => {
+				p = unixPath(p);
 				if (p in files) return files[p]!;
 				throw new Error("ENOENT");
 			},
 			readdir: async (p: string) => {
+				p = unixPath(p);
 				const names = Object.keys(files)
 					.filter((f) => f.startsWith(`${p}/`))
 					.map((f) => f.slice(p.length + 1));

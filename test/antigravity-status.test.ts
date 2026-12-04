@@ -7,18 +7,18 @@ import { antigravitySession } from "../src/harnesses/antigravity-ident.ts";
 import { antigravitySummaries } from "../src/harnesses/antigravity-status.ts";
 
 test("the active Antigravity conversation owns the process presence lock while child databases are open", async () => {
-	const dir = "/home/test/.gemini/antigravity-cli";
+	const dir = join(tmpdir(), "pulsar-agy-status", ".gemini", "antigravity-cli");
 	const parent = "11111111-1111-4111-8111-111111111111";
 	const child = "22222222-2222-4222-8222-222222222222";
-	const fds = `fcwd\nn/work\nf5\nn${dir}/presence/${parent}.lock\nf6\nn${dir}/conversations/${child}.db`;
-	expect(
-		(await antigravitySession(fds, join(dir, "conversations"))).sessionId,
-	).toBe(parent);
+	const presence = join(dir, "presence");
+	const conversations = join(dir, "conversations");
+	const fds = `fcwd\nn${tmpdir()}\nf5\nn${join(presence, `${parent}.lock`)}\nf6\nn${join(conversations, `${child}.db`)}`;
+	expect((await antigravitySession(fds, conversations)).sessionId).toBe(parent);
 	expect(
 		(
 			await antigravitySession(
-				`${fds}\nf9\nn${dir}/presence/${child}.lock`,
-				join(dir, "conversations"),
+				`${fds}\nf9\nn${join(presence, `${child}.lock`)}`,
+				conversations,
 			)
 		).sessionId,
 	).toBeNull();

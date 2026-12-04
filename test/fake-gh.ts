@@ -144,9 +144,18 @@ process.exit(2);
 
 export function fakeGh(initial: FakeGhState = { prs: {} }) {
 	const dir = tmpFolder();
-	const bin = join(dir, "gh");
-	writeFileSync(bin, SCRIPT);
-	chmodSync(bin, 0o755);
+	if (process.platform === "win32") {
+		writeFileSync(join(dir, "gh.cjs"), SCRIPT);
+		// Match npm's launcher so Pulsar passes multiline arguments directly to Node.
+		writeFileSync(
+			join(dir, "gh.cmd"),
+			'@set "dp0=%~dp0"\r\n@node "%dp0%\\gh.cjs" %*\r\n',
+		);
+	} else {
+		const bin = join(dir, "gh");
+		writeFileSync(bin, SCRIPT);
+		chmodSync(bin, 0o755);
+	}
 	const file = join(dir, "state.json");
 	const set = (s: FakeGhState) => writeFileSync(file, JSON.stringify(s));
 	set(initial);

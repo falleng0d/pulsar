@@ -20,7 +20,13 @@ import type {
 	Registration,
 } from "../src/types.ts";
 import { PROTOCOL_VERSION } from "../src/types.ts";
-import { registration, roundTrip, startDaemon, until } from "./helpers.ts";
+import {
+	registration,
+	rejection,
+	roundTrip,
+	startDaemon,
+	until,
+} from "./helpers.ts";
 
 setDefaultTimeout(15_000);
 
@@ -667,9 +673,11 @@ describe("ack, lease and done", () => {
 		await until(
 			() => daemon.service.registry.get(a.agent.id)?.status === "gone",
 		);
-		await expect(
-			b.call("msg.done", { messageId: q.id, result: "412 passed" }),
-		).rejects.toMatchObject({ code: "gone" });
+		expect(
+			await rejection(
+				b.call("msg.done", { messageId: q.id, result: "412 passed" }),
+			),
+		).toMatchObject({ code: "gone" });
 		const r = daemon.service.store
 			.receiptsFor(q.id)
 			.find((x) => x.agentId === b.agent.id);
@@ -794,9 +802,10 @@ describe("idempotency", () => {
 		await until(() => b.pushes.length === 1);
 		await b.call("reply", { messageId: q.id, body: "running" });
 		await q.waiting;
-		await expect(
+		const error = await rejection(
 			b.call("reply", { messageId: q.id, body: "finished" }),
-		).rejects.toThrow("already answered");
+		);
+		expect(error.message).toContain("already answered");
 		expect(a.pushes.some((p) => p.message.body === "finished")).toBe(false);
 	});
 });

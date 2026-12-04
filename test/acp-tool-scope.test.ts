@@ -10,7 +10,13 @@ import {
 } from "../src/harnesses/acp-tool-scope.ts";
 import { acpTranscriptPath } from "../src/harnesses/acp-transcript.ts";
 import type { Message } from "../src/types.ts";
-import { agentClient, registration, startDaemon, until } from "./helpers.ts";
+import {
+	agentClient,
+	registration,
+	rejection,
+	startDaemon,
+	until,
+} from "./helpers.ts";
 
 test("managed MCP claims bind each invocation once to its own session, transport, tool and arguments", () => {
 	const key = "private",
@@ -225,9 +231,11 @@ test("the owning ACP connection binds a child inbox without exposing a sibling o
 		};
 		const readFirst = await bind("first", "initial", "inbox", {});
 		expect(await readFirst.call("inbox")).toMatchObject({ messages: [] });
-		await expect(
-			readFirst.call("send", { to: second.id, body: "denied" }),
-		).rejects.toThrow();
+		expect(
+			await rejection(
+				readFirst.call("send", { to: second.id, body: "denied" }),
+			),
+		).toBeInstanceOf(Error);
 		await until(
 			async () =>
 				(await rows()).find((r) => r.id === first.id)?.messaging.mode ===
@@ -241,7 +249,7 @@ test("the owning ACP connection binds a child inbox without exposing a sibling o
 		const { message } = await send.call<{ message: Message }>("send", payload);
 		expect(message.fromId).toBe(second.id);
 		expect(message.to).toBe(first.id);
-		await expect(send.call("send", payload)).rejects.toThrow();
+		expect(await rejection(send.call("send", payload))).toBeInstanceOf(Error);
 		const inspect = await bind("first", "inbox-1", "inbox", {});
 		expect(await inspect.call("inbox")).toMatchObject({
 			messages: [{ body: "private message" }],
@@ -249,24 +257,28 @@ test("the owning ACP connection binds a child inbox without exposing a sibling o
 		const root = await bind(reg.sessionId!, "root-1", "inbox", {});
 		expect(await root.call("inbox")).toMatchObject({ messages: [] });
 		const invalid = await caller();
-		await expect(
-			invalid.call(
-				"acp.tool.bind",
-				issue("undeclared", "foreign-id", "inbox", {}),
+		expect(
+			await rejection(
+				invalid.call(
+					"acp.tool.bind",
+					issue("undeclared", "foreign-id", "inbox", {}),
+				),
 			),
-		).rejects.toThrow();
-		await expect(
-			invalid.call("acp.tool.bind", {
-				proof: acpToolProof("transport-key", "send-1", "send", payload),
-				tool: "send",
-				callId: "send-1",
-			}),
-		).rejects.toThrow();
+		).toBeInstanceOf(Error);
+		expect(
+			await rejection(
+				invalid.call("acp.tool.bind", {
+					proof: acpToolProof("transport-key", "send-1", "send", payload),
+					tool: "send",
+					callId: "send-1",
+				}),
+			),
+		).toBeInstanceOf(Error);
 		host.client.close();
 		await until(
 			() => !isolated.daemon.service.sessions.extensionFor(host.agent.id),
 		);
-		await expect(inspect.call("inbox")).rejects.toThrow();
+		expect(await rejection(inspect.call("inbox"))).toBeInstanceOf(Error);
 	} finally {
 		for (const c of clients) c.close();
 		await isolated.daemon.stop();
@@ -360,7 +372,7 @@ test("managed Antigravity lists native children and offers a direct inbox after 
 			),
 		);
 		expect(await bind(root)).toBe(host.agent.id);
-		await expect(bind(other)).rejects.toThrow("did not verify");
+		expect((await rejection(bind(other))).message).toContain("did not verify");
 	} finally {
 		db.close();
 		for (const c of clients) c.close();

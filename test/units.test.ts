@@ -19,6 +19,7 @@ import {
 	findHarnessAncestor,
 	pushFor,
 } from "../src/harnesses/index.ts";
+import { ipcEndpoint } from "../src/ipc.ts";
 import {
 	githubSlug,
 	prFromRefs,
@@ -32,7 +33,7 @@ import { PulsarService } from "../src/service/index.ts";
 import { setTomlKey } from "../src/setup/files.ts";
 import { Store } from "../src/store.ts";
 import type { Agent, Message, Receipt } from "../src/types.ts";
-import { restoreEnv } from "./helpers.ts";
+import { MODE_BITS, restoreEnv } from "./helpers.ts";
 
 const tempDirs: string[] = [];
 function tempDir(prefix: string) {
@@ -686,11 +687,13 @@ describe("socket path", () => {
 		try {
 			const sock = await checkedSocketPath();
 			expect(socketPath()).toBe(sock);
-			expect(sock).not.toStartWith(deep);
-			expect(Buffer.byteLength(sock)).toBeLessThanOrEqual(MAX_SOCKET_PATH);
+			const endpoint = ipcEndpoint(sock);
+			expect(endpoint).not.toStartWith(deep);
+			expect(Buffer.byteLength(endpoint)).toBeLessThanOrEqual(MAX_SOCKET_PATH);
 			// Same state folder, same path; another folder, another path.
 			expect(socketPath()).toBe(sock);
-			expect(statSync(join(sock, "..")).mode & 0o777).toBe(0o700);
+			if (MODE_BITS)
+				expect(statSync(join(sock, "..")).mode & 0o777).toBe(0o700);
 			await ensureStateDir();
 			daemon = new Daemon({ scan: false, remote: { mode: "off" } });
 			expect(await daemon.start()).toBe(true);
@@ -699,6 +702,7 @@ describe("socket path", () => {
 			client.close();
 			process.env.PULSAR_HOME = join(root, "short");
 			expect(socketPath()).toBe(join(root, "short", "bus.sock"));
+			expect(ipcEndpoint(socketPath())).not.toBe(endpoint);
 		} finally {
 			await daemon?.stop();
 			if (prev === undefined) delete process.env.PULSAR_HOME;

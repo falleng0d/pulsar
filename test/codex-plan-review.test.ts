@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { spawn } from "node:child_process";
 import { writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { codexAcpPlan } from "../src/harnesses/acp-permission.ts";
 import {
 	CodexPlanReview,
@@ -10,7 +11,7 @@ import {
 } from "../src/harnesses/codex-plan-review.ts";
 import type { ServerReply } from "../src/harnesses/types.ts";
 import type { Agent } from "../src/types.ts";
-import { operator, startDaemon, until } from "./helpers.ts";
+import { operator, startDaemon, UNIX_FIXTURES, until } from "./helpers.ts";
 import { SoftAuthenticator } from "./webauthn.ts";
 
 const plan = {
@@ -202,17 +203,28 @@ test("managed Codex reviews a plan and sends the signed choice to the ACP provid
 		approvals: { answerable: () => true },
 	});
 	const op = await operator();
-	const provider = join(home, "codex-acp");
-	const fixture = new URL("./fixtures/acp-agent.ts", import.meta.url).pathname;
-	const cli = new URL("../src/cli.ts", import.meta.url).pathname;
+	const provider = join(home, UNIX_FIXTURES ? "codex-acp" : "codex-acp.cmd");
+	const fixture = fileURLToPath(
+		new URL("./fixtures/acp-agent.ts", import.meta.url),
+	);
+	const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
 	writeFileSync(
 		provider,
-		`#!/bin/sh\nexec "${process.execPath}" "${fixture}" "$@"\n`,
+		UNIX_FIXTURES
+			? `#!/bin/sh\nexec "${process.execPath}" "${fixture}" "$@"\n`
+			: `@echo off\r\n"${process.execPath}" "${fixture}" %*\r\n`,
 		{ mode: 0o700 },
 	);
 	const bridge = spawn(process.execPath, [cli, "acp", "codex"], {
 		cwd: home,
-		env: { ...process.env, HOME: home, PATH: `${home}:${process.env.PATH}` },
+		env: {
+			...process.env,
+			HOME: home,
+			...(UNIX_FIXTURES ? {} : { USERPROFILE: home }),
+			PATH: [home, UNIX_FIXTURES ? process.env.PATH : undefined]
+				.filter(Boolean)
+				.join(delimiter),
+		},
 		stdio: ["pipe", "pipe", "pipe"],
 	});
 	let output = "";

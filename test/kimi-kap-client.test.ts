@@ -1,26 +1,31 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { until } from "./helpers.ts";
+import { pidAlive } from "../src/processes.ts";
+import { removeTree, UNIX_FIXTURES, until } from "./helpers.ts";
 
 test("a killed KAP bridge terminates its own private server", async () => {
 	const directory = await mkdtemp(join(tmpdir(), "pulsar-kap-crash-"));
-	const binary = join(directory, "kimi"),
+	const binary = join(directory, UNIX_FIXTURES ? "kimi" : "kimi.cmd"),
 		marker = join(directory, "stopped");
+	const server = join(directory, "server.cjs");
 	await writeFile(
 		binary,
-		`#!/bin/sh\nexec "${process.execPath}" "${join(directory, "server.cjs")}" "$@"\n`,
+		UNIX_FIXTURES
+			? `#!/bin/sh\nexec "${process.execPath}" "${server}" "$@"\n`
+			: '@node "%dp0%\\server.cjs" %*\r\n',
 	);
-	await chmod(binary, 0o700);
+	if (UNIX_FIXTURES) await chmod(binary, 0o700);
 	await writeFile(
-		join(directory, "server.cjs"),
+		server,
 		`
 		const {writeFileSync}=require("node:fs");
-		process.once("SIGTERM",()=>{writeFileSync("stopped",String(process.pid));process.exit(0)});
+		if (process.platform === "win32") setTimeout(() => process.exit(0), 12000);
+		else process.once("SIGTERM",()=>{writeFileSync("stopped",String(process.pid));process.exit(0)});
 		console.log(JSON.stringify({origin:"http://127.0.0.1:12345",token:"a-private-fixture-token",kimi_agent_protocol_version:"1.0.0"}));
 		setInterval(()=>{},10000);
 	`,
@@ -42,17 +47,21 @@ test("a killed KAP bridge terminates its own private server", async () => {
 	bridge.stdout.on("data", (data) => (output += data));
 	try {
 		await until(() => /^\d+\n$/.test(output), 6000);
+		const pid = Number(output);
+		assert.ok(pid > 1);
+		if (!UNIX_FIXTURES) assert.ok(pidAlive(pid));
 		bridge.kill("SIGKILL");
 		await closed;
-		await until(
-			async () =>
-				(await readFile(marker, "utf8").catch(() => "")) === output.trim(),
-			6000,
-		);
-		assert.ok(Number(output) > 1);
+		if (UNIX_FIXTURES)
+			await until(
+				async () =>
+					(await readFile(marker, "utf8").catch(() => "")) === output.trim(),
+				6000,
+			);
+		else await until(() => !pidAlive(pid));
 	} finally {
 		bridge.kill();
 		await closed;
-		await rm(directory, { recursive: true, force: true });
+		removeTree(directory);
 	}
 });

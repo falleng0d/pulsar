@@ -1,16 +1,22 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import {
+	afterAll,
+	beforeAll,
+	describe,
+	expect,
+	setDefaultTimeout,
+	test,
+} from "bun:test";
 import {
 	appendFileSync,
 	chmodSync,
 	cpSync,
 	mkdtempSync,
-	readFileSync,
 	rmSync,
 	symlinkSync,
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import {
 	checkOf,
 	commit,
@@ -29,6 +35,11 @@ import { Store } from "../src/store.ts";
 import { HttpTransport } from "../src/transport/http.ts";
 import { fakeGh } from "./fake-gh.ts";
 import { cleanupRepos, g, gitRepo, tmpFolder } from "./git-repo.ts";
+import { UNIX_FIXTURES } from "./helpers.ts";
+
+// A test here runs a dozen git commands; each starts slower on Windows, and
+// past 5 s under a loaded run.
+if (process.platform === "win32") setDefaultTimeout(30_000);
 
 /**
  * The app's git actions (src/git-actions.ts, src/service/git.ts) against a
@@ -44,8 +55,8 @@ for (const k of ["AUTHOR", "COMMITTER"]) {
 }
 const gh = fakeGh();
 process.env.FAKE_GH_DIR = gh.dir;
-const PATH = process.env.PATH ?? "";
-process.env.PATH = `${gh.dir}:${PATH}`;
+const PATH = [gh.dir, process.env.PATH].filter(Boolean).join(delimiter);
+process.env.PATH = PATH;
 
 const SLUG = "acme/demo";
 
@@ -54,9 +65,9 @@ let template: { d: string; bare: string } | undefined;
 
 /**
  * A repo on `main`, pushed to a bare `origin` that reads as
- * github.com/acme/demo. Copied from a template in-process (no git
- * processes): building each one with git cost ~8 processes per case, which
- * under machine load pushed cases past bun's 5 s timeout.
+ * github.com/acme/demo. Copied from a template to avoid rebuilding each
+ * fixture with git (~8 processes per case), which pushed some cases past
+ * Bun's 5 s timeout under load.
  */
 function project() {
 	template ??= (() => {
@@ -74,11 +85,7 @@ function project() {
 	cpSync(template.bare, bare, { recursive: true });
 	cpSync(template.d, d, { recursive: true });
 	// The copy pushes to its own bare repo, not the template's.
-	const config = join(d, ".git", "config");
-	writeFileSync(
-		config,
-		readFileSync(config, "utf8").replaceAll(template.bare, bare),
-	);
+	g(d, "config", "remote.origin.pushurl", bare);
 	return { d, bare };
 }
 
@@ -562,17 +569,22 @@ describe("PR", () => {
 		forgetPr(root);
 		expect((await gitStatus("a", d)).gh).toBe("logged_out");
 		forgetPr(root);
-		const gitOnly = tmpFolder();
-		symlinkSync(Bun.which("git")!, join(gitOnly, "git"));
+		// On Windows, Git's own executable directory contains git.exe but no gh.
+		const gitOnly = UNIX_FIXTURES ? tmpFolder() : g(d, "--exec-path").trim();
+		if (UNIX_FIXTURES) {
+			symlinkSync(Bun.which("git")!, join(gitOnly, "git"));
+		}
 		process.env.PATH = gitOnly;
 		try {
+			// The PATH given: on Windows Bun.which can keep using the start-up PATH.
+			expect(Bun.which("gh", { PATH: gitOnly })).toBeNull();
 			expect(await message(createPr(d, {}))).toBe(
 				"gh is not installed on the agent's machine.",
 			);
 			forgetPr(root);
 			expect((await gitStatus("a", d)).gh).toBe("missing");
 		} finally {
-			process.env.PATH = `${gh.dir}:${PATH}`;
+			process.env.PATH = PATH;
 			forgetPr(root);
 		}
 		gh.set({ prs: {} });

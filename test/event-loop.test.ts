@@ -13,7 +13,7 @@ import {
 } from "node:fs";
 import { createServer } from "node:net";
 import { loadavg, tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { monitorEventLoopDelay } from "node:perf_hooks";
 import { Daemon } from "../src/daemon.ts";
 import { socketPath } from "../src/paths.ts";
@@ -22,6 +22,7 @@ import {
 	operator,
 	registration,
 	restoreEnv,
+	UNIX_FIXTURES,
 	until,
 } from "./helpers.ts";
 
@@ -55,7 +56,7 @@ const record =
 	(...args: Parameters<T>) => {
 		if (recording) {
 			const stack = new Error().stack?.split("\n").slice(2, 8) ?? [];
-			if (stack[0]?.includes("/src/"))
+			if (stack[0]?.replaceAll("\\", "/").includes("/src/"))
 				syncCalls.push(`${name}(${String(args[0])}) at ${stack.join(" | ")}`);
 		}
 		return real(...args);
@@ -107,16 +108,16 @@ function slowBinary(name: string, body: string) {
 	chmodSync(path, 0o755);
 }
 const realBin = (name: string) => Bun.which(name) ?? `/usr/bin/${name}`;
-for (const name of ["git", "lsof", "tmux"])
-	slowBinary(name, `exec "${realBin(name)}" "$@"`);
-// The full process list also shows OpenCode's shared server, so its scanner
-// runs (against the fake `opencode` below). Only in this list: a real process
-// would make every daemon on the machine see an OpenCode server.
-slowBinary(
-	"ps",
-	`case "$*" in *-axo*) "${realBin("ps")}" "$@"; echo "99999 1 opencode-fake serve --service"; exit 0;; esac\nexec "${realBin("ps")}" "$@"`,
-);
-slowBinary("opencode", `echo '{"data":{}}'`);
+if (UNIX_FIXTURES) {
+	for (const name of ["git", "lsof", "tmux"])
+		slowBinary(name, `exec "${realBin(name)}" "$@"`);
+	// Only the fake process list shows the fake OpenCode shared server.
+	slowBinary(
+		"ps",
+		`case "$*" in *-axo*) "${realBin("ps")}" "$@"; echo "99999 1 opencode-fake serve --service"; exit 0;; esac\nexec "${realBin("ps")}" "$@"`,
+	);
+	slowBinary("opencode", `echo '{"data":{}}'`);
+}
 const hits = (name: string) => {
 	const f = join(marks, name);
 	return existsSync(f) ? readFileSync(f, "utf8").trim().split("\n").length : 0;
@@ -159,7 +160,7 @@ beforeAll(async () => {
 			status: "busy",
 		}),
 	);
-	process.env.PATH = `${bin}:${process.env.PATH}`;
+	if (UNIX_FIXTURES) process.env.PATH = `${bin}${delimiter}${process.env.PATH}`;
 	process.env.CLAUDE_CONFIG_DIR = claudeDir;
 	process.env.PULSAR_HOME = home;
 	// Never the operator's OpenCode service.json (the scanner would read it).
@@ -198,7 +199,8 @@ afterAll(async () => {
 });
 
 describe("daemon event loop under slow child processes", () => {
-	test(
+	// The slow commands are shell scripts and rely on a fake ps on PATH.
+	test.skipIf(!UNIX_FIXTURES)(
 		"answers socket and HTTP requests fast while scans run slow binaries",
 		async () => {
 			const op = await operator();

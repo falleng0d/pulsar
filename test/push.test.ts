@@ -20,7 +20,7 @@ import type { RpcError } from "../src/rpc.ts";
 import type { Caller, Principal } from "../src/service/caller.ts";
 import { PulsarService } from "../src/service/index.ts";
 import { Store } from "../src/store.ts";
-import { until } from "./helpers.ts";
+import { MODE_BITS, until } from "./helpers.ts";
 
 const b = (s: string) => Buffer.from(s, "base64url");
 
@@ -206,7 +206,8 @@ describe("push service", () => {
 		const ua = browser();
 		const key = await service.push.publicKey(user);
 		expect(b(key).length).toBe(65);
-		expect(statSync(join(dir, "vapid.json")).mode & 0o777).toBe(0o600);
+		if (MODE_BITS)
+			expect(statSync(join(dir, "vapid.json")).mode & 0o777).toBe(0o600);
 		service.push.subscribe(user, {
 			endpoint: "https://web.push.apple.com/sub1",
 			keys: ua.keys,

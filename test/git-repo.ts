@@ -1,7 +1,8 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { removeTree } from "./helpers.ts";
 
 /** Temp repos only, never the user's git config. */
 export const GIT_ENV = {
@@ -24,7 +25,7 @@ export function tmpFolder(): string {
 }
 
 export function cleanupRepos() {
-	for (const d of roots.splice(0)) rmSync(d, { recursive: true, force: true });
+	for (const d of roots.splice(0)) removeTree(d);
 }
 
 /** Runs git in a temp repo (no signing, `main` as the first branch). */

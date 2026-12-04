@@ -61,7 +61,8 @@ function runtimeModules(): string[] {
 		seen.add(file);
 		stack.push(...imports(file));
 	}
-	return [...seen].map((f) => relative(SRC, f)).sort();
+	// Forward slashes on Windows too, as the names below are written.
+	return [...seen].map((f) => relative(SRC, f).replace(/\\/g, "/")).sort();
 }
 
 /** Sync calls in a source text that carry no `sync-ok:` reason. */

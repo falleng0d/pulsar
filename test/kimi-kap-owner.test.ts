@@ -4,16 +4,19 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { newKimiKapOwner } from "../src/harnesses/kimi-kap-owner.ts";
+import { UNIX_FIXTURES } from "./helpers.ts";
 
 test("only the verified stock Kimi version and command choose a fresh KAP owner", async () => {
 	const dir = await mkdtemp(join(tmpdir(), "pulsar-kap-version-")),
-		binary = join(dir, "kimi");
+		binary = join(dir, UNIX_FIXTURES ? "kimi" : "kimi.cmd");
 	try {
 		await writeFile(
 			binary,
-			'#!/bin/sh\n[ "$1" = "--version" ] || exit 1\necho "$FIXTURE_VERSION"\n',
+			UNIX_FIXTURES
+				? '#!/bin/sh\n[ "$1" = "--version" ] || exit 1\necho "$FIXTURE_VERSION"\n'
+				: '@echo off\r\nif not "%~1"=="--version" exit /b 1\r\necho %FIXTURE_VERSION%\r\n',
 		);
-		await chmod(binary, 0o700);
+		if (UNIX_FIXTURES) await chmod(binary, 0o700);
 		const env = { FIXTURE_VERSION: "2.8.1" };
 		assert.equal(await newKimiKapOwner([binary, "acp"], dir, env), true);
 		assert.equal(

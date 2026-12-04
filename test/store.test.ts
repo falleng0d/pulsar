@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SCHEMA_VERSION, Store } from "../src/store.ts";
 import type { Message } from "../src/types.ts";
+import { MODE_BITS } from "./helpers.ts";
 
 const { DatabaseSync } = createRequire(import.meta.url)(
 	"node:sqlite",
@@ -488,49 +489,66 @@ describe("file modes", () => {
 	test("secure() makes the database, its WAL and -shm 0600; SQLite makes new ones the same", async () => {
 		const path = tempDb();
 		const store = new Store(path);
-		store.audit({
-			at: 1,
-			principal: "t",
-			op: "x",
-			target: null,
-			detail: null,
-			ok: true,
-		});
-		for (const s of ["", "-wal", "-shm"]) {
-			expect(existsSync(`${path}${s}`)).toBe(true);
-			chmodSync(`${path}${s}`, 0o644);
+		const suffixes = ["", "-wal", "-shm"];
+		try {
+			store.audit({
+				at: 1,
+				principal: "t",
+				op: "x",
+				target: null,
+				detail: null,
+				ok: true,
+			});
+			for (const s of suffixes) {
+				expect(existsSync(`${path}${s}`)).toBe(true);
+				if (MODE_BITS) chmodSync(`${path}${s}`, 0o644);
+			}
+			await store.secure();
+			if (MODE_BITS)
+				for (const s of suffixes) expect(mode(`${path}${s}`)).toBe(0o600);
+		} finally {
+			store.close();
 		}
-		await store.secure();
-		for (const s of ["", "-wal", "-shm"])
-			expect(mode(`${path}${s}`)).toBe(0o600);
-		store.db.close();
 		// Closing checkpoints and removes the WAL; the next open makes it anew.
 		rmSync(`${path}-wal`, { force: true });
 		rmSync(`${path}-shm`, { force: true });
 		const again = new Store(path);
-		again.audit({
-			at: 2,
-			principal: "t",
-			op: "y",
-			target: null,
-			detail: null,
-			ok: true,
-		});
-		for (const s of ["", "-wal", "-shm"])
-			expect(mode(`${path}${s}`)).toBe(0o600);
-		again.db.close();
+		try {
+			again.audit({
+				at: 2,
+				principal: "t",
+				op: "y",
+				target: null,
+				detail: null,
+				ok: true,
+			});
+			for (const s of suffixes) {
+				expect(existsSync(`${path}${s}`)).toBe(true);
+				if (MODE_BITS) expect(mode(`${path}${s}`)).toBe(0o600);
+			}
+		} finally {
+			again.close();
+		}
 	});
 
 	test("secure() on a database without WAL files yet, or in memory, does not throw", async () => {
-		await new Store(":memory:").secure();
+		const memory = new Store(":memory:");
+		try {
+			await memory.secure();
+		} finally {
+			memory.close();
+		}
 		const path = tempDb();
 		const store = new Store(path);
-		store.db.close();
+		store.close();
 		rmSync(`${path}-wal`, { force: true });
 		rmSync(`${path}-shm`, { force: true });
 		const reopened = new Store(path);
-		await reopened.secure();
-		expect(mode(path)).toBe(0o600);
-		reopened.db.close();
+		try {
+			await reopened.secure();
+			if (MODE_BITS) expect(mode(path)).toBe(0o600);
+		} finally {
+			reopened.close();
+		}
 	});
 });

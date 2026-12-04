@@ -42,6 +42,7 @@ import {
 } from "../src/setup/mesh.ts";
 import { Store } from "../src/store.ts";
 import { HttpTransport } from "../src/transport/http.ts";
+import { MODE_BITS } from "./helpers.ts";
 
 const FIX = join(import.meta.dir, "fixtures", "headscale");
 const sample = (f: string) =>
@@ -332,23 +333,25 @@ describe("the operator's own certificate", () => {
 			{ now: NOW, env: {} },
 		);
 		expect(mismatch.problems.join()).toContain("is not the key");
-		const loose = join(dir, "loose.key");
-		copyFileSync(join(FIX, "node.key"), loose);
-		chmodSync(loose, 0o644);
-		expect(
-			inspectCert({ ...files("node"), key: loose }, DNS, {
+		if (MODE_BITS) {
+			const loose = join(dir, "loose.key");
+			copyFileSync(join(FIX, "node.key"), loose);
+			chmodSync(loose, 0o644);
+			expect(
+				inspectCert({ ...files("node"), key: loose }, DNS, {
+					now: NOW,
+					env: {},
+				}).problems.join(),
+			).toContain("chmod 600");
+			// Group-readable (a renewer's group): allowed, with a note.
+			chmodSync(loose, 0o640);
+			const group = inspectCert({ ...files("node"), key: loose }, DNS, {
 				now: NOW,
 				env: {},
-			}).problems.join(),
-		).toContain("chmod 600");
-		// Group-readable (a renewer's group): allowed, with a note.
-		chmodSync(loose, 0o640);
-		const group = inspectCert({ ...files("node"), key: loose }, DNS, {
-			now: NOW,
-			env: {},
-		});
-		expect(group.ok).toBe(true);
-		expect(group.notes.join()).toContain("readable by its group");
+			});
+			expect(group.ok).toBe(true);
+			expect(group.notes.join()).toContain("readable by its group");
+		}
 		const misordered = inspectCert(
 			{ ...files("node"), cert: join(FIX, "misordered.crt") },
 			DNS,

@@ -6,6 +6,7 @@ import { claudeSessionHook } from "../src/hook.ts";
 import {
 	agentClient,
 	registration,
+	rejection,
 	restoreEnv,
 	startDaemon,
 } from "./helpers.ts";
@@ -171,18 +172,27 @@ test("a Claude subagent hook receives queued context for its own child and confi
 		const bound = (await agentClient(hello)).client;
 		const other = (await agentClient(hello)).client;
 		try {
-			await expect(
-				bound.call("claude.subagent.bind", { proof, tool: "send" }),
-			).rejects.toThrow("no valid Claude subagent proof");
+			expect(
+				(
+					await rejection(
+						bound.call("claude.subagent.bind", { proof, tool: "send" }),
+					)
+				).message,
+			).toContain("no valid Claude subagent proof");
 			expect(
 				await bound.call("claude.subagent.bind", { proof, tool: "respond" }),
 			).toMatchObject({ agent: { id: childId } });
-			await expect(
-				other.call("claude.subagent.bind", { proof, tool: "respond" }),
-			).rejects.toThrow("no valid Claude subagent proof");
-			await expect(
-				bound.call("send", { to: "*", body: "Invalid" }),
-			).rejects.toThrow("outside this Claude subagent tool proof");
+			expect(
+				(
+					await rejection(
+						other.call("claude.subagent.bind", { proof, tool: "respond" }),
+					)
+				).message,
+			).toContain("no valid Claude subagent proof");
+			expect(
+				(await rejection(bound.call("send", { to: "*", body: "Invalid" })))
+					.message,
+			).toContain("outside this Claude subagent tool proof");
 			const answered = await bound.call<{
 				message: { fromId: string; fromName: string };
 			}>("reply", {
@@ -193,12 +203,16 @@ test("a Claude subagent hook receives queued context for its own child and confi
 				fromId: childId,
 				fromName: "Probe child",
 			});
-			await expect(
-				bound.call("reply", {
-					messageId: receipt.messageId,
-					body: "Duplicate",
-				}),
-			).rejects.toThrow("already sent its update");
+			expect(
+				(
+					await rejection(
+						bound.call("reply", {
+							messageId: receipt.messageId,
+							body: "Duplicate",
+						}),
+					)
+				).message,
+			).toContain("already sent its update");
 		} finally {
 			bound.close();
 			other.close();

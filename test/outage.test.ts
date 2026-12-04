@@ -1,12 +1,15 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
-import { connect, type Socket } from "node:net";
+import type { Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { connectIpc } from "../src/ipc.ts";
+import { readFrames, writeFrame } from "../src/rpc.ts";
 import { MAX_RETIRED } from "../src/service/sessions.ts";
 import { MAX_CONNECTIONS } from "../src/transport/socket.ts";
-import { builtCli } from "./helpers.ts";
+import { builtCli, UNIX_FIXTURES } from "./helpers.ts";
 
 /**
  * The 2.0 outage (a 1.x extension opening a connection per retry, never
@@ -20,9 +23,16 @@ const children: ChildProcess[] = [];
 const dirs: string[] = [];
 const open: Socket[] = [];
 
-afterAll(() => {
+afterAll(async () => {
 	for (const s of open) s.destroy();
-	for (const c of children) if (c.exitCode === null) c.kill("SIGKILL");
+	await Promise.all(
+		children.map(async (c) => {
+			if (c.exitCode !== null || c.signalCode !== null) return;
+			const exited = once(c, "exit");
+			c.kill("SIGKILL");
+			await exited;
+		}),
+	);
 	for (const d of dirs) rmSync(d, { recursive: true, force: true });
 });
 
@@ -34,7 +44,9 @@ async function daemon() {
 	mkdirSync(state, { mode: 0o700 });
 	const child = spawn(node, [builtCli(), "daemon"], {
 		env: {
-			PATH: "/usr/bin:/bin",
+			...(UNIX_FIXTURES
+				? { PATH: "/usr/bin:/bin" }
+				: { ...process.env, USERPROFILE: join(dir, "home") }),
 			HOME: join(dir, "home"),
 			PULSAR_HOME: state,
 			PULSAR_INSTALL_ROOT: join(dir, "install"),
@@ -46,55 +58,56 @@ async function daemon() {
 	children.push(child);
 	const sock = join(state, "bus.sock");
 	for (let i = 0; i < 100; i++) {
-		if ((await rpc(sock, "status", {}).catch(() => null)) !== null) break;
+		if ((await rpc(sock, "status", {}).catch(() => null))?.result) return sock;
 		await new Promise((r) => setTimeout(r, 100));
 	}
-	return sock;
+	throw new Error("the fixture daemon did not answer status");
 }
 
 /** One raw connection, kept open (as the 1.x client did). */
-function raw(path: string): Promise<{
+async function raw(path: string): Promise<{
 	socket: Socket;
 	call: (method: string, params: unknown) => Promise<Record<string, unknown>>;
 	closed: Promise<void>;
 }> {
-	return new Promise((resolve, reject) => {
-		const socket = connect(path);
-		open.push(socket);
-		let buf = "";
-		let next = 1;
-		const waiting = new Map<number, (f: Record<string, unknown>) => void>();
-		socket.setEncoding("utf8");
-		socket.on("data", (d: string) => {
-			buf += d;
-			let nl = buf.indexOf("\n");
-			while (nl !== -1) {
-				const f = JSON.parse(buf.slice(0, nl)) as Record<string, unknown>;
-				buf = buf.slice(nl + 1);
-				const w = waiting.get(f.id as number);
-				if (w) {
-					waiting.delete(f.id as number);
-					w(f);
-				}
-				nl = buf.indexOf("\n");
-			}
+	const socket = await connectIpc(path);
+	open.push(socket);
+	let next = 1;
+	const waiting = new Map<
+		number,
+		{
+			resolve: (f: Record<string, unknown>) => void;
+			reject: (e: Error) => void;
+		}
+	>();
+	const closed = new Promise<void>((done) => {
+		socket.once("close", () => {
+			for (const { reject } of waiting.values())
+				reject(new Error("the fixture connection closed before replying"));
+			waiting.clear();
+			done();
 		});
-		const closed = new Promise<void>((r) => socket.once("close", () => r()));
-		socket.on("error", () => {});
-		socket.once("connect", () =>
-			resolve({
-				socket,
-				closed,
-				call: (method, params) =>
-					new Promise((res) => {
-						const id = next++;
-						waiting.set(id, res);
-						socket.write(`${JSON.stringify({ id, method, params })}\n`);
-					}),
-			}),
-		);
-		socket.once("error", reject);
 	});
+	socket.on("error", () => {});
+	readFrames(socket, (frame) => {
+		if (!("id" in frame)) return;
+		waiting.get(frame.id)?.resolve(frame);
+		waiting.delete(frame.id);
+	});
+	return {
+		socket,
+		closed,
+		call: (method, params) =>
+			new Promise((resolve, reject) => {
+				if (socket.destroyed) {
+					reject(new Error("the fixture connection is already closed"));
+					return;
+				}
+				const id = next++;
+				waiting.set(id, { resolve, reject });
+				writeFrame(socket, { id, method, params });
+			}),
+	};
 }
 
 /** A one-shot request on a fresh connection, closed after. */

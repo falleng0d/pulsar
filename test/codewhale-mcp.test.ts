@@ -11,12 +11,13 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { codewhaleMcpConfig } from "../src/harnesses/codewhale-mcp.ts";
+import { MODE_BITS, UNIX_FIXTURES } from "./helpers.ts";
 
 test("CodeWhale MCP snapshots preserve user settings and isolate each launch", async () => {
 	const root = await mkdtemp(join(tmpdir(), "pulsar-whale-"));
 	try {
 		const cwd = join(root, "project"),
-			binary = join(root, "codewhale"),
+			binary = join(root, UNIX_FIXTURES ? "codewhale" : "codewhale.cmd"),
 			globalDir = join(root, ".codewhale");
 		for (const dir of [
 			cwd,
@@ -28,9 +29,11 @@ test("CodeWhale MCP snapshots preserve user settings and isolate each launch", a
 			await mkdir(dir);
 		await writeFile(
 			binary,
-			"#!/bin/sh\necho 'error: key not found: mcp_config_path' >&2\nexit 1\n",
+			UNIX_FIXTURES
+				? "#!/bin/sh\necho 'error: key not found: mcp_config_path' >&2\nexit 1\n"
+				: "@echo off\r\necho error: key not found: mcp_config_path 1>&2\r\nexit /b 1\r\n",
 		);
-		await chmod(binary, 0o700);
+		if (UNIX_FIXTURES) await chmod(binary, 0o700);
 		const configured = {
 			command: "node",
 			args: ["./custom.js"],
@@ -61,7 +64,7 @@ test("CodeWhale MCP snapshots preserve user settings and isolate each launch", a
 				join(root, dir),
 				mcp,
 			);
-			expect((await stat(path)).mode & 0o777).toBe(0o600);
+			if (MODE_BITS) expect((await stat(path)).mode & 0o777).toBe(0o600);
 			return JSON.parse(await readFile(path, "utf8"));
 		};
 		const [one, two] = await Promise.all([

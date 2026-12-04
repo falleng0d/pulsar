@@ -8,9 +8,11 @@ import {
 	realpathSync,
 	writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
+import { exec } from "../src/exec.ts";
 import { runGh, runGit, safeGitEnv, worktreeRoot } from "../src/git-write.ts";
-import { cleanupRepos, g, gitRepo, tmpFolder } from "./git-repo.ts";
+import { cleanupRepos, GIT_ENV, g, gitRepo, tmpFolder } from "./git-repo.ts";
+import { UNIX_FIXTURES } from "./helpers.ts";
 
 /**
  * The git runner for operator actions (src/git-write.ts), on temp repos
@@ -34,6 +36,12 @@ function script(dir: string, name: string, body: string): string {
 	writeFileSync(p, `#!/bin/sh\n${body}\n`);
 	chmodSync(p, 0o755);
 	return p;
+}
+
+/** Git for Windows runs aliases and core.sshCommand through its POSIX shell. */
+function shellPath(path: string): string {
+	const normalized = UNIX_FIXTURES ? path : path.replaceAll("\\", "/");
+	return `'${normalized.replaceAll("'", "'\\''")}'`;
 }
 
 describe("worktree check", () => {
@@ -78,20 +86,20 @@ describe("worktree check", () => {
 describe("writes", () => {
 	test("commit selected files; paths are literal", async () => {
 		const repo = gitRepo();
-		writeFileSync(join(repo, "a.txt"), "changed\n");
-		writeFileSync(join(repo, "*.txt"), "a file named star\n");
-		const add = await runGit(repo, ["add", "--", "*.txt"]);
+		writeFileSync(join(repo, "x.txt"), "a file that matches the glob\n");
+		writeFileSync(join(repo, "[x].txt"), "a file named with brackets\n");
+		const add = await runGit(repo, ["add", "--", "[x].txt"]);
 		expect(add.ok).toBe(true);
-		// Only the file literally named `*.txt` was staged, not a.txt.
+		// Only the file literally named `[x].txt` was staged, not x.txt.
 		const staged = await runGit(repo, ["diff", "--cached", "--name-only"]);
-		expect(staged.ok && staged.stdout.trim()).toBe("*.txt");
+		expect(staged.ok && staged.stdout.trim()).toBe("[x].txt");
 		const c = await runGit(
 			repo,
-			["-c", "commit.gpgsign=false", "commit", "-q", "-m", "add star"],
+			["-c", "commit.gpgsign=false", "commit", "-q", "-m", "add brackets"],
 			{ env: ID },
 		);
 		expect(c).toMatchObject({ ok: true });
-		expect(g(repo, "log", "-1", "--format=%s").trim()).toBe("add star");
+		expect(g(repo, "log", "-1", "--format=%s").trim()).toBe("add brackets");
 	});
 
 	test("a failure carries git's message, exit code and stderr", async () => {
@@ -179,15 +187,17 @@ describe("writes", () => {
 			dir,
 			"write",
 			`set -e
-mkdir '${dir}/busy'
-echo "start $1" >> '${log}'
+mkdir ${shellPath(join(dir, "busy"))}
+echo "start $1" >> ${shellPath(log)}
 git status --porcelain
-echo "end $1" >> '${log}'
-rmdir '${dir}/busy'`,
+echo "end $1" >> ${shellPath(log)}
+rmdir ${shellPath(join(dir, "busy"))}`,
 		);
 		// With the root known, all three calls enter the queue in request order.
 		const runs = ["1", "2", "3"].map((id) =>
-			runGit(repo, ["-c", `alias.write=!${hook}`, "write", id], { root }),
+			runGit(repo, ["-c", `alias.write=!${shellPath(hook)}`, "write", id], {
+				root,
+			}),
 		);
 		for (const result of await Promise.all(runs)) expect(result.ok).toBe(true);
 		expect(readFileSync(log, "utf8").trim().split("\n")).toEqual([
@@ -202,7 +212,7 @@ rmdir '${dir}/busy'`,
 });
 
 describe("no prompts", () => {
-	test("the environment turns every prompt off", () => {
+	test("the environment turns every prompt off", async () => {
 		const env = safeGitEnv("write", "ssh", {
 			PATH: "/usr/bin:/bin",
 			GIT_DIR: "/elsewhere",
@@ -224,6 +234,24 @@ describe("no prompts", () => {
 		expect(safeGitEnv("read").GIT_OPTIONAL_LOCKS).toBe("0");
 		// The askpass program exists here and answers nothing, failing.
 		const askpass = env.GIT_ASKPASS!;
+		if (!UNIX_FIXTURES) {
+			// Git for Windows can run /bin/false; the native filesystem cannot see it.
+			const result = await exec(
+				"git",
+				["-c", "credential.helper=", "credential", "fill"],
+				{
+					cwd: tmpFolder(),
+					env: safeGitEnv("write", "ssh", GIT_ENV),
+					stdin: "protocol=https\nhost=example.invalid\n\n",
+				},
+			);
+			expect(result).toMatchObject({ ok: false, code: 128, stdout: "" });
+			expect(result.stderr).toContain(
+				`unable to read askpass response from '${askpass}'`,
+			);
+			expect(result.stderr).toContain("terminal prompts disabled");
+			return;
+		}
 		expect(existsSync(askpass)).toBe(true);
 		let failed = false;
 		try {
@@ -238,10 +266,14 @@ describe("no prompts", () => {
 		const repo = gitRepo();
 		const dir = tmpFolder();
 		const seen = join(dir, "argv");
-		const fakeSsh = script(dir, "fake-ssh", `echo "$@" > '${seen}'; exit 255`);
+		const fakeSsh = script(
+			dir,
+			"fake-ssh",
+			`echo "$@" > ${shellPath(seen)}; exit 255`,
+		);
 		g(repo, "remote", "add", "origin", "git@example.invalid:o/r.git");
 		// core.sshCommand set by the operator: kept, with batch mode added.
-		g(repo, "config", "core.sshCommand", `${fakeSsh} -o Foo=bar`);
+		g(repo, "config", "core.sshCommand", `${shellPath(fakeSsh)} -o Foo=bar`);
 		const r = await runGit(repo, ["push", "origin", "main"], {
 			timeoutMs: 20_000,
 		});
@@ -255,13 +287,29 @@ describe("no prompts", () => {
 	test("gh runs in the worktree with the same environment", async () => {
 		const repo = gitRepo();
 		const dir = tmpFolder();
-		script(
-			dir,
-			"gh",
-			'echo "cwd=$(pwd) prompt=$GH_PROMPT_DISABLED term=$GIT_TERMINAL_PROMPT args=$*"',
-		);
+		if (UNIX_FIXTURES) {
+			script(
+				dir,
+				"gh",
+				'echo "cwd=$(pwd) prompt=$GH_PROMPT_DISABLED term=$GIT_TERMINAL_PROMPT args=$*"',
+			);
+		} else {
+			writeFileSync(
+				join(dir, "gh.cjs"),
+				`console.log(
+					"cwd=" + process.cwd(),
+					"prompt=" + process.env.GH_PROMPT_DISABLED,
+					"term=" + process.env.GIT_TERMINAL_PROMPT,
+					"args=" + process.argv.slice(2).join(" "),
+				);`,
+			);
+			writeFileSync(
+				join(dir, "gh.cmd"),
+				'@set "dp0=%~dp0"\r\n@node "%dp0%\\gh.cjs" %*\r\n',
+			);
+		}
 		const path = process.env.PATH;
-		process.env.PATH = `${dir}:${path}`;
+		process.env.PATH = [dir, path].filter(Boolean).join(delimiter);
 		try {
 			const r = await runGh(join(repo), ["pr", "view", "--json", "state"], {
 				mode: "read",

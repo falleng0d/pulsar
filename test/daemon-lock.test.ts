@@ -1,5 +1,6 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
 import {
 	mkdirSync,
 	mkdtempSync,
@@ -8,12 +9,13 @@ import {
 	unlinkSync,
 	writeFileSync,
 } from "node:fs";
-import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DaemonLock } from "../src/daemon-lock.ts";
+import { connectIpc } from "../src/ipc.ts";
 import { processStart } from "../src/processes.ts";
-import { builtCli } from "./helpers.ts";
+import { readFrames, writeFrame } from "../src/rpc.ts";
+import { builtCli, UNIX_FIXTURES } from "./helpers.ts";
 
 /**
  * Exactly one daemon per state folder: concurrent starts leave one, and a
@@ -27,8 +29,14 @@ const node = execFileSync("node", ["-p", "process.execPath"], {
 const children: ChildProcess[] = [];
 const dirs: string[] = [];
 
-afterAll(() => {
-	for (const c of children) if (c.exitCode === null) c.kill("SIGKILL");
+afterAll(async () => {
+	await Promise.all(
+		children.filter(alive).map(async (c) => {
+			const exited = once(c, "exit");
+			c.kill("SIGKILL");
+			await exited;
+		}),
+	);
 	for (const d of dirs) rmSync(d, { recursive: true, force: true });
 });
 
@@ -40,7 +48,9 @@ function sandbox() {
 	mkdirSync(home);
 	mkdirSync(state, { mode: 0o700 });
 	const env = {
-		PATH: "/usr/bin:/bin",
+		...(UNIX_FIXTURES
+			? { PATH: "/usr/bin:/bin" }
+			: { ...process.env, USERPROFILE: home }),
 		HOME: home,
 		PULSAR_HOME: state,
 		PULSAR_INSTALL_ROOT: join(dir, "install"),
@@ -50,7 +60,7 @@ function sandbox() {
 	return { state, env };
 }
 
-function startDaemon(env: Record<string, string>) {
+function startDaemon(env: NodeJS.ProcessEnv) {
 	const cli = builtCli();
 	const child = spawn(node, [cli, "daemon"], { env, stdio: "ignore" });
 	children.push(child);
@@ -80,26 +90,24 @@ async function answers(state: string, pid: number, ms = 30_000) {
 }
 
 /** The `status` pid the socket answers with. */
-function socketPid(state: string): Promise<number | null> {
+async function socketPid(state: string): Promise<number | null> {
+	const s = await connectIpc(join(state, "bus.sock")).catch(() => null);
+	if (!s) return null;
 	return new Promise((resolve) => {
-		const s = connect(join(state, "bus.sock"));
-		let buf = "";
-		s.setEncoding("utf8");
 		s.on("error", () => resolve(null));
-		s.on("data", (d: string) => {
-			buf += d;
-			const line = buf.split("\n").find((l) => l.includes('"id":2'));
-			if (!line) return;
+		readFrames(s, (frame) => {
+			if (!("id" in frame) || frame.id !== 2 || !("result" in frame)) return;
 			s.destroy();
-			resolve((JSON.parse(line) as { result: { pid: number } }).result.pid);
+			resolve((frame.result as { pid: number }).pid);
 		});
-		s.on("connect", () => {
-			s.write(
-				`${JSON.stringify({ id: 1, method: "hello", params: { protocol: 1, registration: { role: "cli" } } })}\n`,
-			);
-			s.write(`${JSON.stringify({ id: 2, method: "status" })}\n`);
-		});
-		setTimeout(() => resolve(null), 3000);
+		s.write(
+			`${JSON.stringify({ id: 1, method: "hello", params: { protocol: 1, registration: { role: "cli" } } })}\n`,
+		);
+		s.write(`${JSON.stringify({ id: 2, method: "status" })}\n`);
+		setTimeout(() => {
+			s.destroy();
+			resolve(null);
+		}, 3000);
 	});
 }
 
@@ -117,37 +125,54 @@ describe("one daemon per state folder", () => {
 		for (const r of runs.filter((r) => r.child.pid !== winner))
 			expect(await r.exited).toBe(0);
 		expect(await new DaemonLock(join(state, "bus.sock")).holder()).toBe(winner);
-		left[0]!.child.kill("SIGTERM");
-		expect(await left[0]!.exited).toBe(0);
+		if (UNIX_FIXTURES) {
+			left[0]!.child.kill("SIGTERM");
+			expect(await left[0]!.exited).toBe(0);
+		} else {
+			// Windows cannot deliver SIGTERM to run the daemon's shutdown hook.
+			const socket = await connectIpc(join(state, "bus.sock"));
+			try {
+				writeFrame(socket, { id: 1, method: "shutdown" });
+				expect(await left[0]!.exited).toBe(0);
+			} finally {
+				socket.destroy();
+			}
+		}
 	}, 90_000);
 
-	test("a daemon whose lock and socket another daemon took exits", async () => {
-		const { state, env } = sandbox();
-		const a = startDaemon(env);
-		expect(await answers(state, a.child.pid!)).toBe(true);
-		// Someone removes A's files and a second daemon starts and binds.
-		unlinkSync(join(state, "bus.sock.lock"));
-		unlinkSync(join(state, "bus.sock"));
-		const b = startDaemon(env);
-		await until(
-			async () =>
-				((await new DaemonLock(join(state, "bus.sock")).holder()) ?? 0) ===
-				b.child.pid,
-			30_000,
-		);
-		// A notices within its check interval (2 s, longer when the machine is
-		// slow) and exits; B keeps serving.
-		expect(
-			await Promise.race([
-				a.exited,
-				new Promise((r) => setTimeout(() => r("still running"), 30_000)),
-			]),
-		).toBe(0);
-		expect(alive(b.child)).toBe(true);
-		expect(await answers(state, b.child.pid!)).toBe(true);
-		b.child.kill("SIGTERM");
-		await b.exited;
-	}, 90_000);
+	// A Windows pipe has no file to remove, and no second daemon can bind it
+	// while the first lives.
+	test.skipIf(!UNIX_FIXTURES)(
+		"a daemon whose lock and socket another daemon took exits",
+		async () => {
+			const { state, env } = sandbox();
+			const a = startDaemon(env);
+			expect(await answers(state, a.child.pid!)).toBe(true);
+			// Someone removes A's files and a second daemon starts and binds.
+			unlinkSync(join(state, "bus.sock.lock"));
+			unlinkSync(join(state, "bus.sock"));
+			const b = startDaemon(env);
+			await until(
+				async () =>
+					((await new DaemonLock(join(state, "bus.sock")).holder()) ?? 0) ===
+					b.child.pid,
+				30_000,
+			);
+			// A notices within its check interval (2 s, longer when the machine is
+			// slow) and exits; B keeps serving.
+			expect(
+				await Promise.race([
+					a.exited,
+					new Promise((r) => setTimeout(() => r("still running"), 30_000)),
+				]),
+			).toBe(0);
+			expect(alive(b.child)).toBe(true);
+			expect(await answers(state, b.child.pid!)).toBe(true);
+			b.child.kill("SIGTERM");
+			await b.exited;
+		},
+		90_000,
+	);
 
 	test("a lock left by a dead process is taken; a live holder's is not", async () => {
 		const { state } = sandbox();
@@ -197,7 +222,9 @@ describe("one daemon per state folder", () => {
 			process.env.TZ = "UTC";
 			process.env.LC_ALL = "C";
 			expect(await processStart(process.ppid)).toBe(a);
-			expect(a).toMatch(/^[A-Z][a-z]{2} [A-Z][a-z]{2} /);
+			expect(a).toMatch(
+				UNIX_FIXTURES ? /^[A-Z][a-z]{2} [A-Z][a-z]{2} / : /^\d+$/,
+			);
 		} finally {
 			for (const [k, v] of Object.entries(saved))
 				if (v === undefined) delete process.env[k];

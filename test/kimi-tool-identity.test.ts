@@ -1,15 +1,16 @@
 import { expect, test } from "bun:test";
 import { chmod, writeFile } from "node:fs/promises";
-import { join } from "node:path";
-import { startDaemon } from "./helpers.ts";
+import { delimiter, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { startDaemon, UNIX_FIXTURES } from "./helpers.ts";
 
 test.each(["kimi", "kilo"])(
 	"managed %s never shares an unscoped root identity",
 	async (harness) => {
 		const { home, daemon, cleanup } = await startDaemon();
-		const cli = new URL("../src/cli.ts", import.meta.url).pathname;
+		const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
 		const identity = join(home, "old-bridge.json");
-		const provider = join(home, harness);
+		const provider = join(home, UNIX_FIXTURES ? harness : `${harness}.cmd`);
 		const fixture = join(home, "provider.ts");
 		try {
 			await writeFile(
@@ -23,9 +24,11 @@ test.each(["kimi", "kilo"])(
 			);
 			await writeFile(
 				provider,
-				`#!/bin/sh\nexec "${process.execPath}" "${fixture}"\n`,
+				UNIX_FIXTURES
+					? `#!/bin/sh\nexec "${process.execPath}" "${fixture}"\n`
+					: `@"${process.execPath}" "${fixture}"\r\n`,
 			);
-			await chmod(provider, 0o700);
+			if (UNIX_FIXTURES) await chmod(provider, 0o700);
 			await writeFile(
 				fixture,
 				`
@@ -44,30 +47,38 @@ for await(const line of createInterface({input:process.stdin})){
 }
 `,
 			);
-			const env = {
+			const env: NodeJS.ProcessEnv = {
 				...process.env,
-				PATH: `${home}:${process.env.PATH}`,
+				PATH: UNIX_FIXTURES ? `${home}${delimiter}${process.env.PATH}` : home,
 				PULSAR_ACP_IDENTITY: identity,
 				KILO_PURE: "1",
 			};
+			// Bun.spawn can forward both "path" and "PATH" on Windows.
+			if (!UNIX_FIXTURES)
+				for (const key of Object.keys(env))
+					if (key !== "PATH" && key.toUpperCase() === "PATH") delete env[key];
 			const bridge = Bun.spawn([process.execPath, cli, "acp", harness], {
 				cwd: home,
 				env,
 				stdin: "pipe",
 				stdout: "ignore",
-				stderr: "ignore",
+				stderr: "pipe",
 			});
 			await bridge.exited;
+			const output = await new Response(bridge.stderr).text();
+			expect(await Bun.file(join(home, "shell")).exists(), output).toBeTrue();
 			expect(await Bun.file(join(home, "shell")).text()).toContain(
 				"did not identify the conversation",
 			);
 			expect(await Bun.file(join(home, "mcp")).json()).toEqual([]);
-			const stale = Bun.spawnSync([process.execPath, cli, "list", "--json"], {
+			const stale = Bun.spawn([process.execPath, cli, "list", "--json"], {
 				cwd: home,
 				env,
+				stdout: "ignore",
+				stderr: "pipe",
 			});
-			expect(stale.exitCode).not.toBe(0);
-			expect(stale.stderr.toString()).toContain(
+			expect(await stale.exited).not.toBe(0);
+			expect(await new Response(stale.stderr).text()).toContain(
 				"did not identify the invoking conversation",
 			);
 		} finally {

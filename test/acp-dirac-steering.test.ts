@@ -1,12 +1,14 @@
 import { expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
 	diracTaskJournal,
 	diracWhisperReceipt,
 	diracWhisperText,
 } from "../src/harnesses/acp-dirac-steering.ts";
+import { UNIX_FIXTURES } from "./helpers.ts";
 
 test("Dirac whispers take ordinary prose and keep command-shaped tokens on the regular path", () => {
 	for (const text of [
@@ -74,30 +76,39 @@ test("a sent Dirac id must identify the exact user message for this session and 
 test("a managed Dirac provider shell cannot inherit a parent session or fall back to the operator", async () => {
 	const { startDaemon } = await import("./helpers.ts");
 	const { home, daemon, cleanup } = await startDaemon();
-	const cli = new URL("../src/cli.ts", import.meta.url).pathname;
+	const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
 	const result = join(home, "shell-result");
 	await writeFile(
-		join(home, "dirac"),
-		`#!/bin/sh
+		join(home, UNIX_FIXTURES ? "dirac" : "dirac.cmd"),
+		UNIX_FIXTURES
+			? `#!/bin/sh
 "${process.execPath}" "${cli}" list --json > "${result}" 2>&1
 exit 1
-`,
+`
+			: `@"${process.execPath}" "${cli}" list --json > "${result}" 2>&1\r\n@exit /b 1\r\n`,
 		{ mode: 0o700 },
 	);
 	try {
+		const env: NodeJS.ProcessEnv = {
+			...process.env,
+			PATH: UNIX_FIXTURES ? `${home}${delimiter}${process.env.PATH}` : home,
+			// Starting Dirac from another managed tool must also isolate it.
+			PULSAR_ACP_IDENTITY: join(home, "unrelated-session.json"),
+		};
+		// Bun.spawn can forward both "path" and "PATH" on Windows.
+		if (!UNIX_FIXTURES)
+			for (const key of Object.keys(env))
+				if (key !== "PATH" && key.toUpperCase() === "PATH") delete env[key];
 		const bridge = Bun.spawn([process.execPath, cli, "acp", "dirac"], {
 			cwd: home,
-			env: {
-				...process.env,
-				PATH: `${home}:${process.env.PATH}`,
-				// Starting Dirac from another managed tool must also isolate it.
-				PULSAR_ACP_IDENTITY: join(home, "unrelated-session.json"),
-			},
+			env,
 			stdin: "pipe",
 			stdout: "ignore",
-			stderr: "ignore",
+			stderr: "pipe",
 		});
 		await bridge.exited;
+		const output = await new Response(bridge.stderr).text();
+		expect(await Bun.file(result).exists(), output).toBeTrue();
 		expect(await Bun.file(result).text()).toContain(
 			"The provider did not identify the conversation",
 		);
@@ -107,7 +118,14 @@ exit 1
 	}
 });
 
-test("a late Dirac whisper confirms its own message when the next prompt is refused", async () => {
+// The retained-provider fixture uses SIGUSR1 to refuse the next prompt.
+test.skipIf(!UNIX_FIXTURES)(
+	"a late Dirac whisper confirms its own message when the next prompt is refused",
+	checkLateWhisper,
+	12_000,
+);
+
+async function checkLateWhisper() {
 	const { operator, startDaemon, until } = await import("./helpers.ts");
 	const { home, daemon, cleanup } = await startDaemon();
 	const op = await operator();
@@ -140,7 +158,11 @@ test("a late Dirac whisper confirms its own message when the next prompt is refu
 		stderr: "pipe",
 	});
 	const send = (body: string, priority = "normal") =>
-		op.call<{ message: { id: string } }>("send", { to: agent, body, priority });
+		op.call<{ message: { id: string } }>("send", {
+			to: agent,
+			body,
+			priority,
+		});
 	const receipt = (id: string) => daemon.store.receipt(id, agent);
 	try {
 		await until(
@@ -174,4 +196,4 @@ test("a late Dirac whisper confirms its own message when the next prompt is refu
 		await daemon.stop();
 		cleanup();
 	}
-}, 12_000);
+}

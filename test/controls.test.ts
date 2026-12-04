@@ -5,6 +5,8 @@ import {
 	mkdtempSync,
 	renameSync,
 	rmSync,
+	statSync,
+	utimesSync,
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -305,6 +307,12 @@ describe("parsing", () => {
 		writeFileSync(file, `${row("plan")}\n`);
 		expect(await mode()).toBe("plan");
 		writeFileSync(file, `${row("none")}\n`); // Same size, rewritten in place.
+		// Windows stamps file times from a coarse clock: two quick writes can
+		// share one. Give the rewrite its own time, as a slower write would.
+		if (process.platform === "win32") {
+			const later = new Date(statSync(file).mtimeMs + 2000);
+			utimesSync(file, later, later);
+		}
 		expect(await mode()).toBeNull();
 		const replacement = `${file}.new`;
 		writeFileSync(replacement, `${row("plan")}\n`);

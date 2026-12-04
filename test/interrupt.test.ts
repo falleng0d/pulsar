@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { driverFor } from "../src/harnesses/index.ts";
 import type { HarnessDriver } from "../src/harnesses/types.ts";
 import type { Agent } from "../src/types.ts";
-import { restoreEnv, until } from "./helpers.ts";
+import { restoreEnv, UNIX_FIXTURES, until } from "./helpers.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "pulsar-interrupt-"));
 const saved = {
@@ -58,8 +58,10 @@ function serverFrame(text: string): Buffer {
 
 beforeAll(async () => {
 	const home = join(dir, "codex");
-	mkdirSync(join(home, "app-server-control"), { recursive: true });
 	process.env.CODEX_HOME = home;
+	// The fake app-server listens on a Unix socket; Windows uses Codex's proxy.
+	if (!UNIX_FIXTURES) return;
+	mkdirSync(join(home, "app-server-control"), { recursive: true });
 	server = createServer((sock) => {
 		let buf = Buffer.alloc(0);
 		let open = false;
@@ -102,7 +104,9 @@ beforeAll(async () => {
 					),
 				);
 				if (msg.method === "thread/turns/list")
-					reply({ result: { data: [{ id: "turn-9", status: turnStatus }] } });
+					reply({
+						result: { data: [{ id: "turn-9", status: turnStatus }] },
+					});
 				else if (msg.method === "turn/interrupt" && interruptError)
 					reply({ error: { code: -32600, message: interruptError } });
 				else {
@@ -121,7 +125,7 @@ beforeAll(async () => {
 });
 
 afterAll(() => {
-	server.close();
+	server?.close();
 	restoreEnv("CODEX_HOME", saved.CODEX_HOME);
 	restoreEnv("CLAUDE_CONFIG_DIR", saved.CLAUDE_CONFIG_DIR);
 	rmSync(dir, { recursive: true, force: true });
@@ -130,45 +134,53 @@ afterAll(() => {
 describe("codex interrupt over the app-server socket", () => {
 	const codex = driverFor("codex") as HarnessDriver;
 
-	test("looks up the running turn, then interrupts it", async () => {
-		calls.length = 0;
-		turnStatus = "inProgress";
-		// Seen in the background (canInterrupt runs per row and never blocks).
-		await until(() => codex.canInterrupt!(agent({})));
-		expect(await codex.interrupt!(agent({}))).toEqual({
-			result: "interrupted",
-			via: "codex-app-server",
-		});
-		expect(calls.map((c) => c.method)).toEqual([
-			"initialize",
-			"initialized",
-			"thread/turns/list",
-			"initialize",
-			"initialized",
-			"turn/interrupt",
-			"initialize",
-			"initialized",
-			"thread/turns/list",
-		]);
-		expect(calls.find((c) => c.method === "turn/interrupt")!.params).toEqual({
-			threadId: "thread-1",
-			turnId: "turn-9",
-		});
-	});
+	// These tests require the fake app-server's Unix socket.
+	const testWithControlSocket = test.skipIf(!UNIX_FIXTURES);
+	testWithControlSocket(
+		"looks up the running turn, then interrupts it",
+		async () => {
+			calls.length = 0;
+			turnStatus = "inProgress";
+			// Seen in the background (canInterrupt runs per row and never blocks).
+			await until(() => codex.canInterrupt!(agent({})));
+			expect(await codex.interrupt!(agent({}))).toEqual({
+				result: "interrupted",
+				via: "codex-app-server",
+			});
+			expect(calls.map((c) => c.method)).toEqual([
+				"initialize",
+				"initialized",
+				"thread/turns/list",
+				"initialize",
+				"initialized",
+				"turn/interrupt",
+				"initialize",
+				"initialized",
+				"thread/turns/list",
+			]);
+			expect(calls.find((c) => c.method === "turn/interrupt")!.params).toEqual({
+				threadId: "thread-1",
+				turnId: "turn-9",
+			});
+		},
+	);
 
-	test("no turn in progress, or it ended in between: not-running", async () => {
-		turnStatus = "completed";
-		expect((await codex.interrupt!(agent({}))).result).toBe("not-running");
-		turnStatus = "inProgress";
-		interruptError = "no active turn to interrupt";
-		expect((await codex.interrupt!(agent({}))).result).toBe("not-running");
-		interruptError = "thread not found: thread-1";
-		expect(await codex.interrupt!(agent({}))).toMatchObject({
-			result: "unsupported",
-			detail: "thread not found: thread-1",
-		});
-		interruptError = null;
-	});
+	testWithControlSocket(
+		"no turn in progress, or it ended in between: not-running",
+		async () => {
+			turnStatus = "completed";
+			expect((await codex.interrupt!(agent({}))).result).toBe("not-running");
+			turnStatus = "inProgress";
+			interruptError = "no active turn to interrupt";
+			expect((await codex.interrupt!(agent({}))).result).toBe("not-running");
+			interruptError = "thread not found: thread-1";
+			expect(await codex.interrupt!(agent({}))).toMatchObject({
+				result: "unsupported",
+				detail: "thread not found: thread-1",
+			});
+			interruptError = null;
+		},
+	);
 
 	test("no app-server socket: unsupported, and Stop is not offered", async () => {
 		const prev = process.env.CODEX_HOME;
@@ -182,7 +194,9 @@ describe("codex interrupt over the app-server socket", () => {
 	});
 });
 
-describe("claude interrupt (Esc into its tmux pane)", () => {
+const describeUnix = describe.skipIf(!UNIX_FIXTURES);
+// The fake tmux is a shell script that serves Unix tmux pane targets.
+describeUnix("claude interrupt (Esc into its tmux pane)", () => {
 	const claude = driverFor("claude") as HarnessDriver;
 	const config = join(dir, "claude");
 	const record = (pid: number, rec: object) =>

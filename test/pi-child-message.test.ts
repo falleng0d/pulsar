@@ -5,7 +5,13 @@ import {
 	piChildMessaging,
 	piChildToolSession,
 } from "../src/extension-pi-children.ts";
-import { agentClient, registration, startDaemon, until } from "./helpers.ts";
+import {
+	agentClient,
+	registration,
+	rejection,
+	startDaemon,
+	until,
+} from "./helpers.ts";
 
 test("a native pi host steers and stops only the addressed child", async () => {
 	const { daemon, cleanup } = await startDaemon();
@@ -119,9 +125,14 @@ test("a native pi host steers and stops only the addressed child", async () => {
 				(row) => row.name === "critic",
 			)?.model,
 		).toBeUndefined();
-		await expect(
-			sender.client.call("pi.child", { action: "finished", key: "pi-review" }),
-		).rejects.toMatchObject({ code: "forbidden" });
+		expect(
+			await rejection(
+				sender.client.call("pi.child", {
+					action: "finished",
+					key: "pi-review",
+				}),
+			),
+		).toMatchObject({ code: "forbidden" });
 		const controls = daemon.service.controls;
 		bindPiChildControls(
 			{ getCommands: () => [{ name: "skill:review", source: "skill" }] },
@@ -169,7 +180,7 @@ test("a native pi host steers and stops only the addressed child", async () => {
 		expect(
 			inbox.messages.some((row) => row.id === privateSend.message.id),
 		).toBe(true);
-		await expect(source!.call("pi.child", {})).rejects.toMatchObject({
+		expect(await rejection(source!.call("pi.child", {}))).toMatchObject({
 			code: "forbidden",
 		});
 		received.length = 0;
@@ -186,7 +197,9 @@ test("a native pi host steers and stops only the addressed child", async () => {
 		);
 		expect(result.result).toBe("pending");
 		bus.emit("subagents:failed", { id: "pi-review", status: "stopped" });
-		await expect(source!.call("list", {})).rejects.toThrow("ended");
+		expect((await rejection(source!.call("list", {}))).message).toContain(
+			"ended",
+		);
 		expect(received).toEqual([
 			["steer", "pi-review"],
 			["stop", "pi-review"],

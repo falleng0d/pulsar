@@ -34,7 +34,7 @@ import { HttpTransport } from "../src/transport/http.ts";
 import { FakeTailnet } from "./fake-tailnet.ts";
 import { SAMPLE_PDF } from "./fixtures/sample-pdf.ts";
 import { g } from "./git-repo.ts";
-import { registration, until } from "./helpers.ts";
+import { MODE_BITS, registration, until } from "./helpers.ts";
 import { SoftAuthenticator } from "./webauthn.ts";
 
 /**
@@ -228,7 +228,7 @@ describe("attachments for an agent on another machine", () => {
 		expect(a.file.path.startsWith(join(home.dir, "attachments"))).toBe(true);
 		expect(sha(readFileSync(a.file.path))).toBe(sha(big));
 		expect(readFileSync(b.file.path, "utf8")).toBe("hello from the phone\n");
-		expect(statSync(b.file.path).mode & 0o777).toBe(0o600);
+		if (MODE_BITS) expect(statSync(b.file.path).mode & 0o777).toBe(0o600);
 		// Three chunks for the big file, one for the small one.
 		const chunks = home.store.db
 			.prepare(
@@ -1129,16 +1129,21 @@ describe("attachments for an agent on another machine", () => {
 						sent.message.id,
 				);
 				const text = (frame as { text: string }).text;
+				let prompt = text;
 				if (harness === "pi") {
 					expect(text).toContain(`"resume":"${pluginKey(left)}"`);
 					expect(text).toContain(left);
+					const args = text.split("\n\n").find((part) => part.startsWith("{"));
+					if (!args) throw new Error("Missing pi Agent tool arguments");
+					prompt = (JSON.parse(args.split("\n", 1)[0]!) as { prompt: string })
+						.prompt;
 				} else expect(text).toContain(`"${left}"`);
 				expect(text).not.toContain(right);
 				expect(text).toContain("Leave file reads to the child.");
 				expect(frame).not.toHaveProperty("images");
 				for (const [i, file] of files.entries()) {
 					expect(readFileSync(file.path)).toEqual(data[i]!);
-					expect(text).toContain(file.path);
+					expect(prompt).toContain(file.path);
 				}
 				expect(
 					home.store.receiptsFor(sent.message.id).map(({ agentId }) => agentId),

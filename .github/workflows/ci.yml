@@ -37,6 +37,21 @@ jobs:
           node dist/cli.js doctor || true
           node dist/cli.js stop
 
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: bun install --frozen-lockfile
+      - run: bun run typecheck
+      # The whole suite; tests whose fixtures only Unix can run (sh-script
+      # fakes, a fake ps, POSIX signals) skip themselves (UNIX_FIXTURES), and
+      # psmux's tests skip without psmux.
+      - run: bun run test
+
   e2e:
     name: e2e (${{ matrix.suite }})
     strategy:

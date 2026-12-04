@@ -42,6 +42,7 @@ import { HttpTransport } from "../src/transport/http.ts";
 import type { Message } from "../src/types.ts";
 import { withUploadedImagePaths } from "../src/upload-images.ts";
 import { cleanupRepos, g, gitRepo, tmpFolder } from "./git-repo.ts";
+import { MODE_BITS } from "./helpers.ts";
 
 /**
  * Attachments (src/service/attachments.ts) and the `@` file list
@@ -434,8 +435,10 @@ describe("uploads on this node", () => {
 		expect(b.file!.type).toBe("image/png");
 		expect(readFileSync(b.file!.path)).toEqual(PNG);
 		expect(b.file!.path.startsWith(attachDir)).toBe(true);
-		expect(statSync(b.file!.path).mode & 0o777).toBe(0o600);
-		expect(statSync(join(b.file!.path, "..")).mode & 0o777).toBe(0o700);
+		if (MODE_BITS) {
+			expect(statSync(b.file!.path).mode & 0o777).toBe(0o600);
+			expect(statSync(join(b.file!.path, "..")).mode & 0o777).toBe(0o700);
+		}
 		// The audit row names the op.
 		const row = store.db
 			.prepare(

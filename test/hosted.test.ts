@@ -17,6 +17,7 @@ import type {
 import { HostedWrites } from "../src/hosted/writes.ts";
 import type { PoolMachine } from "../src/service/pool.ts";
 import { Store } from "../src/store.ts";
+import { UNIX_FIXTURES } from "./helpers.ts";
 
 const copilot = [
 	{
@@ -253,14 +254,17 @@ test("accepted writes invalidate one provider even with a catalog read in flight
 	expect(calls.slice(4)).toEqual(["copilot", "codex", "cursor"]);
 });
 
-test("authenticated CLI adapters pass the prompt on stdin and parse provider receipts", async () => {
-	const dir = await mkdtemp(join(tmpdir(), "pulsar-hosted-cli-test-"));
-	const path = process.env.PATH;
-	process.env.PATH = dir;
-	try {
-		await writeFile(
-			join(dir, "gh"),
-			`#!/bin/sh
+// Both provider CLI fixtures are extensionless shell scripts.
+test.skipIf(!UNIX_FIXTURES)(
+	"authenticated CLI adapters pass the prompt on stdin and parse provider receipts",
+	async () => {
+		const dir = await mkdtemp(join(tmpdir(), "pulsar-hosted-cli-test-"));
+		const path = process.env.PATH;
+		process.env.PATH = dir;
+		try {
+			await writeFile(
+				join(dir, "gh"),
+				`#!/bin/sh
 case "$2" in
   list) printf '%s\\n' '${JSON.stringify(copilot)}';;
   create)
@@ -270,11 +274,11 @@ case "$2" in
     printf '%s\\n' 'https://github.com/example/repo/pull/1/agent-sessions/abc-123';;
 esac
 `,
-			{ mode: 0o700 },
-		);
-		await writeFile(
-			join(dir, "codex"),
-			`#!/bin/sh
+				{ mode: 0o700 },
+			);
+			await writeFile(
+				join(dir, "codex"),
+				`#!/bin/sh
 case "$2" in
   list) printf '%s\\n' '${JSON.stringify(codex)}';;
   exec)
@@ -284,40 +288,41 @@ case "$2" in
     printf '%s\\n' 'https://chatgpt.com/codex/tasks/abc-123';;
 esac
 `,
-			{ mode: 0o700 },
-		);
-		expect(await readHosted("copilot")).toMatchObject({
-			state: "ready",
-			tasks: [{ id: "abc-123" }],
-		});
-		expect(await (await hostedWriter("copilot"))!(create)).toMatchObject({
-			state: "accepted",
-			id: "abc-123",
-		});
-		expect(await readHosted("codex")).toMatchObject({
-			state: "ready",
-			tasks: [{ id: "abc-123" }],
-		});
-		expect(
-			await (await hostedWriter("codex"))!({
-				provider: "codex",
-				action: "create",
-				environment: "env-1",
-				ref: "main",
-				prompt: create.prompt,
-				nonce: crypto.randomUUID(),
-			}),
-		).toMatchObject({
-			state: "accepted",
-			id: "abc-123",
-			url: "https://chatgpt.com/codex/cloud/tasks/abc-123",
-		});
-	} finally {
-		if (path === undefined) delete process.env.PATH;
-		else process.env.PATH = path;
-		await rm(dir, { recursive: true, force: true });
-	}
-});
+				{ mode: 0o700 },
+			);
+			expect(await readHosted("copilot")).toMatchObject({
+				state: "ready",
+				tasks: [{ id: "abc-123" }],
+			});
+			expect(await (await hostedWriter("copilot"))!(create)).toMatchObject({
+				state: "accepted",
+				id: "abc-123",
+			});
+			expect(await readHosted("codex")).toMatchObject({
+				state: "ready",
+				tasks: [{ id: "abc-123" }],
+			});
+			expect(
+				await (await hostedWriter("codex"))!({
+					provider: "codex",
+					action: "create",
+					environment: "env-1",
+					ref: "main",
+					prompt: create.prompt,
+					nonce: crypto.randomUUID(),
+				}),
+			).toMatchObject({
+				state: "accepted",
+				id: "abc-123",
+				url: "https://chatgpt.com/codex/cloud/tasks/abc-123",
+			});
+		} finally {
+			if (path === undefined) delete process.env.PATH;
+			else process.env.PATH = path;
+			await rm(dir, { recursive: true, force: true });
+		}
+	},
+);
 
 test("Cursor create and follow-up send only to the fixed provider origin", async () => {
 	const prior = process.env.CURSOR_API_KEY;

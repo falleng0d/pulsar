@@ -3,7 +3,8 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { readdir, readFile, rename } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { basename, delimiter, dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { Daemon } from "../src/daemon.ts";
 import { cleanFedAgent } from "../src/federation/state.ts";
 import { readAcpChildren } from "../src/harnesses/acp-child-index.ts";
@@ -20,7 +21,7 @@ import { newParseState } from "../src/transcripts/types.ts";
 import type { PublicAgent } from "../src/types.ts";
 import { JPEG_BASE64, PNG_BASE64 } from "./fixtures/acp-image-samples.ts";
 import { SAMPLE_PDF } from "./fixtures/sample-pdf.ts";
-import { operator, startDaemon, until } from "./helpers.ts";
+import { operator, startDaemon, UNIX_FIXTURES, until } from "./helpers.ts";
 import { SoftAuthenticator } from "./webauthn.ts";
 
 test("ACP child attention survives metadata updates and clears on session recovery", async () => {
@@ -104,7 +105,14 @@ test("ACP child Stop observes only the addressed child's current run", async () 
 	}
 });
 
-test("managed ACP sends prompts, renders transcript, binds MCP tools, denies permission, stops, and resumes", async () => {
+// The provider fixture uses SIGUSR1 and SIGUSR2 to change its launch settings.
+test.skipIf(!UNIX_FIXTURES)(
+	"managed ACP sends prompts, renders transcript, binds MCP tools, denies permission, stops, and resumes",
+	checkManagedAcp,
+	60_000,
+);
+
+async function checkManagedAcp() {
 	let answerable = false;
 	const env = await startDaemon({
 		approvals: { answerable: () => answerable },
@@ -485,8 +493,12 @@ test("managed ACP sends prompts, renders transcript, binds MCP tools, denies per
 		expect(await runCommand("/collaboration default")).toMatchObject({
 			result: "ok",
 		});
-		expect(await collaboration()).toMatchObject({ currentArgument: "default" });
-		expect(await runCommand("/effort status")).toMatchObject({ result: "ok" });
+		expect(await collaboration()).toMatchObject({
+			currentArgument: "default",
+		});
+		expect(await runCommand("/effort status")).toMatchObject({
+			result: "ok",
+		});
 		await until(
 			async () =>
 				(await current())?.status === "idle" &&
@@ -860,7 +872,9 @@ test("managed ACP sends prompts, renders transcript, binds MCP tools, denies per
 			async () =>
 				pending()?.kind === "question" && (await current())?.status === "busy",
 		);
-		expect(await control().modes(agentId)).toMatchObject({ canSwitch: false });
+		expect(await control().modes(agentId)).toMatchObject({
+			canSwitch: false,
+		});
 		const behindDetached = await op.call<{ message: { id: string } }>("send", {
 			to: agentId,
 			body: "fixture-normal-while-busy-detached",
@@ -1751,21 +1765,34 @@ test("managed ACP sends prompts, renders transcript, binds MCP tools, denies per
 		await daemon.stop();
 		env.cleanup();
 	}
-}, 60_000);
+}
+
+function writeAcpFixture(directory: string, program: string) {
+	const fixture = fileURLToPath(
+		new URL("./fixtures/acp-agent.ts", import.meta.url),
+	);
+	writeFileSync(
+		join(directory, UNIX_FIXTURES ? program : `${program}.cmd`),
+		UNIX_FIXTURES
+			? `#!/bin/sh\nexec "${process.execPath}" "${fixture}" "$@"\n`
+			: `@"${process.execPath}" "${fixture}" %*\r\n`,
+		{ mode: 0o700 },
+	);
+}
+
+function fixturePath(directory: string) {
+	return UNIX_FIXTURES
+		? `${directory}${delimiter}${process.env.PATH}`
+		: directory;
+}
 
 test("managed Vibe records unsolicited turns and permissions without treating load replay as live activity", async () => {
 	const env = await startDaemon({ approvals: { answerable: () => true } });
 	const op = await operator();
 	const workspace = join(env.home, "vibe-workspace");
-	const binary = join(env.home, "vibe-acp");
-	const cli = new URL("../src/cli.ts", import.meta.url).pathname;
-	const fixture = new URL("./fixtures/acp-agent.ts", import.meta.url).pathname;
+	const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
 	mkdirSync(workspace);
-	writeFileSync(
-		binary,
-		`#!/bin/sh\nexec "${process.execPath}" "${fixture}" "$@"\n`,
-		{ mode: 0o700 },
-	);
+	writeAcpFixture(env.home, "vibe-acp");
 	const launch = (resume?: string) => {
 		const child = spawn(
 			process.execPath,
@@ -1775,7 +1802,7 @@ test("managed Vibe records unsolicited turns and permissions without treating lo
 				env: {
 					...process.env,
 					HOME: env.home,
-					PATH: `${env.home}:${process.env.PATH}`,
+					PATH: fixturePath(env.home),
 					ACP_FIXTURE_MODE: "vibe-detached",
 				},
 				stdio: ["pipe", "ignore", "ignore"],
@@ -1842,14 +1869,8 @@ test("managed Antigravity overlaps urgent prompts and waits before delivering th
 	const env = await startDaemon();
 	const op = await operator();
 	const root = env.home;
-	const binary = join(root, "agy");
-	const cli = new URL("../src/cli.ts", import.meta.url).pathname;
-	const fixture = new URL("./fixtures/acp-agent.ts", import.meta.url).pathname;
-	writeFileSync(
-		binary,
-		`#!/bin/sh\nexec "${process.execPath}" "${fixture}" "$@"\n`,
-		{ mode: 0o700 },
-	);
+	const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
+	writeAcpFixture(root, "agy");
 	const release = Promise.withResolvers<void>();
 	const gate = Bun.serve({
 		hostname: "127.0.0.1",
@@ -1864,7 +1885,7 @@ test("managed Antigravity overlaps urgent prompts and waits before delivering th
 		env: {
 			...process.env,
 			HOME: root,
-			PATH: `${root}:${process.env.PATH}`,
+			PATH: fixturePath(root),
 			ACP_FIXTURE_MODE: "antigravity-overlap",
 			ACP_FIXTURE_STEER_GATE: gate.url.href,
 		},
@@ -1937,14 +1958,8 @@ test("managed Antigravity overlaps urgent prompts and waits before delivering th
 
 test("managed OpenCode opens steering only on a compatible advertised release", async () => {
 	const env = await startDaemon();
-	const cli = new URL("../src/cli.ts", import.meta.url).pathname;
-	const fixture = new URL("./fixtures/acp-agent.ts", import.meta.url).pathname;
-	const binary = join(env.home, "opencode");
-	writeFileSync(
-		binary,
-		`#!/bin/sh\nexec "${process.execPath}" "${fixture}" "$@"\n`,
-		{ mode: 0o700 },
-	);
+	const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
+	writeAcpFixture(env.home, "opencode");
 	try {
 		for (const [version, supported] of [
 			["2.2.5", false],
@@ -1955,7 +1970,7 @@ test("managed OpenCode opens steering only on a compatible advertised release", 
 				env: {
 					...process.env,
 					HOME: env.home,
-					PATH: `${env.home}:${process.env.PATH}`,
+					PATH: fixturePath(env.home),
 					ACP_FIXTURE_MODE: `opencode-steering-${version}`,
 				},
 				stdio: ["pipe", "ignore", "ignore"],
@@ -1984,24 +1999,17 @@ test.each(["omp", "goose", "mistral-vibe"] as const)(
 	async (harness) => {
 		const env = await startDaemon();
 		const op = await operator();
-		const cli = new URL("../src/cli.ts", import.meta.url).pathname;
-		const fixture = new URL("./fixtures/acp-agent.ts", import.meta.url)
-			.pathname;
-		const binary = join(
+		const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
+		writeAcpFixture(
 			env.home,
 			harness === "mistral-vibe" ? "vibe-acp" : harness,
-		);
-		writeFileSync(
-			binary,
-			`#!/bin/sh\nexec "${process.execPath}" "${fixture}" "$@"\n`,
-			{ mode: 0o700 },
 		);
 		const child = spawn(process.execPath, [cli, "acp", harness], {
 			cwd: env.home,
 			env: {
 				...process.env,
 				HOME: env.home,
-				PATH: `${env.home}:${process.env.PATH}`,
+				PATH: fixturePath(env.home),
 				ACP_FIXTURE_MODE: `${harness}-steer-fallback`,
 			},
 			stdio: ["pipe", "ignore", "ignore"],

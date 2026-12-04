@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AcpChildren } from "../src/harnesses/acp-children.ts";
 import { KiloEvents } from "../src/harnesses/kilo-events.ts";
+import { ipcEndpoint } from "../src/ipc.ts";
 import { readFrames, writeFrame } from "../src/rpc.ts";
 
 test("native Kilo events require a verified host, exact ancestry and public part type", async () => {
@@ -52,11 +53,11 @@ test("native Kilo events require a verified host, exact ancestry and public part
 	try {
 		await service.listen();
 		service.bind(root, children as unknown as AcpChildren);
-		const bad = connect(path);
+		const bad = connect(ipcEndpoint(path));
 		const badClosed = once(bad, "close");
 		readFrames(bad, () => writeFrame(bad, { event: "prove", data: "wrong" }));
 		await badClosed;
-		const socket = connect(path);
+		const socket = connect(ipcEndpoint(path));
 		readFrames(socket, (f) => {
 			if (!("event" in f)) return;
 			if (f.event === "challenge")

@@ -43,8 +43,10 @@ import {
 	agentClient,
 	operator,
 	registration,
+	rejection,
 	restoreEnv,
 	startDaemon,
+	UNIX_FIXTURES,
 	until,
 } from "./helpers.ts";
 import {
@@ -630,7 +632,10 @@ describe("omp subagents: which session", () => {
 	});
 });
 
-describe("Codex subagents (fake app-server)", () => {
+const describeUnix = describe.skipIf(!UNIX_FIXTURES);
+
+// The fake app-server listens on a Unix socket; Windows uses Codex's proxy.
+describeUnix("Codex subagents (fake app-server)", () => {
 	let server: Server;
 	const threads: unknown[] = [];
 
@@ -771,7 +776,8 @@ describe("Codex subagents (fake app-server)", () => {
 	});
 });
 
-describe("OpenCode subagents (fake opencode on PATH)", () => {
+// The fake OpenCode service depends on a shebang launcher and a fake ps.
+describeUnix("OpenCode subagents (fake opencode on PATH)", () => {
 	const bin = join(dir, "oc-bin");
 	const routes = join(dir, "oc-routes.json");
 
@@ -832,20 +838,29 @@ process.stdout.write(JSON.stringify(r[key] ?? {}));
 							title: "explore the repo",
 							location: { directory: "/worktree/child" },
 							agent: "explore",
-							time: { created: 1_790_000_000_000, updated: 1_790_000_005_000 },
+							time: {
+								created: 1_790_000_000_000,
+								updated: 1_790_000_005_000,
+							},
 						},
 						{ id: "ses_kid2", parentID: "ses_lead", title: "review" },
 						{
 							id: "ses_kid3",
 							parentID: "ses_lead",
 							title: "waiting",
-							time: { created: 1_790_000_000_000, updated: 1_790_000_010_000 },
+							time: {
+								created: 1_790_000_000_000,
+								updated: 1_790_000_010_000,
+							},
 						},
 						{
 							id: "ses_kid4",
 							parentID: "ses_lead",
 							title: "long finished",
-							time: { created: 1_780_000_000_000, updated: 1_780_000_010_000 },
+							time: {
+								created: 1_780_000_000_000,
+								updated: 1_780_000_010_000,
+							},
 						},
 						{ id: "ses_stranger", parentID: "ses_other", title: "no" },
 					],
@@ -953,12 +968,14 @@ process.stdout.write(JSON.stringify(r[key] ?? {}));
 				});
 				const inbox = await b.client.call<{ messages: unknown[] }>("inbox");
 				expect(inbox.messages).toEqual([]);
-				await expect(
-					b.client.call("reply", {
-						messageId: sent.message.id,
-						body: "wrong child",
-					}),
-				).rejects.toBeDefined();
+				expect(
+					await rejection(
+						b.client.call("reply", {
+							messageId: sent.message.id,
+							body: "wrong child",
+						}),
+					),
+				).toBeDefined();
 				const response = await a.client.call<{ message: { fromId: string } }>(
 					"reply",
 					{ messageId: sent.message.id, body: "right child" },

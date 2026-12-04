@@ -28,6 +28,7 @@ import {
 } from "../src/harnesses/opencode-interactions.ts";
 import type { ServerPrompt, ServerReply } from "../src/harnesses/types.ts";
 import { processSnapshot } from "../src/processes.ts";
+import { UNIX_FIXTURES } from "./helpers.ts";
 import { agentRecord } from "./subagent-fixtures.ts";
 
 /**
@@ -102,6 +103,7 @@ const stateDir = join(dir, "state");
 const previousState = process.env.XDG_STATE_HOME;
 
 beforeAll(async () => {
+	if (!UNIX_FIXTURES) return;
 	process.env.PATH = `${dir}:${previousPath}`;
 	// Never the real service.json (it would reach the operator's OpenCode).
 	process.env.XDG_STATE_HOME = stateDir;
@@ -109,10 +111,12 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-	process.env.PATH = previousPath;
-	if (previousState === undefined) delete process.env.XDG_STATE_HOME;
-	else process.env.XDG_STATE_HOME = previousState;
-	await refreshSnapshot();
+	if (UNIX_FIXTURES) {
+		process.env.PATH = previousPath;
+		if (previousState === undefined) delete process.env.XDG_STATE_HOME;
+		else process.env.XDG_STATE_HOME = previousState;
+		await refreshSnapshot();
+	}
 	rmSync(dir, { recursive: true, force: true });
 });
 
@@ -160,9 +164,12 @@ const GOOD = {
 	"GET /api/session/ses_1/form": { data: [FORM] },
 };
 
+// The fake ps and extensionless OpenCode stub require Unix.
+const describeFixtures = describe.skipIf(!UNIX_FIXTURES);
+
 beforeEach(() => routes(GOOD));
 
-describe("opencodePending (fake opencode on PATH)", () => {
+describeFixtures("opencodePending (fake opencode on PATH)", () => {
 	test("reads each active session's permissions and forms", async () => {
 		const got = await opencodePending();
 		expect(got.map((p) => [p.key, p.kind, p.tool])).toEqual([
@@ -273,7 +280,8 @@ describe("opencodePending (fake opencode on PATH)", () => {
 	});
 });
 
-describe("opencodePending over the service's HTTP API", () => {
+// The HTTP fixture's service PID is reported by the fake Unix ps.
+describeFixtures("opencodePending over the service's HTTP API", () => {
 	/** A stand-in OpenCode service: the routes above, behind Basic auth. */
 	async function service(password: string, onPrompt?: RequestListener) {
 		// node:http, not Bun.serve: other test files replace the global Response.
@@ -398,7 +406,8 @@ describe("opencodePending over the service's HTTP API", () => {
 	});
 });
 
-describe("opencodeReply (fake opencode on PATH)", () => {
+// Replies execute the extensionless OpenCode shebang script.
+describeFixtures("opencodeReply (fake opencode on PATH)", () => {
 	const perm: ServerPrompt = {
 		key: "per_1",
 		sessionId: "ses_1",

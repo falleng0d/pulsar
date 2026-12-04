@@ -33,7 +33,7 @@ import {
 } from "../src/harnesses/opencode.ts";
 import { opencodeBin } from "../src/harnesses/opencode-api.ts";
 import { processSnapshot } from "../src/processes.ts";
-import { restoreEnv } from "./helpers.ts";
+import { restoreEnv, UNIX_FIXTURES } from "./helpers.ts";
 import { agentRecord } from "./subagent-fixtures.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "pulsar-ocscan-"));
@@ -152,6 +152,7 @@ let password = "pw";
 let httpHits = 0;
 
 beforeAll(async () => {
+	if (!UNIX_FIXTURES) return;
 	process.env.PATH = `${bin}:${saved.PATH}`;
 	process.env.XDG_STATE_HOME = stateDir;
 	server = createServer((req, res) => {
@@ -199,12 +200,14 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-	server.close();
-	server.closeAllConnections();
-	restoreEnv("PATH", saved.PATH);
-	restoreEnv("XDG_STATE_HOME", saved.XDG);
-	await processSnapshot(0);
-	await processSnapshot(0);
+	if (UNIX_FIXTURES) {
+		server.close();
+		server.closeAllConnections();
+		restoreEnv("PATH", saved.PATH);
+		restoreEnv("XDG_STATE_HOME", saved.XDG);
+		await processSnapshot(0);
+		await processSnapshot(0);
+	}
 	rmSync(dir, { recursive: true, force: true });
 });
 
@@ -220,7 +223,10 @@ beforeEach(() => {
 const byId = (rows: Awaited<ReturnType<typeof scanOpencode>>) =>
 	Object.fromEntries(rows.map((r) => [r.sessionId, r]));
 
-describe("OpenCode scan", () => {
+// The scan fixtures replace Unix ps and lsof on PATH.
+const describeFixtures = describe.skipIf(!UNIX_FIXTURES);
+
+describeFixtures("OpenCode scan", () => {
 	test("TUIs: only interactive ones on the shared service", async () => {
 		const tuis = opencodeTuis(await processSnapshot(0));
 		expect(tuis.map((t) => t.pid).sort()).toEqual([TUI_IDLE, TUI_BUSY]);
@@ -327,7 +333,8 @@ describe("OpenCode scan", () => {
 	});
 });
 
-describe("OpenCode push over the service's HTTP API", () => {
+// Even the HTTP fixture needs the service row from the fake Unix ps.
+describeFixtures("OpenCode push over the service's HTTP API", () => {
 	const agent = agentRecord({
 		id: "opencode:ses_busy",
 		meta: { sessionFrom: "active" },
@@ -403,30 +410,34 @@ describe("OpenCode push over the service's HTTP API", () => {
 	});
 });
 
-describe("which `opencode` runs `opencode api` without the service's pid", () => {
-	test("PATH's 1.x is skipped for OpenCode's installer copy; 2.x on PATH is used", async () => {
-		const home = join(dir, "home");
-		const installed = join(home, ".opencode", "bin", "opencode");
-		mkdirSync(join(home, ".opencode", "bin"), { recursive: true });
-		stub(installed, "#!/bin/sh\necho 2.2.5\n");
-		const savedHome = process.env.HOME;
-		process.env.HOME = home;
-		try {
-			const table = await processSnapshot(0);
-			// The version cache keys on the executable's mtime: touch it per change.
-			const touch = (s: number) => {
-				const t = new Date(Date.now() + s * 1000);
-				utimesSync(join(bin, "opencode"), t, t);
-			};
-			writeFileSync(pathVersion, "1.19.6\n");
-			touch(5);
-			expect(await opencodeBin(table, null)).toBe(installed);
-			writeFileSync(pathVersion, "opencode v2.3.0\n");
-			touch(10);
-			expect(await opencodeBin(table, null)).toBe("opencode");
-		} finally {
-			restoreEnv("HOME", savedHome);
-			rmSync(pathVersion, { force: true });
-		}
-	});
-});
+// Both version fixtures are extensionless shell scripts.
+describeFixtures(
+	"which `opencode` runs `opencode api` without the service's pid",
+	() => {
+		test("PATH's 1.x is skipped for OpenCode's installer copy; 2.x on PATH is used", async () => {
+			const home = join(dir, "home");
+			const installed = join(home, ".opencode", "bin", "opencode");
+			mkdirSync(join(home, ".opencode", "bin"), { recursive: true });
+			stub(installed, "#!/bin/sh\necho 2.2.5\n");
+			const savedHome = process.env.HOME;
+			process.env.HOME = home;
+			try {
+				const table = await processSnapshot(0);
+				// The version cache keys on the executable's mtime: touch it per change.
+				const touch = (s: number) => {
+					const t = new Date(Date.now() + s * 1000);
+					utimesSync(join(bin, "opencode"), t, t);
+				};
+				writeFileSync(pathVersion, "1.19.6\n");
+				touch(5);
+				expect(await opencodeBin(table, null)).toBe(installed);
+				writeFileSync(pathVersion, "opencode v2.3.0\n");
+				touch(10);
+				expect(await opencodeBin(table, null)).toBe("opencode");
+			} finally {
+				restoreEnv("HOME", savedHome);
+				rmSync(pathVersion, { force: true });
+			}
+		});
+	},
+);

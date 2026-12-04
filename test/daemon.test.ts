@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { fileURLToPath } from "node:url";
 import { DaemonClient } from "../src/client.ts";
 import type { Daemon } from "../src/daemon.ts";
 import { LIMITS } from "../src/daemon.ts";
@@ -12,8 +13,10 @@ import {
 	agentClient,
 	operator,
 	registration,
+	rejection,
 	roundTrip,
 	startDaemon,
+	UNIX_FIXTURES,
 	until,
 } from "./helpers.ts";
 
@@ -69,7 +72,9 @@ describe("client connection lifecycle", () => {
 		clients.push(client);
 		const connecting = client.connect(false);
 		client.close();
-		await expect(connecting).rejects.toThrow("daemon connection closed");
+		expect((await rejection(connecting)).message).toContain(
+			"daemon connection closed",
+		);
 		expect(client.connected).toBe(false);
 	});
 });
@@ -132,12 +137,13 @@ describe("presence (goal 1)", () => {
 			wake: false,
 			status: false,
 		});
-		await expect(
+		const error = await rejection(
 			source.client.call("wait", {
 				for: `idle:${agent.name}`,
 				timeoutSeconds: 30,
 			}),
-		).rejects.toThrow("does not currently report turn status");
+		);
+		expect(error.message).toContain("does not currently report turn status");
 	});
 
 	test("names are unique and readable", async () => {
@@ -220,9 +226,10 @@ describe("multicast and broadcast (goals 3, 4)", () => {
 
 	test("no match is an error, not a silent drop", async () => {
 		const sender = await spawnAgent();
-		await expect(
+		const error = await rejection(
 			sender.client.call("send", { to: "project=nope", body: "x" }),
-		).rejects.toThrow(/no live agent/);
+		);
+		expect(error.message).toMatch(/no live agent/);
 	});
 });
 
@@ -311,12 +318,18 @@ describe("delivery rules", () => {
 	});
 
 	test("the wait CLI requires an explicit condition and reads the current idle status", async () => {
-		const cli = new URL("../src/cli.ts", import.meta.url).pathname;
+		const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
 		const target = await spawnAgent();
 		await target.client.call("set_status", { status: "idle" });
 		const run = (...args: string[]) =>
 			Bun.spawn([process.execPath, cli, "wait", ...args], {
-				env: { PULSAR_HOME: home, HOME: home, PATH: process.env.PATH },
+				env: {
+					...(UNIX_FIXTURES
+						? { PATH: process.env.PATH }
+						: { ...process.env, USERPROFILE: home }),
+					PULSAR_HOME: home,
+					HOME: home,
+				},
 				stdout: "pipe",
 				stderr: "pipe",
 			});
@@ -380,9 +393,10 @@ describe("delivery rules", () => {
 		await second.client.call("set_identity", { name: "audit-second" });
 		await first.client.call("set_status", { status: "idle" });
 		await second.client.call("set_status", { status: "busy" });
-		await expect(
+		const error = await rejection(
 			observer.client.call("wait", { for: "idle:audit-*" }),
-		).rejects.toThrow("matches 2 agents");
+		);
+		expect(error.message).toContain("matches 2 agents");
 		const waiting = observer.client.call<{ event: string; agent: PublicAgent }>(
 			"wait",
 			{ for: `idle:${second.agent.id}`, timeoutSeconds: 5 },
@@ -477,9 +491,10 @@ describe("delivery rules", () => {
 		await spawnAgent();
 		for (let i = 0; i < LIMITS.broadcastsPerMinute; i++)
 			await sender.client.call("send", { to: "*", body: `n${i}` });
-		await expect(
+		const error = await rejection(
 			sender.client.call("send", { to: "*", body: "one too many" }),
-		).rejects.toThrow(/broadcasts a minute/);
+		);
+		expect(error.message).toMatch(/broadcasts a minute/);
 	});
 
 	test("inbox cap refuses past the limit", async () => {
@@ -586,11 +601,12 @@ describe("identity safety", () => {
 
 	test("one MCP connection owns a session id", async () => {
 		await spawnAgent({ harness: "codex", role: "mcp", sessionId: "thread-x" });
-		await expect(
+		const error = await rejection(
 			agentClient(
 				registration({ harness: "codex", role: "mcp", sessionId: "thread-x" }),
 			),
-		).rejects.toThrow(/already served/);
+		);
+		expect(error.message).toMatch(/already served/);
 	});
 });
 
